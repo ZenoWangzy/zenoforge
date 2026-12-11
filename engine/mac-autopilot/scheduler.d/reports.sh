@@ -473,7 +473,9 @@ human_feedback_items() { # pr since-iso → JSON 数组（时间升序）；gh �
   else
     reviews="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" 2>/dev/null)" || { say "human feedback pr=$pr: could not list reviews"; return 1; }
   fi
-  comments="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
+  set -- api --paginate "repos/{owner}/{repo}/pulls/$pr/comments"
+  [[ -z "$since" ]] || set -- "$@" -f "since=$since"
+  comments="$(gh "$@" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
   jq -n --arg since "$since" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
     def is_bot_comment($body): ($body | contains($bot_marker_legacy)) or ($body | contains($bot_marker_neutral));
     def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and (is_bot_comment(.body // "") | not);

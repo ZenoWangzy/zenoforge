@@ -303,7 +303,10 @@ EOF
 cat > "$test_root/bin/zf-issue-transition" <<'EOF'
 #!/usr/bin/env bash
 printf 'transition %s\n' "$*" >> "$ZF_TEST_EVENT_LOG"
-[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+if [[ ${ZF_TEST_TRANSITION_FAIL:-0} == 1 ]]; then
+  printf '%s\n' 'issue_transition: mocked label write failed' >&2
+  exit 1
+fi
 EOF
 chmod +x "$test_root/bin/systemctl" "$test_root/bin/systemd-run"
 chmod +x "$test_root/bin/zf-issue-transition"
@@ -660,7 +663,9 @@ cat > "$brief_prompt" <<'BRIEF'
 Issue: #6039
 STOP: use the existing main behavior for unknown products.
 BRIEF
-run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2
+missing_existing_path_wt="$test_root/brief-missing-existing-path-worktree"
+mkdir -p "$missing_existing_path_wt"
+run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2 "$missing_existing_path_wt"
 assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'Existing path: none, no comparable path'
 printf 'PASS a session brief without Existing path fails with rc=2\n'
 
@@ -680,6 +685,7 @@ run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0 "$brief
 [[ $(sed -n '2p' "$test_root/brief-with-existing-path.events") == backend ]] || fail 'worker backend did not follow eligibility recording'
 run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1
 [[ $(wc -l < "$test_root/brief-eligibility-write-failed.events") == 1 ]] || fail 'worker backend started after eligibility recording failed'
+assert_file_contains "$test_root/brief-eligibility-write-failed/.scratch/luna/brief-eligibility-write-failed/startup-error.log" 'issue_transition: mocked label write failed'
 printf 'PASS a session brief with Existing path reaches the backend\n'
 
 outside_prompt="$test_root/outside-brief-path/prompt.md"

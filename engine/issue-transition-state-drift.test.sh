@@ -57,10 +57,6 @@ LIVE_LABELS[5310]="enhancement,ready-for-human,focus"
 }
 echo 'ok - reconciled transition leaves cache and live label equal'
 
-# A failed task-state write must not stop the transition (queue row 926): the
-# record is a second copy of what the state file and the stage labels already
-# say, so the write logs one fixed line and the transition goes on to the label
-# write. The writer stub fails only the issue-transition write.
 node() {
   case "${1:-}" in *task-state.mjs) [ "${2:-}" = write-issue-transition ] && { echo 'task-state: fixture writer failure' >&2; return 1; } ;; esac
   command node "$@"
@@ -133,9 +129,6 @@ grep -Fq 'issue_transition: refused #5312 needs-advisor -> ready-for-human (reas
 }
 echo 'ok - drift to a disallowed live origin still refuses'
 
-# A refusal that used to return 1 with no output (roadmap parent placement
-# failed; 2026-11-05 two issues ended rc=1 with an empty reason) must name the
-# issue and the reason on stderr.
 roadmap_ensure_issue_parent() { return 1; }
 state_merge 5313 '{"state":"needs-advisor"}'
 silent_err="$(mktemp)"
@@ -150,9 +143,6 @@ grep -Fq 'issue_transition: roadmap parent check failed for #5313 -> needs-triag
 }
 echo 'ok - a failed roadmap parent check prints the issue and the reason'
 
-# A rate-limited tree read is not a refusal (queue row 346: one GitHub burst
-# limit on the graphql read held a ruling-released transition). The real
-# roadmap_ensure_issue_parent runs against a gh that refuses the read.
 unset -f roadmap_ensure_issue_parent
 source "$SCRIPT_DIR/roadmap.sh"
 export REPO=fixture/repo MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"

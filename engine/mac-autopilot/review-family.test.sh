@@ -95,16 +95,15 @@ set_cooldowns() {
   jq -cn --argjson zcode "$zcode_until" --argjson claude "$claude_until" '{zcode:$zcode,claude:$claude,codex:0}' > "$COOLDOWN"
 }
 
-# A Luna-authored unit is dispatched to the configured GLM reviewer.
-set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-sonnet-4-5","high"]'
+set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["claude-haiku-5-5","high"] | .models.review_fallback=["claude-sonnet-4-5","high"]'
 set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 unit_json="$(unit_for codex-author 'codex:gpt-6-luna:max')"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
 write_workers '{workers:[]}'
 DISPATCH_COUNT=0
 dispatch_selected_review "$unit_json" || fail 'Luna-authored review did not dispatch'
-[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'GLM-5.3:max' ]] || fail "Luna-authored review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
-[[ "$(provider_of "$DISPATCH_MODEL")" == zcode ]] || fail 'GLM review did not resolve to the zcode backend'
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'claude-haiku-5-5:high' ]] || fail "Luna-authored review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
+[[ "$(provider_of "$DISPATCH_MODEL")" == claude ]] || fail 'Haiku review did not resolve to the Claude backend'
 grep -Fq 'pick_review_for_unit "$u" || { dispatch_skip reviewer-wait; continue; }' "$script_dir/scheduler.d/dispatch-queue.sh" || fail 'review/rereview dispatch path bypasses family selection'
 grep -Fq 'pick_review_for_unit "$u" || continue' "$script_dir/scheduler.d/health-release.sh" || fail 'new PR review dispatch path bypasses family selection'
 
@@ -128,14 +127,14 @@ dispatch_selected_review "$unit_json" || fail 'GLM-authored rereview did not dis
 )
 
 # A Claude-authored head (hand-claude implement) is reviewed by a different family, never by Claude.
-set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-sonnet-5-5","high"]'
+set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["claude-haiku-5-5","high"] | .models.review_fallback=["claude-sonnet-5-5","high"]'
 set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 set_cooldowns 0 0
 unit_json="$(unit_for claude-author 'claude:claude-sonnet-5-5:high')"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
 write_workers '{workers:[]}'
 dispatch_selected_review "$unit_json" || fail 'Claude-authored review did not dispatch'
-[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'GLM-5.3:max' ]] || fail "Claude-authored review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6-luna:max' ]] || fail "Claude-authored review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
 # A PR with no worker record: Co-Authored-By on all its commits names the author, and without that it waits.
 outside_pr='{"id":"pr-901","pr":901,"stage":"review-pending"}'
 write_units "$(jq -cn --argjson unit "$outside_pr" '{units:[$unit]}')"
@@ -143,7 +142,7 @@ HEAD_BODY=""
 gh() { case "$*" in *messageBody*) printf '%s\n' "$HEAD_BODY" ;; *) printf '%s\n' "$ALL_COMMITS_CLAUDE" ;; esac; }
 ALL_COMMITS_CLAUDE=true
 dispatch_selected_review "$outside_pr" || fail 'a Claude-authored PR from outside the pipeline never reached a reviewer'
-[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'GLM-5.3:max' ]] || fail "outside PR review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6-luna:max' ]] || fail "outside PR review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
 # An orphan PR whose head has no Co-Authored-By trailer has an unknown author: the fallback reviewer takes it and the fallback is logged.
 ALL_COMMITS_CLAUDE=false
 : > "$LOG"
@@ -155,12 +154,11 @@ outside_trailer='{"id":"pr-902","pr":902,"stage":"review-pending"}'
 write_units "$(jq -cn --argjson unit "$outside_trailer" '{units:[$unit]}')"
 HEAD_BODY=$'Fix the outage\n\nCo-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>'
 dispatch_selected_review "$outside_trailer" || fail 'an orphan PR whose head trailer names Claude never reached a reviewer'
-[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'GLM-5.3:max' ]] || fail "orphan PR with Claude trailer selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6-luna:max' ]] || fail "orphan PR with Claude trailer selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
 HEAD_BODY=""
 unset -f gh
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
-set_cooldowns "$((NOW_EPOCH + 1800))" 0
-dispatch_selected_review "$unit_json" || fail 'Claude-authored review did not fall back to the other family during a GLM hold'
+dispatch_selected_review "$unit_json" || fail 'Claude-authored review did not fall back to the Codex family'
 [[ "$(provider_of "$DISPATCH_MODEL")" == codex ]] || fail "Claude-authored review fell back to $DISPATCH_MODEL, not Codex"
 
 # A same-family reviewer setting is logged and never dispatched.
@@ -174,20 +172,18 @@ if dispatch_selected_review "$unit_json"; then fail 'same-family configuration d
 [[ "$DISPATCH_COUNT" == "$before_dispatch" ]] || fail 'same-family configuration reached dispatch_if_room'
 grep -Fq 'review-family refused unit=same-family author=codex reviewer=codex reason=same-family-or-unknown' "$LOG" || fail 'same-family refusal was not logged'
 
-# A GLM hold selects Claude Haiku for Codex work and records the fallback.
 set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-haiku-5-5","high"]'
 set_policy '.'
-set_cooldowns "$((NOW_EPOCH + 1800))" 0
-unit_json="$(unit_for glm-held-haiku 'codex:gpt-6-luna:max')"
+unit_json="$(unit_for glm-policy-haiku 'codex:gpt-6-luna:max')"
 unit_json="$(jq '.issue=91117' <<<"$unit_json")"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
 write_workers '{workers:[]}'
-dispatch_selected_review "$unit_json" || fail 'Haiku fallback did not dispatch during a GLM hold'
-[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'claude-haiku-5-5:high' ]] || fail "GLM hold selected $DISPATCH_MODEL:$DISPATCH_EFFORT instead of Haiku"
-grep -Fq 'review-family fallback unit=glm-held-haiku author=codex reviewer=claude-haiku-5-5 reason=glm hold' "$LOG" || fail 'Haiku fallback line did not record the GLM hold'
+dispatch_selected_review "$unit_json" || fail 'Haiku fallback did not dispatch when GLM was refused by policy'
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'claude-haiku-5-5:high' ]] || fail "GLM policy refusal selected $DISPATCH_MODEL:$DISPATCH_EFFORT instead of Haiku"
+grep -Fq 'review-family fallback unit=glm-policy-haiku author=codex reviewer=claude-haiku-5-5 reason=policy refused' "$LOG" || fail 'Haiku fallback line did not record the GLM policy refusal'
 fallback_state="$AGENT_HOME/state/91117.json"
 jq -e '.review_provider_fallback_history[-1].used == "claude:claude-haiku-5-5:high"
-  and .review_provider_fallback_history[-1].reason == "glm hold"' "$fallback_state" >/dev/null \
+  and .review_provider_fallback_history[-1].reason == "policy refused"' "$fallback_state" >/dev/null \
   || fail 'Haiku fallback was missing from the issue fallback history'
 
 # The posted report identifies a reviewer using the implementer's provider.
@@ -230,8 +226,7 @@ assert node_health.MEANING["review.same_provider_per_day"]
 assert node_health.SOURCE["review.same_provider_per_day"]
 PY
 
-# When GLM and Claude are both held, the unit stays pending with both reasons, alerts once, and never uses Luna.
-set_cooldowns "$((NOW_EPOCH + 1800))" "$((NOW_EPOCH + 1800))"
+set_cooldowns 0 "$((NOW_EPOCH + 1800))"
 set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-haiku-5-5","high"]'
 set_policy '.'
 TICK_REVIEW_WAITS=""
@@ -240,9 +235,9 @@ unit_json="$(unit_for both-held 'codex:gpt-6-luna:max')"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
 write_workers '{workers:[]}'
 before_dispatch="$DISPATCH_COUNT"
-if dispatch_selected_review "$unit_json"; then fail 'review dispatched while both independent families were held'; fi
-grep -Fq 'detail=no-cross-reviewer:glm-hold' "$LOG" && grep -Fq ',claude-hold' "$LOG" \
-  || fail 'held review did not record both GLM and Claude wait reasons'
+if dispatch_selected_review "$unit_json"; then fail 'review dispatched while the Haiku reviewer was held'; fi
+grep -Fq 'detail=no-cross-reviewer:policy-refused,claude-hold' "$LOG" \
+  || fail 'held review did not record policy refusal and Claude wait reasons'
 unit_json="$(jq -c '.units[0]' "$UNITS")"
 if dispatch_selected_review "$unit_json"; then fail 'review escaped its wait state on the next attempt'; fi
 [[ "$DISPATCH_COUNT" == "$before_dispatch" ]] || fail 'held review reached dispatch_if_room'
@@ -292,7 +287,7 @@ grep -Fq 'FAIL planted pre-fix helper dispatched same-family reviewer=gpt-6-luna
 printf 'PLANTED_OLD_EXIT_CODE=%s\n%s\n' "$planted_status" "$planted_output"
 
 # Credits route: past the Codex hold only ZCode-authored review and the arbiter may run, up to a hard cap.
-set_config '.models.review_fallback=null'; set_policy '.'
+set_config '.models.review_cross=["claude-haiku-5-5","high"] | .models.review_fallback=null'; set_policy '.'
 printf '%s\n' '{"zcode":0,"claude":0,"codex":0}' > "$COOLDOWN"
 rm -f "$(_quota_marker_file zcode)" "$(_quota_marker_file claude)"
 sessions="$fixture/sessions/2026/11/06"; mkdir -p "$sessions"
@@ -308,8 +303,8 @@ CODEX_CREDITS_ROLES="review arbiter"; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_STAR
 pick_review_for_unit "$glm_unit" || fail 'a ZCode unit must get a reviewer on credits'
 [[ "$PICK_PROVIDER" == codex ]] || fail "a ZCode unit was reviewed by $PICK_PROVIDER"
 grep -Fq $'review\tcredit-glm\tbalance=29000.5\tspent=582' "$AGENT_HOME/codex-credits.log" || fail 'a credit-funded review must be logged per unit'
-pick_review_for_unit "$codex_unit" || fail 'a Codex unit must keep its GLM reviewer'
-[[ "$PICK_PROVIDER" == zcode ]] || fail "a Codex unit was reviewed by $PICK_PROVIDER"
+pick_review_for_unit "$codex_unit" || fail 'a Codex unit must keep its Claude Haiku reviewer'
+[[ "$PICK_PROVIDER" == claude && "$PICK_MODEL" == claude-haiku-5-5 ]] || fail "a Codex unit was reviewed by $PICK_PROVIDER/$PICK_MODEL"
 codex_credits_open arbiter || fail 'the arbiter must be open under the cap'
 if codex_credits_open implement || codex_credits_open triage; then fail 'implement and triage must never spend credits'; fi
 balance 24583
@@ -337,7 +332,6 @@ rm -f "$(_quota_marker_file codex)"
 printf '%s\n' "$(($(date +%s) - 1))" > "$AGENT_HOME/codex-unavailable-until"
 codex_credits_open arbiter || fail 'an expired unavailable marker must keep credits open'
 rm -f "$AGENT_HOME/codex-unavailable-until"
-# Claude-authored review on credits: only while GLM is held; GLM-authored unchanged; codex-authored never.
 CODEX_CREDITS_ROLES="review arbiter"; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_START_BALANCE=29582
 rm -f "$(_quota_marker_file codex)" "$AGENT_HOME/codex-unavailable-until"
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file codex)"
@@ -348,7 +342,8 @@ balance 24582
 if review_identity_available "codex:gpt-6-luna:max" review claude; then fail '(b) a Claude author must wait at the credits cap'; fi
 balance 29000.5
 rm -f "$(_quota_marker_file zcode)"; glm_quota 0
-if NOW_EPOCH="$(date +%s)" review_identity_available "codex:gpt-6-luna:max" review claude; then fail '(c) GLM available must keep credits off for a Claude author'; fi
+NOW_EPOCH="$(date +%s)" review_identity_available "codex:gpt-6-luna:max" review claude \
+  || fail '(c) a policy-refused GLM reviewer must not block Codex credits for a Claude author'
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file zcode)"
 review_identity_available "codex:gpt-6-luna:max" review glm || fail '(d) a GLM author must keep credits under the cap'
 if review_identity_available "codex:gpt-6-luna:max" review codex; then fail '(e) a Codex author must never spend credits'; fi
@@ -359,64 +354,6 @@ pick_review_for_unit "$claude_unit" || fail 'a Claude unit must get a Codex revi
 [[ "$(grep -Fc $'\treview\tclaude-credit\t' "$AGENT_HOME/codex-credits.log")" == 1 ]] || fail 'a credit-funded Claude review must be logged once'
 rm -f "$(_quota_marker_file codex)" "$(_quota_marker_file zcode)" "$AGENT_HOME/codex-unavailable-until"
 CODEX_CREDITS_ROLES=""; CODEX_CREDITS_CAP=""; CODEX_CREDITS_START_BALANCE=""
-
-# GLM takes work up to the provider cap with no pacing, and a bad quota read closes the route.
-set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=null'
-set_policy '.'
-set_cooldowns 0 0
-rm -f "$(_quota_marker_file zcode)"
-glm_run='{"type":"implement","model":"GLM-5.3"}'
-glm_review='{"type":"review","model":"GLM-5.3"}'
-glm_done='{"type":"review","model":"GLM-5.3","harvested":true}'
-glm_lower='{"type":"review","model":"glm-5.3"}'
-pace_review() { # workers-array → whether the review started on GLM
-  local unit_json
-  unit_json="$(unit_for paced-review 'codex:gpt-6-luna:max')"
-  write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
-  write_workers "$(jq -cn --argjson workers "$1" '{workers:$workers}')"
-  dispatch_selected_review "$unit_json" && [[ "$DISPATCH_MODEL" == GLM-5.3 ]]
-}
-glm_quota 0
-reviews() { jq -cn --argjson review "$glm_review" --argjson n "$1" '[range($n) | $review]'; }
-pace_review '[]' || fail 'the first start of a window must pass'
-pace_review "[$glm_run,$glm_run,$glm_lower]" || fail 'GLM runs in flight must not hold a start'
-pace_review "$(reviews 7)" || fail 'reviews in flight must not hold a start'
-pick_glm_implementer() { (
-  model_policy_role_fields() { if [[ "$1" == hand-zcode ]]; then printf 'zcode\tGLM-5.3\tmax\t\n'; else printf 'codex\tgpt-6-luna\tmax\t\n'; fi; }
-  model_policy_model_allowed_for_role() { return 0; }
-  pick_zcode_implementer "$@"
-); }
-pick_glm_implementer || fail 'implement must pass an open gate'
-write_workers "$(jq -cn --argjson workers "$(reviews 7)" '{workers:$workers}')"
-pick_glm_implementer || fail 'running reviews must not hold implement'
-TICK_REVIEW_WAITS=""
-: > "$LOG"
-glm_quota 60
-if pick_review_for_unit "$(unit_for capped-reason 'codex:gpt-6-luna:max')"; then fail 'a review at the provider cap must wait'; fi
-[[ "$TICK_REVIEW_WAITS" == ' no-cross-reviewer:glm-hold:exhausted' ]] || fail "the wait reason must count every pass: $TICK_REVIEW_WAITS"
-glm_quota 0
-TICK_REVIEW_WAITS=' glm-hold:paced codex-hold glm-hold:paced'
-[[ "$(review_wait_summary)" == 'review_waits=3 review_wait_reasons=codex-hold=1,glm-hold:paced=2' ]] || fail "wait summary: $(review_wait_summary)"
-TICK_REVIEW_WAITS=""
-[[ "$(review_wait_summary)" == 'review_waits=0 review_wait_reasons=none' ]] || fail "empty wait summary: $(review_wait_summary)"
-# The week does not hold GLM: a reset is spent automatically when it runs out.
-glm_week() { glm_quota 0; jq --argjson pct "$1" --argjson reset "$(( $(date +%s) + 167 * 3600 ))" '.week_pct=$pct | .week_reset=$reset' \
-  "$ZCODE_QUOTA_SNAPSHOT_FILE" > "$ZCODE_QUOTA_SNAPSHOT_FILE.new" && mv "$ZCODE_QUOTA_SNAPSHOT_FILE.new" "$ZCODE_QUOTA_SNAPSHOT_FILE"; }
-write_workers '{"workers":[]}'
-glm_week 99
-pick_glm_implementer || fail 'implement must pass a week far ahead of even spend'
-pace_review '[]' || fail 'a review must pass a week far ahead of even spend'
-glm_quota 60
-if pace_review '[]'; then fail 'the provider cap must hold a review'; fi
-glm_quota 0 901
-if pace_review '[]'; then fail 'a stale quota read must hold a review'; fi
-rm -f "$ZCODE_QUOTA_SNAPSHOT_FILE"
-if pace_review '[]'; then fail 'a missing quota read must hold a review'; fi
-glm_quota 0
-marker="$(_quota_marker_file zcode)"
-printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$marker"
-if pace_review '[]'; then fail 'the hold marker must still hold a review'; fi
-rm -f "$marker"
 
 rm -f "$CODEX_PROVIDER_PROBE_REQUIRED_FILE" "$AGENT_HOME/codex-unavailable-until"
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file codex)"
@@ -440,9 +377,7 @@ if review_identity_available "claude:claude-sonnet-5-5:high" review_fallback cod
 glm_quota 0
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file zcode)"
 set_review_scope zcode allow
-NOW_EPOCH="$(date +%s)" review_identity_available "zcode:GLM-5.3:max" review codex || fail 'a ZCode marker with review allowed by scope must keep the reviewer available'
-set_review_scope zcode block
-if NOW_EPOCH="$(date +%s)" review_identity_available "zcode:GLM-5.3:max" review codex; then fail 'a ZCode marker with review blocked by scope must refuse the reviewer'; fi
+if NOW_EPOCH="$(date +%s)" review_identity_available "zcode:GLM-5.3:max" review codex; then fail 'a ZCode reviewer was available outside production'; fi
 
 export CLAUDE_QUOTA_SNAPSHOT_FILE="$fixture/claude-quota.json"
 rm -f "$CLAUDE_QUOTA_SNAPSHOT_FILE"

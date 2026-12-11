@@ -487,10 +487,10 @@ higher_priority_waiting() { # priority → sets waiter and age; always drops sta
   return 1
 }
 declare -gA TICK_PRIORITY_ADMISSION_CACHE=()
-priority_admission_has_room() { # priority age [backend]; dispatch_pending caches one resource sample per priority, waiter age and backend between starts
+priority_admission_has_room() {
   local priority="$1" age="$2" backend="${3:-}" result cache_key
   if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]]; then
-    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend"
+    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe
     return $?
   fi
   cache_key="$priority:$age:$backend:${LUNA_CPU_TARGET:-85}" # the host-capacity start and the priority-wait check use different CPU targets
@@ -501,7 +501,7 @@ priority_admission_has_room() { # priority age [backend]; dispatch_pending cache
     [[ -z "$result" && "$k" == "$priority:$age:$backend:"* && "${TICK_PRIORITY_ADMISSION_CACHE[$k]%%|*}" == admit && "${k##*:}" -le "${LUNA_CPU_TARGET:-85}" ]] && result=admit
   done
   if [[ -z "$result" ]]; then
-    if LUNA_PRIORITY="$priority" box_has_room "$age" "$backend"; then result=admit; else result="hold|$BOX_ROOM_WHY"; fi
+    if LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe; then result=admit; else result="hold|$BOX_ROOM_WHY"; fi
     TICK_PRIORITY_ADMISSION_CACHE[$cache_key]="$result"
   fi
   if [[ "$result" == admit ]]; then BOX_ROOM_WHY=""; return 0; fi
@@ -592,7 +592,7 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
   # the CPU sample (AUTOPI_DISPATCH_CPU_TARGET, default 101 = never) while memory, PSI and the run cap stay hard.
   # The priority-wait check above keeps the CPU target, because a waiter at bin/luna is still held by it.
   # Review and report-only resumes are exempt: a refused report resume would fall through to review with the stale report.
-  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend"; then
+  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend" probe; then
     say "skip dispatch unit=$1 priority=$priority (host capacity: ${BOX_ROOM_WHY:-unknown})"; dispatch_why "$1" host-capacity; return 1
   fi
   dmark room_host_capacity
@@ -614,6 +614,9 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
   elif [[ "$2" == repair ]]; then
     n_repair=$(live_by_type repair)
     if (( n_repair >= REPAIR_DISPATCH_CAP )); then say "skip dispatch unit=$1 (repair at cap $n_repair/$REPAIR_DISPATCH_CAP)"; dispatch_why "$1" repair-cap; return 1; fi
+  fi
+  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend" reserve; then
+    say "skip dispatch unit=$1 priority=$priority (host capacity: ${BOX_ROOM_WHY:-unknown})"; dispatch_why "$1" host-capacity; return 1
   fi
 }
 footprint_recurrence_brief() { # unit JSON → up to 3 ranked CATALOG rules, bounded to 1 KB
