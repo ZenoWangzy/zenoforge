@@ -145,7 +145,8 @@ git -C "$no_engine_code_repo" config user.name 'land-direct-main code fixture'
 git -C "$no_engine_code_repo" config user.email 'land-direct-main-code@example.invalid'
 mkdir -p "$no_engine_code_repo/engine/mac-autopilot/scheduler.d"
 for land_file in land-direct-main.sh land-direct-main-bootstrap.sh land-shared-append.sh git-merge-state-json.sh \
-  supervisor-hold-lesson-lint.mjs lesson-lints.mjs pack-dir.mjs captured-error-lint.mjs reland-lint.mjs; do
+  supervisor-hold-lesson-lint.mjs lesson-lints.mjs pack-dir.mjs captured-error-lint.mjs reland-lint.mjs \
+  formal-wiring-lint.mjs open-finding-lint.mjs; do
   cp "$script_dir/$land_file" "$no_engine_code_repo/engine/$land_file"
 done
 cp "$script_dir/mac-autopilot/scheduler.d/escape-suite-runner.mjs" \
