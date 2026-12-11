@@ -5,7 +5,7 @@ EXTENDS Naturals
 CONSTANTS
   S0,            \* the SHA pinned before any run; assumed to have passed its checks
   Cands,         \* SHAs a run can select
-  PersistGuard,  \* persist only when build, check and preflight all passed (pin-vecta.sh:611-615)
+  PersistGuard,  \* persist only when build, check and preflight all passed (pin-vecta.sh:623-627)
   MaxRuns        \* bound on runs
 
 Shas == Cands \cup {S0}
@@ -14,13 +14,13 @@ vars == <<pinfile, passed, pstate, psel, pmode, pres, runs>>
 
 Init == /\ pinfile = S0 /\ passed = {S0} /\ pstate = "idle" /\ psel = S0 /\ pmode = "dry" /\ pres = "fail" /\ runs = 0
 
-\* The selector resolved to a full SHA (engine-pin.sh resolve, pin-vecta.sh:46); a dry run stops after preparation (:625), --engine-pin persists.
+\* The selector resolved to a full SHA (engine-pin.sh resolve, pin-vecta.sh:48); a dry run stops after preparation (:637), --engine-pin persists.
 Start(s, m) ==
   /\ pstate = "idle" /\ runs < MaxRuns
   /\ psel' = s /\ pmode' = m /\ pstate' = "running" /\ runs' = runs + 1
   /\ UNCHANGED <<pinfile, passed, pres>>
 
-\* run_bounded_step build, check, preflight (pin-vecta.sh:437-461): all three zero is pass.
+\* run_bounded_step build, check, preflight (pin-vecta.sh:449-473): all three zero is pass.
 Build ==
   /\ pstate = "running"
   /\ \E r \in {"pass", "fail"} :
@@ -29,7 +29,7 @@ Build ==
   /\ pstate' = "done"
   /\ UNCHANGED <<pinfile, psel, pmode, runs>>
 
-\* pin-vecta.sh:611-623: refuse with exit 1 unless all passed; otherwise persist_engine_pin_state writes state/engine-pin (--engine-pin only).
+\* pin-vecta.sh:623-635: refuse with exit 1 unless all passed; otherwise persist_engine_pin_state writes state/engine-pin (--engine-pin only).
 Finish ==
   /\ pstate = "done"
   /\ pstate' = "idle"

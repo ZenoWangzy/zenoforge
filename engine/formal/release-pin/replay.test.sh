@@ -52,6 +52,8 @@ ch main promote candidate "$C" 'replay promote c' >/dev/null
 id_c="$(promo_id "$C")"
 ch main rollback candidate "$id_c" 'replay rollback c' >/dev/null
 [[ "$(live candidate)" == "$B" ]] && result rollback-restores-prior RESTORED || result rollback-restores-prior "WRONG live=$(live candidate)"
+ch main promote candidate "$C" 'replay promote c again' >/dev/null
+id_c="$(promo_id "$C")"
 
 shim interleave
 cat > "$T/rival.sh" <<RIVAL
@@ -98,8 +100,8 @@ rc=0
 ch main rollback candidate "$id_c" 'stale rollback of c' >/dev/null 2>&1 || rc=$?
 now="$(live candidate)"
 if (( rc == 0 )) && [[ "$now" == "$B" ]]; then result stale-rollback "ACCEPTED live=initial newer-promotion-dropped"
-elif (( rc != 0 )); then result stale-rollback "REFUSED rc=$rc"
-else result stale-rollback "CHANGED live=$now"; fi
+elif (( rc != 0 )) && [[ "$now" == "$D" ]]; then result stale-rollback "REFUSED rc=$rc live=newer-promotion-kept"
+else result stale-rollback "CHANGED rc=$rc live=$now"; fi
 
 ENGINE_REPO="$T/engine"
 ORIGIN="$T/engine-origin.git"

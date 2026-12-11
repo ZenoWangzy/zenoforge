@@ -6,7 +6,7 @@ EXPECTED_REPLAY="rollback-restores-prior: RESTORED
 concurrent-promote-rollback: LOST rc=1 events=+1
 ack-lost: SETTLED
 outcome-unknown: EXIT3-LANDED
-stale-rollback: ACCEPTED live=initial newer-promotion-dropped
+stale-rollback: REFUSED rc=1 live=newer-promotion-kept
 pin-preflight-fail: REFUSED pin=unchanged
 pin-check-fail: REFUSED pin=unchanged
 pin-unpublished: REFUSED pin=unchanged

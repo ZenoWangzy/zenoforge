@@ -11,7 +11,7 @@ CONSTANTS
   UseLock,       \* channel_lock_acquire / channel_lock_release around channel_write
   UseLease,      \* git push --force-with-lease in channel_write
   RollbackTarget,\* "recorded": the named promotion's from_sha (channel_rollback); "current": no restore
-  LiveGuard,     \* refuse a rollback whose promotion is not the live one (code today: no such check)
+  LiveGuard,     \* refuse a rollback whose promotion is not the live one (channel.sh:314-320 since #3509; FALSE is the code before it)
   ReadBack,      \* channel.sh show after exit 3 settles the outcome
   MaxOps         \* bound on channel operations started
 
@@ -48,7 +48,7 @@ Init ==
   /\ lk = [h \in Hosts |-> NoOwner]
   /\ cs = [c \in Cands |-> "new"] /\ utag = [c \in Cands |-> 0]
 
-\* tools/pin-vecta.sh without --engine-pin: build, check and preflight on one candidate (pin-vecta.sh:437-461, refusal at :611-615).
+\* tools/pin-vecta.sh without --engine-pin: build, check and preflight on one candidate (pin-vecta.sh:449-473, refusal at :623-627).
 CheckStep(c) ==
   /\ cs[c] = "new"
   /\ \E r \in {"checked", "rejected"} : cs' = [cs EXCEPT ![c] = r]
@@ -79,8 +79,8 @@ PreparePromote ==
   /\ pc' = [pc EXCEPT !["p"] = "prepared"]
   /\ UNCHANGED <<hist, seq, acked, snap, tgt, out, lk, cs, utag>>
 
-\* channel_rollback: the history id names a promote event; the target is that event's from_sha (channel.sh:310-315).
-\* LiveGuard is the proposed check that the promotion is still the live one; the code has none.
+\* channel_rollback: the history id names a promote event; the target is that event's from_sha (channel.sh:310-312).
+\* LiveGuard: the promotion must still be the live one (channel.sh:314-320, #3509).
 PrepareRollback ==
   /\ pc["r"] = "read"
   /\ \E n \in 1..Len(snap["r"]) :
@@ -91,7 +91,7 @@ PrepareRollback ==
   /\ pc' = [pc EXCEPT !["r"] = "prepared"]
   /\ UNCHANGED <<hist, seq, acked, snap, tgt, out, lk, cs, utag>>
 
-\* A rollback with no matching promotion id, or one refused by LiveGuard, exits 2 and changes nothing.
+\* A rollback with no matching promotion id (exit 2) or one refused by LiveGuard (exit 1) changes nothing.
 RollbackRefused ==
   /\ pc["r"] = "read"
   /\ \A n \in 1..Len(snap["r"]) :

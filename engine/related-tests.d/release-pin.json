@@ -53,9 +53,6 @@
   "engine/formal/release-pin/stale-rollback.cfg": [
     "engine/formal/release-pin/verify-model.test.sh"
   ],
-  "engine/formal/release-pin/live-guard.cfg": [
-    "engine/formal/release-pin/verify-model.test.sh"
-  ],
   "engine/formal/release-pin/pin-real.cfg": [
     "engine/formal/release-pin/verify-model.test.sh"
   ],

@@ -5,7 +5,7 @@ description: Check a change to the shared release channel (promote, rollback, co
 
 # Verify the release channel and the pin
 
-Properties: the channel record never loses an acknowledged promote or rollback; a rollback restores the recorded prior SHA; an exit-3 candidate can be settled by `channel.sh show` (not a liveness check); the pin names only a SHA that passed build, check and preflight. Background, results and the open finding: `README.md` in this directory.
+Properties: the channel record never loses an acknowledged promote or rollback; a rollback restores the recorded prior SHA; an exit-3 candidate can be settled by `channel.sh show` (not a liveness check); the pin names only a SHA that passed build, check and preflight. Background, results and finding F1: `README.md` in this directory.
 
 ## Covered files
 
@@ -16,17 +16,16 @@ Properties: the channel record never loses an acknowledged promote or rollback; 
 
 Not covered: `engine/release/rollback.sh`, `tools/auto-pin.sh` scheduling. `engine/related-tests.d/release-pin.json` maps the covered files to `verify-model.test.sh` and `verify.test.sh`.
 
-Sync commit: 54b1cf8bea844d0ccce95d38233e18565b1ad6f3 (the model, the replay and the line numbers in the README match the covered code there). `git diff 54b1cf8bea84 -- <covered files>` shows what changed since.
+Sync commit: 57b1c1701a037116a8b20a9a6e9cdea0bfa83b0a (the model, the replay and the line numbers in the README match the covered code there). `git diff 57b1c1701a03 -- <covered files>` shows what changed since.
 
 ## Steps
 
 1. If the diff touches no covered file, stop: not affected.
-2. Run `bash engine/formal/release-pin/verify.test.sh` (replay only, no TLC), then `bash engine/formal/release-pin/verify-model.sh` (TLC on ten configs plus the replay).
-3. Exit 0: every result equals the recorded expectation, including the open finding F1 (`stale-rollback` FAIL, replay `stale-rollback: ACCEPTED`). If the diff changed what the model describes (a new step, a new check, a changed order) but results still match, update the `.tla` files and `replay.test.sh` first, then re-run.
+2. Run `bash engine/formal/release-pin/verify.test.sh` (replay only, no TLC), then `bash engine/formal/release-pin/verify-model.sh` (TLC on nine configs plus the replay).
+3. Exit 0: every result equals the recorded expectation. If the diff changed what the model describes (a new step, a new check, a changed order) but results still match, update the `.tla` files and `replay.test.sh` first, then re-run.
 4. Exit 1: read the printed line.
-   - `TLC <cfg>: FAIL (expected PASS)` for `real`, `real-samehost`, `live-guard` or `pin-real`, or a replay line that went from REFUSED/LOST/SETTLED/RESTORED to something else: the code now breaks a property. That is a bug: report it with the replay output as the reproduction, open an issue, and do not edit the expectations.
-   - `stale-rollback` became PASS or the replay line became REFUSED: F1 was fixed. Confirm with `VERIFY_TRACE=1` and the replay, then update `EXPECTED_TLC` and `EXPECTED_REPLAY` in `verify-model.sh`, `EXPECTED_REPLAY` in `verify.test.sh`, the asserted lines in `verify-model.test.sh`, and the README tables in the same change.
-   - A broken-variant config (`no-lock`, `no-lease`, `wrong-target`, `no-readback`, `no-check-guard`) became PASS: the invariant lost its power; fix the model.
+   - `TLC <cfg>: FAIL (expected PASS)` for `real`, `real-samehost` or `pin-real`, or a replay line that went from REFUSED/LOST/SETTLED/RESTORED to something else: the code now breaks a property. That is a bug: report it with the replay output as the reproduction, open an issue, and do not edit the expectations.
+   - A broken-variant config (`no-lock`, `no-lease`, `wrong-target`, `no-readback`, `stale-rollback`, `no-check-guard`) became PASS: the invariant lost its power; fix the model.
    - Replay prints `CHANGED`: the stubs or the shim no longer match the script; fix the replay.
 5. Report one of: in sync, updated, bug, blocked (TLC missing or the model cannot be synced).
 6. Move the sync commit above only after step 3 or 4 confirms the model describes that code.
