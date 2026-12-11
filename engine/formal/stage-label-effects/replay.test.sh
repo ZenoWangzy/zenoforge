@@ -113,7 +113,7 @@ issue_transition 8106 ready-for-agent pipeline-advance >/dev/null 2>&1
 printf 'RESULT retry-after-remove-only: labels=%s cache=%s\n' "$(labels_of 8106)" "$(cache_of 8106)"
 
 # The unlabeled-issue rescue (sweeps.sh:624, :735) is the only caller that repairs a zero-label open issue; same call shape.
-for pair in 8107:ready-for-agent 8108:awaiting-release 8109:concluded; do
+for pair in 8107:ready-for-agent 8108:awaiting-release 8109:concluded 8110:needs-triage 8111:needs-advisor 8112:wontfix; do
   n="${pair%%:*}"; st="${pair#*:}"
   setup_issue "$n" "{\"state\":\"$st\"}" OPEN
   issue_transition "$n" needs-triage unlabeled-rescue . 0 "{\"number\":$n,\"state\":\"OPEN\",\"labels\":[]}" >/dev/null 2>&1; rc=$?
@@ -162,6 +162,9 @@ RESULT retry-after-remove-only: labels=ready-for-agent cache=ready-for-agent
 RESULT unlabeled-rescue-ready-for-agent: rc=0 labels=needs-triage cache=needs-triage
 RESULT unlabeled-rescue-awaiting-release: rc=nonzero labels= cache=awaiting-release
 RESULT unlabeled-rescue-concluded: rc=nonzero labels= cache=concluded
+RESULT unlabeled-rescue-needs-triage: rc=0 labels=needs-triage cache=needs-triage
+RESULT unlabeled-rescue-needs-advisor: rc=0 labels=needs-triage cache=needs-triage
+RESULT unlabeled-rescue-wontfix: rc=nonzero labels= cache=wontfix
 RESULT closed-terminal-adopt: rc=0 open=CLOSED cache=needs-triage labels=needs-triage
 RESULT not-planned-close-failed: rc=nonzero open=OPEN cache=wontfix closed_by_pipeline=true
 RESULT sweep-after-failed-close: cache=needs-triage labels=needs-triage closed_by_pipeline=absent
