@@ -15,7 +15,7 @@ Line numbers are at the sync commit in `SKILL.md`.
 | `PreparePromote` | `channel_promote` + `channel_event` (:293-302, :237-248): from = the channel's value in the record just read |
 | `PrepareRollback`, `RollbackRefused` | `channel_rollback` (:304-316): the promotion id selects a `promote` row; the target is that row's `from_sha`; no row means exit 2. `LiveGuard` is the proposed refusal when the channel is not on that promotion's `to_sha`; the code has none |
 | `Lock` | `channel_lock_acquire` (:71-78), taken at the start of `channel_write` (:213); flock on `<state>/release-channel/<key>/repo.lock`, one per host state dir |
-| `Push` | `git push --porcelain --force-with-lease=<ref>:<expected>` (:219-220), then `channel_lock_release` (:221, :224); the origin compares the ref with the oid read, and the caller may lose the ack |
+| `Push` | `git push --porcelain --force-with-lease=<channel_ref>:<expected> origin <new_oid>:<channel_ref>` (:219-220), then `channel_lock_release` (:221, :224); the origin compares the ref with the oid read, and the caller may lose the ack |
 | `Verify` | after a failed push: `channel_remote_oid` + `channel_fetch_record`, ours in the remote is exit 0, a concurrent write is exit 1 (:225-232), an unreadable remote is exit 3 (:233-234) |
 | `Finish`, `ReadBackStep` | the caller reads the exit status; after exit 3 `channel.sh show` (:288-291) reads the record |
 | `CheckStep` | `tools/pin-vecta.sh` without `--engine-pin`: build, check, preflight (:437-461), refusal (:611-615), `result=prepared landed=no` (:625) |
