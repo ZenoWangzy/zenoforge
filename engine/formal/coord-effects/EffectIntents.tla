@@ -77,7 +77,8 @@ Reconcile(p, k) ==
   /\ Sweepable(k) /\ k \notin vis[p]
   /\ vis' = [vis EXCEPT ![p] = @ \cup {k}]
   /\ CASE RecRes(k) = "found" -> /\ WriteDone(k) /\ UNCHANGED exitSeen
-       [] RecRes(k) = "retry" -> /\ intents' = [intents EXCEPT ![k] = "pending"] /\ UNCHANGED <<order, exitSeen>>
+       [] RecRes(k) = "retry" -> /\ intents' = [intents EXCEPT ![k] = "pending"] /\ UNCHANGED order
+                                 /\ exitSeen' = [exitSeen EXCEPT ![k] = IF intents[k] = "unknown" THEN FALSE ELSE @]
        [] OTHER -> /\ intents' = [intents EXCEPT ![k] = IF intents[k] = "pending" THEN "unknown" ELSE @]
                    /\ UNCHANGED <<order, exitSeen>>
   /\ UNCHANGED <<claimOwner, world, closed, accepted, pc, pk, crashes, fails, closes, expiries, badWrite>>

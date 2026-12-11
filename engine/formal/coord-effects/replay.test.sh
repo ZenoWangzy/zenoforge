@@ -99,7 +99,7 @@ export -f t4
 run_coord t4 || fail "T4: replay setup failed rc=$?"
 [[ "$(ncalls)" == 30 ]] || fail "T4: once keys ran $(ncalls) times, want 30 (a key past the done window ran again)"
 record9405="$(git --git-dir="$remote" cat-file blob refs/claims/issue-9405:claim.json)"
-jq -e '(.intents | length) == 30 and (.intents["comment:9405:k1"] | has("result") | not) and (.intents["comment:9405:k30"] | has("result"))' <<<"$record9405" >/dev/null \
+jq -e '(.intents | length) == 30 and (.intents["comment:9405:k1"] | has("started_at") | not) and (.intents["comment:9405:k30"] | has("started_at"))' <<<"$record9405" >/dev/null \
   || fail 'T4: done once keys past the window were not kept compact, or were dropped'
 
 t5() {

@@ -6,7 +6,8 @@ _effect_write_jq='
       ([.intents | to_entries | map(select(.value.state == "done"))
         | sort_by(.value.completed_seq // 0) | if length > 20 then .[:length-20] else [] end | .[]]) as $old
       | reduce $old[] as $e (.; if $e.value.class == "once"
-          then .intents[$e.key] |= del(.result, .reason, .started_at, .cleared_at, .cleared_by)
+          then .intents[$e.key] |= (del(.reason, .started_at, .cleared_at, .cleared_by)
+              | if (.result | type) == "object" and (.result | has("stdout")) then .result = {stdout: (.result.stdout | .[-16:])} else del(.result) end)
           else del(.intents[$e.key]) end)
     else . end'
 
@@ -184,7 +185,7 @@ effect_reconcile() {
     [[ -n "$effect_key" ]] || continue
     intent="$(jq -c --arg key "$effect_key" '.intents[$key] // empty' <<<"$record")" || return 3
     [[ -n "$intent" ]] || continue
-    state="$(jq -r '.state' <<<"$intent")"
+    state="$(jq -r '.state' <<<"$intent")" || return 3
     [[ "$state" == pending || "$state" == unknown ]] || continue
     script="$(dirname -- "${BASH_SOURCE[0]}")/reconcile.d/$(jq -r '.kind' <<<"$intent").sh"
     [[ -r "$script" ]] || return 3
@@ -209,6 +210,8 @@ effect_reconcile() {
           effect_unknown "$claim" "$effect_key" "$(jq -r '.kind' <<<"$intent") unresolved" || return $?
           if declare -F supervisor_inbox_append >/dev/null; then
             supervisor_inbox_append effect-unknown "claim=$claim key=$effect_key" || return 3
+          else
+            printf 'effect_reconcile: effect-unknown claim=%s key=%s\n' "$claim" "$effect_key" >&2
           fi
         fi
         ;;
