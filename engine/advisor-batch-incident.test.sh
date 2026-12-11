@@ -931,8 +931,6 @@ assert_contains "multiline ruling: one requested ticket is parsed" "$WRAPPED_OUT
 assert_contains "...the complete ruling applies" "$(grep -F 'gh issue edit 3101 ' "$FAKE_GH_LOG" || true)" "--add-label ready-for-agent"
 assert_eq "...no failed attempt is charged" "0" "$(state_field "$WRAPPED_HOME" 3101 '.attempts')"
 
-# The 2026-09-25 ChatGPT composer rendered the NDJSON answer without line
-# breaks, so complete objects arrived back to back on one physical line.
 CONCAT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$CONCAT_HOME")
 mkdir -p "$CONCAT_HOME/state"
