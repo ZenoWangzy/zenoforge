@@ -479,7 +479,7 @@
 62	engine/mac-autopilot/scheduler.d/review-rules.sh
 64	engine/mac-autopilot/scheduler.d/self-check.sh
 93	engine/mac-autopilot/scheduler.d/size-admission.sh
-11	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
+7	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
 3	engine/mac-autopilot/scheduler.d/stale-local-branch.test.sh
 10	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
