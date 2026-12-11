@@ -104,9 +104,10 @@ test('workflow dispatch uses the full suite matrix and empty main-push selection
   assert.deepEqual(getShards(candidate, needs, JSON.parse), [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(runSuites({ ...github, ref: 'refs/tags/v1' }, needs, () => false), true);
   assert.equal(runSuites(github, needs, () => true), false);
-  const pullRequest = { event_name: 'pull_request', ref: 'refs/pull/1/merge' };
+  const pullRequest = { event_name: 'pull_request', ref: 'refs/pull/1/merge', event: { pull_request: { draft: false } } };
   const selected = { select: { result: 'success', outputs: { suites: '["engine/suite.test.sh"]', shards: '[0]' } } };
   assert.equal(runSuites(pullRequest, selected, () => false), true);
+  assert.equal(runSuites({ ...pullRequest, event: { pull_request: { draft: true } } }, selected, () => false), false);
   assert.deepEqual(getShards(pullRequest, selected, JSON.parse), [0]);
   const mainPush = { event_name: 'push', ref: 'refs/heads/main' };
   assert.equal(runSuites(mainPush, selected, () => false), true);
