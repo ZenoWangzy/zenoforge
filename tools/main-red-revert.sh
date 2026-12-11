@@ -562,7 +562,6 @@ if [[ -z $holder ]]; then
 fi
 if [[ -n $holder ]]; then
   if ((dry)); then echo "WOULD-HOLD $culprit $holder"; exit 0; fi
-  # Alert once per hold (#2735), but do not record a decision: when the hold ends the same head is decided on the next pass (#3517).
   hold_key="$culprit $holder"
   if [[ ! -f $hold_alerted || $(<"$hold_alerted") != "$hold_key" ]]; then
     if [[ -n $pin_culprit ]]; then

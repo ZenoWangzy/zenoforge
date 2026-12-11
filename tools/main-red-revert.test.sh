@@ -492,7 +492,6 @@ check "(k) alert MAIN-RED-FIX-IN-PROGRESS names the claimer" grep -q 'MAIN-RED-F
 check "(k) hold is not a decision: no decision record" test ! -e "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 check "(k) hold alert recorded for this hold" test -s "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold-alerted"
 
-# (k2) hold, then the same red head after the claim expires or is released (#3517): decided again, no host-side file deletion
 run
 check "(k2) a second pass under the hold repeats no alert" alert_count_is 1
 echo "${b:0:7} alice $(($(date +%s) - 10800))" >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
@@ -501,7 +500,6 @@ check "(k2) exit 0" exit_is 0
 check "(k2) expired claim on the same red head: culprit reverted" origin_file_is a.txt good
 check "(k2) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
 
-# (k3) the claim is released (line removed) instead of expiring
 case_dir k3
 g=$(put a.txt good green); b=$(put a.txt bad "break")
 runs "$g:completed:success:1" "$b:completed:failure:2"
