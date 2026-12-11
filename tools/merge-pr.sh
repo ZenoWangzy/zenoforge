@@ -361,6 +361,24 @@ merge_pr_is_engine_repo() {
   [[ "$repo_name" == "${configured_engine_repo,,}" ]]
 }
 
+merge_pr_non_runtime() {
+  local pr="$1" view="$2"
+  if jq -r '.files[].path' <<<"$view" | grep -E "$MERGE_PR_GATE_RE" | grep -qv '\.md$'; then return 1; fi
+  gh pr diff "$pr" 2>/dev/null | bash "$(dirname -- "${BASH_SOURCE[0]}")/pr-runtime-class.sh" >/dev/null
+}
+
+merge_pr_light_checks_ok() {
+  jq -er --arg sha "$1" '
+    def t: .startedAt // .completedAt;
+    select(.headRefOid == $sha and (.statusCheckRollup | type == "array"))
+    | ([.statusCheckRollup[] | select(.__typename == "CheckRun" and t != null
+        and ((.workflowName == "engine-tests" and .name == "select") or (.workflowName == "public-text" and .name == "guard") or .workflowName == "comment-ratchet"))]
+      | group_by([.workflowName, .name]) | map(max_by(t))) as $light
+    | select(any($light[]; .name == "select") and any($light[]; .name == "guard"))
+    | select(all($light[]; .status == "COMPLETED" and .conclusion == "SUCCESS"))
+    | $light | length'
+}
+
 merge_pr_test_receipt_ok() {
   local pr="$1" is_engine_repo="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
@@ -376,6 +394,11 @@ merge_pr_test_receipt_ok() {
       merge_pr_refuse "$pr" 'could not read the PR head for the CI receipt'
       return 1
     }
+  fi
+  if [[ "$is_engine_repo" == true ]] && merge_pr_non_runtime "$pr" "$view" \
+    && count="$(merge_pr_light_checks_ok "$head_sha" < <(gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null))"; then
+    printf 'merge-pr: receipt: non-runtime PR, %s light checks green at %.12s; suites not awaited, main CI verifies after the merge\n' "$count" "$head_sha" >&2
+    return 0
   fi
   if [[ "$is_engine_repo" == true ]]; then
     count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || { reason="$count"; count=''; }

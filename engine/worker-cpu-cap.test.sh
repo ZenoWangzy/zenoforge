@@ -67,10 +67,18 @@ assert_inline_props() { # label quota weight: the property pair as one -p each, 
   assert_slice "$1"
   printf 'PASS %s: CPUQuota=%s CPUWeight=%s\n' "$1" "$2" "$3"
 }
-assert_scope_stop() { # label: the run's own scope (--unit of its systemd-run) is stopped after its rc file is written
-  local unit; unit="$(sed -n 's/^--unit=//p' "$calls" | head -1)"
+assert_scope_stop() { # label backend: the run's own scope is stopped after its rc file is written
+  local unit expected_show expected_stop
+  unit="$(sed -n 's/^--unit=//p' "$calls" | head -1)"
   [[ -n "$unit" ]] || fail "$1: systemd-run got no --unit"
-  [[ "$(cat "$sctl")" == "--user stop $unit.scope rc=present" ]] || fail "$1: systemctl got '$(cat "$sctl")', want '--user stop $unit.scope rc=present'"
+  expected_stop="--user stop $unit.scope rc=present"
+  if [[ "$2" == luna ]]; then
+    expected_show="--user show -p ControlGroup --value $unit.scope rc=present"
+    [[ "$(sed -n '1p' "$sctl")" == "$expected_show" && "$(sed -n '2p' "$sctl")" == "$expected_stop" && "$(wc -l < "$sctl")" == 2 ]] \
+      || fail "$1: systemctl got '$(cat "$sctl")', want ControlGroup lookup before scope stop"
+  else
+    [[ "$(cat "$sctl")" == "$expected_stop" ]] || fail "$1: systemctl got '$(cat "$sctl")', want '$expected_stop'"
+  fi
   printf 'PASS %s: stops %s.scope after rc is written\n' "$1" "$unit"
 }
 
@@ -121,7 +129,7 @@ for backend in luna zc; do
   assert_inline_props "bin/$backend default" 200% 10
   assert_mem_props "bin/$backend default" 1536M 500
   assert_luna_mem_props "bin/$backend default" 1536M 2G
-  assert_scope_stop "bin/$backend default"
+  assert_scope_stop "bin/$backend default" "$backend"
   : > "$calls"; LUNA_CPU_QUOTA=300% AGENT_WORKER_CPU_WEIGHT=7 "$engine/bin/$backend" k1 "$root" "$root/prompt.md" >/dev/null 2>&1 || :
   assert_inline_props "bin/$backend LUNA_CPU_QUOTA" 300% 7
   : > "$calls"; LUNA_PRIORITY=hotfix "$engine/bin/$backend" k1 "$root" "$root/prompt.md" >/dev/null 2>&1 || :

@@ -2,6 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 while IFS= read -r setting; do case $setting in LUNA_*) unset "$setting";; esac; done < <(compgen -e)
+export LUNA_ADMIT_PACE_S=0
 bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$bin/../mac-autopilot/scheduler.d/self-check.sh"
 root=$(mktemp -d); ticket_pid=""; reload_pid=""; pidfile_launcher_pid=""; pidfile_release_root=""; pidfile_luna_run_file=""; pidfile_zc_run_file=""

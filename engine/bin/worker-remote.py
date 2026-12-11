@@ -23,6 +23,8 @@ import worker_remote_admission
 
 RUNTIME_FILES = (
     "bin/luna",
+    "bin/luna-worker-lifecycle.sh",
+    "bin/worker-stop",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
     "bin/worker-pid-namespace", "bin/worker-pid-namespace-init.py",
@@ -588,7 +590,7 @@ def remote_sync(output, events_offset, stderr_offset):
                 with path.open("rb") as stream:
                     stream.seek(start)
                     add_bytes(archive, stem + ".delta", stream.read(size - start))
-        for name in ("last.md", "rc", "codex.pid", "remote.scope"):
+        for name in ("last.md", "rc", "codex.pid", "remote.scope", "worker-end.log"):
             path = output / name
             if path.is_file():
                 archive.add(path, arcname=name, recursive=False)
@@ -645,6 +647,14 @@ def sync_remote(host, sync_script, remote_out, local_out, offsets):
                 elif member.name == "stderr.delta":
                     with (local_out / "stderr.log").open("ab") as stream:
                         stream.write(data)
+                elif member.name == "worker-end.log":
+                    target = local_out / member.name
+                    known = set(target.read_text().splitlines()) if target.is_file() else set()
+                    with target.open("a") as stream:
+                        for line in data.decode().splitlines():
+                            if line and line not in known:
+                                stream.write(line + "\n")
+                                known.add(line)
                 elif member.name in {"last.md", "rc", "codex.pid", "remote.scope"}:
                     atomic_write(local_out / member.name, data)
                 elif member.name == "test-gate-heartbeat.state":

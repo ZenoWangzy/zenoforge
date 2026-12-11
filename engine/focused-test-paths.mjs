@@ -891,7 +891,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
 
   for (const testPath of helperTests.tests) tests.add(testPath);
 
-  for (const [sourcePath, scriptTests] of filenameTests) {
+  for (const [sourcePath, scriptTests] of refs.direct ? [] : filenameTests) {
     for (const testPath of scriptTests) {
       // Shell caller coverage cannot see Node harnesses dynamically loading the helper.
       if (!helperTests.mappedPaths.has(sourcePath) || testPath.endsWith('.test.mjs')) tests.add(testPath);
@@ -909,6 +909,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
 
   // 11-17: scheduler.test.sh alone runs partition 0 only (SCHED_TEST_PART), so #1226's PR CI missed a red part-1.
   if (tests.has(packPath('engine/mac-autopilot/scheduler.test.sh'))) for (let p = 1; p <= 7; p++) { const c = packPath(`engine/mac-autopilot/scheduler-part-${p}.test.sh`); if (tracked.has(c)) tests.add(c); }
+  if (tests.has(packPath('engine/mac-autopilot/scheduler-gates.test.sh'))) for (let p = 1; p <= 43; p++) { const c = packPath(`engine/mac-autopilot/scheduler-gates-part-${p}.test.sh`); if (tracked.has(c)) tests.add(c); }
   return [...tests].sort();
 }
 
@@ -969,7 +970,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
     const tracked = new Set(execFileSync('git', ['ls-tree', '-r', '--name-only', mappingRef], { encoding: 'utf8' })
       .trim().split('\n').filter(Boolean));
     const selected = focusedTestPaths(changedPaths(`${oldBase}..${newMain}`), tracked, {
-      baseRef: oldBase, headRef: newMain, mappingRef, cwd: process.cwd(),
+      baseRef: oldBase, headRef: newMain, mappingRef, cwd: process.cwd(), direct: process.env.ZF_FOCUS_DIRECT === '1',
     });
     // Wait for the write: process.exit() drops a piped stdout past 64 KiB (10-29 census incident).
     if (selected.length > 0) await new Promise((resolve) => process.stdout.write(`${selected.join('\n')}\n`, resolve));

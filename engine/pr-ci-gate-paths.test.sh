@@ -64,8 +64,8 @@ grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.e
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
 clean_host_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/.github/workflows/clean-host-install.yml")"
-grep -qxF '  cancel-in-progress: false' <<< "$clean_host_concurrency" \
-  || fail "clean-host-install must let a running check finish while newer pending PR heads replace each other"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$clean_host_concurrency" \
+  || fail "clean-host-install must cancel superseded pull request runs"
 
 cli_tests_self_trigger='.github/workflows/cli-tests.yml'
 comment_ratchet_self_trigger='.github/workflows/comment-ratchet.yml'
@@ -94,7 +94,7 @@ for wf in clean-host-install engine-tests-macos public-text; do
     grep -Fq 'node engine/public-text-guard.mjs --base "$BASE_SHA" --head "$HEAD_SHA"' "$file" \
       || fail 'public-text must run the guard without requiring the denylist'
   else
-    grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
+    grep -Fq -e "(github.event_name == 'push' && github.ref)" -e "|| github.ref }" <<< "$concurrency" \
       || fail "$wf must group main pushes by ref"
   fi
   if [[ $wf == public-text ]]; then
@@ -102,13 +102,8 @@ for wf in clean-host-install engine-tests-macos public-text; do
   else
     expected_cancel="github.event_name == 'pull_request'"
   fi
-  if [[ $wf == clean-host-install ]]; then
-    grep -qxF '  cancel-in-progress: false' <<< "$concurrency" \
-      || fail "$wf must let a running PR check finish"
-  else
-    grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
-      || fail "$wf must cancel in-progress runs only for pull requests"
-  fi
+  grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
+    || fail "$wf must cancel in-progress runs only for pull requests"
 done
 adr_check_step="$(awk '
   /^      - / {

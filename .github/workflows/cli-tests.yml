@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     # Gate files only. Must equal the gate regex in tools/merge-pr.sh (merge_pr_gate_ci_ok); engine/pr-ci-gate-paths.test.sh checks it.
     paths:
       - tools/merge-pr.sh
@@ -59,7 +60,9 @@ concurrency:
 
 jobs:
   cli:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.ZF_LINUX_RUNNER || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

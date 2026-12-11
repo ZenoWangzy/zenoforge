@@ -124,7 +124,7 @@ gh() {
         mergeCommit) echo "$GH_MERGE_SHA" ;; *) echo "" ;;
       esac ;;
     "pr checks") echo "${GH_CHECKS:-$GH_CHECKS_PASS}" ;;
-    "pr merge") printf '%s\n' "$*" >> "$GH_MERGES_FILE" ;;
+    "pr merge") GH_MERGES+=("$*"); printf '%s\n' "$*" >> "$GH_MERGES_FILE" ;;
     "run list")
       local jq_expr="" has_jq=false
       while [[ $# -gt 0 ]]; do

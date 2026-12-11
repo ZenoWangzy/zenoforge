@@ -51,7 +51,9 @@ mkdir -p "$test_env_root/bin"
 cat > "$test_env_root/bin/zf-issue-transition" <<'TRANSITION'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$ZF_TEST_TRANSITION_LOG"
-[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]] && exit 0
+printf '%s\n' "${ZF_TEST_TRANSITION_DIAGNOSTIC:-issue_transition: refused tracker parent #7413 -> active state ready-for-agent}" >&2
+exit 1
 TRANSITION
 chmod +x "$test_env_root/bin/zf-issue-transition"
 export ZF_TEST_TRANSITION_LOG="$test_env_root/transition.log"
@@ -82,9 +84,13 @@ for repo in missing malformed; do
 done
 [[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
 export ZF_TEST_TRANSITION_FAIL=1
-if zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository"; then
-  exit 1
-fi
+export ZF_TEST_TRANSITION_DIAGNOSTIC='issue_transition: refused tracker parent #7413 -> active state ready-for-agent'
+transition_status=0
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository" \
+  2> "$test_env_root/transition.error" || transition_status=$?
+[[ $transition_status == 1 ]]
+[[ "$ZF_WORKER_ELIGIBILITY_ERROR" == "$ZF_TEST_TRANSITION_DIAGNOSTIC" ]]
+[[ ! -s "$test_env_root/transition.error" ]]
 mkdir -p "$HOME/.zenoforge/briefs" "$test_env_root/no-origin"
 git -C "$test_env_root/no-origin" init -q
 grep -v '^Merge:' "$brief" > "$HOME/.zenoforge/briefs/missing-merge.md"

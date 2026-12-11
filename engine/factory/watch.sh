@@ -16,8 +16,7 @@ F=$S/factory
 seen=$F/.opt-seen
 question_seen=$F/.question-tool-seen
 watch_once() {
-  local d k
-  local tool_line
+  local d k tool_line line line_number marker
   touch "$seen"
   touch "$question_seen"
   for d in "$L"/*; do
@@ -29,8 +28,22 @@ watch_once() {
     echo "$k" >> "$question_seen"
     printf 'ALERT factory=%s worker=%s tool-line=%s\n' "$ZF_FACTORY_NAME" "$k" "$tool_line"
   done
-  for d in "$L"/opt-*; do k=${d##*/}; [[ -f $d/rc ]] || continue; kill -0 "$(cat "$d/wrapper.pid" 2>/dev/null)" 2>/dev/null && continue; grep -qx "$k" "$seen" && continue
+  for d in "$L"/opt-*; do k=${d##*/}; [[ -f $d/rc ]] || continue; grep -qx "$k" "$seen" && continue
     echo "$k" >> "$seen"; echo "EXIT factory=$ZF_FACTORY_NAME $k rc=$(cat "$d/rc") backend=$(head -c 10 "$d/backend" 2>/dev/null)"; done
+  for d in "$L"/*; do
+    [[ -f "$d/worker-end.log" ]] || continue
+    k=${d##*/}; line_number=0
+    while IFS= read -r line; do
+      ((line_number += 1))
+      [[ "$line" =~ ^WORKER-END\ key=([^[:space:]]+)\ rc=[0-9]+\ processes_stopped=[0-9]+\ memory_freed_bytes=[0-9]+\ stop_rc=[0-9]+\ scope_kept=[01]\ run_pid=[1-9][0-9]*$ ]] || continue
+      [[ "${BASH_REMATCH[1]}" == "$k" ]] || continue
+      marker="$F/.worker-end-seen/$k.$line_number"
+      [[ ! -e "$marker" ]] || continue
+      mkdir -p "${marker%/*}"
+      : > "$marker"
+      printf '%s\n' "$line"
+    done < "$d/worker-end.log"
+  done
 }
 while true; do
   watch_once

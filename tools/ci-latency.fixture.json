@@ -1,0 +1,93 @@
+{
+  "runs": [
+    {
+      "id": 1,
+      "name": "engine-tests",
+      "status": "completed",
+      "created_at": "2026-12-11T10:00:00Z",
+      "run_started_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:05:00Z"
+    },
+    {
+      "id": 2,
+      "name": "engine-tests",
+      "status": "completed",
+      "created_at": "2026-12-11T10:00:00Z",
+      "run_started_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:10:00Z"
+    },
+    {
+      "id": 3,
+      "name": "engine-tests",
+      "status": "completed",
+      "created_at": "2026-12-11T10:00:00Z",
+      "run_started_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:15:00Z"
+    },
+    {
+      "id": 4,
+      "name": "engine-tests",
+      "status": "completed",
+      "created_at": "2026-12-11T10:00:00Z",
+      "run_started_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:20:00Z"
+    },
+    {
+      "id": 5,
+      "name": "cli-tests",
+      "status": "in_progress",
+      "created_at": "2026-12-11T10:00:00Z",
+      "run_started_at": "2026-12-11T10:00:00Z",
+      "updated_at": "2026-12-11T10:59:00Z"
+    }
+  ],
+  "jobsByRun": {
+    "1": [
+      {
+        "started_at": "2026-12-11T10:01:00Z"
+      }
+    ],
+    "2": [
+      {
+        "started_at": "2026-12-11T10:02:00Z"
+      }
+    ],
+    "3": [
+      {
+        "started_at": "2026-12-11T10:03:00Z"
+      }
+    ],
+    "4": [
+      {
+        "started_at": "2026-12-11T10:10:00Z"
+      }
+    ],
+    "5": [
+      {
+        "started_at": "2026-12-11T10:00:30Z"
+      }
+    ]
+  },
+  "prs": [
+    {
+      "number": 1,
+      "createdAt": "2026-12-11T09:00:00Z",
+      "mergedAt": "2026-12-11T09:30:00Z"
+    },
+    {
+      "number": 2,
+      "createdAt": "2026-12-11T09:00:00Z",
+      "mergedAt": "2026-12-11T10:00:00Z"
+    },
+    {
+      "number": 3,
+      "createdAt": "2026-12-11T09:00:00Z",
+      "mergedAt": "2026-12-11T10:30:00Z"
+    },
+    {
+      "number": 4,
+      "createdAt": "2026-12-11T09:00:00Z",
+      "mergedAt": null
+    }
+  ]
+}
