@@ -30,6 +30,8 @@ The engine's own stages use the same skills (`docs/architecture.md`, "Method: Ma
 
 This repository is public. `engine/public-text-guard.mjs` checks tracked text, changed file paths, commit messages and PR bodies for home-directory paths and configured private terms. CI reads newline-separated terms from the `ZF_PUBLIC_TEXT_DENYLIST` secret; local land reads `zenoforge/public-text-denylist` under `XDG_CONFIG_HOME` or `ZF_PUBLIC_TEXT_DENYLIST_FILE`. Keep customer names, home-directory paths, hostnames, private repository names and credentials out of code, tests, docs, commit messages and PR text. Call the pipeline Zenoforge was extracted from "the origin deployment".
 
+Luna worker lifecycle: [read the practice](docs/agents/practices.d/luna-worker-lifecycle.md).
+
 ## Tests
 
 - Engine-prompted PR-lane implement and repair workers add or update tests but do not run test files or suites locally, use a test runner, or record local test receipts. They may run `bash -n`, `node --check`, and static lint/typecheck scans, then push; PR CI runs the tests and provides the receipt. Direct-main workers follow their lane-specific no-test rule, and the post-land pipeline runs the tests.
