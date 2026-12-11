@@ -78,9 +78,16 @@ if [[ -n ${HOME:-} ]]; then
       zf_worker_brief_check "$prompt" "$brief_repo"
       brief_rc=$?
       (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
-      eligibility_stderr=$(zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition" 2>&1)
-      eligibility_rc=$?
-      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent' "$eligibility_stderr"
+      eligibility_stderr_file=$(mktemp) || worker_startup_failure 1 'worker: cannot capture issue eligibility stderr'
+      eligibility_rc=0
+      zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition" 2>"$eligibility_stderr_file" || eligibility_rc=$?
+      eligibility_stderr=$(cat "$eligibility_stderr_file")
+      rm -f -- "$eligibility_stderr_file"
+      if (( eligibility_rc != 0 )); then
+        eligibility_error='worker: could not mark the issue ready-for-agent'
+        [[ -z "${ZF_WORKER_ELIGIBILITY_ERROR:-}" ]] || eligibility_error+=": $ZF_WORKER_ELIGIBILITY_ERROR"
+        worker_startup_failure "$eligibility_rc" "$eligibility_error" "$eligibility_stderr"
+      fi
       ;;
   esac
 fi
