@@ -33,6 +33,27 @@ printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha
 printf 'zenoforge_sha=%s\n' "$engine_sha" > "$agent/engine-versions/live/BUILD-INFO"
 ln -s engine-versions/live/engine "$agent/engine-live"
 
+checkout="$tmp/checkout"
+mkdir -p "$checkout/scripts/ci" "$checkout/scripts/ops" "$checkout/.github"
+printf 'selector\n' > "$checkout/scripts/ci/touched-package-selection.mjs"
+printf 'target\n' > "$checkout/scripts/ops/employee-runtime-target.sh"
+printf 'workflow\n' > "$checkout/.github/README"
+printf 'lock\n' > "$checkout/pnpm-lock.yaml"
+export ZF_SIBLING_REPO="$checkout"
+sibling_out="$tmp/sibling-out"
+mkdir -p "$sibling_out"
+if ! env ZF_LOCAL_CLONE="$engine_repo" ZF_PIN_SNAPSHOT="$snapshot" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --build "$engine_sha" "$engine_sha" --out "$sibling_out" > "$tmp/sibling-build.out" 2>&1; then
+  cat "$tmp/sibling-build.out" >&2
+  echo 'FAIL: pin build refused a target checkout beside the engine' >&2
+  exit 1
+fi
+sibling_version=$(find "$sibling_out" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print -quit)
+for ref in scripts/ci/touched-package-selection.mjs ops/employee-runtime-target.sh scripts/ops/employee-runtime-target.sh .github/README scripts/agent/pin-build.sh; do
+  [[ -e "$sibling_version/$ref" ]] || { echo "FAIL: pin-built version lacks sibling $ref" >&2; exit 1; }
+done
+[[ -e "$sibling_out/pnpm-lock.yaml" ]] || { echo 'FAIL: pin-built versions root lacks the checkout root entry pnpm-lock.yaml' >&2; exit 1; }
+
 hash_snapshot="$tmp/hash-snapshot"
 hash_success_tmp="$tmp/hash-success-tmp"
 hash_failure_tmp="$tmp/hash-failure-tmp"

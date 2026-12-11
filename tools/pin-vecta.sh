@@ -434,7 +434,7 @@ run_bounded_step() { # <step> <command> [args...]
   if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_SNAPSHOT="$worktree" ZF_PIN_PATH=1 \
     AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
     ZF_ENGINE_SELECTION="$requested_engine_selection" ZF_BUILD_ENGINE="$engine_sha" \
-    ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
+    ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" ZF_SIBLING_REPO="$target_config_checkout" \
     systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
       >"$out_root/$step.log" 2>&1; then
     status=0
