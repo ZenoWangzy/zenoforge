@@ -274,7 +274,7 @@
 11	engine/mac-autopilot/claude-implement-harvest.test.sh
 2	engine/mac-autopilot/cleanup-preserve-cache.test.sh
 4	engine/mac-autopilot/cleanup-trim-bound.test.sh
-14	engine/mac-autopilot/codex-week-fallback.test.sh
+13	engine/mac-autopilot/codex-week-fallback.test.sh
 8	engine/mac-autopilot/config-reconcile.sh
 4	engine/mac-autopilot/config_paths.py
 8	engine/mac-autopilot/daemon-self-check.sh
@@ -311,7 +311,7 @@
 16	engine/mac-autopilot/implement-no-push-recovery.test.sh
 2	engine/mac-autopilot/incident-fingerprint.sh
 1	engine/mac-autopilot/incident-fingerprint.test.sh
-6	engine/mac-autopilot/incident-prior-art-gate.test.sh
+5	engine/mac-autopilot/incident-prior-art-gate.test.sh
 24	engine/mac-autopilot/incident-report-resume.test.sh
 8	engine/mac-autopilot/incident-report-self-check.test.sh
 1	engine/mac-autopilot/incident-rule-label.test.sh
