@@ -89,6 +89,35 @@ set_case 503 factory-bot cccccccccccccccccccccccccccccccccccccccc \
 ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a plain factory PR stopped updating its branch'
 [[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'a plain factory PR did not reach update-branch'
 
+rule_repo="$fixture/rule-update"
+mkdir -p "$rule_repo/docs"
+command git init -q -b main "$rule_repo"
+command git -C "$rule_repo" config user.name fixture
+command git -C "$rule_repo" config user.email fixture@example.invalid
+cat > "$rule_repo/docs/enforced-rules.md" <<'EOF'
+| Rule | Enforcer |
+|---|---|
+| <a name="rule-duplicate"></a> First rule | `first` |
+EOF
+command git -C "$rule_repo" add docs/enforced-rules.md
+command git -C "$rule_repo" commit -qm base
+rule_main_sha="$(command git -C "$rule_repo" rev-parse HEAD)"
+command git -C "$rule_repo" checkout -qb agent/issue-509
+cat >> "$rule_repo/docs/enforced-rules.md" <<'EOF'
+| <a name="rule-duplicate"></a> Second rule | `second` |
+EOF
+command git -C "$rule_repo" add docs/enforced-rules.md
+command git -C "$rule_repo" commit -qm duplicate-anchor
+rule_head_sha="$(command git -C "$rule_repo" rev-parse HEAD)"
+saved_root="$ROOT" saved_main_head="${MAIN_HEAD:-}"
+ROOT="$rule_repo" MAIN_HEAD="$rule_main_sha"
+set_case 509 factory-bot "$rule_head_sha" \
+  '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
+if ci_update_branch "$PR_NUMBER" "$PR_HEAD"; then fail 'a server-side update-branch allowed a duplicate rule anchor'; fi
+[[ ! -s "$GH_WRITES" ]] || fail 'a duplicate-rule update candidate reached GitHub'
+grep -Fq 'duplicate rule anchor rule-duplicate' "$LOG" || fail 'the duplicate-rule update refusal omitted its anchor'
+ROOT="$saved_root" MAIN_HEAD="$saved_main_head"
+
 set_case 516 factory-bot 1212121212121212121212121212121212121212 \
   '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
 GH_REPO=fixture-org/fixture-repo-one pr_branch_writer_gate '' "$PR_NUMBER" "$PR_HEAD" \

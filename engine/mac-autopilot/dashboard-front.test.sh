@@ -843,7 +843,7 @@ JS
   mkdir -p "$vecta_runtime" "$zen_runtime"
   cp -a "$a/." "$vecta_runtime/"
   rm -f "$vecta_runtime/units-archive.json"
-  for row in "$vecta_checkout:ZenoWangzy/vecta" "$zen_checkout:ZenoWangzy/zenoforge" "$other_checkout:example/other-target" "$vecta_shared_clone:ZenoWangzy/vecta"; do
+  for row in "$vecta_checkout:example-owner/engine-fixture" "$zen_checkout:example-owner/product-fixture" "$other_checkout:example/other-target" "$vecta_shared_clone:example-owner/engine-fixture"; do
     checkout="${row%%:*}"; repo="${row#*:}"
     git init -q -b main "$checkout"
     git -C "$checkout" remote add origin "https://github.com/$repo.git"
@@ -852,7 +852,7 @@ JS
     git -C "$checkout" commit -qm fixture
   done
   printf '%s\n' '{"units":[{"id":"vecta-live-unit","stage":"implement-pending"}]}' > "$vecta_runtime/units.json"
-  printf '%s\n' "{\"workers\":[{\"pid\":$$,\"key\":\"vecta-live-worker\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/vecta-live-worker\"}]}" > "$vecta_runtime/workers.json"
+  printf '%s\n' "{\"workers\":[{\"pid\":$$,\"key\":\"vecta-live-worker\",\"repo\":\"example-owner/engine-fixture\",\"workdir\":\"$vecta_checkout/wt/vecta-live-worker\"}]}" > "$vecta_runtime/workers.json"
   printf '%s\n' '{"generated_at":"2026-12-06T08:00:00Z","metrics":[{"id":"vecta-live-health","value":91,"status":"OK"}]}' > "$vecta_runtime/node-health.json"
   printf '%s\n' '{"status":"released","sha":"vecta-release-sha"}' > "$vecta_runtime/release-train.json"
   printf '%s\n' '{"timestamp":"2026-11-30T10:44:40Z","reason":"fixture pause"}' > "$vecta_home/PAUSE"
@@ -869,8 +869,8 @@ JS
   ln -s "engine-versions/$fixture_pin/engine" "$zen_home/engine-live"
   run_live_shape() {
     env AGENT_HOME="$zen_home" ZF_HOME="$zen_home" ZF_FACTORY_HOME="$zen_home" MAC_AUTOPILOT_READ_ONLY=1 \
-      ZF_FACTORY_CONFIG_FILE="$live_shape/no-factories.json" ZF_HOST_ID=zenowang \
-      ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=ZenoWangzy/zenoforge \
+      ZF_FACTORY_CONFIG_FILE="$live_shape/no-factories.json" ZF_HOST_ID=host-test \
+      ZF_ENGINE_REPO=example-owner/engine-fixture ZF_FACTORY_TARGET_REPOSITORY=example-owner/product-fixture \
       MAC_AUTOPILOT_ROOT="$vecta_checkout" MAC_AUTOPILOT_SUPERVISOR_DIR="$vecta_checkout/.scratch-supervisor" \
       MAC_AUTOPILOT_RUNTIME_DIR="$vecta_runtime" AUTOPILOT_PAUSE_FILE="$vecta_home/PAUSE" \
       WORKER_SCRATCH_ROOT="$zen_home/scratch" ZF_LUNA_DIR="$live_shape/empty-luna" \
@@ -883,11 +883,11 @@ JS
   live_data="$live_shape/live-layout.json"
   sed 's/^window.DASH=//; s/;$//' "$live_dashboard" > "$live_data"
   if jq -e '
-    [.target_sections[].repo] == ["ZenoWangzy/zenoforge","ZenoWangzy/vecta"]
+    [.target_sections[].repo] == ["example-owner/product-fixture","example-owner/engine-fixture"]
     and .target_sections[0].units == null and .target_sections[0].health == null
     and .target_sections[0].pause.paused == null
     and [.target_sections[0].workers[].key] == ["zenoforge-live-worker"]
-    and .target_sections[0].workers[0].repo == "ZenoWangzy/zenoforge"
+    and .target_sections[0].workers[0].repo == "example-owner/product-fixture"
     and .target_sections[0].delivery.engine_pin == "'"$fixture_pin"'"
     and .target_sections[0].delivery.merged_today == 1
     and .target_sections[0].delivery.merge_lanes[0].lane == 0
@@ -899,7 +899,7 @@ JS
     and .target_worker_report.unattributed_luna_workers == 1
     and [.target_sections[1].units[].id] == ["vecta-live-unit"]
     and [.target_sections[1].workers[].key] == ["vecta-live-worker","vecta-rehearsal-round-two"]
-    and .target_sections[1].workers[1].cwd_repo == "ZenoWangzy/vecta"
+    and .target_sections[1].workers[1].cwd_repo == "example-owner/engine-fixture"
     and [.target_sections[1].health.metrics[].id] == ["vecta-live-health"]
     and .target_sections[1].pause.paused == true
     and .target_sections[1].pause.since == "2026-11-30T10:44:40Z"' "$live_data" >/dev/null; then
@@ -915,10 +915,10 @@ const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},con
 const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
 const context = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
 context.window=context; context.scrollTo=()=>{}; context.DASH=D; vm.createContext(context); vm.runInContext(script,context,{filename:"dashboard.html"});
-const html = context.__dash.MODULES.find(module => module.id === "overview").render(D), start = html.indexOf('data-repo="ZenoWangzy/zenoforge"'), end = html.indexOf("</article>",start), zen = html.slice(start,end);
+const html = context.__dash.MODULES.find(module => module.id === "overview").render(D), start = html.indexOf('data-repo="example-owner/product-fixture"'), end = html.indexOf("</article>",start), zen = html.slice(start,end);
 if (!zen.includes("工作单元 无") || !zen.includes("员工 1") || !zen.includes("暂停状态 无") || !zen.includes("zenoforge-live-worker")) throw new Error("missing target stages were rendered as counts or the target worker was lost: " + zen);
 if (!zen.includes("engine pin abcdef0123456789abcdef0123456789abcdef01") || !zen.includes("今日 MERGED 1") || !zen.includes("lane 0/1") || zen.includes("vecta-release-sha")) throw new Error("Zenoforge delivery data is missing or another target's release data leaked: " + zen);
-const vectaStart = html.indexOf('data-repo="ZenoWangzy/vecta"'), vectaEnd = html.indexOf("</article>",vectaStart), vecta = html.slice(vectaStart,vectaEnd);
+const vectaStart = html.indexOf('data-repo="example-owner/engine-fixture"'), vectaEnd = html.indexOf("</article>",vectaStart), vecta = html.slice(vectaStart,vectaEnd);
 if (!vecta.includes("vecta-release-sha") || !vecta.includes("released") || vecta.includes("engine pin abcdef0123456789abcdef0123456789abcdef01")) throw new Error("VectA release data was not kept in its section: " + vecta);
 JS
   then
@@ -927,10 +927,10 @@ JS
     echo 'not ok - missing target stages render as none' >&2
     target_failures=$((target_failures + 1))
   fi
-  printf '%s\n' "{\"units\":[{\"id\":\"foreign-unit\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/foreign-unit\"}]}" > "$zen_runtime/units.json"
-  printf '%s\n' "{\"workers\":[{\"key\":\"foreign-workdir\",\"repo\":\"ZenoWangzy/zenoforge\",\"workdir\":\"$vecta_checkout/wt/foreign-workdir\"},{\"key\":\"foreign-repo\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$zen_checkout/wt/foreign-repo\"},{\"key\":\"foreign-cwd-origin\",\"repo\":\"ZenoWangzy/zenoforge\",\"cwd_repo\":\"ZenoWangzy/zenoforge\",\"workdir\":\"$vecta_checkout/wt/foreign-cwd-origin\"}]}" > "$zen_runtime/workers.json"
+  printf '%s\n' "{\"units\":[{\"id\":\"foreign-unit\",\"repo\":\"example-owner/engine-fixture\",\"workdir\":\"$vecta_checkout/wt/foreign-unit\"}]}" > "$zen_runtime/units.json"
+  printf '%s\n' "{\"workers\":[{\"key\":\"foreign-workdir\",\"repo\":\"example-owner/product-fixture\",\"workdir\":\"$vecta_checkout/wt/foreign-workdir\"},{\"key\":\"foreign-repo\",\"repo\":\"example-owner/engine-fixture\",\"workdir\":\"$zen_checkout/wt/foreign-repo\"},{\"key\":\"foreign-cwd-origin\",\"repo\":\"example-owner/product-fixture\",\"cwd_repo\":\"example-owner/product-fixture\",\"workdir\":\"$vecta_checkout/wt/foreign-cwd-origin\"}]}" > "$zen_runtime/workers.json"
   git init -q -b main "$vecta_checkout/wt/foreign-cwd-origin"
-  git -C "$vecta_checkout/wt/foreign-cwd-origin" remote add origin https://github.com/ZenoWangzy/vecta.git
+  git -C "$vecta_checkout/wt/foreign-cwd-origin" remote add origin https://github.com/example-owner/engine-fixture.git
   rejected_dashboard="$live_shape/rejected.js"; provenance_log="$live_shape/provenance.log"
   if run_live_shape MAC_AUTOPILOT_DASHBOARD_OUTPUT="$rejected_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$live_shape/rejected-front-cache.json" >"$provenance_log" 2>&1; then
     echo 'not ok - target provenance mismatch did not fail dashboard generation' >&2

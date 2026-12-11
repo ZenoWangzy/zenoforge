@@ -109,6 +109,7 @@ if [[ -s "$AGENT_HOME/PAUSE" ]]; then
   timer_pause_resume="$(jq -r '(.resume? // empty) | strings' "$AGENT_HOME/PAUSE" 2>/dev/null | tr -s ' \t;,' '\n' || true)"
 fi
 
+stop_file="${ZF_STOP_FILE:-${ZF_HOME:-$HOME/.zenoforge}/state/ZENOFORGE-STOP}"
 while read -r timer timer_off_variable timer_alert_marker; do
   case "$timer" in
     ''|\#*) continue ;;
@@ -133,6 +134,10 @@ while read -r timer timer_off_variable timer_alert_marker; do
   if [[ -n "$timer_pause_resume" ]] && grep -Fxq -- "$timer" <<< "$timer_pause_resume"; then
     echo "pipeline-timers: left $timer alone: the PAUSE file names it in resume" >&2
     rm -f "$timer_alerted_file"
+    continue
+  fi
+  if [[ -e "$stop_file" ]]; then
+    echo "pipeline-timers: left $timer alone: ZENOFORGE-STOP is set at $stop_file" >&2
     continue
   fi
   if [[ "$timer_off_variable" != - ]]; then
