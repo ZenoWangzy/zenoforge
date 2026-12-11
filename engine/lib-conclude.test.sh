@@ -4,8 +4,6 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-lib-helpers.sh"
 # --- conclude_run: refuses an outcome it cannot produce the artifact for --
-# docs/agents/issue-pipeline.md "Every run concludes with an account of
-# itself" -- maintainer ruling, 2026-09-15: nothing in flight waits for a human
 # A park must not be able to wear the costume of a
 # conclusion: conclude_run() refuses (prints why, returns 1, writes
 # nothing) unless the state already carries the artifact the outcome
@@ -160,7 +158,6 @@ CONCLUDE_NC_CAP_AFTER_HOLD_OUT="$(
 assert_contains "conclude_run admits a capped issue resumed by hold expiry, which can never start a new implement" \
   "$CONCLUDE_NC_CAP_AFTER_HOLD_OUT" "exit=0"
 
-# State files pass the 128 KiB per-argument limit; --argjson then failed "Argument list too long" (2026-10-10).
 jq -n '{attempts:4,model_policy:{unit:"implement",history:[range(0;1500) | {note:("history entry " + tostring + " padding padding padding padding padding padding")}]}}' \
   > "$CONCLUDE_HOME/state/500014.json"
 CONCLUDE_NC_LARGE_STATE_OUT="$(

@@ -1,15 +1,3 @@
-land_direct_main_revalidate_rebased_head() {
-  local status
-  if preflight; then :; else
-    status=$?
-    return "$status"
-  fi
-  if ! merge_result_node_check "$repo_root" "$tested_base" "$(git rev-parse HEAD)"; then
-    echo 'land-direct-main: refusing push because merge result Node syntax check failed after rebasing onto newer main' >&2
-    return 1
-  fi
-}
-
 land_direct_main_push() {
   while :; do
     if ! land_git_fetch_main; then
@@ -22,19 +10,16 @@ land_direct_main_push() {
         result=$?
         exit "$result"
       fi
-      land_direct_main_revalidate_rebased_head || exit $?
+      if ! merge_result_node_check "$repo_root" "$tested_base" "$(git rev-parse HEAD)"; then
+        echo 'land-direct-main: refusing push because merge result Node syntax check failed after rebasing onto newer main' >&2
+        exit 1
+      fi
     else
       printf 'land-direct-main: verified-base fast path base=%s head=%s\n' "$tested_base" "$(git rev-parse HEAD)" >&2
     fi
 
-    case "$preflight_lane" in
-      development-system-direct-main|documentation-direct-main) ;;
-      *)
-        echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
-        exit 2
-        ;;
-    esac
-    if ! ci_running_test_referenced_change "$tested_base..HEAD" "$preflight_lane"; then
+    if [[ -z "$land_preflight_flow" ]]; then
+      warn_pr_ci_skipped_head_commit HEAD
       echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
       exit 2
     fi
@@ -83,7 +68,6 @@ land_direct_main_push() {
       result=$?
       exit "$result"
     fi
-    land_direct_main_revalidate_rebased_head || exit $?
   done
 
   DRY_RUN=0 supervisor_inbox_append landing \

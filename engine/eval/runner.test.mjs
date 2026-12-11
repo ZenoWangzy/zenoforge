@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { zfConfigFile } from '../pack-dir.mjs';
-import { applyOverrides, attempt, execute, hiddenChecks, renderPrompt, worktree } from './run-eval.mjs';
+import { advisorVerdictContractSha, applyOverrides, attempt, execute, hiddenChecks, renderPrompt, worktree } from './run-eval.mjs';
 import { blindingLeaks } from './blinding.mjs';
 const scratch = resolve('.scratch'); mkdirSync(scratch, { recursive: true });
 test('hidden grader applies the patch to base and replaces worker-forged tests', () => {
@@ -169,8 +169,8 @@ test('role overrides rewrite a policy copy without mutating the source policy', 
   const copy = applyOverrides(policy, ['review=zcode:GLM-5.3:max', 'work=codex:gpt-6-luna:high:fast']);
   assert.deepEqual([copy.roles.review.provider, copy.roles.review.model, copy.roles.review.effort, copy.roles.review.service_tier], ['zcode', 'GLM-5.3', 'max', undefined]);
   assert.deepEqual([copy.roles.work.effort, copy.roles.work.service_tier], ['high', 'fast']);
-  assert.equal(policy.roles.review.provider, 'zcode');
-  assert.equal(policy.roles.review.model, 'GLM-5.3');
+  assert.equal(policy.roles.review.provider, 'claude');
+  assert.equal(policy.roles.review.model, 'claude-haiku-5-5');
   assert.throws(() => applyOverrides(policy, ['nope=zcode:x']), /existing role/);
   assert.throws(() => applyOverrides(policy, ['review=zcode']), /existing role/);
 });
@@ -183,9 +183,9 @@ test('review dispatches on the pipeline-resolved provider and records that ident
     writeFileSync(join(home, '.zcode/v2/provider_config.json'), JSON.stringify({ config: { defaultModelSelection: { modelId: 'GLM-5.3' } } }));
     mkdirSync(join(home, '.zenoforge'), { recursive: true });
     writeFileSync(join(home, '.zenoforge/zc-quota.json'), JSON.stringify({ freshness: 'fresh', read_at: Math.floor(Date.now() / 1000), max_age_seconds: 900, five_h_pct: 0, week_pct: 1, cap_5h: 60, cap_week: 100 }));
-    writeFileSync(join(bin, 'zcode'), '#!/usr/bin/env bash\ncat > /dev/null || true\nprintf "READY\\nfixture review\\n"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'claude'), '#!/usr/bin/env bash\nprintf \'%s\\n\' \'{"is_error":false,"result":"READY\\nfixture review"}\'\n', { mode: 0o755 });
     writeFileSync(join(bin, 'codex'), '#!/usr/bin/env bash\necho codex must not run >&2\nexit 99\n', { mode: 0o755 });
-    const policy = applyOverrides(JSON.parse(readFileSync(resolve('engine/model-policy.default.json'), 'utf8')), ['review=zcode:GLM-5.3:max']);
+    const policy = applyOverrides(JSON.parse(readFileSync(resolve('engine/model-policy.default.json'), 'utf8')), ['review=claude:claude-haiku-5-5:high']);
     const policyFile = join(dir, 'policy.json'); writeFileSync(policyFile, JSON.stringify(policy));
     const input = join(dir, 'input.json'), prompt = join(dir, 'prompt.md');
     writeFileSync(input, JSON.stringify({ issue: { number: 1 }, priorState: {}, failure: '' })); writeFileSync(prompt, 'fixture');
@@ -195,7 +195,7 @@ test('review dispatches on the pipeline-resolved provider and records that ident
         AGENT_EXECUTION_MIN_MEM_MB: '1', AGENT_EXECUTION_MAX_LOAD: '1000000' },
     });
     assert.match(raw, /^READY/);
-    assert.equal(readFileSync(join(artifact, 'identity.txt'), 'utf8').trim(), 'zcode:GLM-5.3:max');
+    assert.equal(readFileSync(join(artifact, 'identity.txt'), 'utf8').trim(), 'claude:claude-haiku-5-5:high');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -468,19 +468,21 @@ test('the pin gate resumes all selected stages as one case set', () => {
     mkdirSync(casesDir, { recursive: true });
     const selected = [];
     const rows = [];
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const advisorContractSha = advisorVerdictContractSha();
     for (const stage of ['triage', 'advisor', 'implement', 'review', 'end-to-end']) {
       const cases = ['triage', 'end-to-end'].includes(stage) ? [{ id: `${stage}-case` }] : [];
       writeFileSync(join(casesDir, `${stage}.json`), JSON.stringify({ stage, cases }));
       for (const c of cases) {
-        selected.push({ stage, c });
-        rows.push({ stage, caseId: c.id, run: 1, pass: true, failures: [] });
+        selected.push({ stage, c: stage === 'end-to-end' ? { ...c, advisorContractProbe: true } : c });
+        rows.push({ stage, caseId: c.id, run: 1, pass: true, failures: [],
+          ...(stage === 'end-to-end' ? { advisorCalls: 1, advisorContractSha } : {}) });
       }
     }
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const tree = execFileSync('git', ['rev-parse', `${sha}^{tree}`], { encoding: 'utf8' }).trim();
     const evalHome = join(f.home, '.zenoforge/eval');
     for (const label of ['accepted', 'pin-fixture']) mkdirSync(join(evalHome, label), { recursive: true });
-    writeFileSync(join(evalHome, 'accepted/results.json'), JSON.stringify({ label: 'accepted', results: rows }));
+    writeFileSync(join(evalHome, 'accepted/results.json'), JSON.stringify({ label: 'accepted', engineSha: sha, results: rows }));
     writeFileSync(join(evalHome, 'pin-fixture/results.json'), JSON.stringify({
       label: 'pin-fixture', suiteSha: sha, caseSetSha: createHash('sha256').update(JSON.stringify(selected)).digest('hex'),
       lessonFragmentSha: null, policy: JSON.parse(readFileSync(resolve('engine/model-policy.default.json'), 'utf8')),

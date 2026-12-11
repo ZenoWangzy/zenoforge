@@ -292,7 +292,7 @@ auto_pin_pass() {
     echo "$(date -u +%H:%M:%S) PIN-FAILED ${next:0:12} selected=$next active=${active_sha:-unavailable} log=$log"; grep -E 'pin-vecta:|refus|add this row' "$log" | tail -4 | cut -c1-200
     pin_anchor_finding "$log" "$last" "$next" || :
     # A rate limit (GraphQL or REST, primary or secondary) clears with time, not with a new main commit: pin this commit again after a backoff, at most 3 times.
-    if grep -qi 'rate limit' "$log"; then
+    if grep -Eqi 'rate[ -]limit' "$log"; then
       tries=$(ls "$log".rate-retry-* 2>/dev/null | wc -l)
       if ((tries < 3)); then
         : > "$log.rate-retry-$((tries + 1))"

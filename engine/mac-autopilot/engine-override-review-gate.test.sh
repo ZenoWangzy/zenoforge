@@ -4,6 +4,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 repo_root="$MAC_AUTOPILOT_ENV_ROOT"
+export ZF_ENGINE_REPO='example-owner/engine-fixture'
 source "$repo_root/engine/incident-rule.sh"
 source "$repo_root/engine/mac-autopilot/scheduler.d/review-rules.sh"
 source "$repo_root/engine/mac-autopilot/scheduler.d/reports.sh" # findings_block_of validates the synthesized block
@@ -57,7 +58,7 @@ reason="$(engine_override_gate_reason 5200 engine-override-approved "$product" "
   || fail "refusal does not name the overrides row with file:line: $reason"
 [[ "$reason" == *'engine/mac-autopilot/scheduler.d/dispatch-queue.sh'* ]] \
   || fail "refusal does not name the engine path: $reason"
-[[ "$reason" == *'engine change: file it on ZenoWangzy/zenoforge'* ]] \
+[[ "$reason" == *'engine change: file it on example-owner/engine-fixture'* ]] \
   || fail "refusal does not point the change at the engine repo: $reason"
 verdict="$(engine_override_review_verdict 5200 engine-override-approved "$product" "$fork_head" READY)"
 [[ "$verdict" == NOT_READY ]] || fail "READY survived an overrides row for an engine file (verdict=$verdict)"
@@ -71,6 +72,8 @@ parsed="$(findings_block_of "$findings_file")" || fail "synthesized findings blo
 [[ "$(jq -r '.findings | length' <<<"$parsed")" == 1 ]] || fail "expected exactly one synthesized finding"
 [[ "$(jq -r '.findings[0].file' <<<"$parsed")" == '.zenoforge/build/overrides.tsv' ]] \
   || fail "synthesized finding names the wrong file"
+[[ "$(jq -r '.findings[0].summary' <<<"$parsed")" == *'engine change: file it on example-owner/engine-fixture.'* ]] \
+  || fail 'synthesized finding does not point to the configured engine repository'
 echo 'ok - the refusal ships a schema-valid blocking finding with rerun evidence'
 
 # 2. With the approval label the same diff passes; the label name comes from config with a stable default.
@@ -128,7 +131,7 @@ git -C "$product" commit -qm 'pack copies'
 pack_head="$(git -C "$product" rev-parse HEAD)"
 tick_prs() { printf '[{"number":5310,"labels":[]}]'; }
 reason="$(engine_override_gate_reason 5310 engine-override-approved "$product" "$pack_head")"
-[[ "$reason" == *'.zenoforge/build/pack/mac-autopilot/scheduler.d/dispatch-queue.sh:1'*'engine change: file it on ZenoWangzy/zenoforge'* ]] \
+[[ "$reason" == *'.zenoforge/build/pack/mac-autopilot/scheduler.d/dispatch-queue.sh:1'*'engine change: file it on example-owner/engine-fixture'* ]] \
   || fail "a pack copy of an engine file was not refused: $reason"
 [[ "$reason" != *'fresh-module'* ]] \
   || fail 'a pack file the engine does not ship was refused (classification is not the pinned engine tree)'

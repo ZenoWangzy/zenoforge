@@ -589,8 +589,6 @@ test('CLI crops PR diffs to declared workflow inputs and preserves forced-full e
 });
 
 test('main pushes run the pipeline suites only for the paths pull requests use', { skip: 'needs the the product CI workflows or the product commit history, not exported' }, () => {
-  // 2026-10-21: an unfiltered push trigger ran the full suite on every product-only merge and held the
-  // five main-lane runners while hot-patch CI queued. Releases still gate on Postsubmit for every push.
   const workflow = readFileSync(join(directory, '../.github/workflows/pipeline-suites.yml'), 'utf8');
   const pushPaths = workflowInputPaths(workflow, 'push');
   const pullRequestPaths = workflowInputPaths(workflow, 'pull_request');

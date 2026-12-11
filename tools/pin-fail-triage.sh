@@ -10,14 +10,48 @@ home=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge}
 agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 alerts=${ZF_ALERTS_FILE:-$agent_home/logs/head-watch.alerts}
+marker_state=$home/pin-fail-triage.marker-state
 [[ ! -e $home/pin-fail-triage.stop ]] || exit 0
 case $pin_rc in 0|2|75|124|137) exit 0 ;; esac
 excluded() {
   grep -Eqi 'add this row|proposed host config row|rate limit|source checkout has changes|could not (read|inspect) zenoforge main CI runs|result=land-failed' "$1"
 }
 excluded "$log" && exit 0
-( set -o noclobber; : > "$log.pin-fail-triaged" ) 2>/dev/null || exit 0
 repo=$(git -C "$engine" remote get-url origin | sed -E 's#^(https?://[^/]+/|[^@]+@[^:]+:)##; s#\.git$##')
+pin_run_line=$(grep -F "PIN-ON-RED sha=$head workflow=engine-tests " "$log" | tail -n 1 || true)
+if [[ -z $pin_run_line ]]; then pin_run_line=$(grep -F "PIN-ON-RED sha=$head " "$log" | tail -n 1 || true); fi
+read -r pin_marker pin_sha_field pin_workflow_field pin_run_field _ <<<"$pin_run_line"
+failure_workflow=${pin_workflow_field#workflow=}
+failure_run_url=${pin_run_field#run=}
+failure_run_id=${failure_run_url##*/}
+record_marker_state() {
+  local value=$1 state_tmp="$marker_state.$$"
+  [[ -f $marker_state && $(<"$marker_state") == "$value" ]] && return 0
+  mkdir -p "$home" || return 1
+  printf '%s\n' "$value" > "$state_tmp" || return 1
+  mv -f -- "$state_tmp" "$marker_state"
+}
+defer_missing_marker() {
+  local state_value="unmatched:$head" pinned=''
+  echo "PIN-FAIL-REVERT-DEFERRED sha=$head reason=no-matching-failed-check-run"
+  if [[ ! -f $marker_state || $(<"$marker_state") != "$state_value" ]]; then
+    pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+      bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''
+    mkdir -p "$(dirname -- "$alerts")" || return 1
+    printf '%s PIN-FAIL-REVERT-DEFERRED %s main head=%s pinned=%s reason=no-matching-failed-check-run\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$head" "${pinned:-unavailable}" >> "$alerts" || return 1
+    record_marker_state "$state_value" || return 1
+  fi
+}
+if [[ $pin_marker != PIN-ON-RED || $pin_sha_field != "sha=$head" \
+  || ( $failure_workflow != engine-tests && $failure_workflow != cli-tests ) \
+  || ! $failure_run_id =~ ^[1-9][0-9]*$ \
+  || ! $failure_run_url =~ ^https://[^/[:space:]]+/.+/actions/runs/${failure_run_id}$ ]]; then
+  defer_missing_marker || :
+  exit 0
+fi
+record_marker_state "matched:$head" || exit 1
+( set -o noclobber; : > "$log.pin-fail-triaged" ) 2>/dev/null || exit 0
 pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
   bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''
 alert() {
@@ -62,11 +96,26 @@ else
 fi
 [[ -n "$culprit" ]] || no_culprit "no failing engine candidate; candidates: $shorts"
 (cd "$engine" && ZF_MAIN_RED_REVERT_HOME=${ZF_MAIN_RED_REVERT_HOME:-$home} timeout --kill-after=5 120 bash tools/main-red-revert.sh \
-  --culprit "$culprit" --reason "engine pin preparation failed at $culprit" --last-pinned "$pinned" --failed-head "$head") \
+  --culprit "$culprit" --reason "engine pin preparation failed at $culprit" --last-pinned "$pinned" --failed-head "$head" \
+  --workflow "$failure_workflow" --run-id "$failure_run_id" --run-url "$failure_run_url") \
   > "$scratch/revert.log" 2>&1 || {
     revert_rc=$?
     cat "$scratch/revert.log"
-    grep -q 'PIN-FAIL-' "$scratch/revert.log" || alert PIN-FAIL-REVERT-CONFLICT "culprit=$culprit revert unavailable rc=$revert_rc"
+    context_line=$(awk -F '\t' '$1 == "MAIN-RED-FAILURE-CONTEXT" { line=$0 } END { print line }' "$scratch/revert.log")
+    context_details=''
+    if [[ -n $context_line ]]; then
+      IFS=$'\t' read -r context_marker context_workflow context_url context_suite <<<"$context_line"
+      if [[ $context_marker == MAIN-RED-FAILURE-CONTEXT && $context_workflow == "$failure_workflow" \
+        && $context_url == "$failure_run_url" && -n $context_suite ]]; then
+        context_details="; failed check $context_workflow; run $context_url; failed job/suite $context_suite"
+      fi
+    fi
+    grep -q 'PIN-FAIL-' "$scratch/revert.log" || alert PIN-FAIL-REVERT-CONFLICT "culprit=$culprit$context_details revert unavailable rc=$revert_rc"
     exit 0
   }
+if grep -Fq 'main-red-revert: failed check details unavailable for ' "$scratch/revert.log"; then
+  rm -f -- "$log.pin-fail-triaged"
+  cat "$scratch/revert.log"
+  exit 0
+fi
 cat "$scratch/revert.log"

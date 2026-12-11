@@ -63,6 +63,10 @@ grep -qxF "  group: \${{ github.workflow }}-\${{ github.event_name }}-\${{ githu
   || fail "engine-tests main pushes must group by ref, dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
+clean_host_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/.github/workflows/clean-host-install.yml")"
+grep -qxF '  cancel-in-progress: false' <<< "$clean_host_concurrency" \
+  || fail "clean-host-install must let a running check finish while newer pending PR heads replace each other"
+
 cli_tests_self_trigger='.github/workflows/cli-tests.yml'
 comment_ratchet_self_trigger='.github/workflows/comment-ratchet.yml'
 cli_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$cli_tests_self_trigger")"
@@ -98,8 +102,13 @@ for wf in clean-host-install engine-tests-macos public-text; do
   else
     expected_cancel="github.event_name == 'pull_request'"
   fi
-  grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
-    || fail "$wf must cancel in-progress runs only for pull requests"
+  if [[ $wf == clean-host-install ]]; then
+    grep -qxF '  cancel-in-progress: false' <<< "$concurrency" \
+      || fail "$wf must let a running PR check finish"
+  else
+    grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
+      || fail "$wf must cancel in-progress runs only for pull requests"
+  fi
 done
 adr_check_step="$(awk '
   /^      - / {

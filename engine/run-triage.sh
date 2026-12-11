@@ -251,12 +251,10 @@ fi
 if [ "$PR_QUERY_OK" = "1" ] && [ "$(echo "$PRS_JSON" | jq 'length')" -gt 0 ]; then
   ENRICHED="[]"
   while IFS= read -r pr; do
-    branch="$(echo "$pr" | jq -r '.headRefName')"
-    exists=false
-    gh api "repos/$REPO/branches/$branch" >/dev/null 2>&1 && exists=true
     # $pr is a whole PR object (title/body/...) -- untrusted-size, so it
     # goes through jq_arg_file()/--slurpfile (lib.sh), not --argjson.
     pr_file="$(jq_arg_file "$pr")"
+    exists="$(triage_pr_head_branch_exists "$pr_file" "$REPO")"
     ENRICHED="$(jq -c --slurpfile pr "$pr_file" --argjson e "$exists" \
       '. + [$pr[0] + {branch_exists: $e}]' <<< "$ENRICHED")"
     rm -f "$pr_file"

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# This file stays: suite-set-check refuses a pin that drops a baseline suite.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here="$(cd "$(dirname "$0")" && pwd)"

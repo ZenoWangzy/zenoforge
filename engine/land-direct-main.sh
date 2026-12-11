@@ -4,6 +4,21 @@ set -euo pipefail
 # worker-run tests); without this the worker test shim refused them and no direct-main unit could land.
 unset ZF_NON_PRODUCT_UNIT
 
+land_preflight_requested=0
+for land_arg in "$@"; do
+  case "$land_arg" in --preflight-only) land_preflight_requested=1 ;; esac
+done
+land_preflight_exit() {
+  local status=$? verdict=refused
+  trap - EXIT
+  if [[ "$land_preflight_requested" == 1 ]]; then
+    ((status == 0)) && verdict=passed
+    printf 'land-direct-main: preflight verdict=%s status=%s\n' "$verdict" "$status" >&2
+  fi
+  exit "$status"
+}
+trap land_preflight_exit EXIT
+
 self="$(realpath -- "$0")"
 land_script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 if [[ -f "$land_script_dir/config.sh" ]]; then
@@ -196,7 +211,6 @@ if [[ -n "$reconcile_pr" && ( "$revalidate_only" == 1 || "$enqueue_only" == 1 ) 
   exit 2
 fi
 fast_safety_only_path=0
-preflight_lane=""
 if [[ "$revalidate_only" != 1 && -z "$reconcile_pr" && "$reconcile_only" != 1 ]]; then
   fast_safety_only_path=1
   echo "land-direct-main: direct-main safety path bypasses preflight slot; focused suites run post-land" >&2
@@ -1052,6 +1066,20 @@ with_preflight_slot() {
   done
 }
 
+warn_pr_ci_skipped_head_commit() {
+  local head="$1" message marker short_sha
+  local -a skip_markers=('[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]')
+  message="$(git log -1 --format=%B "$head" 2>/dev/null)" || return 0
+  for marker in "${skip_markers[@]}"; do
+    [[ "${message,,}" == *"${marker,,}"* ]] || continue
+    short_sha="$(git rev-parse --short "$head" 2>/dev/null)" || return 0
+    printf 'land-direct-main: commit %s subject starts with [skip ci]; reword it before opening the PR, or PR CI will not run (GitHub skips workflows for these markers)\n' \
+      "$short_sha" >&2
+    return 0
+  done
+}
+
+land_preflight_flow=""
 preflight() {
   # Only local safety checks block an infrastructure push; full verification owns post-land follow-up.
   local -a args=("$repo_root/scripts/branch-delivery-preflight.mjs" --mode push --target main --baseline-sha "$tested_base" --fast-path)
@@ -1105,9 +1133,10 @@ preflight() {
   # A topic-branch ("trunk") pass runs neither rulings nor focused tests. On
   # 2026-09-25 a3bb6292 touched one path outside the lane, passed as trunk, and
   # landed an incident registry that broke check-rulings.
-  preflight_lane="$(sed -nE 's/^Push preflight passed: .* \(((development-system|documentation)-direct-main)\)\.$/\1/p' "$out" | tail -n 1)"
-  if [[ -z "$preflight_lane" ]]; then
+  land_preflight_flow="$(sed -nE 's/^Push preflight passed: .* \(((development-system|documentation)-direct-main)\)\.$/\1/p' "$out" | tail -n 1)"
+  if [[ -z "$land_preflight_flow" ]]; then
     rm -f "$out"
+    warn_pr_ci_skipped_head_commit HEAD
     echo "land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR" >&2
     return 1
   fi

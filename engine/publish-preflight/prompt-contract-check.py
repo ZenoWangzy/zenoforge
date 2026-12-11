@@ -33,25 +33,25 @@ def effective_required(node):
     return required
 
 
-def required_at(node, path=(), fork=None):
+def required_at(node, path=(), fork=None, optional_required=()):
     """Every (location, name) a schema requires in fields the fork supports."""
     if fork is None:
         fork = node
     found = set()
     if isinstance(node, dict):
-        found |= {(path, name) for name in node.get('required', [])}
+        required = {name for name in effective_required(node) if path + ('properties', name) not in optional_required}
+        found |= {(path, name) for name in required}
         for key, value in node.items():
             if key == 'properties' and isinstance(value, dict):
-                required = effective_required(node)
                 fork_props = fork.get('properties', {}) if isinstance(fork, dict) else {}
                 for name, prop in value.items():
                     if name in required or name in fork_props:
-                        found |= required_at(prop, path + (key, name), fork_props.get(name, {}))
+                        found |= required_at(prop, path + (key, name), fork_props.get(name, {}), optional_required)
                 continue
-            found |= required_at(value, path + (key,), fork.get(key, {}) if isinstance(fork, dict) else {})
+            found |= required_at(value, path + (key,), fork.get(key, {}) if isinstance(fork, dict) else {}, optional_required)
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            found |= required_at(value, path + (index,), fork[index] if isinstance(fork, list) and index < len(fork) else {})
+            found |= required_at(value, path + (index,), fork[index] if isinstance(fork, list) and index < len(fork) else {}, optional_required)
     return found
 
 
@@ -116,7 +116,8 @@ def main(version, repo, ref):
         if raw is None:
             continue
         ours, fork = engine_schema(name), json.loads(raw)
-        failures += [f'{name} does not require {n} at {where(at)}' for at, n in sorted(required_at(ours, fork=fork) - required_at(fork), key=str)]
+        optional_required = {tuple(path.split('/')) for path in rules.get('optional_required', [])}
+        failures += [f'{name} does not require {n} at {where(at)}' for at, n in sorted(required_at(ours, fork=fork, optional_required=optional_required) - required_at(fork), key=str)]
         offered, aliases = enums_at(fork), rules.get('aliases', {})
         for at, values in sorted(enums_at(ours, fork=fork).items(), key=str):
             prop = at[-2] if at[-1] == 'items' else at[-1]

@@ -4,10 +4,15 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 worker_source=$(realpath "${1:-$(dirname "$0")/worker}")
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+real_python3=$(type -P python3)
 test_root=$(mktemp -d)
 cleanup() {
   local pid_file pid waited
   local -a watched=() alive
+  if [[ -s $test_root/health-sleep.pid ]]; then
+    pid=$(cat "$test_root/health-sleep.pid" 2>/dev/null || true)
+    [[ $pid =~ ^[0-9]+$ ]] && kill -TERM "$pid" 2>/dev/null || true
+  fi
   while IFS= read -r pid_file; do
     pid=$(cat "$pid_file" 2>/dev/null || true)
     [[ $pid =~ ^[0-9]+$ ]] || continue
@@ -148,6 +153,10 @@ if [[ $mode == retry_progress ]]; then
   mode=success
 fi
 case "$mode" in
+  exit_during_health_interval)
+    while [[ ! -s ${ZF_TEST_HEALTH_SLEEP_STARTED:-} ]]; do sleep 0.01; done
+    exit 23
+    ;;
   retry_stall)
     trap 'touch "$d/retry-terminated"; exit 143' TERM
     while :; do
@@ -250,12 +259,36 @@ BACKEND
 make_fake_backends "$test_root/bin"
 ln -s "$script_dir/../mac-autopilot" "$test_root/mac-autopilot"
 cp "$script_dir/worker-remote.py" "$script_dir/worker_remote_login.py" "$test_root/bin/"
+cp "$script_dir/worker-pid-namespace" "$script_dir/worker-pid-namespace-init.py" "$test_root/bin/"
+cat > "$test_root/bin/unshare" <<'EOF'
+#!/usr/bin/env bash
+exit 73
+EOF
+chmod +x "$test_root/bin/unshare"
 cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
 cp "$script_dir/zc" "$test_root/bin/real-zc"
+mkdir -p "$test_root/roi-count-bin"
+cat > "$test_root/roi-count-bin/python3" <<EOF
+#!/usr/bin/env bash
+if [[ \${1:-} == */roi_collect.py && \${2:-} == --finish ]]; then
+  printf '%s\\n' "\${3##*/}" >> "$test_root/roi-finish.calls"
+fi
+exec "$real_python3" "\$@"
+EOF
+chmod +x "$test_root/roi-count-bin/python3"
 cat > "$test_root/bin/luna-capacity.sh" <<'EOF'
 box_has_room() { return 0; }
+luna_wait_ticket_publish() {
+  local wait_f="$1" tmp="${1%/*}/.ticket-${1##*/}.$BASHPID"
+  if [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then
+    printf '%(%s)T\nsession\n' -1 > "$tmp" || return 1
+  else
+    printf '%(%s)T\n' -1 > "$tmp" || return 1
+  fi
+  mv -f -- "$tmp" "$wait_f" || { rm -f -- "$tmp"; return 1; }
+}
 EOF
 cat > "$test_root/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
@@ -270,7 +303,10 @@ EOF
 cat > "$test_root/bin/zf-issue-transition" <<'EOF'
 #!/usr/bin/env bash
 printf 'transition %s\n' "$*" >> "$ZF_TEST_EVENT_LOG"
-[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+if [[ ${ZF_TEST_TRANSITION_FAIL:-0} == 1 ]]; then
+  printf '%s\n' 'issue_transition: mocked label write failed' >&2
+  exit 1
+fi
 EOF
 chmod +x "$test_root/bin/systemctl" "$test_root/bin/systemd-run"
 chmod +x "$test_root/bin/zf-issue-transition"
@@ -400,11 +436,16 @@ printf 'same brief for both backends\n' > "$auto_prompt"
 missing_zc_picks=''
 for pick in 1 2 3 4; do
   name="auto-missing-zc-$pick"
-  run_auto_pick "$name" "$auto_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home"
+  run_auto_pick "$name" "$auto_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home" \
+    "$test_root/roi-count-bin:$test_root/bin:/usr/bin:/bin"
   picked=$(cat "$auto_root/luna/$name/backend")
   missing_zc_picks+="${missing_zc_picks:+,}$picked"
 done
 [[ $missing_zc_picks == luna,luna,luna,luna ]] || fail "automatic picks chose $missing_zc_picks with zcode missing; expected luna every time"
+roi_finish_calls=$(wc -l < "$test_root/roi-finish.calls")
+roi_finish_runs=$(sort "$test_root/roi-finish.calls" | uniq | wc -l)
+[[ $roi_finish_calls == 4 && $roi_finish_runs == 4 ]] \
+  || fail "automatic worker ROI finish calls were $roi_finish_calls total across $roi_finish_runs runs, expected one each for 4 runs"
 for pick in 1 2 3 4; do
   name="auto-missing-zc-$pick"
   [[ $(wc -l < "$test_root/$name.stderr") == 1 ]] || fail "$name did not print exactly one missing-zcode reroute line"
@@ -473,7 +514,7 @@ EOF
 }
 run_explicit_zc() {
   local name=$1 zcode_bin=${2:-$stale_zcode}
-  timeout --signal=TERM --kill-after=1 8 \
+  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-8}" \
     env -u WORKER_GATE_QUEUE_SECONDS -u ZCODE_BIN HOME="$stale_home" AGENT_HOME="$stale_agent_home" \
       ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
       CODEX_MODEL=gpt-6-luna WORKER_SCRATCH_ROOT="$stale_root" WORKER_BACKEND=zc \
@@ -622,7 +663,9 @@ cat > "$brief_prompt" <<'BRIEF'
 Issue: #6039
 STOP: use the existing main behavior for unknown products.
 BRIEF
-run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2
+missing_existing_path_wt="$test_root/brief-missing-existing-path-worktree"
+mkdir -p "$missing_existing_path_wt"
+run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2 "$missing_existing_path_wt"
 assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'Existing path: none, no comparable path'
 printf 'PASS a session brief without Existing path fails with rc=2\n'
 
@@ -642,6 +685,7 @@ run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0 "$brief
 [[ $(sed -n '2p' "$test_root/brief-with-existing-path.events") == backend ]] || fail 'worker backend did not follow eligibility recording'
 run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1
 [[ $(wc -l < "$test_root/brief-eligibility-write-failed.events") == 1 ]] || fail 'worker backend started after eligibility recording failed'
+assert_file_contains "$test_root/brief-eligibility-write-failed/.scratch/luna/brief-eligibility-write-failed/startup-error.log" 'issue_transition: mocked label write failed'
 printf 'PASS a session brief with Existing path reaches the backend\n'
 
 outside_prompt="$test_root/outside-brief-path/prompt.md"
@@ -838,7 +882,7 @@ root="$test_root/luna-fatal/.scratch"
 wt="$test_root/luna-fatal/worktree"
 prompt="$test_root/luna-fatal/brief.md"
 key=test-after-luna-breaker
-timeout 4 env -u WORKER_BACKEND ZF_ZCODE_BIN="$root/zc-src/bin/zcode" WORKER_SCRATCH_ROOT="$root" \
+timeout "${WORKER_TEST_RUN_TIMEOUT:-4}" env -u WORKER_BACKEND ZF_ZCODE_BIN="$root/zc-src/bin/zcode" WORKER_SCRATCH_ROOT="$root" \
   WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
   FAKE_ZC_MODE=success FAKE_LUNA_MODE=success bash "$worker_script" "$key" "$wt" "$prompt" \
   > "$test_root/after-breaker.stdout" 2> "$test_root/after-breaker.stderr"
@@ -884,6 +928,11 @@ printf 'PASS worker TERM stops backend session and does not count a round\n'
 make_fake_remote() {
   local remote=$1
   mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
+  cat > "$remote/bin/unshare" <<'EOF'
+#!/usr/bin/env bash
+exit 73
+EOF
+  chmod +x "$remote/bin/unshare"
   printf '0.1 0.1 0.1 1/1 1\n' > "$remote/proc/loadavg"
   printf 'processor : 0\nprocessor : 1\nprocessor : 2\nprocessor : 3\n' > "$remote/proc/cpuinfo"
   printf 'MemAvailable: 16777216 kB\n' > "$remote/proc/meminfo"
@@ -1486,3 +1535,45 @@ fallback_output="$(env PATH="$fallback_bin:/usr/bin:/bin" WORKER_SCRATCH_ROOT="$
 [[ "$fallback_rc" == 1 && "$fallback_output" == *'factory=alpha'* ]] \
   || fail "remote fallback did not retain the selected factory identity: $fallback_output"
 printf 'PASS remote placement caches, admission, refusal and fallback stay factory-scoped\n'
+
+health_wake_root="$test_root/health-wake"
+health_wake_bin="$health_wake_root/bin"
+health_wake_worktree="$health_wake_root/worktree"
+health_wake_scratch="$health_wake_root/.scratch"
+health_wake_prompt="$health_wake_root/brief.md"
+health_wake_key=health-wake
+health_wake_started="$health_wake_root/health-sleep-started"
+health_wake_sleep_pid="$test_root/health-sleep.pid"
+mkdir -p "$health_wake_bin" "$health_wake_worktree" "$health_wake_scratch"
+init_worker_repo "$health_wake_worktree"
+git -C "$health_wake_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
+printf 'exit when the worker reaches its health interval wait\n' > "$health_wake_prompt"
+cat > "$health_wake_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+if [[ ${1:-} == "$ZF_TEST_HEALTH_INTERVAL_SECONDS" ]]; then
+  printf '%s\n' "$$" > "$ZF_TEST_HEALTH_SLEEP_PID"
+  printf '%s\n' "$(/usr/bin/date +%s%N)" > "$ZF_TEST_HEALTH_SLEEP_STARTED"
+fi
+exec /usr/bin/sleep "$@"
+EOF
+chmod +x "$health_wake_bin/sleep"
+health_wake_rc=0
+timeout -k 1 5 env -u ZF_ZCODE_BIN -u ZCODE_BIN \
+  HOME="$test_root/home" AGENT_HOME="$test_root/agent-home" \
+  ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
+  PATH="$health_wake_bin:$test_root/bin:/usr/bin:/bin" \
+  WORKER_SCRATCH_ROOT="$health_wake_scratch" WORKER_BACKEND=luna WORKER_STALL_SECONDS=120 \
+  WORKER_HEALTH_INTERVAL_SECONDS=30 ZF_TEST_HEALTH_INTERVAL_SECONDS=30 \
+  ZF_TEST_HEALTH_SLEEP_STARTED="$health_wake_started" ZF_TEST_HEALTH_SLEEP_PID="$health_wake_sleep_pid" \
+  FAKE_LUNA_MODE=exit_during_health_interval FAKE_ZC_MODE=success \
+  bash "$worker_script" "$health_wake_key" "$health_wake_worktree" "$health_wake_prompt" \
+  > "$health_wake_root.stdout" 2> "$health_wake_root.stderr" || health_wake_rc=$?
+[[ $health_wake_rc == 23 ]] || fail "backend exit during the health interval returned $health_wake_rc, expected 23"
+[[ -s $health_wake_started && -s $health_wake_sleep_pid ]] || fail 'health wait fixture did not start its interval sleep'
+health_wake_started_ns=$(cat "$health_wake_started")
+health_wake_finished_ns=$(/usr/bin/date +%s%N)
+health_wake_elapsed_ms=$(((health_wake_finished_ns - health_wake_started_ns) / 1000000))
+(( health_wake_elapsed_ms < 2000 )) || fail "backend exit was detected after ${health_wake_elapsed_ms} ms"
+[[ $(cat "$health_wake_scratch/luna/$health_wake_key/rc") == 23 ]] || fail 'worker did not persist the backend exit status'
+rm -f "$health_wake_sleep_pid"
+printf 'PASS backend exit during the health interval is detected within 2 seconds (%s ms)\n' "$health_wake_elapsed_ms"

@@ -118,7 +118,6 @@ export CODEX_WEEK_STOP_PCT=100
 week() { jq -n --argjson p "$1" --argjson r "$(( $(date +%s) + 3600 ))" '{week_pct:$p,week_reset:$r}' > "$AGENT_HOME/codex-quota.json"; }
 
 # Over the stop: batch runner. Codex is never called; the haiku result applies through run-triage.sh --batch-result.
-# Row 984: the factory Claude pause marker is set here too; it holds implement and repair, not haiku triage.
 week 100; echo $(( $(date +%s) + 3600 )) > "$AGENT_HOME/claude-exhausted-until"
 jq -n --arg identity "codex:gpt-6.1-terra:$MODEL_POLICY_TEST_WORK_EFFORT" --slurpfile policy "$AGENT_HOME/model-policy.json" \
   '{role:"work",identity:$identity,config:$policy[0].roles.work}' > "$AGENT_HOME/model-config-work-triage-gpt-6.1-terra.json"

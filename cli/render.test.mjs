@@ -40,7 +40,7 @@ test('config template: caps, kill switches, and family-independent review candid
   assert.equal(claude.supervisor_arbiter.enabled, false);
   assert.deepEqual(claude.models.review, JSON.parse(tpl).models.review);
   assert.deepEqual(claude.models.review, ['gpt-6-luna', 'max']);
-  assert.deepEqual(claude.models.review_cross, ['GLM-5.3', 'max']);
+  assert.deepEqual(claude.models.review_cross, ['claude-haiku-5-5', 'high']);
   assert.deepEqual(claude.models.review_fallback, ['claude-haiku-5-5', 'high']);
   const codex = JSON.parse(renderConfigTemplate(tpl, { ...base, reviewProvider: 'codex', autoMerge: true }));
   assert.deepEqual(codex.models.review, codex.models.implement);

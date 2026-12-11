@@ -25,4 +25,13 @@ brief="$(jq -r '.brief_md' <<< "$state_json")"
 [[ "$brief" == *"$expected_plan"* ]]
 [[ "$(grep -Fc '<!-- advisor-plan:start -->' <<< "$brief")" == 1 ]]
 
+ruling_with_plan="$(jq -cn --argjson plan "$plan" '{plan:$plan}')"
+terminal_verdict="$(jq -r '.terminal[0]' "$engine_dir/prompts/advisor-verdicts.json")"
+plan_verdict="$(jq -r '.requires_plan[0]' "$engine_dir/prompts/advisor-verdicts.json")"
+terminal_material="$(advisor_verdict_material "$ruling_with_plan" "$terminal_verdict")"
+plan_material="$(advisor_verdict_material "$ruling_with_plan" "$plan_verdict")"
+jq -e '.plan == null' <<< "$terminal_material" >/dev/null
+jq -e --argjson expected "$expected_plan" '.plan == $expected' <<< "$plan_material" >/dev/null
+
 echo 'ok - accepted advisor plan is persisted verbatim inside the implementer brief'
+echo 'ok - advisor terminal and plan verdicts share the verdict classification file'

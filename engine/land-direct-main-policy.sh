@@ -138,9 +138,46 @@ skip_ci_test_reference_exemption() {
 }
 
 test_file_references_path() {
-  local commit="$1" changed_file="$2"
-  git grep -z -I -l -F -e "$changed_file" "$commit" -- \
-    ':(glob)**/*.test.*' ':(glob)**/tests/**'
+  local commit="$1" changed_file="$2" grep_status test_entry test_file source stripped repo_root helper_path candidates_file
+  local -a candidates=()
+  repo_root="$(git rev-parse --show-toplevel)" || return 2
+  helper_path="$land_script_dir/source-comments.mjs"
+  candidates_file="$(mktemp "${TMPDIR:-/tmp}/zf-land-skip-ci-candidates.XXXXXX")" || return 2
+  if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
+    ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$candidates_file"; then
+    mapfile -d '' -t candidates < "$candidates_file"
+  else
+    grep_status=$?
+    rm -f -- "$candidates_file"
+    return "$grep_status"
+  fi
+  rm -f -- "$candidates_file"
+  for test_entry in "${candidates[@]}"; do
+    test_file="${test_entry#${commit}:}"
+    source="$(git show "$commit:$test_file")" || return 2
+    if ! stripped="$(printf '%s' "$source" | \
+      ZF_SOURCE_COMMENT_HELPER="$helper_path" ZF_SOURCE_COMMENT_PATH="$test_file" \
+        node --input-type=module -e '
+          import { pathToFileURL } from "node:url";
+          let source = "";
+          for await (const chunk of process.stdin) source += chunk;
+          const helper = await import(pathToFileURL(process.env.ZF_SOURCE_COMMENT_HELPER));
+          const testPath = process.env.ZF_SOURCE_COMMENT_PATH;
+          const kind = helper.sourceCommentKind(testPath);
+          if (!kind) throw new Error(`unsupported test file source kind: ${testPath}`);
+          const stripped = helper.stripSourceComments(kind, source, testPath);
+          if (typeof stripped !== "string") throw new Error(`could not strip comments from ${testPath}`);
+          process.stdout.write(stripped);
+        ')"; then
+      printf 'land-direct-main: could not strip source comments from test file=%s\n' "$test_file" >&2
+      return 2
+    fi
+    if grep -F -q -e "$changed_file" <<< "$stripped"; then
+      printf '%s\0' "$test_entry"
+      return 0
+    fi
+  done
+  return 1
 }
 
 refuse_skip_ci_test_references() {
@@ -153,7 +190,8 @@ refuse_skip_ci_test_references() {
   matches_file="$(mktemp "${TMPDIR:-/tmp}/zf-land-skip-ci-tests.XXXXXX")" || return 1
   while IFS= read -r commit; do
     subject="$(git show -s --format=%s "$commit")" || { rm -f -- "$matches_file"; return 1; }
-    [[ "${subject,,}" == '[skip ci]'* ]] || continue
+    message="$(git show -s --format=%B "$commit")" || { rm -f -- "$matches_file"; return 1; }
+    if ! grep -Eqi '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^[[:space:]]*skip-checks:[[:space:]]*true[[:space:]]*$' <<< "$message"; then continue; fi
     changed_files=()
     while IFS= read -r -d '' changed_file; do changed_files+=("$changed_file"); done \
       < <(git diff-tree --root --no-commit-id --name-only --no-renames -r -z "$commit")
@@ -183,38 +221,6 @@ refuse_skip_ci_test_references() {
     done
   done <<< "$commits"
   rm -f -- "$matches_file"
-}
-
-ci_running_test_referenced_change() {
-  local range="$1" lane="$2" commit message changed_file grep_status commit_test_reference
-  local -a changed_files=()
-  local commits
-  commits="$(git rev-list --reverse "$range")" || return 1
-  [[ -n "$commits" ]] || return 1
-  while IFS= read -r commit; do
-    message="$(git show -s --format=%B "$commit")" || return 1
-    if grep -Eqi '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^[[:space:]]*skip-checks:[[:space:]]*true[[:space:]]*$' <<< "$message"; then
-      return 1
-    fi
-    changed_files=()
-    while IFS= read -r -d '' changed_file; do changed_files+=("$changed_file"); done \
-      < <(git diff-tree --root --no-commit-id --name-only --no-renames -r -z "$commit")
-    ((${#changed_files[@]} > 0)) || return 1
-    commit_test_reference=0
-    for changed_file in "${changed_files[@]}"; do
-      if test_file_references_path "$commit" "$changed_file" >/dev/null; then
-        commit_test_reference=1
-        break
-      else
-        grep_status=$?
-        ((grep_status == 1)) || return "$grep_status"
-      fi
-    done
-    if ((commit_test_reference == 0)) && [[ "$lane" != documentation-direct-main ]]; then
-      return 1
-    fi
-  done <<< "$commits"
-  return 0
 }
 
 build_json_pin_only() {

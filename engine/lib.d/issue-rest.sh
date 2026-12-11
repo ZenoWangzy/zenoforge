@@ -12,17 +12,33 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/gh-tick-cache.sh"
 #   Nonzero with no stdout when the number is not a positive integer, the repo is unknown, either
 #   API call fails, the number is a pull request (gh issue view refused those too), or the answer is
 #   not a well-formed issue. A caller must treat that as unreadable and must not pick a branch from it.
-issue_rest_view() {
-  local n="${1:-}" repo="${2:-${REPO:-}}" want_comments="${3:-}" issue comments='[]' since
+issue_rest_view() (
+  local n="${1:-}" repo="${2:-${REPO:-}}" want_comments="${3:-}" issue since page=1 page_url page_file comments_file=/dev/null comments_jsonl comments_count tmp_dir
   [[ "$n" =~ ^[1-9][0-9]*$ && -n "$repo" ]] || return 2
   issue="$(gh api "repos/$repo/issues/$n" 2>/dev/null)" || return 1
   if [[ "$want_comments" == comments ]]; then
+    tmp_dir="$(mktemp -d)" || return 1
+    trap '[[ -z "$tmp_dir" ]] || rm -rf -- "$tmp_dir"' EXIT
+    comments_file="$tmp_dir/comments.json"
     since="$(jq -r '.created_at // "1970-01-01T00:00:00Z"' <<< "$issue")" || return 1
-    comments="$(gh api "repos/$repo/issues/$n/comments?per_page=100&since=$since" 2>/dev/null)" || return 1
+    page_file="$tmp_dir/page.json"
+    comments_jsonl="$tmp_dir/comments.jsonl"
+    : > "$comments_jsonl" || return 1
+    while :; do
+      page_url="repos/$repo/issues/$n/comments?per_page=100&since=$since"
+      (( page == 1 )) || page_url+="&page=$page"
+      gh api "$page_url" > "$page_file" 2>/dev/null || return 1
+      jq -e 'type == "array"' "$page_file" >/dev/null 2>&1 || return 1
+      jq -c '.[]' "$page_file" >> "$comments_jsonl" || return 1
+      comments_count="$(jq -r 'length' "$page_file")" || return 1
+      [[ "$comments_count" == 100 ]] || break
+      page=$((page + 1))
+    done
+    jq -sc '.' "$comments_jsonl" > "$comments_file" || return 1
   fi
   # Comments are unbounded (every page of a long thread), so they go through a file, not argv (jq-arg-safety.test.sh).
-  jq -ce --rawfile comments_raw <(printf '%s' "$comments") --argjson n "$n" --argjson with_comments "$([[ "$want_comments" == comments ]] && echo true || echo false)" '
-    ($comments_raw | fromjson) as $comments
+  jq -ce --rawfile comments_raw "$comments_file" --argjson n "$n" --argjson with_comments "$([[ "$want_comments" == comments ]] && echo true || echo false)" '
+    ($comments_raw | if $with_comments then fromjson else [] end) as $comments
     | select(type == "object" and .number == $n and (.pull_request | not)
       and (.state | IN("open", "closed")) and (.labels | type == "array") and all(.labels[]; type == "object" and (.name | type == "string"))
       and ($comments | type == "array") and all($comments[]; type == "array" or type == "object"))
@@ -31,7 +47,7 @@ issue_rest_view() {
        closedAt: .closed_at, labels: [.labels[] | {name}]}
       + (if $with_comments then {comments: [$comments | flatten[] | {id: .node_id, body: (.body // ""), createdAt: .created_at, url: .html_url, author: {login: .user.login}}]} else {} end)
   ' <<< "$issue"
-}
+)
 
 issue_rest_list_fetch() (
   local fetch="$1" repo="$2" state="$3" label="$4" limit="$5" page=1 url label_arg tmp_dir rows_file page_file rows_count=0 page_count

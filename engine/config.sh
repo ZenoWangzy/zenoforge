@@ -411,6 +411,7 @@ zf_factory_resolve() {
   [[ $# -eq 0 ]] || return 2
   local name="${ZF_FACTORY_NAME:-}" config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/factories.json}"
   local configured_path="${ZF_FACTORY_CONFIG_FILE:-}" matches resolved target_repository issue_provider issue_repository engine_selector state_root control_record
+  local test_mode="${ZF_AGENT_TEST_MODE:-0}" test_repository="${ZF_REPO:-}"
   if [[ -n "$name" && ! "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
     zf_factory_config_error "$name" 'invalid stable name'
     return 1
@@ -421,7 +422,7 @@ zf_factory_resolve() {
   fi
   if [[ -f "$config_file" ]]; then
     [[ -n "$name" ]] || { zf_factory_config_error '' 'identity is required'; return 1; }
-    resolved="$(jq -er --arg name "$name" '
+    resolved="$(jq -er --arg name "$name" --arg test_mode "$test_mode" --arg test_repository "$test_repository" '
       def valid_name: type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$");
       def valid_repo: type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
       def valid_path: type == "string" and test("^/[^[:cntrl:]]+$") and (endswith("/") | not)
@@ -434,7 +435,9 @@ zf_factory_resolve() {
         and ($factory.issue_tracker | type == "object" and keys == ["provider", "repository"])
         and $factory.issue_tracker.provider == "github"
         and ($factory.issue_tracker.repository | valid_repo)
-        and ($factory.issue_tracker.repository | ascii_downcase == "zenowangzy/zenoforge")
+        and (($factory.issue_tracker.repository | ascii_downcase) == "zenowangzy/zenoforge"
+          or ($test_mode == "1" and ($test_repository | valid_repo)
+            and ($factory.issue_tracker.repository | ascii_downcase) == ($test_repository | ascii_downcase)))
         and ($factory.engine_selector | type == "string" and (. == "stable" or . == "candidate" or test("^[0-9a-f]{40}$")))
         and ($factory.state_root | valid_path and . != "/")
         and ($factory.control_record | valid_path and startswith($factory.state_root + "/"))

@@ -43,6 +43,8 @@ repo="$fixture/repo"
 file_calls="$fixture/file-api-calls"
 check_calls="$fixture/check-runs-api-calls"
 workflow_run_calls="$fixture/workflow-run-api-calls"
+engine_repo_identity=example-owner/engine-fixture
+suite_calls="$fixture/check-suites-api-calls"
 mkdir -p "$repo" "$fixture"
 git init -q -b main "$repo"
 git -C "$repo" config user.name 'Merge Helper Test'
@@ -53,6 +55,38 @@ git -C "$repo" commit -qm 'fixture head'
 sha="$(git -C "$repo" rev-parse HEAD)"
 
 fail() { printf 'merge-pr-helper.test.sh: %s\n' "$*" >&2; exit 1; }
+trusted_validator_fixture="$fixture/trusted-validator"
+trusted_validator_origin="$trusted_validator_fixture/origin.git"
+trusted_validator_seed="$trusted_validator_fixture/seed"
+trusted_validator_clone="$trusted_validator_fixture/clone"
+mkdir -p "$trusted_validator_fixture"
+git init --bare -q --initial-branch=main "$trusted_validator_origin"
+git init -q -b main "$trusted_validator_seed"
+git -C "$trusted_validator_seed" config user.name 'Merge Helper Test'
+git -C "$trusted_validator_seed" config user.email merge-helper-test@example.invalid
+mkdir -p "$trusted_validator_seed/engine"
+printf 'process.stdout.write("trusted-main-validator\\n");\n' > "$trusted_validator_seed/engine/update-branch-reuse.mjs"
+git -C "$trusted_validator_seed" add engine/update-branch-reuse.mjs
+git -C "$trusted_validator_seed" commit -qm 'trusted main validator'
+git -C "$trusted_validator_seed" remote add origin "$trusted_validator_origin"
+git -C "$trusted_validator_seed" push -q -u origin main
+git -C "$trusted_validator_seed" checkout -q -b agent/untrusted-validator
+printf 'process.stdout.write("pull-request-validator\\n");\n' > "$trusted_validator_seed/engine/update-branch-reuse.mjs"
+git -C "$trusted_validator_seed" commit -qam 'pull request validator'
+git -C "$trusted_validator_seed" checkout -q main
+printf 'main change\n' > "$trusted_validator_seed/main.txt"
+git -C "$trusted_validator_seed" add main.txt
+git -C "$trusted_validator_seed" commit -qm 'main change'
+git -C "$trusted_validator_seed" checkout -q agent/untrusted-validator
+git -C "$trusted_validator_seed" merge -q --no-ff main -m 'merge main into pull request'
+trusted_validator_head=$(git -C "$trusted_validator_seed" rev-parse HEAD)
+git -C "$trusted_validator_seed" push -q origin main
+git -C "$trusted_validator_seed" push -q origin HEAD:refs/pull/17/head
+git clone -q "$trusted_validator_origin" "$trusted_validator_clone"
+trusted_validator_result=$(TRAP_FIXTURE_REPO="$trusted_validator_clone" merge_pr_update_branch_reuse 17 "$trusted_validator_head") \
+  || fail 'update-branch receipt validator refused a valid trusted-main fixture'
+[[ $trusted_validator_result == trusted-main-validator ]] \
+  || fail "update-branch receipt used the PR validator instead of origin/main: $trusted_validator_result"
 assert_refuses() {
   local expected="$1" output
   if merge_pr_gate 17 "$sha" "$repo" > "$fixture/gate-output" 2>&1; then
@@ -117,6 +151,8 @@ PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 PR_REST_STATUS='{"statuses":[]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"id":7,"check_suite_id":11,"name":"cli-tests","status":"queued"}]}'
+PR_REST_SUITES='{"check_suites":[]}'
+PR_REPO_API_ERROR=0
 pr_view_head_sha() {
   local digest
   digest="$(printf '%s\0%s\0%s' "${PR_CI_HEAD:-$PR_HEAD}" "$PR_FILES" "${PR_HEAD_DATE:-}" | sha256sum)" || return 1
@@ -237,6 +273,7 @@ gh() {
           fi
           ;;
         'repos/{owner}/{repo}')
+          [[ "$PR_REPO_API_ERROR" != 1 ]] || { printf 'fixture repository lookup failed\n' >&2; return 1; }
           printf '{"full_name":"%s","default_branch":"main"}\n' "$PR_REPO_NAME"
           ;;
         'repos/{owner}/{repo}/pulls?state=open&base='*)
@@ -257,6 +294,10 @@ gh() {
         'repos/{owner}/{repo}/actions/runs?head_sha='*)
           printf '%s\n' "$*" >> "$workflow_run_calls"
           printf '%s\n' "$PR_REST_ACTIONS"
+          ;;
+        'repos/{owner}/{repo}/commits/'*'/check-suites?per_page=100')
+          printf '%s\n' "$*" >> "$suite_calls"
+          printf '%s\n' "$PR_REST_SUITES"
           ;;
         'repos/{owner}/{repo}/actions/workflows/engine-tests.yml/runs?head_sha='*)
           if [[ -n "${PR_ENGINE_RUNS:-}" ]]; then printf '%s\n' "$PR_ENGINE_RUNS"; else jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed",created_at:"2026-11-29T00:00:00Z"}]}'; fi
@@ -338,7 +379,9 @@ PR_REST_RUNS='{"check_runs":[]}'
 PR_GRAPHQL_DOWN=1
 PR_REST_RUNS="$(jq -cn '{check_runs: ([range(0;8) | {name: "suites (\(.))", html_url:("https://example.invalid/actions/runs/1234/job/\(1000 + .)"), check_suite: {id: (100 + .)}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}] + [{name: "cli", check_suite: {id: 99}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}])}')"
 PR_REST_ACTIONS="$(jq -cn '{workflow_runs: ([range(0;8) | {check_suite_id: (100 + .), name: "engine-tests"}] + [{check_suite_id: 99, name: "cli-tests"}])}')"
-count="$(merge_pr_ci_green_check_count 17 "$sha" true 2>"$fixture/ci-count-error")" || fail "REST rollup did not count the engine gate: $(cat "$fixture/ci-count-error")"
+if ! count="$(merge_pr_ci_green_check_count 17 "$sha" true 2>"$fixture/ci-count-error")"; then
+  fail "REST rollup did not count the engine gate (output: $count; stderr: $(cat "$fixture/ci-count-error"))"
+fi
 [[ "$count" == 9 ]] || fail "REST engine gate counted $count checks, want 9"
 PR_REST_RUNS="$(jq -c '.check_runs[3].conclusion = "failure"' <<<"$PR_REST_RUNS")"
 if merge_pr_ci_green_check_count 17 "$sha" true >/dev/null 2>&1; then fail 'a failed shard passed the REST engine gate'; fi
@@ -404,6 +447,57 @@ check_output="$(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/gh-calls")" == $'view:pr view 17 --json headRefOid\nchecks:pr checks 17 --json bucket,name\nview:pr view 17 --json headRefOid' ]] \
   || fail "gh pr checks error made unexpected gh calls: $(cat "$fixture/gh-calls")"
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'gh pr checks error reached merge'
+PR_REST_RUNS='{"check_runs":[]}'
+PR_REST_STATUS='{"statuses":[]}'
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES='{"check_suites":[]}'
+printf '1\n' > "$fixture/no-checks-left"
+: > "$check_calls"
+: > "$suite_calls"
+if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an empty check-run head with no Actions runs reached merge'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *'could not read PR checks as JSON'* && "$check_output" == *'refuse:merge-pr:transient' ]] \
+  || fail "an empty check-run head without runs changed today's refusal: $check_output"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'an empty check-run head reached merge'
+PR_REST_ACTIONS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:7,head_sha:$sha,status:"queued"}]}')"
+printf '1\n' > "$fixture/no-checks-left"
+: > "$check_calls"
+: > "$workflow_run_calls"
+: > "$suite_calls"
+if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'a queued Actions run without check-runs reached merge'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *"pending checks: Actions run for $PR_HEAD has not reported check-runs"* \
+  && "$check_output" == *'refuse:merge-pr:pending' \
+  && "$check_output" != *'could not read PR checks as JSON'* ]] \
+  || fail "a queued Actions run without check-runs did not return pending: $check_output"
+grep -Fq "actions/runs?head_sha=$PR_HEAD&per_page=100" "$workflow_run_calls" \
+  || fail "the queued check-run head did not read Actions runs for $PR_HEAD"
+[[ ! -s "$suite_calls" ]] || fail 'a queued Actions run did not short-circuit the check-suite fallback'
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'a queued Actions run without check-runs reached merge'
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES="$(jq -cn --arg sha "$PR_HEAD" '{check_suites:[{head_sha:$sha,status:"in_progress"}]}')"
+printf '1\n' > "$fixture/no-checks-left"
+: > "$check_calls"
+: > "$workflow_run_calls"
+: > "$suite_calls"
+if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an in-progress check suite without check-runs reached merge'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *"pending checks: Actions run for $PR_HEAD has not reported check-runs"* \
+  && "$check_output" == *'refuse:merge-pr:pending' ]] \
+  || fail "an in-progress check suite without check-runs did not return pending: $check_output"
+grep -Fq "commits/$PR_HEAD/check-suites?per_page=100" "$suite_calls" \
+  || fail "the missing-run-list case did not read check suites for $PR_HEAD"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'an in-progress check suite without check-runs reached merge'
+PR_REPO_API_ERROR=1
+if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an unreadable merge repository reached check processing'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *'command: gh api "repos/{owner}/{repo}"'* \
+  && "$check_output" == *'stderr: fixture repository lookup failed'* \
+  && "$check_output" == *'refuse:merge-pr:transient' ]] \
+  || fail "repository lookup refusal omitted its command or stderr: $check_output"
+PR_REPO_API_ERROR=0
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES='{"check_suites":[]}'
 # Checks that register late: "no checks reported" twice, then JSON, must proceed to merge.
 sleep() { printf 'sleep:%s\n' "$1" >> "$fixture/sleep-calls"; }
 PR_CHECKS='[]'
@@ -505,6 +599,7 @@ cp "$MODEL_POLICY_TEST_REPO/engine/test-exit-trap-check.sh" "$trap_repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/engine/test-bootstrap-check.sh" "$trap_repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/tools/comment-ratchet.mjs" "$trap_repo/tools/"
 cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$trap_repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/engine/source-comments.mjs" "$trap_repo/engine/"
 {
   printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail'
   printf '%s\n' 'source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"'
@@ -574,7 +669,8 @@ PR_HEAD="$rsha"
 PR_CI_HEAD="$rsha"
 rm -rf "$receipt_dir"
 PR_CI_ROLLUP="$(ci_rollup)"
-PR_REPO_NAME=ZenoWangzy/zenoforge
+ZF_ENGINE_REPO="$engine_repo_identity"
+PR_REPO_NAME="$engine_repo_identity"
 PR_FILES='["tools/merge-pr.sh"]'
 PR_CHECKS='[{"name":"suites (0)","bucket":"pending"}]'
 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
@@ -631,7 +727,8 @@ rm -f "$receipt_dir/$rsha"
 merge_pr_scheduler_prelude() { merge_pr_with_tree "$1" merge_pr_prelude_in; }
 merge_pr_static_scans() { return 0; }
 merge_pr_review_family() { return 0; }
-PR_REPO_NAME=ZenoWangzy/zenoforge
+ZF_ENGINE_REPO="$engine_repo_identity"
+PR_REPO_NAME="$engine_repo_identity"
 PR_BODY=$'## prior-art\nno external prior art: test fixture\n'
 PR_CHECKS='[]'
 PR_FILES='["tools/quick-land.sh"]'
@@ -762,6 +859,43 @@ expect_receipt_merge 'check-runs finds the completed engine-tests run'
 PR_REST_RUNS='{"check_runs":[]}'
 PR_ENGINE_RUN_DETAILS=''
 expect_receipt_refusal 'no engine-tests run at the head' 'pending checks: engine-tests run not started'
+PR_FILES='["engine/update-branch-reuse.mjs"]'
+PR_ENGINE_RUNS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed",conclusion:"success"}]}')"
+PR_ENGINE_JOBS="$(jq -cn --arg sha "$PR_HEAD" '{total_count:4,jobs:[{id:999,run_id:1234,head_sha:$sha,run_attempt:1,name:"select",status:"completed",conclusion:"success",steps:[{name:"Set up job",status:"completed",conclusion:"success"},{name:"Run actions/checkout@v4",status:"completed",conclusion:"success"},{name:"Run actions/setup-node@v4",status:"completed",conclusion:"success"},{name:"Check ADR number collisions",status:"completed",conclusion:"success"},{name:"Run full_suite=false",status:"completed",conclusion:"success"},{name:"Confirm update-branch reuse marker",status:"completed",conclusion:"success"},{name:"Run actions/upload-artifact@v4",status:"completed",conclusion:"success"},{name:"Post Run actions/setup-node@v4",status:"completed",conclusion:"success"},{name:"Post Run actions/checkout@v4",status:"completed",conclusion:"success"},{name:"Complete job",status:"completed",conclusion:"success"}]},{id:1000,run_id:1234,head_sha:$sha,run_attempt:1,name:"suites",status:"completed",conclusion:"skipped",steps:[]},{id:1001,run_id:1234,head_sha:$sha,run_attempt:1,name:"tighten-ratchet-baselines",status:"completed",conclusion:"skipped",steps:[]},{id:1002,run_id:1234,head_sha:$sha,run_attempt:1,name:"tighten-ratchet-baselines",status:"completed",conclusion:"skipped",steps:[]}]}')"
+PR_CI_ROLLUP='[{"__typename":"CheckRun","name":"cla","workflowName":"CLA","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"select","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"suites","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"tighten-ratchet-baselines","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"tighten-ratchet-baselines","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SKIPPED"}]'
+merge_pr_update_branch_reuse() {
+  [[ ${PR_UPDATE_BRANCH_REUSE_RESULT:-} == success ]] || return 1
+  printf '%s\n' '{"previousHead":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mainSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","prRunId":101,"mainRunId":202}'
+}
+PR_UPDATE_BRANCH_REUSE_RESULT=success
+merge_pr_test_receipt_ok 17 true "$PR_HEAD" >"$fixture/check-output" 2>&1 \
+  || fail "pure update-branch head did not reuse prior green suites without a full suite: $(cat "$fixture/check-output")"
+[[ "$(cat "$fixture/check-output")" == *'receipt: update-branch reused PR aaaaaaaaaaaa and main bbbbbbbbbbbb'* ]] \
+  || fail "update-branch reuse was not reported: $(cat "$fixture/check-output")"
+if ! count="$(merge_pr_ci_green_check_count 17 "$PR_HEAD" true 2>"$fixture/check-output")"; then
+  fail "strict receipt rejected the real-shape reuse run: $(cat "$fixture/check-output")"
+fi
+[[ "$count" == 5 ]] || fail "strict reuse receipt counted $count current checks, want 5"
+reuse_rollup=$PR_CI_ROLLUP
+PR_CI_ROLLUP="$(jq -c '. + [{__typename:"CheckRun",name:"suites (3)",workflowName:"engine-tests",status:"COMPLETED",conclusion:"SKIPPED"}]' <<<"$PR_CI_ROLLUP")"
+if merge_pr_ci_green_check_count 17 "$PR_HEAD" true >"$fixture/check-output" 2>&1; then
+  fail 'strict reuse receipt accepted an unrelated skipped suite'
+fi
+[[ "$(cat "$fixture/check-output")" == *'failed checks: suites (3)'* ]] \
+  || fail "strict reuse receipt did not reject an unrelated skipped suite: $(cat "$fixture/check-output")"
+PR_CI_ROLLUP=$reuse_rollup
+PR_ENGINE_JOBS="$(jq -c '(.jobs[0].steps | map(if .name == "Confirm update-branch reuse marker" then .conclusion="failure" | .status="completed" else . end)) as $steps | .jobs[0].steps=$steps' <<<"$PR_ENGINE_JOBS")"
+expect_receipt_refusal 'reuse run without a successful marker' 'could not read engine-tests suite selection'
+PR_ENGINE_JOBS="$(jq -c '(.jobs[0].steps | map(if .name == "Confirm update-branch reuse marker" then .conclusion="success" else . end)) as $steps | .jobs[0].steps=$steps' <<<"$PR_ENGINE_JOBS")"
+PR_FILES='["engine/update-branch-reuse.mjs","engine/extra.txt"]'
+PR_UPDATE_BRANCH_REUSE_RESULT=none
+expect_receipt_refusal 'extra file change without CI' 'pending checks: engine-tests run not started'
+if merge_pr_ci_green_check_count 17 "$PR_HEAD" true >"$fixture/check-output" 2>&1; then
+  fail 'strict receipt accepted an update-branch head with an extra file change'
+fi
+[[ "$(cat "$fixture/check-output")" == *'pending checks: engine-tests run not started'* ]] \
+  || fail "strict receipt did not require CI for the extra file change: $(cat "$fixture/check-output")"
+PR_FILES='["tools/pin-fail-triage.sh"]'
 unset PR_ENGINE_RUNS
 pending_run="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"in_progress"}]}')"
 PR_ENGINE_RUNS="$pending_run" expect_receipt_refusal 'unfinished engine-tests run' 'pending checks: engine-tests run'
@@ -954,7 +1088,6 @@ for path in .github/workflows/engine-tests.yml tools/run-engine-tests.sh .zenofo
   merge_pr_scheduler_prelude_ok 17 || fail "green CI did not skip the prelude for a PR touching $path"
   [[ ! -s "$fixture/prelude-calls" ]] || fail "CI suite-selection file $path ran the prelude despite green CI"
 done
-# A real prelude timeout reports its exit code and the 900-second bound.
 (
   source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
   merge_pr_root() { printf '%s\n' "$repo"; }
@@ -1098,3 +1231,83 @@ PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 
 echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or unreadable checks, allows pending checks, applies exact named overrides, requires a prior-art section unless test-only or overridden'
+
+repo_context_dir="$fixture/repo-context"
+repo_context_checkout="$fixture/repo-context-checkout"
+repo_context_bin="$fixture/repo-context-bin"
+repo_context_calls="$fixture/repo-context-calls"
+repo_context_output="$fixture/repo-context-output"
+repo_context_runner="$fixture/repo-context-runner.sh"
+repo_context_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+mkdir -p "$repo_context_dir" "$repo_context_checkout" "$repo_context_bin"
+git -C "$repo_context_checkout" init -q
+git -C "$repo_context_checkout" remote add origin https://github.com/checkout-owner/checkout-repo.git
+cat > "$repo_context_bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf 'GH_REPO=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "$PR_GH_CALLS"
+case "$*" in
+  'api repos/{owner}/{repo}') printf '{"full_name":"%s"}\n' "$GH_REPO" ;;
+  'pr view 17 --json headRefOid') printf '{"headRefOid":"%s"}\n' "$PR_GH_HEAD" ;;
+  'pr checks 17 --json bucket,name') printf '[]\n' ;;
+  'api repos/{owner}/{repo}/pulls/17') printf '{"state":"open"}\n' ;;
+  'pr merge 17 --squash --delete-branch --match-head-commit '*) exit 0 ;;
+  *) exit 64 ;;
+esac
+GH
+chmod +x "$repo_context_bin/gh"
+cat > "$repo_context_runner" <<'RUNNER'
+#!/usr/bin/env bash
+set -euo pipefail
+source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
+check_repo_context_scope() {
+  if [[ -n "${PR_EXPECTED_CALLER_REPO:-}" ]]; then
+    [[ "${GH_REPO:-}" == "$PR_EXPECTED_CALLER_REPO" ]] || exit 91
+  else
+    [[ ${GH_REPO+x} != x ]] || exit 92
+  fi
+}
+check_repo_context_scope
+merge_pr_prior_art_ok() { return 0; }
+merge_pr_bootstrap_ok() { return 0; }
+merge_pr_test_receipt_ok() { return 0; }
+merge_pr_size_ok() { return 0; }
+merge_pr_gate_ci_ok() { return 0; }
+merge_pr_scheduler_prelude_ok() { return 0; }
+merge_pr_static_scans_ok() { return 0; }
+merge_pr_review_family_ok() { return 0; }
+merge_pr_suite_delete_ok() { return 0; }
+merge_pr_revert_ok() { return 0; }
+merge_pr_retarget_children() { return 0; }
+merge_pr_pin_dry_ok() { return 0; }
+merge_pr_cancel_ci() { return 0; }
+land_pr_prompt_byte_budget_check() { return 0; }
+land_merge_lane_assert() { return 0; }
+merge_pr_checks_and_merge 17
+check_repo_context_scope
+RUNNER
+chmod +x "$repo_context_runner"
+run_repo_context() {
+  local expected="$1" cwd="$2" configured="${3:-}" expected_call
+  : > "$repo_context_calls"
+  if [[ -n "$configured" ]]; then
+    (cd "$cwd" && env -u GH_REPO GH_REPO="$configured" PR_EXPECTED_CALLER_REPO="$configured" PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
+      || fail "merge-pr failed with caller repo $configured: $(cat "$repo_context_output")"
+  else
+    (cd "$cwd" && env -u GH_REPO -u PR_EXPECTED_CALLER_REPO PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
+      || fail "merge-pr failed with repository $expected: $(cat "$repo_context_output")"
+  fi
+  for expected_call in \
+    "GH_REPO=$expected api repos/{owner}/{repo}" \
+    "GH_REPO=$expected pr view 17 --json headRefOid" \
+    "GH_REPO=$expected pr checks 17 --json bucket,name" \
+    "GH_REPO=$expected api repos/{owner}/{repo}/pulls/17" \
+    "GH_REPO=$expected pr merge 17 --squash --delete-branch --match-head-commit $repo_context_head"; do
+    grep -Fxq "$expected_call" "$repo_context_calls" || fail "merge-pr did not use repository $expected for '$expected_call': $(cat "$repo_context_calls")"
+  done
+  [[ "$(grep -Fxc "merge-pr: using repository $expected" "$repo_context_output")" == 1 ]] \
+    || fail "merge-pr did not log repository $expected exactly once: $(cat "$repo_context_output")"
+}
+run_repo_context ZenoWangzy/zenoforge "$repo_context_dir"
+run_repo_context checkout-owner/checkout-repo "$repo_context_checkout"
+run_repo_context explicit-owner/explicit-repo "$repo_context_checkout" explicit-owner/explicit-repo
+echo 'PASS merge-pr scopes repository selection to the merge call and uses it for API, PR view, checks, and merge'

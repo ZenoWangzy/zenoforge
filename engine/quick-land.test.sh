@@ -279,8 +279,7 @@ land 1 --test "bash $test_env_root/move-main.sh run.sh" --prior-art "$pa" 'same 
 [[ "$(git log -1 --format=%s origin/main)" == 'move run.sh' ]] || fail 'main moved on the same file: the change landed anyway'
 git branch --list 'quick/*' | grep -q . || fail 'the refused replay did not keep its branch'
 reset_fixture
-# A suite this land ran changed on main: that suite runs again on the replayed tree (2026-11-20: 985 and the paused-tick
-# fix each lost 20-40 min runs to suite-only overlap); red refuses, green lands.
+# A suite this land ran changed on main: that suite runs again on the replayed tree; red refuses, green lands.
 printf 'echo stale suite\n' > run.sh
 land 1 --test "bash $test_env_root/move-main.sh engine/old.test.sh" --test 'bash engine/old.test.sh' --prior-art "$pa" 'ran suite moved'
 [[ "$(git log -1 --format=%s origin/main)" == 'move engine/old.test.sh' ]] || fail 'main moved a suite red: the change landed without a green rerun'

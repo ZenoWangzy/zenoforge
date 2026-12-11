@@ -39,12 +39,10 @@ retained_issues = [{"number": 31, "title": "t31", "state": "OPEN", "labels": lab
 retained_units = [{"id": "issue-%d" % n, "issue": n, "stage": "merged", "history": []} for n in (31, 32, 33)]
 stages = lambda **kw: {i["issue"]: i["stage"] for i in F.build(retained_units, retained_issues, [], kw.pop("acc", []), now, **kw)["items"]}
 assert stages(retained={31: iso(60), 32: iso(60)}) == {31: 3, 32: 3}, "a retained hold reaches 上线 even when its labels lack awaiting-release"
-# Incident 2026-11-09: #4530 was outside the truncated GitHub rows, so its unit labels (no awaiting-release) decided the stage.
 stale_units = [{"id": "issue-34", "issue": 34, "title": "t34", "stage": "merged", "labels": ["focus"], "history": []}]
 assert [(i["issue"], i["stage"]) for i in F.build(stale_units, [], [], [], now, retained={34: iso(60)})["items"]] == [(34, 3)]
 assert stages(retained={31: iso(60)}, acc=[{"issue": 31, "sha": "a" * 40, "at": iso(30)}])[31] == 4, "release-closer reaches 验收"
 assert stages()[31] == 2, "no retained event leaves 进 main"
-# Incident 2026-11-09 (after #771): by-number rows brought ops tickets (bug,awaiting-release, filed by github-actions) onto the ladder.
 ops = [{"number": 35, "title": "post-land red", "state": "OPEN", "labels": lab("bug", "awaiting-release")}]
 held_ft = [{"number": 36, "title": "t36", "state": "OPEN", "labels": lab("founder-test", "awaiting-release")}]
 got = {i["issue"]: i["stage"] for i in F.build([], ops + held_ft, [], [], now, retained={35: iso(60), 36: iso(60)})["items"]}
@@ -170,7 +168,7 @@ def collect_for(units):
     fake["graphql_numbers"] = []
     fake["graphql_response"] = None
     runtime = tempfile.mkdtemp()
-    result = F.collect(units, "ZenoWangzy/zenoforge", "/missing/rulings.json", runtime, tempfile.mkdtemp(), lib)
+    result = F.collect(units, "example-owner/engine-fixture", "/missing/rulings.json", runtime, tempfile.mkdtemp(), lib)
     return list(fake["graphql_numbers"]), result
 
 bad_row_calls, bad_row_result = collect_for([{"id": "3250-head-founder-reqs-graphql", "issue": 3250,
@@ -184,10 +182,10 @@ assert 2678 in {item["issue"] for item in queue_key_result["items"]} and 2740 no
 worker_key_calls, _ = collect_for([{"id": "zf-issue-n2932", "title": "issue-bound worker key",
                                     "stage": "implement-pending", "labels": ["focus"]}])
 assert worker_key_calls == [[2932]], worker_key_calls
-owner_repo_ref_calls, _ = collect_for([{"id": "queue-alpha", "title": "ZenoWangzy/zenoforge#3002",
+owner_repo_ref_calls, owner_repo_ref_result = collect_for([{"id": "queue-alpha", "title": "example-owner/engine-fixture#3002",
                                         "stage": "implement-pending", "labels": ["focus"]}])
-assert owner_repo_ref_calls == [[3002]], owner_repo_ref_calls
-short_repo_ref_calls, _ = collect_for([{"id": "queue-beta", "result": "Tracks zenoforge#3003",
+assert owner_repo_ref_calls == [[3002]] and 3002 in {item["issue"] for item in owner_repo_ref_result["items"]}, owner_repo_ref_result
+short_repo_ref_calls, _ = collect_for([{"id": "queue-beta", "result": "Tracks engine-fixture#3003",
                                         "stage": "implement-pending", "labels": ["focus"]}])
 assert short_repo_ref_calls == [[3003]], short_repo_ref_calls
 ledger_history.release_acceptances = real_release_acceptances
