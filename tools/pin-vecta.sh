@@ -212,6 +212,12 @@ else
 fi
 [[ -d "$source_snapshot" ]] || { echo "pin-vecta: pin snapshot is missing: $source_snapshot" >&2; exit 2; }
 cp -a -- "$source_snapshot/." "$worktree/"
+target_config_checkout=${args[1]}
+[[ -e "$target_config_checkout/.git" ]] || target_config_checkout=$agent_home/checkout
+if [[ -e "$target_config_checkout/.git" ]] && git -C "$target_config_checkout" cat-file -e HEAD:.zenoforge 2>/dev/null; then
+  git -C "$target_config_checkout" archive HEAD .zenoforge | tar -x -C "$worktree" --strip-components=1 \
+    || { echo 'pin-vecta: target .zenoforge cannot be read from the checkout' >&2; exit 2; }
+fi
 
 stage_migration_gate() {
   local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' target_repo_root='' target_agent_home='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
