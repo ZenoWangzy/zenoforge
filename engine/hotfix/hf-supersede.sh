@@ -7,7 +7,14 @@ if [[ ${1:-} == --dry-run ]]; then dry=1; shift; fi
 registry=$1 pr=$2 sha=$3
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
-config=$(zf_config_file hotfix.json) || { echo 'hf-supersede: hotfix.json unavailable' >&2; exit 1; }
+config=$(zf_config_file hotfix.json) || config=
+if [[ -z $config || $config != "$ZF_CONFIG_ROOT/hotfix.json" ]]; then
+  echo 'hf-supersede: target hotfix.json must define apply_dist' >&2; exit 1
+fi
+jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-supersede: invalid build configuration' >&2; exit 1; }
+if ! jq -e 'type == "object" and has("apply_dist")' "$config" >/dev/null 2>&1; then
+  echo 'hf-supersede: target hotfix.json must define apply_dist' >&2; exit 1
+fi
 jq -e '.apply_dist | (.host | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")) and (.host_env | type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.repo_env | type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.repo_home_relative | type == "string" and test("^[A-Za-z0-9_./-]+$") and (startswith("/") | not)) and (.package_dir | type == "string" and test("^[A-Za-z0-9_./-]+$") and (startswith("/") | not)) and (.container_path | type == "string" and test("^/[A-Za-z0-9_./-]+$")) and ([.install,.build] | all(.[]; type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))))' "$config" >/dev/null || { echo 'hf-supersede: invalid build configuration' >&2; exit 1; }
 mapfile -t fields < <(jq -r '.apply_dist | .host,.host_env,.repo_env,.repo_home_relative,.package_dir,.container_path' "$config")
 host=${fields[0]} host_env=${fields[1]} repo_env=${fields[2]} repo_relative=${fields[3]} package=${fields[4]} target=${fields[5]%/}
