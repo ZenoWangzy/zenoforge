@@ -1,0 +1,22 @@
+hold-allowlisted-requeue: rc=0 on_hold=false ruled=true release_records=1 requeues=1 rule_runs=1
+hold-stop-loss-approve-keeps-hold: rc=0 on_hold=false ruled=true release_records=0 requeues=1 rule_runs=1
+hold-pre-release-refused: rc=1 on_hold=true ruled=false release_records=0 requeues=1 rule_runs=0
+hold-rule-refused-after-release: rc=1 on_hold=false ruled=false release_records=1 requeues=1 rule_runs=1
+recut-round-1: needs-recut kind=none rounds=1
+recut-round-2: needs-recut kind=none rounds=2
+recut-round-3: on-hold kind=recut-loop rounds=2
+recut-after-hold-expiry: on-hold kind=recut-loop rounds=2
+flush-accepted: batches=2 queue=0 stage=implement a=1 b=1 c=1
+flush-batch-refused: batches=2 queue=0 stage=implement a=1 b=1 c=1
+cycle-handoff-3: 13
+cycle-handoff-4: 24
+cycle-handoff-2: none
+repair-1-round: rc=0 supervisor_calls=0 hard_escalated=false
+repair-2-rounds-no-plan: rc=1 supervisor_calls=1 hard_escalated=false
+repair-2-rounds-with-plan: rc=0 supervisor_calls=0 hard_escalated=true
+repair-after-hard-tier: rc=1 supervisor_calls=1 hard_escalated=true
+self-fix-0-fixes: stage=review-pending self_fix_pending=true
+self-fix-1-fix: stage=review-pending self_fix_pending=true
+self-fix-2-fixes: stage=repair-pending self_fix_pending=false
+dep-dead-repeat-park-dead-predecessor: stage=parked reason=dep-dead-repeat supervisor_calls=0 exit_candidates=0
+dep-dead-repeat-park-delivered-predecessor: stage=implement-pending reason=none supervisor_calls=0 exit_candidates=0
