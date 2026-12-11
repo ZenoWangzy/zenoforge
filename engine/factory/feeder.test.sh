@@ -44,10 +44,34 @@ EOF
 chmod +x "$FAKE_BIN/gh"
 export PATH="$FAKE_BIN:$PATH"
 gh() { "$FAKE_BIN/gh" "$@"; }
-source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
+
+resolve_feeder_fixture_identity() {
+  local configured
+  configured="$(
+    jq -er --arg name "$ZF_FACTORY_NAME" \
+      '.factories[] | select(.name == $name) | [.issue_tracker.repository, .state_root] | @tsv' \
+      "$ZF_FACTORY_CONFIG_FILE"
+  )"
+  IFS=$'\t' read -r ZF_FACTORY_ISSUE_REPOSITORY ZF_FACTORY_STATE_ROOT <<< "$configured"
+  ZF_FACTORY_CONFIGURED=1
+  ZF_FACTORY_HOST_STATE_ROOT="$ZF_FACTORY_STATE_ROOT/hosts/$ZF_HOST_ID"
+}
+source_feeder_fixture() {
+  source <(sed -e 's/^zf_factory_resolve /resolve_feeder_fixture_identity /' -e '/^tick=0/,$d' "$FEEDER_SRC")
+}
+
+single_state="$ZF_AGENT_TEST_ROOT/single-state"
+single_home="$ZF_AGENT_TEST_ROOT/single-home"
+single_config="$single_home/factories.json"
+mkdir -p "$single_home" "$single_state/scratch/factory"
+jq -n --arg state "$single_state" \
+  '{schema_version:1,factories:[{name:"single",target_repository:"owner/single-target",issue_tracker:{provider:"github",repository:"example-owner/engine-fixture"},engine_selector:"stable",state_root:$state,control_record:($state+"/PAUSE")}]}' \
+  > "$single_config"
+export AGENT_HOME="$single_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$single_config" ZF_FACTORY_NAME=single
+source_feeder_fixture
 intake
-grep -Fq 'issue list -R ZenoWangzy/zenoforge' "$FAKE_GH_LOG"
-grep -Fq 'repo:ZenoWangzy/zenoforge' "$FAKE_GH_LOG"
+grep -Fq 'issue list -R example-owner/engine-fixture' "$FAKE_GH_LOG"
+grep -Fq 'repo:example-owner/engine-fixture' "$FAKE_GH_LOG"
 grep -qx '991021 open PR' "$F/.intake-excluded"
 grep -qx 'opt-i991022 991022 -' "$F/queue.txt"
 grep -Fq 'api search/issues -X GET -f q=' "$FAKE_GH_LOG"
@@ -78,20 +102,6 @@ jq -n --arg state "$identity_state" --arg beta "$identity_beta_state" \
     {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"owner/beta-issues"},engine_selector:"stable",state_root:$beta,control_record:($beta+"/PAUSE")}
   ]}' \
   > "$identity_config"
-resolve_feeder_fixture_identity() {
-  local configured
-  configured="$(
-    jq -er --arg name "$ZF_FACTORY_NAME" \
-      '.factories[] | select(.name == $name) | [.issue_tracker.repository, .state_root] | @tsv' \
-      "$ZF_FACTORY_CONFIG_FILE"
-  )"
-  IFS=$'\t' read -r ZF_FACTORY_ISSUE_REPOSITORY ZF_FACTORY_STATE_ROOT <<< "$configured"
-  ZF_FACTORY_CONFIGURED=1
-  ZF_FACTORY_HOST_STATE_ROOT="$ZF_FACTORY_STATE_ROOT/hosts/$ZF_HOST_ID"
-}
-source_feeder_fixture() {
-  source <(sed -e 's/^zf_factory_resolve /resolve_feeder_fixture_identity /' -e '/^tick=0/,$d' "$FEEDER_SRC")
-}
 (
   unset WORKER_SCRATCH_ROOT FAKE_GH_FAIL_READY
   export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=alpha FAKE_GH_LOG="$identity_alpha_gh_log"

@@ -110,9 +110,79 @@ supply_cut_safe_public_text() {
   return 0
 }
 
+supply_cut_link_continuation() {
+  local repo="$1" epic="$2" continuation="$3" comment comments
+  comment="Supply cut continuation: #$continuation"
+  comments="$(supply_cut_gh api --paginate --slurp "repos/$repo/issues/$epic/comments?per_page=100")" || return 1
+  jq -e 'type == "array"' <<< "$comments" >/dev/null 2>&1 || return 1
+  if jq -e --arg body "$comment" 'any(.. | objects; .body? == $body)' <<< "$comments" >/dev/null 2>&1; then
+    return 0
+  fi
+  guarded_write gh issue comment "$epic" --repo "$repo" --body "$comment" >/dev/null || return 1
+}
+
+supply_cut_continuation_for_full_epic() {
+  local repo="$1" epic="$2" epic_json parent_url parent siblings marked number children child_count continuation=''
+  local sequence epic_title epic_body why continuation_title continuation_body created_url
+  epic_json="$(supply_cut_gh api "repos/$repo/issues/$epic")" || return 1
+  parent_url="$(jq -er '.parent_issue_url | select(type == "string" and length > 0)' <<< "$epic_json")" || return 1
+  [[ "$parent_url" == *"/repos/$repo/issues/"* ]] || return 1
+  parent="${parent_url##*/}"
+  [[ "$parent" =~ ^[1-9][0-9]*$ ]] || return 1
+  siblings="$(supply_cut_gh api "repos/$repo/issues/$parent/sub_issues?per_page=100")" || return 1
+  jq -e 'type == "array"' <<< "$siblings" >/dev/null 2>&1 || return 1
+  marked="$(jq -ce --argjson epic "$epic" '
+    [ .[]
+      | select(((.body // "") | split("\n") | index("Continuation of #" + ($epic | tostring))) != null)
+      | {issue:.,sequence:(try ((.title // "") | capture("\\(part (?<n>[1-9][0-9]*)\\)$").n | tonumber) catch 0)} ]
+  ' <<< "$siblings")" || return 1
+  while IFS= read -r number; do
+    [[ -n "$number" ]] || continue
+    children="$(supply_cut_gh api "repos/$repo/issues/$number/sub_issues?per_page=100")" || return 1
+    jq -e 'type == "array"' <<< "$children" >/dev/null 2>&1 || return 1
+    child_count="$(jq 'length' <<< "$children")" || return 1
+    if (( child_count < 100 )); then continuation="$number"; break; fi
+  done < <(jq -r '
+    [ .[] | ([.issue.labels[]? | if type == "string" then . else (.name // "") end]) as $labels
+      | select((.issue.state | ascii_upcase) == "OPEN"
+        and ($labels | index("roadmap-epic") != null)
+        and ($labels | index("on-hold") == null)
+        and ($labels | index("needs-info") == null)) ]
+    | sort_by(.sequence) | reverse | .[].issue.number
+  ' <<< "$marked")
+  if [[ -z "$continuation" ]]; then
+    child_count="$(jq 'length' <<< "$siblings")" || return 1
+    if (( child_count >= 100 )); then
+      echo "supply-cut-runner: full epic #$epic has no room for a sibling continuation under #$parent" >&2
+      return 1
+    fi
+    sequence="$(jq '[.[].sequence] | max // 0 | . + 1' <<< "$marked")" || return 1
+    epic_title="$(jq -er '.title | select(type == "string" and length > 0)' <<< "$epic_json")" || return 1
+    epic_body="$(jq -r '.body // ""' <<< "$epic_json")" || return 1
+    why="$(awk '
+      /^##[[:space:]]+Why[[:space:]]*$/ { found=1; next }
+      found && /^##[[:space:]]/ { exit }
+      found { print }
+    ' <<< "$epic_body")"
+    [[ -n "${why//[[:space:]]/}" ]] || return 1
+    continuation_title="$epic_title (part $sequence)"
+    continuation_body="Continuation of #$epic"$'\n\n'"## Why"$'\n\n'"$why"
+    supply_cut_safe_public_text "$continuation_title$continuation_body" || return 1
+    created_url="$(guarded_write gh issue create --repo "$repo" --title "$continuation_title" --body "$continuation_body" \
+      --label roadmap-epic --parent "$parent")" || return $?
+    [[ "$created_url" =~ /issues/([1-9][0-9]*)$ ]] || {
+      echo "supply-cut-runner: continuation create returned no issue URL for #$epic" >&2
+      return 1
+    }
+    continuation="${BASH_REMATCH[1]}"
+  fi
+  supply_cut_link_continuation "$repo" "$epic" "$continuation" || return 1
+  printf '%s\n' "$continuation"
+}
+
 supply_cut_apply_plan_inner() {
   local repo="$1" plan_file="$2" root="${3:-${ZF_REPO_DIR:-$PWD}}" ticket_count i epic title body term parent_json issue_hits pr_hits
-  local issue_summary pr_summary duplicate duplicates_checked full_body created_url
+  local issue_summary pr_summary duplicate duplicates_checked full_body created_url subissue_total file_parent
   [[ "$repo" =~ ^[^[:space:]]+/[^[:space:]]+$ ]] || return 64
   supply_cut_plan_is_valid "$plan_file" || { echo 'supply-cut-runner: refused invalid proposal plan' >&2; return 2; }
   local runner_dir plan_json
@@ -127,7 +197,7 @@ supply_cut_apply_plan_inner() {
       echo "supply-cut-runner: skipped proposal for #$epic because its text contains a host path" >&2
       continue
     fi
-    parent_json="$(supply_cut_gh issue view "$epic" --repo "$repo" --json number,title,state,labels)" || return 1
+    parent_json="$(supply_cut_gh issue view "$epic" --repo "$repo" --json number,title,state,labels,subIssuesSummary)" || return 1
     if ! supply_cut_parent_is_eligible "$parent_json" "$epic"; then
       echo "supply-cut-runner: skipped proposal for #$epic because its parent is no longer an eligible open roadmap epic" >&2
       continue
@@ -150,9 +220,14 @@ supply_cut_apply_plan_inner() {
       echo "supply-cut-runner: skipped duplicate proposal for #$epic"
       continue
     fi
+    subissue_total="$(jq -er '.subIssuesSummary.total // 0 | select(type == "number" and floor == . and . >= 0)' <<< "$parent_json")" || return 1
+    file_parent="$epic"
+    if (( subissue_total >= 100 )); then
+      file_parent="$(supply_cut_continuation_for_full_epic "$repo" "$epic")" || return 1
+    fi
     full_body="## Parent
 
-Native sub-issue of open roadmap epic #$epic.
+Native sub-issue of open roadmap epic #$file_parent.
 
 $body
 
@@ -160,12 +235,12 @@ $body
 
 $duplicates_checked"
     created_url="$(guarded_write gh issue create --repo "$repo" --title "$title" --body "$full_body" \
-      --label ready-for-agent --parent "$epic")" || return $?
+      --label ready-for-agent --parent "$file_parent")" || return $?
     [[ "$created_url" =~ /issues/[1-9][0-9]*$ ]] || {
       echo "supply-cut-runner: issue create returned no issue URL for #$epic" >&2
       return 1
     }
-    echo "supply-cut-runner: created ${created_url##*/} under #$epic"
+    echo "supply-cut-runner: created ${created_url##*/} under #$file_parent"
   done
 }
 
