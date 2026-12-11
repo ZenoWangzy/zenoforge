@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop: touch "${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.stop".
-# Hold: a line "<sha-prefix> <who> <epoch-seconds>" in "${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.hold" makes it only alert for ZF_MAIN_RED_REVERT_HOLD_SECS (default 7200); malformed or expired lines are ignored.
+# Hold: a line "<sha-prefix> <who> <epoch-seconds>" in "${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.hold" makes it only alert for ZF_MAIN_RED_REVERT_HOLD_SECS (default 7200); malformed or expired lines are ignored. A hold is not a decision: once it expires or is released, the same red head is decided again.
 set -euo pipefail
 export ZF_GH_NO_CACHE=1
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
@@ -9,6 +9,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
 state=$home/main-red-revert.last
+hold_alerted=$home/main-red-revert.hold-alerted
 rerun_state=$home/main-red-revert.reruns
 newer_rerun_state=$home/main-red-revert.newer-reruns
 verdict_dispatch_state=$home/main-red-revert.verdict-dispatches
@@ -142,6 +143,7 @@ git fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
 head=$(git rev-parse "origin/$branch")
 if [[ -n $pin_culprit ]]; then
   state=$home/pin-fail-revert.decided
+  hold_alerted=$home/pin-fail-revert.hold-alerted
   culprit=$(git rev-parse --verify -q "$pin_culprit^{commit}") || { alert MAIN-RED-NO-CULPRIT "culprit $pin_culprit is unavailable"; exit 0; }
   [[ -n $reason && $pinned =~ ^[0-9a-f]{40}$ && $failed_head =~ ^[0-9a-f]{40}$ ]] \
     && git merge-base --is-ancestor "$failed_head" "$head" \
@@ -560,14 +562,19 @@ if [[ -z $holder ]]; then
 fi
 if [[ -n $holder ]]; then
   if ((dry)); then echo "WOULD-HOLD $culprit $holder"; exit 0; fi
-  if [[ -n $pin_culprit ]]; then
-    alert MAIN-RED-FIX-IN-PROGRESS "culprit ${culprit:0:7} $subject is being fixed by $holder; not reverted"
-  else
-    alert MAIN-RED-FIX-IN-PROGRESS "culprit ${culprit:0:7} $subject is being fixed by $holder; not reverted. If the fix does not land, remove the claim and the next red head is decided again"
+  hold_key="$culprit $holder"
+  if [[ ! -f $hold_alerted || $(<"$hold_alerted") != "$hold_key" ]]; then
+    if [[ -n $pin_culprit ]]; then
+      alert MAIN-RED-FIX-IN-PROGRESS "culprit ${culprit:0:7} $subject is being fixed by $holder; not reverted"
+    else
+      alert MAIN-RED-FIX-IN-PROGRESS "culprit ${culprit:0:7} $subject is being fixed by $holder; not reverted. If the fix does not land, the claim expiring or being removed lets the next pass revert this head"
+    fi
+    mkdir -p "$home"; printf '%s\n' "$hold_key" >"$hold_alerted"
   fi
-  decided; exit 0
+  exit 0
 fi
 if ((dry)); then echo "WOULD-REVERT $culprit $subject"; exit 0; fi
+rm -f "$hold_alerted"
 if [[ -n $pin_culprit ]]; then failure_head_sha=$failed_head; else failure_head_sha=$culprit; fi
 if ! load_failure_context "$id"; then
   echo "main-red-revert: failed check details unavailable for $workflow run ${id:-unknown}; no revert"

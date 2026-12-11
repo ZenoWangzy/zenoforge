@@ -33,7 +33,7 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | 1 | U1 | Dispatch claim, lease and feeder paths | dispatch-claim covers one slice | 5 | 5 | 25 | #3468 |
 | 2 | U2 | Scheduler lock and unit ledger writes | none | 5 | 4 | 20 | none filed |
 | 3 | U3 | Release channel, pin, promote, rollback, engine swap | none | 5 | 4 | 20 | #3469 |
-| 4 | U4 | Main-red episodes, revert and deploy block | none | 5 | 4 | 20 | none filed |
+| 4 | U4 | Main-red episodes, revert and deploy block | `main-red-revert-hold` (engine/formal) covers the revert hold only | 5 | 4 | 20 | #3517 |
 | 5 | U5 | Land queue requests | `land-direct-pending` and `land-queue` (engine/formal) | 4 | 4 | 16 | #3518, #3519 |
 | 6 | U6 | Queue, park, recut and self-fix chain | unit-lifecycle covers stage exits only | 4 | 4 | 16 | #3471 |
 | 7 | U7 | Stage-label external effects | github-stage-labels covers the graph only | 4 | 4 | 16 | #3472 |
@@ -45,9 +45,9 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | - | M4 | Issue stage-label graph and stale write | github-stage-labels | 4 | 3 | 12 | covered |
 | - | M5 | Implement-unit claim, one ticket and two ticks | dispatch-claim | 5 | 3 | 15 | covered, finding F1 open |
 
-The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; U5 has #3518 and #3519, and no modeling issue is filed for the others. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
+The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; U5 has #3518 and #3519, U4 has #3517 for the revert hold, and no modeling issue is filed for the others. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
 
-U2 and U4 rank above some seed rows but are outside the five seed areas. No modeling issue is filed for them yet; that is a deliberate deferral until the five seed models (#3468 to #3472) are under way. U8 is the same.
+U2 and U4 rank above some seed rows but are outside the five seed areas. No modeling issue is filed for U2 yet (U4 has #3517 for the revert hold only); that is a deliberate deferral until the five seed models (#3468 to #3472) are under way. U8 is the same.
 
 ## Unmodeled machines
 
@@ -81,13 +81,13 @@ U2 and U4 rank above some seed rows but are outside the five seed areas. No mode
 - Test reach: a changed `engine/release/channel.sh` or `tools/pin-vecta.sh` selects no formal test (see the selector check at the end).
 - Rank: harm 5 (wrong SHA live), reach 4 (cross-process interleavings between the timer, the triage script and an operator).
 
-### U4. Main-red episodes, revert and deploy block (no modeling issue filed)
+### U4. Main-red episodes, revert and deploy block (#3517 models the revert hold)
 
 - State: the episode log `engine/lib.d/main-red.sh:6` (`echo "$QUARANTINE_DIR/main-ci-red-episodes.jsonl"`) (events `open`, scope, `lift`); the deploy-blocked marker read by `engine/lib.d/main-red.sh:464` (`deploy_is_blocked() {`); the revert hold file read by `engine/lib.d/main-red.sh:766` (`main_red_revert_claim_holder() {`); the revert tool's state files, first `tools/main-red-revert.sh:11` (`state=$home/main-red-revert.last`), and its stop file `tools/main-red-revert.sh:10` (`[[ -e $home/main-red-revert.stop ]]`).
 - Writers: `engine/lib.d/main-red.sh:68` (`main_ci_red_episode_append_open() {`), `engine/lib.d/main-red.sh:104` (`main_ci_red_episode_append_lift() {`), `engine/lib.d/main-red.sh:749` (`main_red_open_revert_pr() {`), `engine/lib.d/main-red.sh:538` (`main_merge_clear() {`), `tools/main-red-revert.sh`, and `engine/deploy-culprit.sh:133` (`open_deploy_revert_pr() {`).
 - Events: main goes red (episode opens), scope extends, a full run on the exact tip turns green (episode lifts), revert PR opens, a deploy is blocked for one SHA, a hold expires, the stop file appears.
 - Guards: a quarantine lifts only after a complete run for the exact tip (`engine/lib.d/main-red.sh:20` (`# A main-red quarantine lifts only after`)); the deploy block covers only the exact failed SHA (`engine/lib.d/main-red.sh:474` (`[ "$blocked_sha" = "$candidate_sha" ]`)); revert hold with a time limit (`engine/lib.d/main-red.sh:767` (`hold_secs=${ZF_MAIN_RED_REVERT_HOLD_SECS:-7200}`)); locked prune of the log (`engine/lib.d/main-red.sh:15` (`main_ci_red_episode_prune_locked() {`)). A replay script exists (`engine/main-ci-red-replay.mjs`), which is a test aid, not a model.
-- Model: none. `WaitingStates.tla` names the parked reasons `engine/formal/unit-lifecycle/WaitingStates.tla:144` (`"parked/main-red"`) but not the episode log, the revert or the deploy block. Test reach: changes to `engine/lib.d/main-red.sh` select no formal test.
+- Model: `engine/formal/main-red-revert-hold` (#3517) covers the revert hold against the decision record: a hold alerts and never records the head as decided, so the same head is reverted once the hold ends. The episode log, the deploy block and the revert writers are not modeled. `WaitingStates.tla` names the parked reasons `engine/formal/unit-lifecycle/WaitingStates.tla:144` (`"parked/main-red"`) but not the episode log, the revert or the deploy block. Test reach: a change to `tools/main-red-revert.sh` or `engine/lib.d/main-red.sh` selects `engine/formal/main-red-revert-hold/verify-model.test.sh`.
 - Rank: harm 5 (a wrong revert lands on main), reach 4 (needs main CI timing, concurrent revert attempts and hold expiry).
 
 ### U5. Land queue requests (#3518, #3519)
