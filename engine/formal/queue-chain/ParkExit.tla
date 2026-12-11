@@ -2,10 +2,11 @@
 EXTENDS Naturals
 
 \* A unit that waits on a predecessor which can never deliver (dep_predecessor_dead, scheduler.d/dependencies-dead-root.sh:2).
-\* dep_dead_sweep (scheduler.d/dependencies.sh:625-642) handles it in three steps: the first sweep proves the predecessor dead and
+\* dep_dead_sweep (scheduler.d/dependencies.sh:639-657) handles it in three steps: the first sweep proves the predecessor dead and
 \* asks the arbiter, the second releases the unit once (dep_stop_waiting), and when the worker blocks on the same dead predecessor again
-\* the third parks it with parked_reason dep-dead-repeat. dep_dead_unpark (dependencies.sh:643-661) releases that park only when the
-\* predecessor is delivered. EscalateOnRepeatPark is the design where the park also asks the supervisor (to_supervisor) for a ruling.
+\* the third used to park it with parked_reason dep-dead-repeat, released only when the predecessor is delivered (#3483). Now
+\* dep_dead_to_triage (dependencies.sh) sends its ticket to needs-triage with a comment, and a second block goes to to_supervisor.
+\* EscalateOnRepeatPark is that exit; FALSE is the old design with only the delivery exit.
 CONSTANTS EscalateOnRepeatPark
 
 VARIABLES pred, unit, escalated

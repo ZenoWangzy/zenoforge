@@ -622,6 +622,20 @@ dep_rows_json() { # issue → its ledger rows as a json array
   if (( DEP_ROWSJSON_BUILT )) && [[ -v "DEP_ROWSJSON[$1]" ]]; then printf '%s' "${DEP_ROWSJSON[$1]}"; return; fi
   jqf -c --argjson d "$1" '[.units[] | select(.issue == $d)]' <(units_history_doc)
 }
+dep_dead_to_triage() {
+  local id="$1" dep="$2" evidence="$3" issue
+  issue="$(unit_field "$id" '.issue // empty')"; [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ "$(unit_field "$id" '.dep_dead_triaged // empty')" == "$dep" ]]; then
+    set_unit "$id" ".dep_wait_delivery=$dep | del(.blocked_on, .parked_reason, .unpark_condition)" || return 1
+    to_supervisor "$id" "$evidence. needs-triage already replanned this ticket and it blocked on #$dep again. Decide: recut this unit with the prerequisite included, close it, or rule that it starts without #$dep"
+    return 0
+  fi
+  scheduler_issue_transition "$issue" needs-triage dep-dead-repeat >/dev/null 2>&1 || { say "dep-dead unit=$id issue=#$issue: needs-triage transition refused; retry next sweep"; return 1; }
+  dispatch_issue_path_comment "$issue" "${REPO:-${ZF_REPO:-}}" "The scheduler proved that predecessor #$dep can never deliver, and this ticket's unit blocked on it again after arbitration, so it was returned to needs-triage (reason: dep-dead-repeat). Triage should drop or replace the dependency on #$dep. Evidence: $evidence" >/dev/null 2>&1 \
+    || { say "dep-dead unit=$id issue=#$issue: triage comment failed; retry next sweep"; return 1; }
+  set_unit "$id" ".blocked_on=$dep | del(.parked_reason, .unpark_condition) | .dep_dead_triaged=$dep" && unblock_unit "$id" "ticket #$issue returned to needs-triage: predecessor #$dep can never deliver" || return 1
+  echo "[$STAMP] dep-dead unit=$id predecessor=#$dep action=triaged reason=repeat" >> "$A/alerts/events.md"
+}
 dep_dead_sweep() { # at most one unit per sweep reaches the arbiter; no state, so nothing can wedge it
   local u id dep evidence
   while IFS= read -r u; do
@@ -631,8 +645,10 @@ dep_dead_sweep() { # at most one unit per sweep reaches the arbiter; no state, s
       dep_stop_waiting "$id" "$dep" "dead predecessor blocked it again after arbitration"
       echo "[$STAMP] dep-dead unit=$id predecessor=#$dep action=released reason=repeat" >> "$A/alerts/events.md"
     elif [[ "$(jqf -r '.dep_dead_proved // empty' <<<"$u")" == "$dep" ]]; then
-      set_unit "$id" "$(hist supervisor-park "blocked on dead predecessor #$dep again after arbitration") | .dep_wait_delivery=$dep | del(.blocked_on) | .stage=\"parked\" | .parked_reason=\"dep-dead-repeat\" | .note=$(js "$evidence") | .unpark_condition=$(js "#$dep delivered in the ledger")"
-      echo "[$STAMP] dep-dead unit=$id predecessor=#$dep action=parked reason=repeat" >> "$A/alerts/events.md"
+      if ! dep_dead_to_triage "$id" "$dep" "$evidence"; then
+        set_unit "$id" "$(hist supervisor-park "blocked on dead predecessor #$dep again after arbitration") | .dep_wait_delivery=$dep | del(.blocked_on) | .stage=\"parked\" | .parked_reason=\"dep-dead-repeat\" | .note=$(js "$evidence") | .unpark_condition=$(js "#$dep delivered in the ledger")"
+        echo "[$STAMP] dep-dead unit=$id predecessor=#$dep action=parked reason=repeat" >> "$A/alerts/events.md"
+      fi
     else
       set_unit "$id" "$(hist dep-dead-proved "#$dep") | .dep_dead_proved=$dep | .dep_wait_delivery=$dep | del(.blocked_on, .unpark_condition)"
       to_supervisor "$id" "$evidence. Decide: recut this unit with the prerequisite included, close it, or rule that it starts without #$dep"
@@ -640,8 +656,8 @@ dep_dead_sweep() { # at most one unit per sweep reaches the arbiter; no state, s
     return 0
   done < <(jqf -c '.units as $units | [$units[] | select(.size_recut_pending != true and ((.stage=="blocked-external" and (.blocked_on | type)=="number" and (.dep_wait_delivery == null or .dep_wait_delivery == .blocked_on)) or (.stage=="parked" and .parked_reason=="waiting-predecessor" and (.blocked_on | type)=="number"))) | . as $w | ($units | map(select(.issue == $w.blocked_on))) as $rows | select(($rows | length)==0 or all($rows[]; .stage | IN("closed","parked")))] | sort_by(-.issue) | .[]' "$UNITS")
 }
-dep_dead_unpark() { # delivery clears every repeat park; a dead undelivered blocker gets only the one pre-repeat release, so a refusing worker cannot loop
-  local u id dep
+dep_dead_unpark() { # delivery clears every repeat park; a dead undelivered blocker gets one pre-repeat release, then its ticket goes to needs-triage once (#3483)
+  local u id dep evidence
   while IFS= read -r u; do
     id="$(jqf -r .id <<<"$u")"; dep="$(jqf -r .dep_wait_delivery <<<"$u")"
     if dep_delivered_in_ledger "$dep"; then
@@ -651,7 +667,10 @@ dep_dead_unpark() { # delivery clears every repeat park; a dead undelivered bloc
       echo "[$STAMP] dep-dead unit=$id predecessor=#$dep action=released reason=delivered" >> "$A/alerts/events.md"
       continue
     fi
-    dep_stopped_waiting_on "$id" "$dep" && continue
+    if dep_stopped_waiting_on "$id" "$dep"; then
+      evidence="$(dep_predecessor_dead "$u" "$dep")" && dep_dead_to_triage "$id" "$dep" "$evidence"
+      continue
+    fi
     dep_predecessor_dead "$u" "$dep" >/dev/null || continue # fail closed: closed on GitHub is not delivered, and not proven dead stays parked
     set_unit "$id" ".blocked_on=$dep | del(.parked_reason, .unpark_condition)"
     dep_stop_waiting "$id" "$dep" "it was closed without delivering, its work is not in main"

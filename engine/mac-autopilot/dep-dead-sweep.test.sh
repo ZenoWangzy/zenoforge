@@ -159,11 +159,27 @@ ruled='[{"stage":"dep-dead-proved"},{"stage":"supervisor-requeue","decision":{"o
 reset; jq -c '(.units[] | select(.id=="issue-20")).dep_dead_proved=10' "$UNITS" > "$UNITS.t"; mv "$UNITS.t" "$UNITS"; dep_dead_sweep
 jq -e '.units[] | select(.id=="issue-20") | .stage=="implement-pending" and .blocked_on == null and .dep_wait_delivery == null and (.task | contains("no longer waits for it")) and (.history[-1].result | startswith("stopped waiting on #10:"))' "$UNITS" >/dev/null \
   || fail "a repeat must release the waiter once: $(jq -c '.units[1]' "$UNITS")"
-# Blocking on it yet again is a visible terminal park, not a loop of worker runs.
-reset; jq -c '(.units[] | select(.id=="issue-20")) |= (.dep_dead_proved=10 | .history=[{stage:"unblocked",result:"stopped waiting on #10: x"}])' "$UNITS" > "$UNITS.t"; mv "$UNITS.t" "$UNITS"; dep_dead_sweep
-jq -e '.units[] | select(.id=="issue-20") | .stage=="parked" and .parked_reason=="dep-dead-repeat" and (.unpark_condition | length > 0) and (.note | contains("#10")) and .blocked_on == null' "$UNITS" >/dev/null \
-  || fail "a repeat must park visibly: $(jq -c '.units[1]' "$UNITS")"
-grep -q 'dep-dead unit=issue-20 predecessor=#10 action=parked' "$A/alerts/events.md" || fail 'a repeat must raise an alert'
+# Blocking on it yet again does not park the unit (#3483: a parked unit has no exit): its ticket goes to needs-triage once, with a comment naming the predecessor.
+triage_calls="$fixture/triage.calls"
+repeat_blocked() { reset; jq -c '(.units[] | select(.id=="issue-20")) |= (.dep_dead_proved=10 | .history=[{stage:"unblocked",result:"stopped waiting on #10: x"}])' "$UNITS" > "$UNITS.t"; mv "$UNITS.t" "$UNITS"; : > "$triage_calls"; }
+(
+  scheduler_issue_transition() { echo "route $1 $2 $3" >> "$triage_calls"; return "${TRIAGE_RC:-0}"; }
+  dispatch_issue_path_comment() { echo "comment $1 $3" >> "$triage_calls"; return "${COMMENT_RC:-0}"; }
+  repeat_blocked; dep_dead_sweep; dep_dead_sweep
+  jq -e '.units[] | select(.id=="issue-20") | .stage=="implement-pending" and .parked_reason==null and .unpark_condition==null and .blocked_on==null and .dep_dead_triaged==10 and (.history[-1].result | contains("needs-triage") and contains("#10"))' "$UNITS" >/dev/null \
+    || fail "a repeat must send the ticket to triage and clear the park: $(jq -c '.units[1]' "$UNITS")"
+  [[ "$(grep -c '^route 20 needs-triage dep-dead-repeat$' "$triage_calls")" == 1 && "$(grep -c '^comment 20 .*#10' "$triage_calls")" == 1 && "$(wc -l < "$triage_calls")" == 2 ]] \
+    || fail "one route and one comment per predecessor: $(cat "$triage_calls")"
+  grep -q 'dep-dead unit=issue-20 predecessor=#10 action=triaged' "$A/alerts/events.md" || fail 'a repeat must raise an alert'
+  repeat_blocked; TRIAGE_RC=1 dep_dead_sweep
+  [[ "$(field issue-20 .stage)" == parked && "$(field issue-20 .parked_reason)" == dep-dead-repeat && "$(grep -c comment "$triage_calls")" == 0 ]] || fail 'a refused route must park and not comment'
+  dep_dead_unpark
+  [[ "$(field issue-20 .stage)" == implement-pending && "$(field issue-20 .dep_dead_triaged)" == 10 ]] || fail 'the parked unit must reach triage on the next sweep'
+  repeat_blocked; jq -c '(.units[] | select(.id=="issue-20")).dep_dead_triaged=10' "$UNITS" > "$UNITS.t"; mv "$UNITS.t" "$UNITS"; dep_dead_sweep
+  [[ "$(field issue-20 .stage)" == supervisor-review && ! -s "$triage_calls" ]] || fail "a second block must go to the arbiter without a second route or comment: $(field issue-20 .stage) $(cat "$triage_calls")"
+)
+
+bash -c 'source "$1/test-env.sh"; source "$1/lib.sh"; issue_transition_allowed ready-for-agent needs-triage dep-dead-repeat' _ "$engine_dir" >/dev/null 2>&1 || fail 'ISSUE_TRANSITION_TABLE must allow ready-for-agent -> needs-triage for dep-dead-repeat'
 
 # A unit parked dep-dead-repeat before the one release existed is owed it, with a note that says the predecessor delivered nothing.
 parked_repeat() { marked 20 | jq -c '.stage="parked" | .parked_reason="dep-dead-repeat" | .unpark_condition="#10 delivered in the ledger or closed on GitHub" | .dep_dead_proved=10 | del(.blocked_on)'; }
@@ -171,9 +187,10 @@ reset; printf '{"units":[%s,%s]}\n' "$dead" "$(parked_repeat)" > "$UNITS"; dep_d
 jq -e '.units[] | select(.id=="issue-20") | .stage=="implement-pending" and .parked_reason == null and .unpark_condition == null and (.task | contains("closed without delivering")) and (.history[-1].result | startswith("stopped waiting on #10:") and (contains("without delivering")))' "$UNITS" >/dev/null \
   || fail "a parked unit that never had its release must get it, told the truth: $(jq -c '.units[1]' "$UNITS")"
 grep -q 'dep-dead unit=issue-20 predecessor=#10 action=released' "$A/alerts/events.md" || fail 'the release must raise an alert'
-# One that already had it and blocked again stays parked: a refusing worker must not loop.
-reset; printf '{"units":[%s,%s]}\n' "$dead" "$(parked_repeat | jq -c '.history=[{stage:"unblocked",result:"stopped waiting on #10: x"}]')" > "$UNITS"; dep_dead_unpark
-[[ "$(field issue-20 .stage)" == parked ]] || fail 'a unit already released once must stay parked'
+# One that already had it and blocked again does not loop a worker: its ticket goes to triage.
+reset; printf '{"units":[%s,%s]}\n' "$dead" "$(parked_repeat | jq -c '.history=[{stage:"unblocked",result:"stopped waiting on #10: x"}]')" > "$UNITS"
+(scheduler_issue_transition() { return 0; }; dispatch_issue_path_comment() { return 0; }; dep_dead_unpark)
+[[ "$(field issue-20 .stage)" == implement-pending && "$(field issue-20 .dep_dead_triaged)" == 10 ]] || fail 'a unit already released once must go to triage'
 # Not proven dead: stays parked.
 reset; PRS='[{"number":510,"headRefName":"x","body":""}]'; printf '{"units":[%s,%s]}\n' "$dead" "$(parked_repeat)" > "$UNITS"; dep_dead_unpark
 [[ "$(field issue-20 .stage)" == parked ]] || fail 'a predecessor with an open PR is not dead: the unit stays parked'
