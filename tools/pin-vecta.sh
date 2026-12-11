@@ -407,9 +407,8 @@ fi
 [[ -f "$worktree/$hook_rel" ]] || { echo "pin-vecta: build hook is missing in the pin snapshot: $hook" >&2; exit 2; }
 
 pin_tmp="$worktree/$build_rel.tmp.$$"
-jq -c --arg engine "$engine_sha" --arg selection "$requested_engine_selection" \
-  '.engine = $engine | .engine_selection = $selection' "$worktree/$build_rel" > "$pin_tmp"
-jq -c --arg seed "$seed_commit" '.seed = $seed' "$worktree/$build_rel" > "$pin_tmp"
+jq -c --arg engine "$engine_sha" --arg selection "$requested_engine_selection" --arg seed "$seed_commit" \
+  '.engine = $engine | .engine_selection = $selection | .seed = $seed' "$worktree/$build_rel" > "$pin_tmp"
 mv -- "$pin_tmp" "$worktree/$build_rel"
 while IFS=$'\t' read -r ov_path ov_new n ov_base; do
   cat -- "$merge_stage/$n.merged" > "$worktree/$pack_agent_rel/$ov_path"

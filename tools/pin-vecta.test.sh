@@ -124,6 +124,7 @@ case "${1:-}" in
     [[ "${ZF_BUILD_ENGINE:-}" == "$engine_sha" ]] || { echo 'engine-sync did not receive the resolved engine SHA' >&2; exit 1; }
     [[ "${ZF_ENGINE_SELECTION:-}" == "${PIN_EXPECTED_SELECTION:-$engine_sha}" ]] \
       || { echo 'engine-sync did not receive the requested selector' >&2; exit 1; }
+    if [[ -n "${PIN_CAPTURE_BUILD:-}" ]]; then cp -- "$ZF_CONFIG_ROOT/build.json" "$PIN_CAPTURE_BUILD"; fi
     product_sha=$3
     out_root=$5
     version="$out_root/${engine_sha:0:12}-fixture"
@@ -215,7 +216,7 @@ run_pin() {
   local engine_sha=${PIN_ENGINE_SHA:-$new_engine}
   local engine_selection=${PIN_ENGINE_SELECTION:-$engine_sha}
   local preflight_changed=${PIN_PREFLIGHT_CHANGED:-0} preflight_fail=${PIN_PREFLIGHT_FAIL:-0}
-  local gate_status=${PIN_VECTA_GATE_STATUS:-0} capture_pack=${PIN_CAPTURE_PACK:-}
+  local gate_status=${PIN_VECTA_GATE_STATUS:-0} capture_pack=${PIN_CAPTURE_PACK:-} capture_build=${PIN_CAPTURE_BUILD:-}
   local state_home=$(state_home_for "$name")
   if [[ ${PIN_SKIP_STATE_SEED:-0} != 1 ]]; then
     mkdir -p "$state_home/engine-pin-configs/$old_engine"
@@ -227,7 +228,7 @@ run_pin() {
     AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" ZF_ENGINE_CHANNEL_REMOTE="$channel_store" \
     ZF_ENGINE_SYNC="$tmp/bin/engine-sync" PIN_EXPECTED_ENGINE="$engine_sha" \
     PIN_PREFLIGHT_CHANGED="$preflight_changed" PIN_PREFLIGHT_FAIL="$preflight_fail" \
-    PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" ZF_LOCAL_CLONE="$engine_repo" \
+    PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" PIN_CAPTURE_BUILD="$capture_build" ZF_LOCAL_CLONE="$engine_repo" \
     bash "$pin_script" "$engine_selection" "$pin_argument" "$@"
 }
 baseline() {
@@ -420,10 +421,14 @@ state_scopes="$tmp/state.scopes"
 : > "$state_scopes"
 : > "$tmp/gh.calls"
 baseline "$state_target" "$tmp/state-origin.git"
-if ! run_pin "$state_calls" "$state_scopes" "$state_agent" "$state_target" --engine-pin > "$tmp/state.out" 2>&1; then
+if ! PIN_CAPTURE_BUILD="$tmp/state-build.json" run_pin "$state_calls" "$state_scopes" "$state_agent" "$state_target" --engine-pin > "$tmp/state.out" 2>&1; then
   cat "$tmp/state.out" >&2
   fail 'external engine pin state update failed'
 fi
+[[ "$(jq -r .engine "$tmp/state-build.json")" == "$new_engine" ]] || fail 'pin snapshot build.json names the wrong engine'
+[[ "$(jq -r .engine_selection "$tmp/state-build.json")" == "$new_engine" ]] || fail 'pin snapshot build.json lost the engine selection'
+[[ "$(jq -r .seed "$tmp/state-build.json")" == "$(git -C "$state_target" log -1 --format=%H -- .zenoforge)" ]] \
+  || fail 'pin snapshot build.json lost the seed commit'
 state_home=$(state_home_for state)
 grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=$state_home/engine-pin" "$tmp/state.out" \
   || fail 'pin did not report the Zenoforge host state path'
