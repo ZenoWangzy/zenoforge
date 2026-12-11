@@ -3,16 +3,18 @@ set -euo pipefail
 export ZF_GH_NO_CACHE=1
 
 usage() {
-  echo "usage: $0 <engine-selection> <pin-snapshot> [--land|--engine-pin]" >&2
+  echo "usage: $0 <engine-selection> <pin-snapshot> [--land|--engine-pin|--override-check]" >&2
 }
 
 land=0
 engine_pin=0
+override_check=0
 args=()
 for arg in "$@"; do
   case "$arg" in
     --land) land=1 ;;
     --engine-pin) engine_pin=1 ;;
+    --override-check) override_check=1 ;;
     *) args+=("$arg") ;;
   esac
 done
@@ -323,7 +325,7 @@ hook=$(jq -er '.hook | select(type == "string" and length > 0)' <<<"$base_config
   || { echo "pin-vecta: $build_rel has no build hook" >&2; exit 2; }
 hook_rel=${hook#.zenoforge/}
 overrides_rel="$(dirname -- "$hook_rel")/overrides.tsv"
-if [[ "$old_engine_sha" == "$engine_sha" ]]; then
+if [[ "$old_engine_sha" == "$engine_sha" ]] && ((override_check == 0)); then
   if ((engine_pin)); then
     pin_tmp="$worktree/$build_rel.tmp.$$"
     jq -c --arg engine "$engine_sha" --arg selection "$requested_engine_selection" \
@@ -391,6 +393,11 @@ if table_text=$(cat -- "$worktree/$overrides_rel" 2>/dev/null); then
     fi
     printf '%s\t%s\t%s\t%s\n' "$ov_path" "$ov_new" "$n" "$ov_base" >> "$merged_rows"
   done <<<"$table_text"
+fi
+
+if ((override_check)); then
+  printf 'pin-vecta: override-check ok sha=%s\n' "$engine_sha"
+  exit 0
 fi
 
 [[ -f "$worktree/$hook_rel" ]] || { echo "pin-vecta: build hook is missing in the pin snapshot: $hook" >&2; exit 2; }
