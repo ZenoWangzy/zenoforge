@@ -62,7 +62,7 @@ jq -e '.focus_mode == "all" and .budget_meter == "sessions_dir"' "$template" >/d
 jq -e '.max_workers == 10 and .auto_merge == true and .implement_cap == 8
   and .release_train.enabled == false and .supervisor_arbiter.enabled == true
   and .models.review == ["gpt-6-luna", "max"]
-  and .models.review_cross == ["GLM-5.3", "max"]
+  and .models.review_cross == ["claude-haiku-5-5", "high"]
   and .models.implement == ["gpt-6-luna", "max"]
   and .models.implement_share == {"claude":50,"codex":50,"zcode":0}
   and .models.triage == ["gpt-6-luna", "max"]
@@ -1153,6 +1153,7 @@ new_tick_fixture() {
   command jq -n '{config:{defaultModelSelection:{modelId:"GLM-5.3"}}}' > "$ZCODE_PROVIDER_CONFIG_FILE"
   command jq -n --argjson now "$(date +%s)" '{five_h_pct:1,week_pct:1,cap_5h:85,max_age_seconds:900,freshness:"fresh",read_at:$now}' > "$ZCODE_QUOTA_SNAPSHOT_FILE"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/bin/zcode"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/bin/claude"
   command jq --arg wt "$TF/clones" '.engine.worker_tasks_max=0 | .release_train.enabled=false | .max_workers=0 | .auto_merge=false | .auto_dispatch_new_prs=false | .issue_intake.enabled=false | .focus_mode="all" | .models.implement_share={"claude":0,"codex":100,"zcode":0} | .worktree_root=$wt' "$tick_template" > "$TF/supervisor/autopi/config.json"
   echo '{"units":[]}' > "$TF/supervisor/autopi/units.json"
   echo '{"workers":[]}' > "$TF/supervisor/autopi/workers.json"
@@ -6718,6 +6719,18 @@ grep -Fq 'live-event close issue=97' "$TF/supervisor/autopi/scheduler.log" \
 sched_run_case m5_live_event_timeout
 
 glm_share_fixture() {
+  if ! declare -F model_policy_model_allowed_for_role_original >/dev/null 2>&1; then
+    local model_policy_model_allowed_definition
+    model_policy_model_allowed_definition="$(declare -f model_policy_model_allowed_for_role)"
+    eval "${model_policy_model_allowed_definition/model_policy_model_allowed_for_role ()/model_policy_model_allowed_for_role_original ()}"
+    model_policy_model_allowed_for_role() {
+      if [[ "${SCHED_ALLOW_GLM_HAND_ZCODE:-0}" == 1 && "$1" == GLM-5.3 && "$2" == hand-zcode ]]; then
+        set -- "$1" production
+      fi
+      model_policy_model_allowed_for_role_original "$@"
+    }
+  fi
+  SCHED_ALLOW_GLM_HAND_ZCODE=1
   CFG="$(command jq '.models.implement_share={zcode:50,codex:50} | .models.hard=["gpt-6.1-terra","high"] | .models.review_fallback=["claude-sonnet-5-5","high"]' "$template")"
   A="$TF/supervisor/autopi"
   SUP="$A"
@@ -6797,6 +6810,7 @@ sched_case_glm_share_split_and_repair_stability() {
     || { echo 'not ok - scheduler.test.sh: repair switched from its fallback provider after quota recovery' >&2; exit 1; }
 }
 sched_run_case glm_share_split_and_repair_stability
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_glm_share_zcode_quota_exhausted() {
   new_tick_fixture glm-share-quota-exhausted
@@ -6822,6 +6836,7 @@ sched_case_glm_share_zcode_quota_exhausted() {
   done
 }
 sched_run_case glm_share_zcode_quota_exhausted
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_glm_share_unknown_quota_fails_to_codex() {
   new_tick_fixture glm-share-unknown-quota
@@ -6846,6 +6861,7 @@ sched_case_glm_share_unknown_quota_fails_to_codex() {
     || { echo 'not ok - scheduler.test.sh: stale quota snapshot was not treated as unknown' >&2; exit 1; }
 }
 sched_run_case glm_share_unknown_quota_fails_to_codex
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_glm_share_hard_after_two_failed_repairs() {
   new_tick_fixture glm-share-hard-tier
@@ -6879,6 +6895,7 @@ sched_case_glm_share_hard_after_two_failed_repairs() {
     || { echo "not ok - scheduler.test.sh: next repair did not use the hard identity ($selected)" >&2; exit 1; }
 }
 sched_run_case glm_share_hard_after_two_failed_repairs
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_test_evidence_heartbeat() (
   # mechanism-registry f5（"test evidence"）此前只有失败路径写 scheduler.log：健康运行
@@ -6902,6 +6919,7 @@ sched_run_case test_evidence_heartbeat
 
 claude_share_fixture() { # $1 = implement_share JSON
   glm_share_fixture
+  SCHED_ALLOW_GLM_HAND_ZCODE=0
   CFG="$(command jq --argjson share "$1" '.models.implement_share=$share' <<<"$CFG")"
   CLAUDE_EXHAUSTED_MARKER_FILE="$AGENT_HOME/claude-exhausted-until"
   mkdir -p "$AGENT_HOME/locks"

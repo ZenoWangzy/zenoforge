@@ -7391,139 +7391,24 @@ assert_contains "the two-strike comment states the rule" "$TWO_STRIKE_COMMENT_OU
 assert_contains "the two-strike comment names the first failure" "$TWO_STRIKE_COMMENT_OUT" "Failure 1: scope conflict: diff outside the declared blast radius"
 assert_contains "the two-strike comment names the second failure" "$TWO_STRIKE_COMMENT_OUT" "Failure 2: scope conflict: diff outside the declared blast radius"
 
-# --- cross-family review (ruling reviewer-different-model-family-2026-11-03) -
-# The policy review role is GLM by default. A GLM-authored unit uses the Codex
-# work identity; an unavailable different-family reviewer returns defer status 75.
-CROSS_REVIEW_MODEL=cross-review-fixture
-CROSS_REVIEW_IDENTITY="zcode:$CROSS_REVIEW_MODEL:max"
-CROSS_REVIEW_POLICY="$(mktemp)"
-jq --arg model "$CROSS_REVIEW_MODEL" '.roles.review = {provider:"zcode",model:$model,effort:"max"}' \
-  "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$CROSS_REVIEW_POLICY"
 REVIEW_HELPERS_HOME="$(mktemp -d)"
 mkdir -p "$REVIEW_HELPERS_HOME/state" "$REVIEW_HELPERS_HOME/bin" "$REVIEW_HELPERS_HOME/home"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_HELPERS_HOME/model-policy.json"
-# The fake zcode binary plus its provider config make the cross reviewer
-# "available". The Codex probe marker admits the reviewer for the reverse direction.
-cat > "$REVIEW_HELPERS_HOME/bin/zcode" <<'EOF'
-#!/usr/bin/env bash
-printf 'zcode called\n' >&2
-echo 'reviewer preamble'
-echo '```json'
-echo '{"verdict":"NOT_READY","report_md":"cross-provider finding: widget test missing"}'
-echo '```'
-EOF
-chmod +x "$REVIEW_HELPERS_HOME/bin/zcode"
-mkdir -p "$REVIEW_HELPERS_HOME/home/.zcode/v2"
-jq -n --arg model "$CROSS_REVIEW_MODEL" '{config:{defaultModelSelection:{modelId:$model}}}' \
-  > "$REVIEW_HELPERS_HOME/home/.zcode/v2/provider_config.json"
+cp "$MODEL_POLICY_TEST_DEFAULT_FILE" "$REVIEW_HELPERS_HOME/model-policy.json"
+: > "$REVIEW_HELPERS_HOME/bin/claude"
+chmod +x "$REVIEW_HELPERS_HOME/bin/claude"
 touch "$REVIEW_HELPERS_HOME/codex-probe-passed"
-mkdir -p "$REVIEW_HELPERS_HOME/home/.zenoforge"
-jq -n --argjson read_at "$(date +%s)" '{freshness:"fresh",read_at:$read_at,max_age_seconds:900,five_h_pct:0,week_pct:1,cap_5h:60,cap_week:100}' \
-  > "$REVIEW_HELPERS_HOME/home/.zenoforge/zc-quota.json"
 REVIEW_CROSS_OUT="$(HOME="$REVIEW_HELPERS_HOME/home" AGENT_HOME="$REVIEW_HELPERS_HOME" PATH="$REVIEW_HELPERS_HOME/bin:$PATH" bash -c '
   source "$0/lib.sh"
   work="$(model_policy identity work)"
   review="$(model_policy identity review)"
-  [ "${review%%:*}" != "${work%%:*}" ] && echo "policy review role is cross-provider"
+  echo "policy-review: $review"
   echo "codex-implementer-review: $(review_model_for_implementer 4293 "$work")"
-  echo "zcode-implementer-review: $(review_model_for_implementer 4293 "$review")"
+  echo "zcode-implementer-review: $(review_model_for_implementer 4293 "zcode:GLM-5.3:max")"
 ' "$SCRIPT_DIR" 2>/dev/null)"
-assert_contains "a codex implementer is reviewed by the other provider" "$REVIEW_CROSS_OUT" "codex-implementer-review: $CROSS_REVIEW_IDENTITY"
-assert_contains "a zcode implementer is reviewed by the codex work role" "$REVIEW_CROSS_OUT" "zcode-implementer-review: $MODEL_POLICY_TEST_WORK_IDENTITY"
-assert_contains "the pinned review role is cross-provider" "$REVIEW_CROSS_OUT" "policy review role is cross-provider"
-
-# The zcode runner parses the fenced verdict into the shared envelope.
-REVIEW_RUNNER_OUT="$(HOME="$REVIEW_HELPERS_HOME/home" AGENT_HOME="$REVIEW_HELPERS_HOME" PATH="$REVIEW_HELPERS_HOME/bin:$PATH" bash -c '
-  source "$0/lib.sh"
-  schema="$(mktemp)"; prompt="$(mktemp)"; wt="$(mktemp -d)"
-  echo "{\"type\":\"object\",\"properties\":{\"verdict\":{\"type\":\"string\"},\"report_md\":{\"type\":\"string\"}},\"required\":[\"verdict\",\"report_md\"]}" > "$schema"
-  echo "Run the the product code review skill." > "$prompt"
-  run_model_json "$wt" "$(model_policy identity review)" 1 "$schema" "$prompt" "" review | jq -c "{is_error, verdict: .structured_output.verdict}"
-  rm -f "$schema" "$prompt"
-' "$SCRIPT_DIR" 2>/dev/null)"
-assert_contains "run_model_json dispatches a zcode review and parses the verdict" "$REVIEW_RUNNER_OUT" '"is_error":false'
-assert_contains "the zcode review verdict reaches the shared envelope unchanged" "$REVIEW_RUNNER_OUT" '"verdict":"NOT_READY"'
+assert_contains "the policy review role resolves to Claude Haiku" "$REVIEW_CROSS_OUT" "policy-review: claude:claude-haiku-5-5:high"
+assert_contains "a Codex implementer is reviewed by Claude Haiku" "$REVIEW_CROSS_OUT" "codex-implementer-review: claude:claude-haiku-5-5:high"
+assert_contains "a ZCode-authored head is reviewed by the Codex work role" "$REVIEW_CROSS_OUT" "zcode-implementer-review: $MODEL_POLICY_TEST_WORK_IDENTITY"
 rm -rf -- "$REVIEW_HELPERS_HOME"
-
-# No zcode runtime at all: review waits instead of using the author's family.
-REVIEW_FALLBACK_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_FALLBACK_HOME/state"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_FALLBACK_HOME/model-policy.json"
-printf '%s\n' '{"attempts":2}' > "$REVIEW_FALLBACK_HOME/state/4294.json"
-REVIEW_FALLBACK_OUT="$(AGENT_HOME="$REVIEW_FALLBACK_HOME" bash -c '
-  source "$0/lib.sh"
-  work="$(model_policy identity work)"
-  if review_model_for_implementer 4294 "$work"; then echo "unexpected-review-dispatch"; else echo "review-waits:$?"; fi
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_FALLBACK_HOME"
-assert_contains "missing cross runtime leaves the review pending" "$REVIEW_FALLBACK_OUT" "review-waits:75"
-assert_not_contains "missing cross runtime never dispatches a same-family reviewer" "$REVIEW_FALLBACK_OUT" "unexpected-review-dispatch"
-
-# A zcode quota hold blocks the cross reviewer even with the runtime present.
-REVIEW_QUOTA_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_QUOTA_HOME/state" "$REVIEW_QUOTA_HOME/bin" "$REVIEW_QUOTA_HOME/home/.zcode/v2"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_QUOTA_HOME/model-policy.json"
-cat > "$REVIEW_QUOTA_HOME/bin/zcode" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-chmod +x "$REVIEW_QUOTA_HOME/bin/zcode"
-jq -n --arg model "$CROSS_REVIEW_MODEL" '{config:{defaultModelSelection:{modelId:$model}}}' \
-  > "$REVIEW_QUOTA_HOME/home/.zcode/v2/provider_config.json"
-echo $(( $(date +%s) + 1800 )) > "$REVIEW_QUOTA_HOME/zcode-exhausted-until"
-printf '%s\n' '{"attempts":1}' > "$REVIEW_QUOTA_HOME/state/4295.json"
-REVIEW_QUOTA_OUT="$(HOME="$REVIEW_QUOTA_HOME/home" AGENT_HOME="$REVIEW_QUOTA_HOME" PATH="$REVIEW_QUOTA_HOME/bin:$PATH" bash -c '
-  source "$0/lib.sh"
-  work="$(model_policy identity work)"
-  provider_quota_exhausted zcode && echo "zcode quota hold read"
-  if review_model_for_implementer 4295 "$work"; then echo "unexpected-review-dispatch"; else echo "quota-review-waits:$?"; fi
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_QUOTA_HOME"
-assert_contains "a zcode quota hold is visible through the shared marker lookup" "$REVIEW_QUOTA_OUT" "zcode quota hold read"
-assert_contains "a held cross provider waits instead of reusing the author family" "$REVIEW_QUOTA_OUT" "quota-review-waits:75"
-assert_not_contains "a quota hold never dispatches a same-family reviewer" "$REVIEW_QUOTA_OUT" "unexpected-review-dispatch"
-
-# A live policy that predates the review role resolves no cross reviewer and
-# waits instead of dispatching a same-family reviewer.
-REVIEW_OLDPOLICY_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_OLDPOLICY_HOME/state"
-jq 'del(.roles.review)' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$REVIEW_OLDPOLICY_HOME/model-policy.json"
-printf '%s\n' '{"attempts":1}' > "$REVIEW_OLDPOLICY_HOME/state/4296.json"
-REVIEW_OLDPOLICY_OUT="$(AGENT_HOME="$REVIEW_OLDPOLICY_HOME" bash -c '
-  source "$0/lib.sh"
-  work="$(model_policy identity work)"
-  if review_model_for_implementer 4296 "$work"; then echo "unexpected-review-dispatch"; else echo "old-policy-waits:$?"; fi
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_OLDPOLICY_HOME"
-assert_contains "a policy without the review role waits" "$REVIEW_OLDPOLICY_OUT" "old-policy-waits:75"
-assert_not_contains "an unresolvable review role never dispatches the author's family" "$REVIEW_OLDPOLICY_OUT" "unexpected-review-dispatch"
-
-# A reply without a valid JSON object fails closed as an exec failure.
-REVIEW_MALFORMED_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_MALFORMED_HOME/bin"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_MALFORMED_HOME/model-policy.json"
-cat > "$REVIEW_MALFORMED_HOME/bin/zcode" <<'EOF'
-#!/usr/bin/env bash
-echo 'I looked at the diff and it seemed mostly fine, no JSON though'
-EOF
-chmod +x "$REVIEW_MALFORMED_HOME/bin/zcode"
-REVIEW_MALFORMED_OUT="$(AGENT_HOME="$REVIEW_MALFORMED_HOME" PATH="$REVIEW_MALFORMED_HOME/bin:$PATH" bash -c '
-  source "$0/lib.sh"
-  schema="$(mktemp)"; prompt="$(mktemp)"; wt="$(mktemp -d)"
-  echo "{\"type\":\"object\",\"properties\":{\"verdict\":{\"type\":\"string\"},\"report_md\":{\"type\":\"string\"}},\"required\":[\"verdict\",\"report_md\"]}" > "$schema"
-  echo "Run the the product code review skill." > "$prompt"
-  set +e
-  out="$(run_model_json "$wt" "$(model_policy identity review)" 1 "$schema" "$prompt" "" review)"
-  status=$?
-  set -e
-  echo "$out" | jq -c "{is_error, subtype}"
-  echo "exit=$status"
-  rm -f "$schema" "$prompt"
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_MALFORMED_HOME"
-assert_contains "a reply without a valid JSON object fails closed" "$REVIEW_MALFORMED_OUT" '"is_error":true'
-assert_contains "a malformed zcode reply is classified as an exec failure" "$REVIEW_MALFORMED_OUT" '"subtype":"zcode_exec_failure"'
-rm -f -- "$CROSS_REVIEW_POLICY"
 
 # Retired hand-queue routing is covered by hold.test.sh using issue-state and
 # GitHub fixtures, including comment and label failures and retry idempotency.

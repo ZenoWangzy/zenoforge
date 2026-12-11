@@ -117,7 +117,7 @@ main_red_real="$(declare -f main_red_attribution)"
 main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
 # This suite tests scheduler gates and state transitions; reviewer-family
 # availability is covered by review-family.test.sh.
-pick_review_for_unit() { PICK_MODEL="GLM-5.3"; PICK_EFFORT=max; return 0; }
+pick_review_for_unit() { PICK_MODEL="claude-haiku-5-5"; PICK_EFFORT=high; return 0; }
 dispatch_issue_collect() {
   local numbers
   numbers="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1

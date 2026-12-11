@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 # The GLM CLI resolver and its fallback bell.
-# Covers: resolver order (env > config engine.zcode_bin > bundle > PATH), the review
-# availability check passing with only the bundle present, and the bell filing exactly
-# one incident after N consecutive glm-runtime fallbacks.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -66,9 +63,6 @@ resolve "an empty config value falls back to the bundle" \
   "$bundle/zc-src/bin/zcode"$'\n'"$bundle_entry" \
   WORKER_SCRATCH_ROOT="$bundle"
 
-# --- the review availability check passes with only the bundle present -------------
-# No zcode on PATH, no config: only the worker bundle exists, and the policy's zcode
-# review identity must be available.
 review_home="$fixture/review-home"
 review_agent="$fixture/review-agent"
 review_quota="$fixture/review-quota.json"
@@ -80,10 +74,10 @@ REVIEW_OUT="$(env HOME="$review_home" AGENT_HOME="$review_agent" PATH="$strict_p
   ZCODE_QUOTA_SNAPSHOT_FILE="$review_quota" \
   WORKER_SCRATCH_ROOT="$bundle" bash -c '
     source "$0/lib.sh"
-    review_identity_available "zcode:GLM-5.3:max" review && echo "glm-available"
-    echo "reason=$(review_identity_unavailable_reason "zcode:GLM-5.3:max" review)"
+    review_identity_available "zcode:GLM-5.3:max" production && echo "glm-available"
+    echo "reason=$(review_identity_unavailable_reason "zcode:GLM-5.3:max" production)"
   ' "$SCRIPT_DIR" 2>/dev/null || true)"
-check "bundle-only: the zcode review identity is available" "$(grep -c glm-available <<<"$REVIEW_OUT")" "1"
+check "bundle-only: the zcode production identity is available" "$(grep -c glm-available <<<"$REVIEW_OUT")" "1"
 check "bundle-only: the unavailable reason is not glm cli missing" \
   "$(grep -c 'reason=glm cli missing' <<<"$REVIEW_OUT")" "0"
 
@@ -200,13 +194,13 @@ BELL_OUT="$(env HOME="$bell_home" AGENT_HOME="$bell_agent" ZF_CONFIG_ROOT="$bell
   ' "$SCRIPT_DIR" 2>"$bell/stderr.log" || true)"
 check "every fallback decision still selects the Sonnet reviewer" \
   "$(grep -c '^claude:claude-sonnet-4-5:high$' <<<"$BELL_OUT")" "5"
-check "all five decisions logged the glm cli missing fallback" \
-  "$(grep -c 'review-family fallback .*reviewer=claude-sonnet-4-5 reason=glm cli missing' "$bell/stderr.log")" "5"
-check "the bell filed exactly once" \
-  "$(grep -c 'glm fallback bell: filed glm-cli-fallback incident after 3 consecutive' "$bell/stderr.log")" "1"
-check "exactly one issue create reached gh" "$(grep -c '^issue create' "$FAKE_GH_LOG")" "1"
-check "no repeat: nothing commented while the incident is open" "$(grep -c '^issue comment' "$FAKE_GH_LOG")" "0"
-check "the streak restarted after the filing (two more fallbacks)" \
-  "$(grep -c '^streak=2$' <<<"$BELL_OUT")" "1"
+check "all five decisions recorded the production-only policy refusal" \
+  "$(grep -c 'review-family fallback .*reviewer=claude-sonnet-4-5 reason=policy refused' "$bell/stderr.log")" "5"
+check "the bell ignored a policy refusal as a GLM runtime failure" \
+  "$(grep -c 'glm fallback bell: filed glm-cli-fallback incident after 3 consecutive' "$bell/stderr.log")" "0"
+check "a forbidden review route filed no issue" "$(grep -c '^issue create' "$FAKE_GH_LOG")" "0"
+check "no repeat: nothing was commented for the forbidden review route" "$(grep -c '^issue comment' "$FAKE_GH_LOG")" "0"
+check "the runtime-failure streak stayed reset for a policy refusal" \
+  "$(grep -c '^streak=0$' <<<"$BELL_OUT")" "1"
 
-echo 'PASS zcode-cli-resolver: resolver order, bundle-only availability, glm fallback bell'
+echo 'PASS zcode-cli-resolver: resolver order, bundle-only availability, production-only review routing'
