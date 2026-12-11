@@ -40,7 +40,7 @@ The pidfile runner supplies the systemd command forms the issue loop uses for st
 
 | Role | Choices (first is the default) | What the choice changes |
 |---|---|---|
-| `implement` | `codex`, `zcode` | `codex`: the shipped unit-loop models. `zcode` with no `codex` installed: `WORKER_BACKEND=zc` in `capacity.env` (the `bin/worker` backend) |
+| `implement` | `codex` | Codex is required for factory work. ZCode is reserved for separately configured production callers. |
 | `review` | `claude`, `codex` | `models.review` in `config.template.json`: the shipped Claude entry, or a copy of the Codex implement entry |
 
 The unit loop implements through Codex. Claude reviews there with a read-only tool list and cannot implement. The issue-loop model policy only accepts Codex roles. That is why the table is short.
@@ -71,7 +71,7 @@ Systemd is optional. The CLI defaults to `ZF_TIMERS=systemd` and `ZF_RUNNER=syst
 | `python3` | Admission check, time parsing | `engine/execution-admission.py`, `engine/mac-autopilot/runtime-env.sh` |
 | `flock`, `setsid`, `timeout`, `tar`, `stat` | Locks, process groups, time limits, archives | `bin/worker`, `engine/mac-autopilot/*.sh` |
 | Optional: systemd user manager (`systemctl --user`, `systemd-run`) | Native systemd timers and runner; not needed with loop timers and the pidfile runner | `engine/run-tick.sh`, `engine/issue-pipeline.sh` |
-| At least one coding-agent CLI | The workers | `codex` is the default (`bin/luna`, `scheduler.sh`). `zcode` is the failover backend (`bin/zc`). `claude` (Claude Code) runs the unit loop's review: the shipped `config.template.json` sets `models.review` to a Claude model |
+| At least one coding-agent CLI | The workers | `codex` runs factory workers (`bin/luna`, `scheduler.sh`). `zcode` is reserved for separately configured production callers. `claude` (Claude Code) runs the unit loop's review: the shipped `config.template.json` sets `models.review` to a Claude model |
 | Optional: `notify-send`, `journalctl` | Desktop alerts; out-of-memory evidence | `engine/mac-autopilot/runtime-env.sh` |
 
 If the timers should keep running with no login session open, enable lingering for your user (`loginctl enable-linger`). The engine's own operator notes recommend it.
@@ -171,7 +171,7 @@ Set these in the unit files (with a drop-in, see section 7), in `capacity.env`, 
 | `AUTOPI_TICK_LIMIT_SECONDS` | 1800 | Time limit for one scheduler tick |
 | `AUTOPI_TICK_DISPATCH_SECONDS` | 420 | Walk time of a full tick's dispatch pass; later units get parks and holds but no starts until the next refill |
 | `AUTOPI_REFILL_SECONDS` / `AUTOPI_REFILL_LIMIT_SECONDS` | 30 / 300 | Refill cadence and time limit |
-| `WORKER_BACKEND` | unset (balance) | `luna` (Codex) or `zc` (ZCode) for `bin/worker` |
+| `WORKER_BACKEND` | unset (`luna`) | `luna` (Codex) or `zc` (ZCode) for `bin/worker`; use `zc` only for explicitly configured production callers. Factory workers always use `luna` |
 | `WORKER_STALL_MINUTES` | 10 | No-progress limit for one worker |
 | `WORKER_IDLE_KILL_MINUTES` | 30 | Silent-log limit before a scheduler worker with under 1% CPU in the window is stopped and requeued |
 | `WORKER_BREAKER_SECONDS` | 1800 | How long a failed backend is skipped |
