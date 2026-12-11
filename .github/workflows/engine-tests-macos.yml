@@ -4,16 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/engine-tests-macos.yml
-      - engine/portable-shim/**
-      - engine/platform-env.sh
-      - engine/test-env.sh
-      - engine/Brewfile
-      - engine/hostinfo*
-      - engine/execution-admission*
-      - engine/unitgen*.py
+  schedule:
+    - cron: "17 3 * * *"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
