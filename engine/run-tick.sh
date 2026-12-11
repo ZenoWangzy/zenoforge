@@ -332,7 +332,9 @@ run_tick() {
   # (ZF_ENGINE_SYNC names it where it is installed), so until the flip this does nothing. A failed converge is logged
   # without refusing the tick; the timeout is for a stalled fetch of the pinned engine.
   local engine_sync="${ZF_ENGINE_SYNC:-$ZF_ENGINE_DIR/engine-sync.sh}"
-  if [ -x "$engine_sync" ] && ! timeout 600 "$engine_sync" --converge "$repo_dir" "$AGENT_HOME" >&2; then
+  local engine_pin_file="${ZF_ENGINE_PIN_FILE:-${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}/engine-pin}"
+  local engine_pin_legacy_file="${ZF_ENGINE_PIN_LEGACY_FILE:-$AGENT_HOME/engine-pin}"
+  if [ ! -e "$engine_pin_file" ] && [ ! -e "$engine_pin_legacy_file" ] && [ -x "$engine_sync" ] && ! timeout 600 "$engine_sync" --converge "$repo_dir" "$AGENT_HOME" >&2; then
     echo "run-tick: engine-sync --converge failed; see engine-sync output" >&2
   fi
 

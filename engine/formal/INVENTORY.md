@@ -31,7 +31,7 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | Rank | Id | Machine | Model | Harm | Reach | Score | Modeling issue |
 |---|---|---|---|---|---|---|---|
 | 1 | U1 | Dispatch claim, lease and feeder paths | dispatch-claim covers one slice | 5 | 5 | 25 | #3468 |
-| 2 | U2 | Scheduler lock and unit ledger writes | none | 5 | 4 | 20 | none filed |
+| 2 | U2 | Scheduler lock and unit ledger writes | `scheduler-lock` (engine/formal) | 5 | 4 | 20 | #3516 |
 | 3 | U3 | Release channel, pin, promote, rollback, engine swap | none | 5 | 4 | 20 | #3469 |
 | 4 | U4 | Main-red episodes, revert and deploy block | `main-red-revert-hold` (engine/formal) covers the revert hold only | 5 | 4 | 20 | #3517 |
 | 5 | U5 | Land queue requests | `land-direct-pending` and `land-queue` (engine/formal) | 4 | 4 | 16 | #3518, #3519 |
@@ -47,7 +47,7 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 
 The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; U5 has #3518 and #3519, U4 has #3517 for the revert hold, U8 has #3520, and no modeling issue is filed for the others. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
 
-U2 and U4 rank above some seed rows but are outside the five seed areas. No modeling issue is filed for U2 yet (U4 has #3517 for the revert hold only); that is a deliberate deferral until the five seed models (#3468 to #3472) are under way. U8 is the same.
+U2 and U4 rank above some seed rows but are outside the five seed areas. U2 got its model through #3516; U4 has #3517 for the revert hold only, and no modeling issue is filed for the rest of it: a deliberate deferral until the five seed models (#3468 to #3472) are under way. U8 is the same.
 
 ## Unmodeled machines
 
@@ -62,13 +62,13 @@ U2 and U4 rank above some seed rows but are outside the five seed areas. No mode
 - Open finding, still present in the code on this commit (the replay still expects the guard to be missing and passes): F1 (`engine/formal/dispatch-claim/README.md:42` (`## Finding F1`)). The open-PR guard in dispatch is skipped for a refill tick (`engine/mac-autopilot/scheduler.d/dispatch.sh:610` (`&& "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]]; then`)).
 - Rank: harm 5 (duplicate workers and PRs; incident 2026-10-24 per the README), reach 5 (expiry, renewal and crash windows need real clocks and concurrent processes).
 
-### U2. Scheduler lock and unit ledger writes (no modeling issue filed)
+### U2. Scheduler lock and unit ledger writes (#3516)
 
 - State: the lock directory `engine/mac-autopilot/scheduler.d/locks-views.sh:67` (`scheduler_lock_try() {`) (files `pid`, `start`, `holder-phase` inside it) and the ledger `units.json` named by `engine/state/scheduling-policy.json:9` (`"ledger": ".scratch-supervisor/autopi/units.json"`), with the worker ledger `workers.json`.
 - Writers: `engine/mac-autopilot/scheduler.d/units.sh:115` (`set_unit() {`), `engine/mac-autopilot/scheduler.d/units.sh:136` (`units_update() {`), the queued batch writer `dep_q_flush` (U6), worker-ledger writes `engine/mac-autopilot/scheduler.d/dispatch.sh:746` (`.workers += [$w]`), and the 24 sites in 12 files that write `.stage="parked"` (counted with grep over non-test files in `engine/mac-autopilot` and `engine/lib.d`).
 - Events: lock take, lock reclaim from a dead or reused pid, row update, row missing (`engine/mac-autopilot/scheduler.d/units.sh:115` (`ledger-write-missed`)), stage transition.
 - Guards: mkdir lock with pid read-back (`engine/mac-autopilot/scheduler.d/locks-views.sh:84` (`a rival that wrote its own pid`)) and a start-ticks check for pid reuse (`engine/mac-autopilot/scheduler.d/locks-views.sh:9` (`scheduler_lock_pid_reused() {`)); a separate shape check (callers not traced) (`engine/mac-autopilot/scheduler.d/locks-views.sh:297` (`state_schema_ok() {`): unique ids, a string stage, worker pids); harvest compare-and-set (`engine/mac-autopilot/scheduler.d/units.sh:119` (`harvest_unit_cas_check "$1"`)). Every write goes through `engine/mac-autopilot/scheduler.d/reports.sh:6` (`write_state() {`), which refuses a ledger that is not one document, has duplicate ids or a missing stage, or drops an id that is not archived, and which calls `engine/mac-autopilot/scheduler.d/unit-transition-log.sh:52` (`unit_transition_log_pair() {`) to check each stage change against the policy edges, escalations and initial stages (`engine/mac-autopilot/scheduler.d/unit-transition-log.sh:40` (`unit_transition_declared() {`)). By default an undeclared edge is only logged (`engine/mac-autopilot/scheduler.d/unit-transition-log.sh:53` (`mode="${UNIT_TRANSITION_MODE:-log}"`)); `enforce` mode refuses it (`engine/mac-autopilot/scheduler.d/unit-transition-log.sh:63` (`unit-transition refused unit=$id from=$from to=$to caller=$caller" ||`)). `set_unit` itself does not consult the table. The drift test compares the model's edge block with the policy file, not writes with the table.
-- Model: unit-lifecycle models the stage graph and row uniqueness (M1) and the merge-lane lock (M2). The scheduler lock itself, including its reclaim path `engine/mac-autopilot/scheduler.d/locks-views.sh:80` (`rm -rf -- "$SCHED_LOCK"`), is not modeled. Unverified: whether two waiters can both pass the stale check and each believe they own the new directory; the pid read-back above is the only guard visible on that path.
+- Model: unit-lifecycle models the stage graph and row uniqueness (M1) and the merge-lane lock (M2). The scheduler lock itself is modeled in `engine/formal/scheduler-lock` (#3516). At this commit its reclaim path `engine/mac-autopilot/scheduler.d/locks-views.sh:80` (`rm -rf -- "$SCHED_LOCK"`) let two waiters both pass the stale check, and a waiter delete the live lock a rival took in between (the `before-fix-*` configs fail, the replay `engine/mac-autopilot/scheduler.d/locks-views-reclaim-race.test.sh` is red on this commit). The fix takes a kernel flock on `$SCHED_LOCK.guard` around every change of the directory and judges the lock again under it; the `real*` configs pass. Not modeled: the harvest compare-and-set, the `write_state` shape check beyond a version counter, real pid reuse by another program.
 - Rank: harm 5 (ledger corruption or a double pass), reach 4 (needs two scheduler processes racing around a stale lock).
 
 ### U3. Release channel, pin, promote, rollback and engine swap (#3469)
@@ -192,7 +192,7 @@ Selector check. To see what a source change would select, a one-line change to a
 | `engine/mac-autopilot/scheduler.d/dependencies.sh` | `unit-lifecycle/verify-model.test.sh` |
 | `engine/release/channel.sh`, `tools/pin-vecta.sh`, `engine/lib.d/codex-budget.sh`, `engine/lib.d/hold-rule.sh`, `engine/land-queue.sh`, `engine/lib.d/main-red.sh` | none |
 
-Reading: a change to the label writer or the claim code runs the replay, which needs no TLC, so a model-breaking change can pass PR CI. The unmodeled rows U2 to U9 have no formal test to select, and new models (#3468 to #3472) land unwired unless #3473 adds the mapping and a landing check.
+Reading: a change to the label writer or the claim code runs the replay, which needs no TLC, so a model-breaking change can pass PR CI. The unmodeled rows U3 to U9 have no formal test to select, and new models (#3468 to #3472) land unwired unless #3473 adds the mapping and a landing check.
 
 ## Not swept
 
