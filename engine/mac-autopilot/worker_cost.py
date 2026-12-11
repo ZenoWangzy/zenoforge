@@ -43,6 +43,7 @@ from usage_reader import Usage, claude_unit_responses, worker_stream_facts, _zco
 LOG_RE = re.compile(r"^(impl|review|land|triage|supervise)-(.+?)-(\d{8}T\d{6})Z\.worker\.log$")
 UNIT_KEY_RE = re.compile(r"-(?:selfcheck[0-9]+-)?(?:fix|r)$")
 FOOTER_RE = re.compile(r"tokens used\n([\d,]+)")
+SESSION_ID_RE = re.compile(r"(?:session id: |\"thread_id\"\s*:\s*\")([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
 NO_BACKEND_RE = re.compile(r"^worker: .*no backend process started\b", re.IGNORECASE | re.MULTILINE)
 # build_codex_command's reasons for not taking the preferred path; initial, no-recorded-session,
 # no-new-failure and session-too-large are ordinary dispatches, not switches.
@@ -103,6 +104,58 @@ def _pre_backend_exit(worker, has_non_pipeline_record, no_backend_message):
     if has_non_pipeline_record:
         return False
     return rc == 75 or no_pid or no_backend_message
+
+
+def _stream_log_facts(path):
+    marker = None
+    zcode = Usage(0, 0, 0)
+    zcode_seen = zcode_incomplete = False
+    json_stream = has_assistant = has_non_pipeline = no_backend = has_text = False
+    with open(path, encoding="utf-8", errors="ignore") as source:
+        for line in source:
+            has_text = has_text or bool(line)
+            json_stream = json_stream or any(token in line for token in (
+                '"turn.completed"', '"thread.started"', '"event_msg"', '"token_count"'))
+            no_backend = no_backend or bool(NO_BACKEND_RE.search(line))
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            kind = record.get("type")
+            if record and kind != "pipeline.execution":
+                has_non_pipeline = True
+            if kind == "pipeline.execution":
+                marker = record
+            elif kind == "assistant":
+                has_assistant = True
+            payload = record.get("payload")
+            if not isinstance(payload, dict) or payload.get("type") != "model_request_completed":
+                continue
+            snapshot = _snapshot_usage(payload.get("usage"))
+            if snapshot is None:
+                zcode_incomplete = True
+            else:
+                zcode += snapshot
+                zcode_seen = True
+    return {
+        "marker": marker,
+        "json_stream": json_stream,
+        "has_assistant": has_assistant,
+        "has_non_pipeline": has_non_pipeline,
+        "no_backend": no_backend,
+        "has_text": has_text,
+        "zcode_usage": zcode if zcode_seen and not zcode_incomplete else None,
+    }
+
+
+def session_ids_in_log(path):
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as source:
+            return {match.group(1) for line in source for match in SESSION_ID_RE.finditer(line)}
+    except OSError:
+        return set()
 
 
 def measure(path, worker):
@@ -225,6 +278,14 @@ def run_rows(sup, finished_only=False):
     rows.sort(key=lambda r: r["start"])
     _chain_baselines(rows)
     return rows
+
+
+def trim_rows_for_aggregation(rows):
+    fields = frozenset(("backend", "end", "failover", "footer_tokens", "minutes", "phase", "unit", "usage"))
+    for row in rows:
+        for key in tuple(row):
+            if key not in fields:
+                del row[key]
 
 
 def _chain_baselines(rows):
@@ -431,7 +492,7 @@ def aggregate(rows, units, now):
             "unknown_runs": sum(t["unknown_runs"] for t in by_unit.values())}
 
 
-def token_efficiency_kpis(rows, units, now):
+def token_efficiency_kpis(rows, units, now, ledger=None):
     """Seven-day completed-unit token KPIs from the cost ledger and full unit history.
 
     The window selects units by their merge/terminal history event. Each selected unit carries
@@ -443,7 +504,7 @@ def token_efficiency_kpis(rows, units, now):
         stop = stop.replace(tzinfo=timezone.utc)
     stop = stop.astimezone(timezone.utc)
     start = stop - timedelta(days=7)
-    ledger = aggregate(rows, units, stop.timestamp())
+    ledger = ledger if ledger is not None else aggregate(rows, units, stop.timestamp())
 
     by_id = {str(u.get("id")): u for u in units if isinstance(u, dict) and u.get("id")}
     by_pr, by_issue = {}, {}

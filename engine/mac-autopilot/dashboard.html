@@ -1669,7 +1669,7 @@ function plainTitles(D) {
   const fix = (o, k) => { if (o && typeof o[k] === "string") { const v = plainTitle(o[k]); if (v !== o[k]) { o["raw_" + k] = o[k]; o[k] = v; } } };
   ((D.live_workers || {}).items || []).forEach(o => fix(o, "task"));
   ((D.factory || {}).archive || []).forEach(o => fix(o, "task"));
-  (D.units || []).forEach(o => { fix(o, "title"); fix(o, "task"); });
+  (D.units || []).forEach(o => fix(o, "title"));
 }
 function renderModule(id) {
   if (window.DASH) plainTitles(window.DASH);
