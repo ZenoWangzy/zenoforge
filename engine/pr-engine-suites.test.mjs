@@ -120,6 +120,32 @@ test('workflow dispatch uses the full suite matrix and empty main-push selection
   assert.equal(runSuites(pullRequest, selected, () => false), false);
 });
 
+test('heavy Linux jobs follow vars.ZF_LINUX_RUNNER, fork PRs always stay on the hosted runner', () => {
+  const read = name => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+  const jobRunsOn = (text, job) => text.match(new RegExp(`\\n  ${job}:\\n[\\s\\S]*?\\n    runs-on: \\\$\\{\\{ (.*?) \\}\\}\\n`))?.[1];
+  const engine = read('engine-tests');
+  const jobs = [
+    [jobRunsOn(engine, 'select'), 'engine-tests select'],
+    [jobRunsOn(engine, 'suites'), 'engine-tests suites'],
+    [jobRunsOn(read('cli-tests'), 'cli'), 'cli-tests cli'],
+    [jobRunsOn(read('clean-host-install'), 'clean-host-install'), 'clean-host-install'],
+  ];
+  const self = ['self-hosted', 'linux', 'mypc'];
+  const evaluate = (expression, github, vars, os = 'ubuntu-latest') =>
+    new Function('github', 'vars', 'matrix', 'fromJSON', `return (${expression})`)(github, vars, { os }, JSON.parse);
+  const push = { event_name: 'push', repository: 'o/r', event: {} };
+  const pr = head => ({ event_name: 'pull_request', repository: 'o/r', event: { pull_request: { head: { repo: { full_name: head } } } } });
+  const set = { ZF_LINUX_RUNNER: JSON.stringify(self) };
+  for (const [expression, name] of jobs) {
+    assert.ok(expression, `${name} must read its runner from an expression`);
+    assert.equal(evaluate(expression, push, {}), 'ubuntu-24.04', `${name}: variable unset keeps the hosted runner`);
+    assert.deepEqual(evaluate(expression, push, set), self, `${name}: main push follows the variable`);
+    assert.deepEqual(evaluate(expression, pr('o/r'), set), self, `${name}: same-repo PR follows the variable`);
+    assert.equal(evaluate(expression, pr('fork/r'), set), 'ubuntu-24.04', `${name}: fork PR must stay hosted`);
+  }
+  assert.equal(evaluate(jobs[3][0], push, set, 'macos-15-intel'), 'macos-15-intel');
+});
+
 test('only pull_request selections skip tests that merely mention a changed file name', () => {
   assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request \]\]; then focus_direct=1; fi/);
   assert.match(workflow, /ZF_FOCUS_DIRECT="\$focus_direct" node engine\/focused-test-paths\.mjs --range/);
