@@ -671,6 +671,25 @@ repair_run_filter() { # unit class head fresh-tokens [worker-log report delivere
     echo "$(hist repair-delivered) | .history[-1].head_class=$(js "$2") | .history[-1].fresh_tokens=${4:-null}$head_update | .repair_hint=null | .stage=\"$stage\""
   fi
 }
+repair_pr_delivery_rejected_filter() {
+  local id="$1" pr="$2" state="$3" branch="$4" pr_head="$5" pushed_head="$6" note issue recoveries head_tag new_branch
+  case "$state" in
+    MERGED) note="pushed to merged PR #$pr; open a new PR from origin/main" ;;
+    CLOSED) note="pushed to closed PR #$pr; open a new PR from origin/main" ;;
+    OPEN) note="pushed to PR #$pr; its head differs from the pushed SHA; open a new PR from origin/main" ;;
+    *) note="could not verify PR #$pr delivery state; open a new PR from origin/main" ;;
+  esac
+  issue="$(unit_field "$id" '.issue // empty')"
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || issue="${id#issue-}"
+  [[ "$issue" =~ ^[A-Za-z0-9._-]+$ ]] || issue="$(tr -c 'A-Za-z0-9._-' '-' <<<"$id" | sed 's/-$//')"
+  recoveries="$(jqf -r --arg id "$id" '[(.units[] | select(.id==$id) | (.history // [])[] | select(.stage=="repair-pr-delivery-rejected"))] | length' "$UNITS")"
+  [[ "$recoveries" =~ ^[0-9]+$ ]] || recoveries=0
+  head_tag="${pushed_head:0:12}"
+  [[ "$pushed_head" =~ $SHA_RE ]] || head_tag="${pr_head:0:12}"
+  [[ -n "$head_tag" ]] || head_tag="${NOW_EPOCH:-0}"
+  new_branch="agent/issue-$issue-recovered-$head_tag-$((recoveries + 1))"
+  echo "$(hist repair-pr-delivery-rejected "$note") | .history[-1].pr=$pr | .history[-1].branch=$(js "$branch") | .history[-1].head=$(js "$pushed_head") | .history[-1].pr_state=$(js "$state") | .history[-1].pr_head=$(js "$pr_head") | .branch=$(js "$new_branch") | .pr=null | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=null | .author_dispositions_pending=false | .stage=\"implement-pending\" | .note=$(js "$note")"
+}
 # Circuit breaker on repeated identical outcomes (Nygard, Release It!): REPAIR_BREAKER_RUNS repair runs in a row that end on one
 # head leave a further run nothing new to try (issue-5573: four terra repairs on e145d3f0, none pushed), so the unit parks for
 # the next automatic arbiter pass, with the head, run count and final report evidence in its ledger note.
