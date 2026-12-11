@@ -342,6 +342,57 @@ env -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUTOPILOT_RUNTIME_DIR AGENT_HOME="$CF
 [[ "$(tail -n1 "$CF_AGENT/engine-versions/.swap-history.jsonl" | jq -r '.old_autopi_target + "|" + .new_autopi_target')" == "$CF_PIN_SUP/autopi-versions/old/engine/mac-autopilot|$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" ]] \
   || { echo 'FAIL: pin converge swap record has empty autopi targets' >&2; exit 1; }
 
+keep_fixture() {
+  make_swap_fixture "$1"
+  for n in 1 2 3 4 5; do mkdir -p "$CF_AGENT/engine-versions/new-$n"; touch -d "2021-01-0$n" "$CF_AGENT/engine-versions/new-$n"; done
+  mkdir -p "$CF_AGENT/engine-versions/autopi-keep/engine/mac-autopilot"
+  touch -d '2020-01-01' "$CF_AGENT/engine-versions/autopi-keep"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/start.sh"
+  chmod +x "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/start.sh"
+}
+keep_check() {
+  [[ ! -e "$CF_AGENT/engine-versions/new-1" ]] || { echo 'FAIL: prune did not run' >&2; exit 1; }
+  [[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine" ]] \
+    || { echo 'FAIL: converge did not flip engine-live' >&2; exit 1; }
+  [[ "$(readlink -e "$1")" == "$CF_AGENT/engine-versions/autopi-keep/engine/mac-autopilot" ]] \
+    || { echo 'FAIL: prune dropped the version autopi-live points at' >&2; exit 1; }
+}
+keep_fixture autopi-keep
+ln -sfn "$CF_AGENT/engine-versions/autopi-keep/engine/mac-autopilot" "$CF_SUP/autopi-live"
+cat > "$CF_TARGET/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --converge)
+    ln -sfn "$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
+    mv -Tf "$AGENT_HOME/.engine-live.$$" "$AGENT_HOME/engine-live"
+    ;;
+esac
+HOOK
+ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" \
+  "$here/engine-sync.sh" --converge >/dev/null
+keep_check "$CF_SUP/autopi-live"
+
+keep_fixture autopi-keep-pin
+CF_PIN_SUP="$CF_AGENT/checkout/.scratch-supervisor"
+mkdir -p "$CF_AGENT/checkout" "$CF_ROOT/snapshot" "$CF_ROOT/pin-engine"
+mv "$CF_SUP" "$CF_PIN_SUP"
+ln -sfn "$CF_AGENT/engine-versions/autopi-keep/engine/mac-autopilot" "$CF_PIN_SUP/autopi-live"
+for entry in "$here"/*; do ln -s "$entry" "$CF_ROOT/pin-engine/${entry##*/}"; done
+rm "$CF_ROOT/pin-engine/engine-sync.sh" "$CF_ROOT/pin-engine/pin-build.sh"
+cp "$here/engine-sync.sh" "$CF_ROOT/pin-engine/engine-sync.sh"
+cat > "$CF_ROOT/pin-engine/pin-build.sh" <<'STUB'
+#!/usr/bin/env bash
+ln -sfn "$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
+mv -Tf "$AGENT_HOME/.engine-live.$$" "$AGENT_HOME/engine-live"
+STUB
+chmod +x "$CF_ROOT/pin-engine/pin-build.sh"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$candidate_sha" > "$CF_ROOT/snapshot/build.json"
+env -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUTOPILOT_RUNTIME_DIR AGENT_HOME="$CF_AGENT" ZF_STATE_HOME="$CF_ROOT/state" \
+  ZF_REPO_DIR="$CF_ROOT/snapshot" ZF_CONFIG_ROOT="$CF_ROOT/snapshot" ZF_PIN_PATH=1 ZF_BUILD_ENGINE="$candidate_sha" \
+  bash "$CF_ROOT/pin-engine/engine-sync.sh" --converge "$CF_ROOT/snapshot" "$CF_AGENT" >/dev/null
+keep_check "$CF_PIN_SUP/autopi-live"
+
 # Repeating a signature already seen in the equal pre-swap window passes the full canary.
 make_swap_fixture canary-repeat
 known='jqf error (rc=5) in f: previously seen'
