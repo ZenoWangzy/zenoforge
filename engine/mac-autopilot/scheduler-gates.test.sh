@@ -9,10 +9,14 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../bin" && pwd -P)/luna-capacity.sh"; scheduler_gate_capacity_fixture
 intake_author_gate() { return 0; } # the author gate has its own test (intake-author.test.sh)
 scheduler_gate_dispatch_provider_fixture() {
-  local zcode_bin="$fixture/bin/zcode" zcode_model
+  local zcode_bin="$fixture/bin/zcode" claude_bin="$fixture/bin/claude" zcode_model
   zcode_model="$(jq -r '.models.review_cross[0] // empty' <<<"$CFG")"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$zcode_bin"
   chmod +x "$zcode_bin"
+  # CI runners have no claude CLI; the routes below expect the claude family to be installed, as on a dev host.
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$claude_bin"
+  chmod +x "$claude_bin"
+  export PATH="$fixture/bin:$PATH"
   export ZF_ZCODE_BIN="$zcode_bin"
   ZCODE_QUOTA_SNAPSHOT_FILE="$fixture/zcode-quota.json"
   ZCODE_PROVIDER_CONFIG_FILE="$fixture/zcode-provider.json"
