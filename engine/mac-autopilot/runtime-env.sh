@@ -68,6 +68,11 @@ UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
 # 状态根（PAUSE、计量开关）：与 lib.sh/config.sh 同一优先级，部署环境（导出后 ZF_HOME）不改代码即可移走。
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
 export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin"
+source "$_ap_here/../lib.d/repo-state-scope.sh"
+ZF_STATE_DIR="${STATE_DIR:-${ZF_FACTORY_HOST_STATE_ROOT:-$AGENT_HOME}/state}"
+export ZF_STATE_DIR
+zf_issue_state_dir "$ZF_STATE_DIR" '' ZF_ISSUE_STATE_DIR
+export ZF_ISSUE_STATE_DIR
 source "$_ap_here/../lib.d/scheduler-log.sh"
 # Use the engine's operator-pause validation without loading the full pipeline library.
 autopilot_manual_pause_is_valid() (

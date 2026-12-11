@@ -391,8 +391,10 @@ advisor_current_brief_md() {
 # One issue number per line, numerically sorted for a deterministic
 # dispatch order across ticks.
 advisor_pending_orphan_candidates() {
-  [ -d "$STATE_DIR" ] || return 0
-  python3 - "$STATE_DIR" <<'PYTHON' | sort -n
+  local state_dir
+  state_dir="$(zf_issue_state_dir)" || return 1
+  [ -d "$state_dir" ] || return 0
+  python3 - "$state_dir" <<'PYTHON' | sort -n
 import json
 import pathlib
 import sys

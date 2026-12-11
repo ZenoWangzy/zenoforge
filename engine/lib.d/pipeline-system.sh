@@ -66,7 +66,7 @@ advisor_queue_filter_json() {
   jq -e 'type == "array"' <<< "$issues" >/dev/null 2>&1 || return 1
   while IFS= read -r issue; do
     [[ "$issue" =~ ^[1-9][0-9]*$ ]] || continue
-    state_file="$AGENT_HOME/state/$issue.json"
+    state_file="$(state_file "$issue")"
     [ -e "$state_file" ] || continue
     state="$(jq -ce 'select(type == "object")' "$state_file" 2>/dev/null)" || return 1
     if jq -e '.hand_loop_breaker.advisor_pending == true and .model_policy.step == "advisor"' <<< "$state" >/dev/null 2>&1; then

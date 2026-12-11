@@ -19,6 +19,7 @@ jq -e '.properties.advisor_reason.type == "string" and (.properties.advisor_reas
   "$(dirname "${BASH_SOURCE[0]}")/prompts/triage.schema.json" >/dev/null
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib.d/repo-state-scope.sh"
 TRIAGE_SRC="$SCRIPT_DIR/run-triage.sh"
 N="$((90044000 + $$))"
 export AGENT_MODEL="$MODEL_POLICY_TEST_WORK_IDENTITY"
@@ -308,7 +309,7 @@ MAINTAINER_LOGIN="maintainer-login-for-this-test"
 # run_once <body> <author> -- seeds AGENT_HOME (with a roster naming the
 # maintainer login, no addresses), runs run-triage.sh live (not --dry-run).
 run_once() {
-  local body="$1" author="${2:-testuser}" seed_codex_outage="${3:-0}" seed_advisor_job="${4:-0}" pipeline_system="${5:-0}" stale_mode="${6:-}" expired_freshness="${7:-0}" active_freshness="${8:-0}" analyze_outcomes="${9:-}" advisor_admission="${10:-0}" bug_report="${11:-0}" agent_home status_index=0 status
+  local body="$1" author="${2:-testuser}" seed_codex_outage="${3:-0}" seed_advisor_job="${4:-0}" pipeline_system="${5:-0}" stale_mode="${6:-}" expired_freshness="${7:-0}" active_freshness="${8:-0}" analyze_outcomes="${9:-}" advisor_admission="${10:-0}" bug_report="${11:-0}" agent_home state_dir status_index=0 status
   local -a analyze_statuses=()
   agent_home="$(mktemp -d)"
   TMP_DIRS+=("$agent_home")
@@ -383,7 +384,8 @@ run_once() {
   GH_LOG_CONTENT="$(cat "$FAKE_GH_LOG" 2>/dev/null || true)"
   BENNY_LOG_CONTENT="$(cat "$FAKE_BENNY_LOG" 2>/dev/null || true)"
   COMMENT_CONTENT="$(cat "$FAKE_GH_COMMENT_CAPTURE" 2>/dev/null || true)"
-  STATE_CONTENT="$(cat "$agent_home/state/$N.json" 2>/dev/null || true)"
+  state_dir="$(AGENT_HOME="$agent_home" STATE_DIR="$agent_home/state" ZF_STATE_DIR="$agent_home/state" REPO="$REPO" zf_issue_state_dir)"
+  STATE_CONTENT="$(cat "$state_dir/$N.json" 2>/dev/null || true)"
   PROMPT_CONTENT="$(cat "$agent_home/prompt.txt" 2>/dev/null || true)"
   SPEND_CONTENT="$(cat "$agent_home"/spend/*.log 2>/dev/null || true)"
   INBOX_CONTENT="$(cat "$agent_home/supervisor-inbox" 2>/dev/null || true)"

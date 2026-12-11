@@ -79,7 +79,8 @@ def _native_sub_issue_open(gh_json, repo, issue_number, cached_sub_issues=None):
 
 
 def _tracker_has_open_children(agent_home, issue_number, open_issue_numbers, gh_json, repo, cached_sub_issues=None):
-    path = Path(agent_home) / "state" / f"{issue_number}.json"
+    state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or str(Path(agent_home) / "state")
+    path = Path(state_dir) / f"{issue_number}.json"
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:

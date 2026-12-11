@@ -1164,7 +1164,7 @@ maintainer_user_outcome_is_internal() {
 maintainer_issue_pr_numbers() {
   local issue_num="$1" issue_json="${2:-}" state_file state_pr repo="$REPO"
   {
-    state_file="$AGENT_HOME/state/$issue_num.json"
+    state_file="$(state_file "$issue_num")"
     if [ -f "$state_file" ]; then
       state_pr="$(jq -r '.run.evidence.pr_number // empty' "$state_file" 2>/dev/null)"
       [[ "$state_pr" =~ ^[0-9]+$ ]] && printf '%s\n' "$state_pr"
@@ -1310,7 +1310,7 @@ PROMPT
 # in their comments when they were closed by hand.
 maintainer_issue_merged_sha() {
   local issue_num="$1" issue_json="${2:-}" state_file pr_number merged_sha repo="$REPO"
-  state_file="$AGENT_HOME/state/$issue_num.json"
+  state_file="$(state_file "$issue_num")"
   if [ -f "$state_file" ]; then
     pr_number="$(jq -r '.run.evidence.pr_number // empty' "$state_file" 2>/dev/null)"
   else
@@ -1422,7 +1422,7 @@ sweep_closed_maintainer_outcomes() {
     issue_num="$(jq -r '.number' <<< "$row")"
     labels=",$(jq -r '[.labels[]?.name // ""] | join(",")' <<< "$row"),"
     [[ "$labels" == *,pipeline-system,* ]] && continue
-    state_file="$AGENT_HOME/state/$issue_num.json"
+    state_file="$(state_file "$issue_num")"
     released=0
     deployed_sha=''
     [[ "$labels" == *,released,* ]] && released=1
@@ -1580,7 +1580,7 @@ flush_maintainer_outcome_digest() (
       for i in "${!ready_pending[@]}"; do
         issue_num="$(jq -r '.issue' <<< "${ready_pending[$i]}")"
         deployed_sha="$(jq -r '.deployed_sha' <<< "${ready_pending[$i]}")"
-        state_file="$AGENT_HOME/state/$issue_num.json"
+        state_file="$(state_file "$issue_num")"
         pr_number="$(jq -r '.run.evidence.pr_number // empty' "$state_file" 2>/dev/null || true)"
         jq -cn --arg at "$activity_at" --argjson issue "$issue_num" \
           --arg outcome "${ready_outcomes[$i]}" --arg pr "$pr_number" \

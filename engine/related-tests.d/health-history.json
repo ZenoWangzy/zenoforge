@@ -6,6 +6,7 @@
   "engine/mac-autopilot/node_health.py": ["engine/mac-autopilot/health-history.test.sh", "engine/mac-autopilot/node_health.test.sh"],
   "engine/mac-autopilot/scheduler.d/cleanup.sh": ["engine/mac-autopilot/health-history.test.sh"],
   "engine/mac-autopilot/station_health.py": ["engine/mac-autopilot/health-history.test.sh", "engine/mac-autopilot/station-health.test.sh"],
+  "engine/mac-autopilot/wip_hold.py": ["engine/mac-autopilot/node_health.test.sh"],
   "engine/mac-autopilot/station_standards.py": ["engine/mac-autopilot/node_health.test.sh", "engine/mac-autopilot/station-health.test.sh"],
   "engine/night/owner-report-compare.py": ["engine/night/owner-report-daily.test.sh"]
 }

@@ -1133,7 +1133,7 @@ read_needs_info_email_replies() {
   local issue_rows issue_row n state needs_info applied_thread thread_id message_ids processed processed_file mid raw parsed \
     from_email auto_submitted issue_marker body login trimmed comment_body question_thread sent_at \
     first_mid first_resource first_sent_at_ms first_raw first_parsed first_body default_option metadata_patch \
-    email_stop_at="${ZF_NEEDS_INFO_EMAIL_STOP_AT_SECONDS:-}"
+    email_stop_at="${ZF_NEEDS_INFO_EMAIL_STOP_AT_SECONDS:-}" state_dir
 
   if [[ "$email_stop_at" =~ ^[0-9]+$ ]] && (( SECONDS >= email_stop_at )); then
     echo "issue-pipeline: needs-info email poll yielded at its reserved cutoff elapsed_sec=$SECONDS stop_at=$email_stop_at" >&2
@@ -1141,7 +1141,8 @@ read_needs_info_email_replies() {
   fi
   # Only an issue whose state records a Gmail thread can have a reply to read,
   # so the 1000-issue GitHub listing is paid only when such a state file exists.
-  grep -qs '"needs_info_thread_id"' "$STATE_DIR"/*.json || return 0
+  state_dir="$(zf_issue_state_dir)" || return 1
+  grep -qs '"needs_info_thread_id"' "$state_dir"/*.json || return 0
   issue_rows="$(issue_rest_list "$REPO" open '' 1000)" || return 0
   while IFS= read -r issue_row; do
     if [[ "$email_stop_at" =~ ^[0-9]+$ ]] && (( SECONDS >= email_stop_at )); then

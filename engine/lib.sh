@@ -72,6 +72,11 @@ REPO_DIR="$ZF_REPO_DIR"
 # The target repository as owner/name: ZF_REPO, else derived from the checkout's origin remote. Exported for child processes. A checkout with neither stays empty (|| true: no origin remote is exit 2, which set -e would turn into a silent exit).
 REPO="${ZF_REPO:-$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
+source "$_AGENT_LIB_DIR/lib.d/repo-state-scope.sh"
+ZF_STATE_DIR="$STATE_DIR"
+export ZF_STATE_DIR
+ZF_ISSUE_STATE_DIR="$(zf_issue_state_dir)"
+export ZF_ISSUE_STATE_DIR
 
 MODEL_POLICY_DEFAULT="$(zf_config_file model-policy.default.json)" || MODEL_POLICY_DEFAULT="$_AGENT_LIB_DIR/model-policy.default.json"
 MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"

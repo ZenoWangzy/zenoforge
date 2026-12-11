@@ -9,7 +9,12 @@ repo="$fixture/repo"
 runtime="$fixture/supervisor/autopi"
 export MAC_AUTOPILOT_ROOT="$repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$runtime"
 export AGENT_HOME="$fixture/agent" ZF_REPO="example/factory-events" REPO="example/factory-events"
-mkdir -p "$repo/engine/bin" "$runtime/alerts" "$AGENT_HOME/state" "$fixture/supervisor"
+STATE_DIR="$AGENT_HOME/state"
+ZF_STATE_DIR="$STATE_DIR"
+source "$engine_dir/lib.d/repo-state-scope.sh"
+zf_issue_state_dir "$ZF_STATE_DIR" "$ZF_REPO" ZF_ISSUE_STATE_DIR
+export STATE_DIR ZF_STATE_DIR ZF_ISSUE_STATE_DIR
+mkdir -p "$repo/engine/bin" "$runtime/alerts" "$AGENT_HOME/state" "$ZF_ISSUE_STATE_DIR" "$fixture/supervisor"
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$runtime/config.json"
@@ -86,7 +91,7 @@ gh() {
 
 issue=2083
 unit="issue-$issue"
-printf '{"state":"ready-for-agent","state_changed_at":"%s"}\n' "$STAMP" > "$AGENT_HOME/state/$issue.json"
+printf '{"state":"ready-for-agent","state_changed_at":"%s"}\n' "$STAMP" > "$ZF_ISSUE_STATE_DIR/$issue.json"
 unit_row="$(jq -cn --arg id "$unit" --arg branch "agent/$unit" --argjson issue "$issue" \
   '{id:$id,issue:$issue,stage:"implement-pending",lane:"pr",branch:$branch,task:"factory event fixture",history:[]}')"
 units_update --argjson unit "$unit_row" '.units += [$unit]'

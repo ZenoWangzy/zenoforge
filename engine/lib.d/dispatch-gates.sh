@@ -183,7 +183,7 @@ for issue in sys.stdin.read().split():
         continue
     if issue in priority_missing or not ("risk_class" in state and "level" in state):
         print(issue)
-' "$STATE_DIR" "${2:-}" <<< "$1"
+' "$(zf_issue_state_dir)" "${2:-}" <<< "$1"
 }
 
 triage_ready_issue_ids() {

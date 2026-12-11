@@ -1094,6 +1094,8 @@ scheduler_issue_state() { cat "$issue_states/$1.json"; }
 saved_requeue_transition="$(declare -f scheduler_issue_transition)"
 saved_requeue_repo="${REPO:-}"
 REPO=ZenoWangzy/zenoforge
+ZF_ISSUE_STATE_DIR="$(zf_issue_state_dir)"
+export ZF_ISSUE_STATE_DIR
 REQUEUE_TRANSITIONS="$fixture/requeue-transitions"; : > "$REQUEUE_TRANSITIONS"
 scheduler_issue_transition() {
   printf '%s:%s\n' "$1" "$2" >> "$REQUEUE_TRANSITIONS"
@@ -1274,6 +1276,8 @@ eval "$saved_dead_park_budget_recut"
 
 eval "$saved_requeue_transition"
 REPO="$saved_requeue_repo"
+ZF_ISSUE_STATE_DIR="$(zf_issue_state_dir)"
+export ZF_ISSUE_STATE_DIR
 
 printf '%s\n' '{"state":"on-hold","hold":{"kind":"stop-loss"}}' > "$issue_states/701.json"
 printf '%s\n' '{"state":"needs-recut","hold":null}' > "$issue_states/702.json"
@@ -1369,7 +1373,7 @@ n_cand=7 slots=2
 : > "$fixture/starve-picks"
 jq -cn --argjson n "$n_cand" '{units:[range($n; 0; -1) as $i | {id:("pr-91\($i)"),issue:(9100+$i),pr:(9100+$i),lane:"pr",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:("blocked by reason " + ("x" * $i)),at:("2026-11-08T01:0\($i):00Z")}]}]}' > "$UNITS"
 echo '{"workers":[]}' > "$WORKERS"
-for i in $(seq 1 "$n_cand"); do jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/910$i.json"; done
+for i in $(seq 1 "$n_cand"); do jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$ZF_ISSUE_STATE_DIR/910$i.json"; done
 for tick in $(seq 1 "$(( (n_cand + slots - 1) / slots ))"); do
   SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX="$slots" SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
   picked="$(jq -r '[.workers[] | select(.type=="supervise") | .unit] | join(" ")' "$WORKERS")"
@@ -1445,6 +1449,9 @@ eval "$(declare -f gh | sed '1s/^gh ()/gh_prev ()/')"
 gh() { if [[ "$1" == api ]]; then printf '%s\n' "$CI_RUNS"; return 0; fi; gh_prev "$@"; }
 main_gh() { gh "$@"; }
 export REPO=ZenoWangzy/zenoforge
+ZF_ISSUE_STATE_DIR="$(zf_issue_state_dir)"
+export ZF_ISSUE_STATE_DIR
+mkdir -p "$ZF_ISSUE_STATE_DIR"
 hist_park_at() { jq -cn --arg at "$1" '[{stage:"supervisor-park",result:"approve refused",at:$at}]'; }
 
 # park-label-sweep may label a legacy cap park supervisor-park without a supervisor-park history row.
@@ -1584,7 +1591,7 @@ supervisor_cap_exhausted_sweep
 grep -q 'supervisor cap-exhausted unit=issue-671 reason=supervisor-cap-exhausted: released by a head ruling' "$LOG" || fail "the ruling release must log its unit and reason"
 
 # no ruling, six hours: recut default once (the existing recut route; the unit closes on the route)
-echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$AGENT_HOME/state/672.json"
+echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/672.json"
 : > "$route2"; units "$(cx_unit issue-672 672 "$(cx_hist 2026-10-26T00:00:00Z)")"
 supervisor_cap_exhausted_sweep
 [[ "$(cat "$route2")" == 'route ' && "$(cx_stage issue-672)" == closed ]] \
@@ -1592,7 +1599,7 @@ supervisor_cap_exhausted_sweep
 grep -q 'supervisor cap-exhausted unit=issue-672 reason=supervisor-cap-exhausted: six hours without a ruling, recut default once' "$LOG" || fail "the recut exit must log its unit and reason"
 
 # no ruling, six hours, the cap came back after its recut default: durable close with the issue hold
-echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$AGENT_HOME/state/673.json"
+echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/673.json"
 : > "$hold_calls"
 units "$(cx_unit issue-673 673 "$(cx_hist 2026-10-26T00:00:00Z '[{"stage":"supervisor-cap-default","result":"branch=recut: arbitration cap (4 lifetime dispatches) reached; recut the unit once","at":"2026-10-26T00:01:00Z"}]')")"
 supervisor_cap_exhausted_sweep

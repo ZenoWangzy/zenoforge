@@ -102,6 +102,22 @@ grep -Fq -- '--add-label ready-for-agent' "$GH_LOG" || fail 'label write misses 
 grep -Fq -- '--remove-label needs-advisor' "$GH_LOG" || fail 'label write misses --remove-label needs-advisor'
 echo 'ok - stage change through the command updates state and writes labels once'
 
+collision_issue=5500
+collision_root_state="$AGENT_HOME/state/$collision_issue.json"
+collision_scoped_state="$AGENT_HOME/state/zenowangzy__zenoforge/$collision_issue.json"
+printf '%s\n' '{"state":"tracker","tracker_parent":true,"recut_children":[4447,4448,4449,4450]}' > "$collision_root_state"
+cp "$collision_root_state" "$test_env_root/collision-root-before.json"
+live_labels "$collision_issue" needs-triage
+if ! ZF_REPO=ZenoWangzy/zenoforge bash "$CLI" "$collision_issue" ready-for-agent zf-launch 2>"$err"; then
+  cat "$err" >&2
+  fail 'Zenoforge transition read the root tracker state'
+fi
+cmp "$test_env_root/collision-root-before.json" "$collision_root_state" \
+  || fail 'Zenoforge transition changed the root tracker state'
+[ "$(jq -r .state "$collision_scoped_state")" = ready-for-agent ] \
+  || fail 'Zenoforge transition did not write its repository-scoped state'
+echo 'ok - Zenoforge transition leaves root tracker state untouched'
+
 # A transition the table disallows exits non-zero with issue_transition's
 # refusal line and writes nothing (state file bytes and label writes).
 live_labels 5311 needs-info

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Source-only outcome evidence helpers used by hold and closed-state reconciliation.
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/repo-state-scope.sh"
 
 outcomes_audit_error() {
   jq -cn --arg detail "$1" '{verdict:"UNKNOWN",detail:$detail}'
@@ -148,7 +149,7 @@ outcomes_state_label_drift() {
   state_labels_json="$(printf '%s\n' "${state_labels[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
   local -a state_files=()
   while IFS= read -r issue; do
-    state_file="$home/state/$issue.json"
+    state_file="$(zf_issue_state_dir "$home/state")/$issue.json"
     [ -f "$state_file" ] && state_files+=("$state_file")
   done < <(jq -r 'unique_by(.number)[] | .number' <<< "$issues_json")
   state_result="$(jq -cn --argjson stage_labels "$state_labels_json" '
@@ -837,7 +838,7 @@ outcomes_reconcile_merged_issues() {
     fi
     # awaiting-release can outlive a failed state write; only recorded merge evidence makes it idempotent.
     if [ "${row_fields[16]}" = true ]; then
-      state_file="$home/state/$issue_id.json"
+      state_file="$(zf_issue_state_dir "$home/state" "$repo")/$issue_id.json"
       state_json='{}'
       if [ -f "$state_file" ]; then
         state_json="$(jq -ce 'select(type == "object")' "$state_file" 2>/dev/null)" || {
@@ -963,10 +964,11 @@ outcomes_reconcile_merged_issues() {
 
 # Read awaiting-release state files once for both timeline selection and audit.
 outcomes_awaiting_rows() {
-  local home="$1" issues_json="$2" issue
+  local home="$1" issues_json="$2" issue state_file
   local -a files=()
   while IFS= read -r issue; do
-    [ ! -f "$home/state/$issue.json" ] || files+=("$home/state/$issue.json")
+    state_file="$(zf_issue_state_dir "$home/state")/$issue.json"
+    [ ! -f "$state_file" ] || files+=("$state_file")
   done < <(jq -r '.[] | select((.state | ascii_upcase) == "OPEN") | .number' <<< "$issues_json")
   jq -jn '
     input as $issues |

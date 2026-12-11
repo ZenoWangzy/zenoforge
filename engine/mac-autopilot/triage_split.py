@@ -169,7 +169,8 @@ def _active_batch_ids():
 
 def _state(issue_number):
     home = os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME") or os.path.expanduser("~/.zenoforge")
-    path = os.path.join(home, "state", f"{issue_number}.json")
+    state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(home, "state")
+    path = os.path.join(state_dir, f"{issue_number}.json")
     try:
         return _json_file(path, "issue state") if os.path.isfile(path) else {}
     except RuntimeError:

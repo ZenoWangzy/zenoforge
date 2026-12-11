@@ -16,8 +16,10 @@
 # job marker. This is deliberately the raw scan; callers that dispatch or
 # reconcile jobs apply the liveness rules below.
 web_advisor_provider_job_ids() {
-  [ -d "$STATE_DIR" ] || return 0
-  python3 - "$STATE_DIR" <<'PYTHON' | sort -n
+  local state_dir
+  state_dir="$(zf_issue_state_dir)" || return 1
+  [ -d "$state_dir" ] || return 0
+  python3 - "$state_dir" <<'PYTHON' | sort -n
 import json
 import pathlib
 import sys

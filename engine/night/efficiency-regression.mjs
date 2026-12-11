@@ -235,7 +235,8 @@ function transitionMetricRows(transition) {
 }
 
 function syncTicketTransitionEvents(home) {
-  const transitionFile = path.join(home, 'state', 'ticket-transitions.jsonl');
+  const stateDir = process.env.ZF_STATE_DIR || path.join(home, 'state');
+  const transitionFile = path.join(stateDir, 'ticket-transitions.jsonl');
   if (!existsSync(transitionFile)) return;
   const seen = new Set(readMetricRows(home).map((row) => row.source_event_id).filter(Boolean));
   const missing = readJsonlRecords(transitionFile)
@@ -296,6 +297,10 @@ function secondsBetween(start, end) {
   const a = parseTime(start);
   const b = parseTime(end);
   return a !== null && b !== null && b >= a ? (b - a) / 1000 : null;
+}
+
+function issueStateDir(home) {
+  return process.env.ZF_ISSUE_STATE_DIR || path.join(home, 'state');
 }
 
 function listStateFiles(stateDir, errors) {
@@ -539,7 +544,7 @@ export function runLifecycleMetricRows(issue, state) {
 
 function syncRunLifecycleEvents(home, now = new Date()) {
   const errors = [];
-  const events = listStateFiles(path.join(home, 'state'), errors)
+  const events = listStateFiles(issueStateDir(home), errors)
     .flatMap(({ issue, state }) => runLifecycleMetricRows(issue, state));
   const hour = Math.floor(now.getTime() / HOUR_MS);
   appendMetricRecords(home, [...events, { record_type: 'event', event_type: 'lifecycle-census',
@@ -547,7 +552,7 @@ function syncRunLifecycleEvents(home, now = new Date()) {
 }
 
 export function syncIssueLifecycleEvents(home, issue) {
-  const state = readJson(path.join(home, 'state', `${issue}.json`), null);
+  const state = readJson(path.join(issueStateDir(home), `${issue}.json`), null);
   if (!state || typeof state !== 'object' || Array.isArray(state)) return 0;
   const events = runLifecycleMetricRows(issue, state);
   appendMetricRecords(home, events);
@@ -704,7 +709,7 @@ function mergedAt(run) {
 function collectStateMetrics(home, nowMs, runningIssues, openIssues) {
   const since = nowMs - DAY_MS;
   const errors = [];
-  const states = listStateFiles(path.join(home, 'state'), errors);
+  const states = listStateFiles(issueStateDir(home), errors);
   const openIssueIds = new Set((openIssues || []).map((issue) => String(issue.number)));
   const spend = readSpend(home, since, nowMs, errors);
   const stageValues = Object.fromEntries(STAGE_KEYS.map((key) => [key, []]));
@@ -1474,7 +1479,7 @@ export function efficiencySummary(home, now = new Date().toISOString()) {
   ]));
   return {
     sampled_at: current?.sampled_at || null,
-    weekly_time_sinks: weeklyTimeSinks(metricRows, now, listStateFiles(path.join(home, 'state'), [])),
+    weekly_time_sinks: weeklyTimeSinks(metricRows, now, listStateFiles(issueStateDir(home), [])),
     weekly_delivery: weeklyDeliveryMetrics(metricRows, now),
     current_24h: current ? { sampled_at: current.sampled_at, metrics: current.metrics, stage_counts: current.stage_counts,
       limiter_counts: current.limiter_counts, limiter_ticket_hours_by_reason: current.limiter_ticket_hours_by_reason,

@@ -12,7 +12,7 @@ factory_control_record_action() { factory_control_action_cli record "$@"; }
 factory_control_observe_alert() { factory_control_action_cli observe "$@"; }
 
 factory_dispatch_eligible_at() {
-  local issue="$1" unit_json="$2" fallback="${3:-}" state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$1.json" eligible=""
+  local issue="$1" unit_json="$2" fallback="${3:-}" state_file="$ZF_ISSUE_STATE_DIR/$1.json" eligible=""
   eligible="$fallback"
   [[ -n "$eligible" ]] || eligible="$(jq -r '.factory_eligible_at // empty' <<<"$unit_json" 2>/dev/null)" || eligible=""
   if [[ -z "$eligible" && -r "$state_file" ]]; then
