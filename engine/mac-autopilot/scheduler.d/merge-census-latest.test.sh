@@ -41,7 +41,6 @@ census() { # rows... → normalized checks array of PR 7 (light census row + per
 }
 fail() { echo "FAIL: $1: $2"; exit 1; }
 
-# PR#5846 shape: older CANCELLED + SKIPPED copies, newer SUCCESS, listed in GitHub's mixed order.
 c=$(census \
   "$(run 'Required CI gates' completed cancelled 2026-11-08T09:57:16Z 100)" \
   "$(run 'Required CI gates' completed skipped 2026-11-08T09:57:04Z 99)" \
@@ -60,8 +59,6 @@ c=$(census "$(run 'Required CI gates' completed success 2026-11-08T09:57:16Z 100
 [[ "$c" == '{"checks":[{"name":"Required CI gates","bucket":"pending"}],"ci":2}' ]] || fail "newest run in progress" "$c"
 lane_skips "$(jq -c '.checks' <<<"$c")" || fail "newest run in progress" "lane must skip"
 
-# PR#5848 shape: SKIPPED and CANCELLED copies first, then a newer FAILURE on two gates. The lane must see
-# fail (its `fails` list is non-empty, so it takes the red/repair path), not pending.
 c=$(census \
   "$(run 'Touched packages PR gate' completed skipped 2026-11-08T09:59:10Z 200)" \
   "$(run 'Touched packages PR gate' completed cancelled 2026-11-08T09:59:20Z 201)" \

@@ -232,7 +232,6 @@ main_red_focused_suite_step_failed 501 1 || focused_result=1
 assert_eq "cached focused failure is recognized" 0 "$focused_result"
 assert_eq "completed focused run jobs are fetched once per attempt" 1 "$(wc -l < "$FAKE_GH_STATE/run-view-calls")"
 
-# The list crosses the 128 KiB argv limit in production: 100 runs, about 1.4 MB, failed every tick for 39 hours.
 big_runs="$(jq -cn '{workflow_runs:[range(0;400) | {id:.,head_sha:"x",status:"completed",conclusion:"success",created_at:"2026-11-07T00:00:00Z",padding:("y"*1000)}]}')"
 assert_eq "a run list over the argv limit still reads" 800 \
   "$(ci_main_completed_push_runs() { printf '%s\n' "$big_runs"; }; main_red_completed_runs | jq '.workflow_runs | length')"

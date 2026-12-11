@@ -72,12 +72,11 @@ fixture='[
 
 # jq is the pipeline's own runtime dependency — lib.sh pipes through it in
 # dozens of places — but it is not installed on every shell this repo gets
-# checked out into, and a sibling test that assumes it simply dies there
-# ("jq: command not found", sweep-merges.test.sh:195, 2026-09-16). Skip the
-# two functional cases in that case instead of hard-failing, and keep the
-# static scan below unconditional, so this file still earns its run on a
-# machine without jq. Where jq exists — the pipeline host, by definition,
-# since the pipeline cannot run without it — both cases execute.
+# checked out into. Skip the two functional cases in that case instead of
+# hard-failing, and keep the static scan below unconditional, so this file
+# still earns its run on a machine without jq. Where jq exists — the pipeline
+# host, by definition, since the pipeline cannot run without it — both cases
+# execute.
 if command -v jq >/dev/null 2>&1; then
   actual="$(printf '%s' "$fixture" | jq -r "$ORDER_JQ" | paste -sd, -)"
   assert_eq "production incidents first, founder-test before priority:top features, critical path before features, legacy last" "1440,1441,1442,1317,1330,1500,1624,1588,1130,1200,1100" "$actual"

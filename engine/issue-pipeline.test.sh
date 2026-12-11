@@ -1143,11 +1143,6 @@ assert_eq "pipeline-system re-preparation resets stale advisor state and bumps i
   $'8\twork\tnone\n1' "$REPREP_OUTPUT"
 rm -rf "$REPREP_HOME" "$REPREP_LOG"
 
-# Exercise the real triage selection loops with only GitHub/systemd edges
-# stubbed. Selected issues go into one batch; a retry-alone marker waits
-# behind that batch and runs solo only when nothing else was selected (queue
-# row 897), a maintainer-test issue still runs alone at once, and cap
-# leftovers remain queued for another tick.
 TRIAGE_SELECTION_BODY="$(sed -n '/^  for next_triage in \$NEEDS_TRIAGE_IDS; do$/,/^  done$/p' "$PIPELINE_SRC")"
 MEASURE_SELECTION_BODY="$(sed -n '/^  for next_measure in \$READY_MEASURE_IDS; do$/,/^  done$/p' "$PIPELINE_SRC")"
 # shellcheck source=./lib.d/triage-solo.sh
@@ -2242,10 +2237,8 @@ run_recut_admission_caller() (
 )
 assert_eq 'recut scheduler leaves a deferred candidate queued without a policy fault' \
   'slots:1' "$(run_recut_admission_caller)"
-# 2026-11-18 (row 579): a per-ticket spend skip or route failure (status 80) is not a policy fault.
 assert_eq 'recut scheduler skips a spend-budget candidate without a policy fault' \
   'slots:1' "$(run_recut_admission_caller 80)"
-# 2026-11-22: #6273's refused conclusion (status 81) broke the loop as a policy fault and quarantined recut.
 run_recut_conclude_refused() (
   local dispatch_status=0 next_recut recut_slots=2 dispatched=""
   dispatch_policy_unit() { [ "$2" != 910101 ] || return 81; dispatched="$dispatched $2"; }
@@ -3019,8 +3012,6 @@ chmod +x "$ENV_PROXY_FAKE_BIN/systemctl"
 ENV_PROXY_CAPTURE="$AGENT_HOME/env-proxy-systemd-run.log"
 : > "$ENV_PROXY_CAPTURE"
 eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
-# 2026-11-18 (row 577): one over-budget ticket whose hold read failed (#7044, gh backoff) returned 1 from the
-# whole batch, so the slice exited 1 and #7045 never dispatched. A failed route skips only that ticket.
 run_advisor_route_failure_case() (
   AGENT_HOME="$(mktemp -d)"
   trap 'rm -rf -- "$AGENT_HOME"' EXIT  # subshell trap: this ( ) body has its own EXIT, the test-env cleanup stays
@@ -3047,7 +3038,6 @@ run_advisor_route_failure_case() (
 )
 assert_eq 'a failed spend-budget route skips only its ticket; the batch still dispatches the rest' \
   $'launched:7045\nstatus:0' "$(run_advisor_route_failure_case)"
-# 2026-11-18 (row 579): a failed spend-budget status read for one ticket returned 1 from the whole triage batch.
 run_triage_status_failure_case() (
   AGENT_HOME="$(mktemp -d)"
   trap 'rm -rf -- "$AGENT_HOME"' EXIT  # subshell trap, as in run_advisor_route_failure_case

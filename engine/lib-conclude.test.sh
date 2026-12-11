@@ -158,7 +158,6 @@ CONCLUDE_NC_CAP_AFTER_HOLD_OUT="$(
 assert_contains "conclude_run admits a capped issue resumed by hold expiry, which can never start a new implement" \
   "$CONCLUDE_NC_CAP_AFTER_HOLD_OUT" "exit=0"
 
-# State files pass the 128 KiB per-argument limit; --argjson then failed "Argument list too long" (2026-10-10).
 jq -n '{attempts:4,model_policy:{unit:"implement",history:[range(0;1500) | {note:("history entry " + tostring + " padding padding padding padding padding padding")}]}}' \
   > "$CONCLUDE_HOME/state/500014.json"
 CONCLUDE_NC_LARGE_STATE_OUT="$(

@@ -184,7 +184,6 @@ review_harvest_gate "$w" "$small_report" unit-small review || fail 'small review
 [[ "$(jqf -r '.sha' <<<"$w")" == "$small_head" && "$(jqf -r '.pr_head' <<<"$w")" == "$small_head" ]] \
   || fail 'approved fix SHA was not carried into harvest state'
 
-# A real reviewer commit without a fixed-in-review finding must still be refused.
 small_no_fix_report="$SUP/review-small-no-fixed-finding.md"
 cat > "$small_no_fix_report" <<'REPORT'
 VERDICT: READY

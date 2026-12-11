@@ -6,6 +6,44 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/merge-pr-bootstrap.sh"
 
 merge_pr_root() { git rev-parse --show-toplevel 2>/dev/null; }
 
+merge_pr_repo_from_origin() {
+  local origin="${1:-}" owner repo
+  if [[ "$origin" =~ ^https://github\.com/([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[1]}"
+    repo="${BASH_REMATCH[2]}"
+  elif [[ "$origin" =~ ^ssh://([^/@:]+@)?github\.com(:[0-9]+)?/([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[3]}"
+    repo="${BASH_REMATCH[4]}"
+  elif [[ "$origin" =~ ^([^/@:]+@)?github\.com:([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[2]}"
+    repo="${BASH_REMATCH[3]}"
+  else
+    return 1
+  fi
+  repo="${repo%.git}"
+  [[ "$owner/$repo" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] || return 1
+  printf '%s/%s\n' "$owner" "$repo"
+}
+
+merge_pr_repo_choice() {
+  local pr="${1:-}" root origin selected_repo
+  [[ -n "${GH_REPO:-}" ]] && { printf '%s\n' "$GH_REPO"; return 0; }
+  if root="$(merge_pr_root)"; then
+    if git -C "$root" remote 2>/dev/null | grep -Fxq origin; then
+      origin="$(git -C "$root" remote get-url origin 2>/dev/null)" \
+        || origin="$(git -C "$root" config --get remote.origin.url 2>/dev/null)" \
+        || origin='<unreadable>'
+      if selected_repo="$(merge_pr_repo_from_origin "$origin")"; then
+        printf '%s\n' "$selected_repo"
+        return 0
+      fi
+      merge_pr_refuse "$pr" "origin '$origin' is not a supported github.com origin" 'set GH_REPO=owner/repo'
+      return 1
+    fi
+  fi
+  printf 'ZenoWangzy/zenoforge\n'
+}
+
 if ! source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/land-admit.sh" 2>/dev/null; then
   printf 'merge-pr: cannot load engine/land-admit.sh\n' >&2
   return 1 2>/dev/null || exit 1
@@ -143,8 +181,32 @@ print("true" if any(matches(path) for path in files) else "false")
 ' "$2" <<<"$1" 2>/dev/null
 }
 
+merge_pr_update_branch_reuse() {
+  local pr="$1" head_sha="$2" root git_dir validator candidate
+  root="$(merge_pr_root)" || return 1
+  git -C "$root" cat-file -e "$head_sha^{commit}" 2>/dev/null || {
+    git -C "$root" fetch -q --no-tags origin "+refs/pull/$pr/head:refs/zf-merge-pr/$pr" || return 1
+  }
+  [[ $(git -C "$root" show -s --format=%P "$head_sha" 2>/dev/null | awk '{print NF}') == 2 ]] || return 1
+  git -C "$root" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main "+refs/pull/$pr/head:refs/zf-merge-pr/$pr" || return 1
+  [[ "$(git -C "$root" rev-parse "refs/zf-merge-pr/$pr" 2>/dev/null)" == "$head_sha" ]] || return 1
+  git_dir="$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  mkdir -p "$git_dir/tmp" || return 1
+  validator="$(mktemp "$git_dir/tmp/update-branch-reuse.XXXXXX.mjs")" || return 1
+  if ! git -C "$root" show origin/main:engine/update-branch-reuse.mjs > "$validator" 2>/dev/null; then
+    rm -f -- "$validator"
+    return 1
+  fi
+  if ! candidate="$(cd -- "$root" && node "$validator" "$pr" "$head_sha" 2>/dev/null)"; then
+    rm -f -- "$validator"
+    return 1
+  fi
+  rm -f -- "$validator"
+  printf '%s\n' "$candidate"
+}
+
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details candidate="${6:-}" reuse=false
   files="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null | jq -sec '
     if length == 0 or any(.[]; type != "array") or any(.[][]; (.filename | type != "string" or length == 0) or (.previous_filename != null and (.previous_filename | type != "string" or length == 0))) then error("invalid files") else
       [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
@@ -182,20 +244,36 @@ merge_pr_ci_green_check_count() {
     [[ "$(jq -r '.status' <<<"$run")" == completed ]] || { printf 'pending checks: engine-tests run\n'; return 1; }
     run_id="$(jq -r '.id' <<<"$run")"
     jobs="$(gh api --paginate "repos/{owner}/{repo}/actions/runs/$run_id/jobs?per_page=100&filter=all" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
-    jobs="$(jq -sec --arg sha "$head_sha" --argjson run "$run_id" '
+    jobs="$(jq -sec --arg sha "$head_sha" --argjson run "$run_id" --arg run_conclusion "$(jq -r '.conclusion // empty' <<<"$run")" '
       if length == 0 or any(.[]; type != "object" or (.jobs | type != "array") or (.total_count | type != "number")) then error("invalid jobs") else
         (map(.jobs | length) | add) as $length
         | if any(.[]; .total_count > $length) then error("incomplete jobs") else [.[].jobs[]] end
-        | if any(.[]; (.name | type != "string") or (.run_attempt | type != "number") or .head_sha != $sha or .run_id != $run or (.id | type != "number")) then error("invalid job") else . end
+        | if any(.[]; (.name | type != "string") or (.run_attempt | type != "number") or .head_sha != $sha or .run_id != $run or (.id | type != "number") or (.status | type != "string")) then error("invalid job") else . end
         | . as $all
         | ([$all[] | select(.name == "select") | .run_attempt] | max) as $attempt
-        | ([$all[] | select(.run_attempt == $attempt and (.name | startswith("suites")))]) as $selection
-        | if $attempt == null or ($selection | length) == 0 or any($selection[]; .name | test("^suites \\([0-9]+\\)$") | not)
-          or (($selection | map(.name) | unique | length) != ($selection | length)) then error("invalid selection") else
-            ($selection | map(.name)) as $names
-            | [$all[] | select(.run_attempt >= $attempt and (.name as $name | $names | index($name) != null))]
-            | group_by(.name) | map(max_by([.run_attempt, .id])) end end
-    ' <<<"$jobs" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
+        | if $attempt == null then error("invalid selection") else
+          ([$all[] | select(.name == "select" and .run_attempt == $attempt)]) as $selectors
+          | if ($selectors | length) != 1 or $selectors[0].status != "completed" or $selectors[0].conclusion != "success" then error("invalid selection") else
+            ($selectors[0]) as $selector
+            | ([$selector.steps[]? | select(.name == "Confirm update-branch reuse marker")]) as $markers
+            | ([$all[] | select(.run_attempt == $attempt and .name == "suites")]) as $skipped_suites
+            | ([$all[] | select(.run_attempt == $attempt and (.name | startswith("suites")))]) as $selection
+            | if $run_conclusion == "success" and ($markers | length) == 1 and $markers[0].status == "completed" and $markers[0].conclusion == "success"
+              and ($skipped_suites | length) == 1 and $skipped_suites[0].status == "completed" and $skipped_suites[0].conclusion == "skipped"
+              and ($selection | length) == 1 then {reuse:true,selection:[]}
+              elif ($selection | length) == 0 or any($selection[]; .name | test("^suites \\([0-9]+\\)$") | not)
+                or (($selection | map(.name) | unique | length) != ($selection | length)) then error("invalid selection") else
+                ($selection | map(.name)) as $names
+                | [$all[] | select(.run_attempt >= $attempt and (.name as $name | $names | index($name) != null))]
+                | group_by(.name) | map(max_by([.run_attempt, .id])) as $selected
+                | {reuse:false,selection:$selected} end end end end
+      ' <<<"$jobs" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
+    reuse="$(jq -r '.reuse' <<<"$jobs")"
+    jobs="$(jq -c '.selection' <<<"$jobs")"
+    if [[ "$reuse" == true ]]; then
+      [[ -n "$candidate" ]] || candidate="$(merge_pr_update_branch_reuse "$pr" "$head_sha" 2>/dev/null)" || candidate=''
+      [[ -n "$candidate" ]] || { printf 'pending checks: engine-tests run not started\n'; return 1; }
+    fi
   fi
   cli="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/cli-tests.yml")" || { printf 'could not read cli-tests pull_request paths\n'; return 1; }
   head_workflow="$(gh api -H 'Accept: application/vnd.github.raw' "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$head_sha" 2>/dev/null)" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
@@ -203,13 +281,15 @@ merge_pr_ci_green_check_count() {
   [[ "$head_cli" != true ]] || cli=true
   view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
-  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
+  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --arg reuse "$reuse" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
     def unlisted: . as $check | any($excluded[]; . == $check) | not;
     def completed_success:
       if .__typename == "CheckRun" then
         .status == "COMPLETED"
         and (if $strict == "true" then .conclusion == "SUCCESS"
+          or ($reuse == "true" and .workflowName == "engine-tests" and .name == "suites" and .conclusion == "SKIPPED")
+          or ($reuse == "true" and .workflowName == "engine-tests" and .name == "tighten-ratchet-baselines" and .conclusion == "SKIPPED")
           else (.conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL") end)
       elif .__typename == "StatusContext" then .state == "SUCCESS" and $strict == "false"
       else false end;
@@ -240,6 +320,10 @@ merge_pr_ci_green_check_count() {
       else {count: ($counted_checks | length | tostring)} end
   ' <<<"$view" 2>/dev/null)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   if jq -e 'has("error")' <<<"$result" >/dev/null; then jq -r '.error' <<<"$result"; return 1; fi
+  if [[ "$reuse" == true ]]; then
+    printf 'merge-pr: receipt: update-branch reused PR %.12s and main %.12s at %.12s; current green checks %s\n' \
+      "$(jq -r '.previousHead' <<<"$candidate")" "$(jq -r '.mainSha' <<<"$candidate")" "$head_sha" "$(jq -r '.count' <<<"$result")" >&2
+  fi
   jq -r '.count' <<<"$result"
 }
 
@@ -272,8 +356,13 @@ merge_pr_external_ci_green_check_count() {
   printf '%s\n' "$count"
 }
 
+merge_pr_is_engine_repo() {
+  local repo_name="${1,,}" configured_engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"
+  [[ "$repo_name" == "${configured_engine_repo,,}" ]]
+}
+
 merge_pr_test_receipt_ok() {
-  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
+  local pr="$1" is_engine_repo="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
     || ! jq -e '.files | type == "array" and length > 0' <<<"$view" >/dev/null 2>&1; then
     merge_pr_refuse "$pr" 'could not read the PR file list for the CI receipt'
@@ -288,7 +377,7 @@ merge_pr_test_receipt_ok() {
       return 1
     }
   fi
-  if [[ "$zenoforge" == true ]]; then
+  if [[ "$is_engine_repo" == true ]]; then
     count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || { reason="$count"; count=''; }
   else
     count="$(merge_pr_external_ci_green_check_count "$pr" "$head_sha" "$excluded")" || count=''
@@ -537,6 +626,8 @@ merge_pr_checks_valid() {
 # Head SHA: GraphQL first, REST pulls/<n> when GraphQL refuses (shared-account rate limit).
 merge_pr_head_sha() {
   local pr="$1" sha
+  local -x GH_REPO="${GH_REPO:-}"
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   sha="$(gh pr view "$pr" --json headRefOid 2>/dev/null | jq -er '.headRefOid | select(type == "string")' 2>/dev/null)" && [[ -n "$sha" ]] && { printf '%s\n' "$sha"; return 0; }
   sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" -q .head.sha 2>/dev/null)" && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && printf '%s\n' "$sha"
 }
@@ -564,11 +655,46 @@ merge_pr_checks_rest() {
         else (.state | if . == "SUCCESS" then "pass" elif . == "PENDING" then "pending" else "fail" end) end)})'
 }
 
+merge_pr_unreported_checks_pending() {
+  local sha="$1" check_runs actions suites
+  check_runs="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" 2>/dev/null)" || return 1
+  jq -se 'length > 0 and all(.[]; type == "object" and (.check_runs | type == "array"))
+    and ([.[].check_runs[]] | length == 0)' <<<"$check_runs" >/dev/null 2>&1 || return 1
+  actions="$(gh api --paginate "repos/{owner}/{repo}/actions/runs?head_sha=$sha&per_page=100" 2>/dev/null)" || actions=''
+  if [[ -n "$actions" ]] && jq -se --arg sha "$sha" '
+    def active($status): ($status | type == "string") and (["queued", "waiting", "pending", "in_progress"] | index($status | ascii_downcase) != null);
+    length > 0 and all(.[]; type == "object" and (.workflow_runs | type == "array"))
+      and any(.[].workflow_runs[]; .head_sha == $sha and active(.status))
+  ' <<<"$actions" >/dev/null 2>&1; then
+    return 0
+  fi
+  suites="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-suites?per_page=100" 2>/dev/null)" || return 1
+  jq -se --arg sha "$sha" '
+    def active($status): ($status | type == "string") and (["queued", "waiting", "pending", "in_progress"] | index($status | ascii_downcase) != null);
+    length > 0 and all(.[]; type == "object" and (.check_suites | type == "array"))
+      and any(.[].check_suites[]; .head_sha == $sha and active(.status))
+  ' <<<"$suites" >/dev/null 2>&1
+}
+
 merge_pr_checks_and_merge() {
-  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name
+  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false repo_name repo_json repo_lookup_error_file repo_lookup_error
+  local repo_lookup_command='gh api "repos/{owner}/{repo}" | jq -er full_name'
+  local -x GH_REPO="${GH_REPO:-}"
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
   [[ $# -ge 1 && $# -le 2 && "$pr" =~ ^[0-9]+$ ]] || { printf 'usage: tools/merge-pr.sh <pr-number>\n' >&2; return 2; }
-  repo_name="$(gh api "repos/{owner}/{repo}" 2>/dev/null | jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' 2>/dev/null)" || { merge_pr_refuse "$pr" 'could not determine the merge repository'; return 1; }; [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
+  printf 'merge-pr: using repository %s\n' "$GH_REPO" >&2
+  repo_lookup_error_file="$(mktemp)" || { merge_pr_refuse "$pr" "could not determine the merge repository (command: $repo_lookup_command; stderr: could not capture stderr)"; return 1; }
+  repo_json="$(gh api "repos/{owner}/{repo}" 2>"$repo_lookup_error_file")" || repo_json=''
+  repo_name="$(jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' <<<"$repo_json" 2>>"$repo_lookup_error_file")" || repo_name=''
+  if [[ -z "$repo_name" ]]; then
+    repo_lookup_error="$(tr '\n' ' ' <"$repo_lookup_error_file")"
+    rm -f "$repo_lookup_error_file"
+    merge_pr_refuse "$pr" "could not determine the merge repository (command: $repo_lookup_command; stderr: ${repo_lookup_error:-<empty>})"
+    return 1
+  fi
+  rm -f "$repo_lookup_error_file"
+  merge_pr_is_engine_repo "$repo_name" && is_engine_repo=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
   if [[ -z "$gate_sha" ]] && ! gate_sha="$(merge_pr_head_sha "$pr")"; then
     merge_pr_refuse "$pr" 'could not read the PR head to pin the merge'
@@ -579,11 +705,16 @@ merge_pr_checks_and_merge() {
   # buckets distinguish those valid results from a command/API error.
   # A fresh push registers its checks seconds late: until then gh prints
   # "no checks reported" on stderr with empty stdout. Retry that case only.
-  local checks_err wait_max="${ZF_CHECKS_WAIT_SECS:-180}" waited=0
+  local checks_err wait_max="${ZF_CHECKS_WAIT_SECS:-180}" waited=0 checks_unreported=0
   checks_err="$(mktemp)"
   while :; do
     checks_json="$(gh pr checks "$pr" --json bucket,name 2>"$checks_err")" || :
-    [[ -z "$checks_json" ]] && grep -q 'no checks reported' "$checks_err" && (( waited < wait_max )) || break
+    if [[ -z "$checks_json" ]] && grep -q 'no checks reported' "$checks_err"; then
+      checks_unreported=1
+      (( waited < wait_max )) || break
+    else
+      break
+    fi
     sleep 10
     waited=$((waited + 10))
   done
@@ -591,6 +722,10 @@ merge_pr_checks_and_merge() {
   # GraphQL refuses `gh pr checks` under a shared-account rate limit: read the same buckets over REST.
   merge_pr_checks_valid "$checks_json" || checks_json="$(merge_pr_checks_rest "$pr" 2>/dev/null)" || checks_json=
   if ! merge_pr_checks_valid "$checks_json"; then
+    if (( checks_unreported )) && merge_pr_unreported_checks_pending "$gate_sha"; then
+      merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs" 'wait for PR CI to report checks on this head, then rerun tools/merge-pr.sh <pr>'
+      return 1
+    fi
     merge_pr_refuse "$pr" 'could not read PR checks as JSON'
     return 1
   fi
@@ -653,22 +788,23 @@ merge_pr_checks_and_merge() {
     printf 'merge-pr: explicit ZF_MERGE_OVERRIDE allows failed checks: %s; the PR CI receipt leaves them out\n' "$overridden_csv" >&2
     receipt_excluded="$(jq -cn '$ARGS.positional' --args "${overridden_names[@]}")"
   fi
-  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" "$receipt_excluded" || return 1
+  merge_pr_test_receipt_ok "$pr" "$is_engine_repo" "$gate_sha" "$receipt_excluded" || return 1
   merge_pr_size_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_review_family_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_review_family_ok "$pr" || return 1
   merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
   merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 
-  { [[ "$zenoforge" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
+  { [[ "$is_engine_repo" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
   merge_pr_squash "$pr" "$gate_sha" || return
   merge_pr_cancel_ci "$pr" || true
 }
 
 merge_pr_gate() {
   local pr="$1" sha="$2" head_sha
+  local -x GH_REPO="${GH_REPO:-}"
   if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
     merge_pr_refuse "$pr" 'PR number must be numeric' 'pass the PR number: tools/merge-pr.sh <pr-number>'
     return 1
@@ -677,6 +813,7 @@ merge_pr_gate() {
     merge_pr_refuse "$pr" 'tested SHA is not a full commit ID' 'pass the 40-character SHA from git rev-parse HEAD'
     return 1
   fi
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   head_sha="$(merge_pr_head_sha "$pr")" || {
     merge_pr_refuse "$pr" 'could not read the PR head'
     return 1

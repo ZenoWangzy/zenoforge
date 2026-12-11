@@ -1,10 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+while IFS= read -r setting; do case $setting in LUNA_*) unset "$setting";; esac; done < <(compgen -e)
 bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$bin/../mac-autopilot/scheduler.d/self-check.sh"
-root=$(mktemp -d); ticket_pid=""; reload_pid=""; trap '[[ -z "${ticket_pid:-}" ]] || { kill "$ticket_pid" 2>/dev/null || :; wait "$ticket_pid" 2>/dev/null || :; }; [[ -z "${reload_pid:-}" ]] || { kill "$reload_pid" 2>/dev/null || :; wait "$reload_pid" 2>/dev/null || :; }; rm -rf -- "$root" "$test_env_root"' EXIT
+root=$(mktemp -d); ticket_pid=""; reload_pid=""; pidfile_launcher_pid=""; pidfile_release_root=""; pidfile_luna_run_file=""; pidfile_zc_run_file=""
+wait_for_host_pid_exit() {
+  local pid="$1" expected_start="$2" current_start state
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 0
+  while :; do
+    [[ -r "/proc/$pid/stat" ]] || return 0
+    current_start=$(awk '{print $22}' "/proc/$pid/stat")
+    [[ -n "$current_start" && "$current_start" == "$expected_start" ]] || return 0
+    state=$(awk '$1 == "State:" { print $2; exit }' "/proc/$pid/status")
+    [[ "$state" == Z || "$state" == X ]] && return 0
+    sleep .01
+  done
+}
+wait_for_recorded_host_pid_exit() {
+  local file="$1" pid start_ticks
+  [[ -s "$file" ]] || return 0
+  read -r pid _ start_ticks < "$file" || return 0
+  wait_for_host_pid_exit "$pid" "$start_ticks"
+}
+cleanup() {
+  [[ -z "${ticket_pid:-}" ]] || { kill "$ticket_pid" 2>/dev/null || :; wait "$ticket_pid" 2>/dev/null || :; }
+  [[ -z "${reload_pid:-}" ]] || { kill "$reload_pid" 2>/dev/null || :; wait "$reload_pid" 2>/dev/null || :; }
+  if [[ -n "$pidfile_release_root" ]]; then
+    mkdir -p "$pidfile_release_root"
+    : > "$pidfile_release_root/luna.release"
+    : > "$pidfile_release_root/zc.release"
+  fi
+  [[ -z "$pidfile_luna_run_file" ]] || wait_for_recorded_host_pid_exit "$pidfile_luna_run_file"
+  [[ -z "$pidfile_zc_run_file" ]] || wait_for_recorded_host_pid_exit "$pidfile_zc_run_file"
+  [[ -z "${pidfile_launcher_pid:-}" ]] || { kill "$pidfile_launcher_pid" 2>/dev/null || :; wait "$pidfile_launcher_pid" 2>/dev/null || :; }
+  rm -rf -- "$root" "$test_env_root"
+}
+trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+assert_host_pid() {
+  local pid="$1" label="$2" nspid
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || fail "$label is not a positive pid"
+  kill -0 "$pid" 2>/dev/null || fail "$label is not live in the host pid namespace"
+  nspid=$(awk '$1 == "NSpid:" { $1 = ""; sub(/^[[:space:]]+/, ""); print; exit }' "/proc/$pid/status")
+  [[ "$nspid" == "$pid" ]] || fail "$label is nested under a different pid namespace: $nspid"
+}
 export LUNA_WORKER_SLICE_DIR="$root/no-slice" # cases below must not read the host's live worker slice
 
 # gate <file> <avail_mb> <psi_full> <priority> <age_seconds> <cpu_busy> [runs]: prints admission and any refusal reason.
@@ -45,9 +85,24 @@ wait_file_case() {
   kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "$(basename "$f") did not publish wait file in LUNA_SLOTS"
 }
 
+capacity_heartbeat_case() (
+  local f=$1 scratch="$root/heartbeat-${1##*/}.scratch" slots="$root/heartbeat-${1##*/}.slots" heartbeat="$root/heartbeat-${1##*/}.scratch/luna/gate/test-gate-heartbeat" pid
+  mkdir -p "$scratch/luna/gate" "$slots"; printf 'MemAvailable: 1024 kB\n' >"$root/meminfo"; printf 'some avg10=32 avg60=35 avg300=36 total=1\nfull avg10=12 avg60=12 avg300=12 total=1\n' >"$root/psi"; : >"$root/prompt"
+  env WORKER_SCRATCH_ROOT="$scratch" LUNA_SLOTS="$slots" LUNA_PRIORITY=opt LUNA_MIN=0 LUNA_MAX=0 LUNA_PROC_MEMINFO="$root/meminfo" LUNA_PROC_PSI_MEMORY="$root/psi" ZF_WORKER_GATE_HEARTBEAT_FILE="$heartbeat" "$f" gate "$root" "$root/prompt" &
+  pid=$!
+  for _ in {1..100}; do
+    [[ -e "$heartbeat" ]] && break
+    kill -0 "$pid" 2>/dev/null || { wait "$pid" || :; fail 'Luna capacity queue exited before writing a heartbeat'; }
+    sleep .05
+  done
+  [[ -e "$heartbeat" ]] || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail 'Luna capacity queue did not write its heartbeat'; }
+  kill "$pid"; wait "$pid" 2>/dev/null || :
+  [[ ! -e "$heartbeat" ]] || fail 'Luna capacity queue left a stale heartbeat after exit'
+)
+
 for f in "$bin/luna" "$bin/zc"; do
-  d="$root/cleanup-$(basename "$f")"; mkdir -p "$d/out"; : >"$d/wait"; : >"$d/out/gate-wait"; ( wait_f="$d/wait"; out="$d/out"; eval "$(awk '/^chain_exit_trap\(\)/,/^}/; /^chain_exit_trap /' "$f")" )
-  [[ ! -e "$d/wait" && ! -e "$d/out/gate-wait" ]] || fail "$(basename "$f") did not clear gate markers on exit"
+  d="$root/cleanup-$(basename "$f")"; mkdir -p "$d/out"; : >"$d/wait"; : >"$d/out/gate-wait"; : >"$d/out/test-gate-heartbeat"; ( wait_f="$d/wait"; out="$d/out"; worker_gate_heartbeat="$d/out/test-gate-heartbeat"; clear_worker_gate_heartbeat() { [[ -z $worker_gate_heartbeat ]] || rm -f -- "$worker_gate_heartbeat"; }; eval "$(awk '/^chain_exit_trap\(\)/,/^}/; /^chain_exit_trap /' "$f")" )
+  [[ ! -e "$d/wait" && ! -e "$d/out/gate-wait" && ! -e "$d/out/test-gate-heartbeat" ]] || fail "$(basename "$f") did not clear gate markers on exit"
   #            file avail full prio   age  cpu want
   expect "$f"  4700   2   hotfix   999999 0   admitted # hotfix tier: 3 GB floor, full < 10
   expect "$f"  4700  12   hotfix   999999 0   refused  # full 12: refused for every tier
@@ -63,6 +118,8 @@ for f in "$bin/luna" "$bin/zc"; do
   expect "$f"  6000  12   normal        0 100  refused  # aging, full 12
   wait_file_case "$f"
 done
+capacity_heartbeat_case "$bin/luna"
+capacity_heartbeat_case "$bin/zc"
 cache_reason_case() (
   local mem="$root/cache-meminfo" psi="$root/cache-psi" expected="runs 0/10 avail 3000MB reserve 2048MB effective 952MB full 0"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
@@ -141,7 +198,7 @@ growth_gap_case() (
   printf 'anon %s\nfile %s\nshmem 0\n' "$((63 * 1048576))" "$((1127 * 1048576))" > "$scope/memory.stat"
   printf '%s\n' '{"backend":"luna","memory_peak_mb":256}' > "$gate_home/locks/execution-memory-peaks-backend.jsonl"
   export AGENT_HOME="$gate_home" LUNA_WORKER_SLICE_DIR="$scopes" LUNA_PROC_MEMINFO="$root/growth-meminfo"
-  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_CPU_TARGET=101
+  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z LUNA_CPU_TARGET=101
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
   cpu_busy() { echo 0; }
@@ -234,7 +291,7 @@ wait_for_lines() {
 }
 wait_for_file() {
   local file="$1"
-  for _ in {1..200}; do [[ -e "$file" ]] && return 0; sleep .01; done
+  for _ in {1..500}; do [[ -e "$file" ]] && return 0; sleep .01; done
   return 1
 }
 start_gate_waiter() {
@@ -300,7 +357,7 @@ EOF
 env_file_reload_case() {
   local case_root="$root/reload-env" waiter_pid recorded_pid
   mkdir -p "$case_root/agent/locks"
-  printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
+  printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
   printf 'MemAvailable: 6144000 kB\n' > "$case_root/meminfo"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
   printf '%s 0\n' "$(date +%s)" > "$case_root/agent/locks/luna-host-cpu.sample"
@@ -359,6 +416,7 @@ echo "ok - ticket admission orders hotfix before normal and older waiters before
 
 remote_root="$root/fake-remote"
 local_root="$root/remote-fallback"
+pidfile_release_root="$local_root"
 mkdir -p "$remote_root/proc/pressure" "$remote_root/home" "$local_root/bin" "$local_root/scratch/tmp"
 printf '0.1 0.1 0.1 1/1 1\n' > "$remote_root/proc/loadavg"
 printf 'processor\t: 0\n' > "$remote_root/proc/cpuinfo"
@@ -379,6 +437,10 @@ cat > "$local_root/bin/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$@" > "$SYSTEMD_RUN_ARGS"
+if [[ -n ${PIDFILE_TEST_RUN_PIDS:-} ]]; then
+  run_start_ticks=$(awk '{print $22}' "/proc/$BASHPID/stat")
+  printf '%s %s %s\n' "$BASHPID" "$PPID" "$run_start_ticks" > "$PIDFILE_TEST_RUN_PIDS"
+fi
 while (($#)) && [[ $1 != -- ]]; do shift; done
 [[ ${1:-} == -- ]] && shift
 exec "$@"
@@ -396,9 +458,26 @@ while (($#)); do
 done
 printf '%s\n' '{"type":"local.event"}'
 printf 'local fallback\n' > "$output"
+if [[ -n ${PIDFILE_TEST_BACKEND_STARTED:-} ]]; then
+  : > "$PIDFILE_TEST_BACKEND_STARTED"
+  for _ in {1..500}; do
+    [[ -e $PIDFILE_TEST_RELEASE ]] && break
+    sleep .01
+  done
+  [[ -e $PIDFILE_TEST_RELEASE ]] || exit 78
+fi
 EOF
 cat > "$local_root/bin/zcode" <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
+if [[ -n ${PIDFILE_TEST_BACKEND_STARTED:-} ]]; then
+  : > "$PIDFILE_TEST_BACKEND_STARTED"
+  for _ in {1..500}; do
+    [[ -e $PIDFILE_TEST_RELEASE ]] && break
+    sleep .01
+  done
+  [[ -e $PIDFILE_TEST_RELEASE ]] || exit 78
+fi
 printf '%s\n' '{"type":"result","response":"local fallback"}'
 EOF
 chmod +x "$local_root/bin/ssh" "$local_root/bin/systemd-run" "$local_root/bin/systemctl" "$local_root/bin/codex" "$local_root/bin/zcode"
@@ -408,14 +487,32 @@ mkdir -p "$local_root/home" "$local_root/agent-home" "$local_root/worktree"
 git -C "$local_root/worktree" init -q
 git -C "$local_root/worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 : > "$local_root/prompt"
+pidfile_luna_run_file="$local_root/luna-systemd-run.pids"
 env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_root/bin:/usr/bin:/bin" \
   SYSTEMD_RUN_ARGS="$local_root/luna-systemd-run.args" \
+  PIDFILE_TEST_RUN_PIDS="$pidfile_luna_run_file" \
+  PIDFILE_TEST_RELEASE="$local_root/luna.release" PIDFILE_TEST_BACKEND_STARTED="$local_root/luna.started" \
   WORKER_SCRATCH_ROOT="$local_root/scratch" ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$remote_root/root" \
   ZF_TEST_REMOTE_ROOT="$remote_root" ZF_WORKER_SSH_CONNECT_TIMEOUT=1 LUNA_MIN=2 \
   LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
   LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/luna" fallback "$local_root/worktree" "$local_root/prompt" \
-  > "$local_root/stdout" 2> "$local_root/stderr" \
-  || fail "luna local fallback failed: $(cat "$local_root/stderr")"
+  > "$local_root/stdout" 2> "$local_root/stderr" &
+pidfile_launcher_pid=$!
+wait_for_file "$local_root/scratch/luna/fallback/wrapper.pid" || fail 'luna did not write wrapper.pid'
+wait_for_file "$local_root/scratch/luna/fallback/codex.pid" || fail 'luna did not write codex.pid'
+wait_for_file "$pidfile_luna_run_file" || fail 'luna systemd-run stub did not record its host pid and parent'
+wait_for_file "$local_root/luna.started" || fail 'luna backend did not start'
+[[ "$(cat "$local_root/scratch/luna/fallback/wrapper.pid")" == "$pidfile_launcher_pid" ]] || fail 'luna wrapper.pid is not the host launcher pid'
+read -r systemd_host_pid systemd_parent_pid systemd_start_ticks < "$pidfile_luna_run_file"
+luna_codex_pid=$(cat "$local_root/scratch/luna/fallback/codex.pid")
+[[ "$luna_codex_pid" == "$systemd_host_pid" || "$luna_codex_pid" == "$systemd_parent_pid" ]] \
+  || fail "luna codex.pid=$luna_codex_pid is not its host systemd-run process or parent ($systemd_host_pid $systemd_parent_pid)"
+assert_host_pid "$(cat "$local_root/scratch/luna/fallback/wrapper.pid")" 'luna wrapper.pid'
+assert_host_pid "$(cat "$local_root/scratch/luna/fallback/codex.pid")" 'luna codex.pid'
+assert_host_pid "$systemd_host_pid" 'luna systemd-run pid'
+touch "$local_root/luna.release"
+if ! wait "$pidfile_launcher_pid"; then fail "luna local fallback failed: $(cat "$local_root/stderr")"; fi
+pidfile_launcher_pid=""
 grep -Fq 'CPU PSI some avg60 61 is above 60' "$local_root/stderr" || fail 'remote refusal did not report the CPU PSI reason'
 grep -Fq 'is missing or not writable' "$local_root/stderr" || fail 'remote refusal did not report the missing run root'
 grep -Fq 'falling back to local capacity gate' "$local_root/stderr" || fail 'remote refusal did not fall back to local admission'
@@ -431,15 +528,34 @@ env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_roo
   || fail "luna override failed: $(cat "$local_root/override-stderr")"
 scope_timeout_case luna 40 "$local_root/luna-override-systemd-run.args"
 echo 'ok - remote gate refusal reports its reason and falls back when local capacity admits'
+pidfile_zc_run_file="$local_root/zc-systemd-run.pids"
 env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_root/bin:/usr/bin:/bin" \
   SYSTEMD_RUN_ARGS="$local_root/zc-systemd-run.args" \
+  PIDFILE_TEST_RUN_PIDS="$pidfile_zc_run_file" \
+  PIDFILE_TEST_RELEASE="$local_root/zc.release" \
+  PIDFILE_TEST_BACKEND_STARTED="$local_root/zc.started" \
   WORKER_SCRATCH_ROOT="$local_root/scratch" ZC_OUT_ROOT="$local_root/scratch/luna" ZF_ZCODE_BIN="$local_root/bin/zcode" \
   LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
   LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/zc" fallback-zc "$local_root/worktree" "$local_root/prompt" \
-  > "$local_root/zc-stdout" 2> "$local_root/zc-stderr"
+  > "$local_root/zc-stdout" 2> "$local_root/zc-stderr" &
+pidfile_launcher_pid=$!
+wait_for_file "$local_root/scratch/luna/fallback-zc/wrapper.pid" || fail 'zc did not write wrapper.pid'
+wait_for_file "$local_root/scratch/luna/fallback-zc/codex.pid" || fail 'zc did not write codex.pid'
+wait_for_file "$pidfile_zc_run_file" || fail 'zc systemd-run stub did not record its host pid and parent'
+wait_for_file "$local_root/zc.started" || fail 'zc backend did not start'
+[[ "$(cat "$local_root/scratch/luna/fallback-zc/wrapper.pid")" == "$pidfile_launcher_pid" ]] || fail 'zc wrapper.pid is not the host launcher pid'
+read -r systemd_host_pid systemd_parent_pid systemd_start_ticks < "$pidfile_zc_run_file"
+[[ "$(cat "$local_root/scratch/luna/fallback-zc/codex.pid")" == "$systemd_host_pid" ]] || fail 'zc codex.pid is not the host systemd-run pid'
+assert_host_pid "$(cat "$local_root/scratch/luna/fallback-zc/wrapper.pid")" 'zc wrapper.pid'
+assert_host_pid "$(cat "$local_root/scratch/luna/fallback-zc/codex.pid")" 'zc codex.pid'
+assert_host_pid "$systemd_host_pid" 'zc systemd-run pid'
+touch "$local_root/zc.release"
+if ! wait "$pidfile_launcher_pid"; then fail "zc local fallback failed: $(cat "$local_root/zc-stderr")"; fi
+pidfile_launcher_pid=""
 [[ "$(cat "$local_root/scratch/luna/fallback-zc/cwd")" == "$local_root/worktree" ]] || fail 'zc did not record the requested worker cwd'
 scope_timeout_case zc 15 "$local_root/zc-systemd-run.args"
 echo 'ok - zc records the requested worker cwd'
+echo 'ok - local luna and zc pid files stay in the host PID namespace'
 
 mkdir -p "$remote_root/writable-root" "$local_root/probe-bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$local_root/probe-bin/codex"; chmod +x "$local_root/probe-bin/codex"
@@ -450,3 +566,20 @@ env PATH="$local_root/probe-bin:$local_root/bin:/usr/bin:/bin" HOME="$local_root
   || fail "remote probe refused a writable run root: $(cat "$local_root/probe.err")"
 grep -Fq 'worker-host: admitted' "$local_root/probe.err" || fail 'remote probe did not admit a writable run root'
 echo 'ok - remote probe admits a writable run root'
+python3 - "$bin/worker-remote.py" "$local_root/worktree" "$local_root/prompt" "$local_root/worker-remote-runtime.tar" <<'PY'
+import pathlib
+import runpy
+import sys
+import tarfile
+
+script, repo, prompt, archive = sys.argv[1:]
+worker_remote = runpy.run_path(script)
+worker_remote['make_payload'](pathlib.Path(repo), pathlib.Path(repo), prompt, '', 'namespace', 'main', pathlib.Path(archive))
+with tarfile.open(archive) as payload:
+    for relative in ('bin/worker-pid-namespace', 'bin/worker-pid-namespace-init.py'):
+        member = 'runtime/engine/' + relative
+        info = payload.getmember(member)
+        if not info.mode & 0o111:
+            raise SystemExit(f'{member} is not executable in the remote runtime bundle')
+print('ok - remote runtime includes the PID namespace launcher and init')
+PY

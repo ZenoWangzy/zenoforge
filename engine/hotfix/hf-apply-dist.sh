@@ -62,8 +62,6 @@ for c in "$@"; do
   while IFS= read -r -d '' staged_file; do
     relative=${staged_file#"$S/dist/"}
     container_path=$target/$relative
-    old_file=$B/$c/dist/$relative
-    [[ -f "$old_file" ]] && cmp -s -- "$old_file" "$staged_file" && continue
     installed_copy=$B/$c/installed-from-main/$relative
     mkdir -p -- "$(dirname -- "$installed_copy")"
     docker cp "$c:$container_path" "$installed_copy"

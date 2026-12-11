@@ -154,13 +154,62 @@ def codex_session_usage(path):
 
 # ---------- native codex exec --json events: new sessions' turns ----------
 
-def codex_stream_facts(path):
-    """Read session, usage snapshots, message, and completeness; retain interrupted token_count events."""
+def worker_stream_facts(lines):
     session_id, snapshots, message, last_completed = None, [], "", None
     started = completed = 0
     complete = True
-    for record in _records(path):
+    zcode_result, zcode_events = None, Usage(0, 0, 0)
+    zcode_seen = zcode_incomplete = False
+    marker = None
+    has_codex_stream = has_claude_stream = has_text = has_non_pipeline_record = False
+    for line in lines:
+        if isinstance(line, bytes):
+            line = line.decode(errors="ignore")
+        if isinstance(line, str):
+            has_text = has_text or bool(line)
+            has_codex_stream = has_codex_stream or any(value in line for value in (
+                '"turn.completed"', '"thread.started"', '"event_msg"', '"token_count"'))
+            has_claude_stream = has_claude_stream or '"type":"assistant"' in line
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+        else:
+            record = line
+        if not isinstance(record, dict):
+            continue
         kind = record.get("type")
+        if kind == "pipeline.execution" and (not isinstance(line, str) or '"pipeline.execution"' in line):
+            marker = record
+        if record and kind != "pipeline.execution":
+            has_non_pipeline_record = True
+        if kind == "result" and isinstance(record.get("usage"), dict):
+            zcode_result = record["usage"]
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            payload = {}
+        if payload.get("type") == "model_request_completed":
+            value = payload.get("usage")
+            if not isinstance(value, dict):
+                snapshot = None
+            else:
+                input_tokens = value.get("input_tokens", value.get("inputTokens"))
+                cached = value.get("cached_input_tokens", value.get("cacheReadTokens"))
+                output = value.get("output_tokens", value.get("outputTokens"))
+                if type(input_tokens) is not int or input_tokens < 0 or type(output) is not int or output < 0:
+                    snapshot = None
+                else:
+                    reasoning = value.get("reasoning_output_tokens", value.get("reasoningTokens"))
+                    cache_write = value.get("cache_write_input_tokens", value.get("cacheWriteTokens"))
+                    snapshot = Usage(input_tokens,
+                                     cached if type(cached) is int and 0 <= cached <= input_tokens else None,
+                                     output, reasoning=reasoning if _is_count(reasoning) else None,
+                                     cache_write=cache_write if _is_count(cache_write) else None)
+            if snapshot is None:
+                zcode_incomplete = True
+            else:
+                zcode_events += snapshot
+                zcode_seen = True
         if kind == "thread.started":
             session_id = record["thread_id"] if SESSION_RE.match(record.get("thread_id") or "") else session_id
         elif kind == "turn.started": started += 1
@@ -196,8 +245,18 @@ def codex_stream_facts(path):
             if isinstance(item, dict) and item.get("type") == "agent_message" and item.get("text"):
                 message = item["text"]
         elif kind in ("turn.failed", "error"): complete = False
-    return {"session_id": session_id, "snapshots": snapshots, "message": message,
-            "complete": complete and started == completed}
+    return {"codex": {"session_id": session_id, "snapshots": snapshots, "message": message,
+                      "complete": complete and started == completed},
+            "zcode_result": zcode_result,
+            "zcode_events": zcode_events if zcode_seen and not zcode_incomplete else None,
+            "marker": marker, "has_codex_stream": has_codex_stream,
+            "has_claude_stream": has_claude_stream, "has_text": has_text,
+            "has_non_pipeline_record": has_non_pipeline_record}
+
+
+def codex_stream_facts(path):
+    """Read session, usage snapshots, message, and completeness; retain interrupted token_count events."""
+    return worker_stream_facts(_records(path))["codex"]
 
 
 def _is_count(value):
@@ -301,20 +360,7 @@ class TurnEventStore:
 
 # ---------- zcode CLI streams: the result line ----------
 
-def zcode_stream_usage(path):
-    """Usage of one zcode CLI invocation: the usage object of its last {"type":"result"} line.
-
-    The result line closes one invocation, so its counters are that run's own total, never a
-    cumulative thread snapshot. Counters follow the Anthropic shape (plain input, cache read,
-    cache creation, output); a provider reporting Codex-style cached_input_tokens maps directly.
-    Missing or invalid counters raise Unavailable: the run still counts as unknown, not zero."""
-    usage = None
-    try:
-        for record in _records(path):
-            if record.get("type") == "result" and isinstance(record.get("usage"), dict):
-                usage = record["usage"]
-    except OSError as error:
-        raise Unavailable(f"cannot read {path}: {error}") from error
+def _zcode_result_usage(usage, path):
     if usage is None:
         raise Unavailable(f'no result line with usage in {path}')
     if not (_is_count(usage.get("input_tokens")) and _is_count(usage.get("output_tokens"))):
@@ -335,6 +381,20 @@ def zcode_stream_usage(path):
     return Usage(usage["input_tokens"], None, usage["output_tokens"],
                  reasoning=reasoning if _is_count(reasoning) else None,
                  cache_write=cache_write if _is_count(cache_write) else None)
+
+
+def zcode_stream_usage(path):
+    """Usage of one zcode CLI invocation: the usage object of its last {"type":"result"} line.
+
+    The result line closes one invocation, so its counters are that run's own total, never a
+    cumulative thread snapshot. Counters follow the Anthropic shape (plain input, cache read,
+    cache creation, output); a provider reporting Codex-style cached_input_tokens maps directly.
+    Missing or invalid counters raise Unavailable: the run still counts as unknown, not zero."""
+    try:
+        usage = worker_stream_facts(_records(path))["zcode_result"]
+    except OSError as error:
+        raise Unavailable(f"cannot read {path}: {error}") from error
+    return _zcode_result_usage(usage, path)
 
 
 # ---------- claude -p --output-format stream-json workers: init session, rate-limit events, result line ----------

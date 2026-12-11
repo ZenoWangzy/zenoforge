@@ -131,8 +131,8 @@
       "max"
     ],
     "review_cross": [
-      "GLM-5.3",
-      "max"
+      "claude-haiku-5-5",
+      "high"
     ],
     "implement": [
       "gpt-6-luna",

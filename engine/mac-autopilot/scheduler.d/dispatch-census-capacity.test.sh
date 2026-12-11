@@ -499,8 +499,6 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
     || fail 'stale owner wait markers were not cleared after admission'
 )
 
-# A stop-loss that repeats an earlier round's failure is decided by the cap-default route, not sent to the arbiter (row 93: row 90 saw 0 of 4 requeues deliver).
-# Hash and number noise must not hide the repeat; a fresh failure and a unit already given a cap default still go to the supervisor.
 scheduler_issue_state() { printf '{"state":"in-progress"}\n'; }
 scheduler_route_to_recut() { :; }
 tick_pr_state() { printf 'OPEN\n'; }
@@ -596,8 +594,6 @@ stop_loss_case issue-4915 "$(red_history "$same_a" "$same_b" '[]' | jq -c '.[0:2
 stop_loss_case issue-4916 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-cap-default","result":"branch=park: earlier","at":"2026-11-07T10:00:00Z"}]')" 160 repair-pending
 [[ "$stop_loss_calls" == 1 && "$(case_stage issue-4916)" == repair-pending ]] || fail "a unit that already had its cap default must still go to the supervisor (calls=$stop_loss_calls)"
 
-# A fresh signal (review request-changes, merge conflict, a first-time red) at rounds 3 of 3 is requeued by the scheduler with no model run (row 94: the arbiter
-# requeued 30 of 31 and 16 of 22 delivered). The event names the signal. A repeat of that signal is the same failure; a different one requeues once more; a third goes to the arbiter.
 fresh_prefix='scheduler fresh-signal requeue: '
 fresh_events() { # stages and results of the unit's history, one per line
   jq -r --arg id "$1" '.units[] | select(.id == $id) | .history[] | .stage + " " + (.result // "")' "$UNITS"
@@ -697,7 +693,7 @@ gh() {
     *'pulls/505/reviews?per_page=100'*)
       printf 'HTTP/2 200 OK\r\nETag: "reviews-505"\r\n\r\n'; cat "$fixture/human-reviews.json" ;;
     'api --paginate repos/{owner}/{repo}/pulls/505/reviews') cat "$fixture/human-reviews.json" ;;
-    'api --paginate repos/{owner}/{repo}/pulls/505/comments') cat "$fixture/human-comments.json" ;;
+    'api --paginate repos/{owner}/{repo}/pulls/505/comments'*) cat "$fixture/human-comments.json" ;;
     *) printf 'unexpected gh query during human feedback: %s\n' "$*" >&2; return 97 ;;
   esac
 }

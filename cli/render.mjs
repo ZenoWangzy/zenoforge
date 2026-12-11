@@ -29,12 +29,11 @@ export function renderEnvFile({ repo, worktreeRoot, ghToken = '' }) {
   return `${lines.join('\n')}\n`;
 }
 
-export function renderCapacityEnv({ maxWorkers, workerBackend = '' }) {
+export function renderCapacityEnv({ maxWorkers }) {
   const lines = [
     '# Written by `zenoforge init`. Capacity gate read by engine/lib.sh. Bad values make the gate defer.',
     `AGENT_GLOBAL_EXECUTION_CAP=${maxWorkers}`,
   ];
-  if (workerBackend) lines.push(`WORKER_BACKEND=${workerBackend}`);
   return `${lines.join('\n')}\n`;
 }
 

@@ -2,7 +2,6 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-# tools/test-receipt.sh files a receipt under HEAD, so it must refuse while tracked files differ from HEAD (11-13 #1113).
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 failures=0
@@ -31,14 +30,11 @@ check 'no receipt line is added for the dirty run' "$before" "$(wc -l < "$receip
 git -C "$tmp" checkout -q -- f && printf 'x\n' > "$tmp/untracked"
 rc=0; (cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" true) || rc=$?
 check 'an untracked file alone does not refuse' 0 "$rc"
-# #1339: a command whose argument holds a newline must still record exactly one line, with the newline as the two characters \n.
 pass_arg=$'one\ntwo'
 before="$(wc -l < "$receipts")"
 rc=0; (cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" true "$pass_arg") || rc=$?
 check 'a passing multiline command adds exactly one receipt line' "$((before + 1))" "$(wc -l < "$receipts")"
 check 'the record is rc 0, a TAB, then the command with the newline as \n' $'0\ttrue one\\ntwo' "$(tail -n 1 "$receipts")"
-# Review of the #1339 writer: the backslash must be escaped first, or a real newline and a literal backslash-n in
-# the command collapse to the same record text; TAB, carriage return and a trailing newline also need cases.
 real_nl_arg=$'a\nb'
 literal_bs_arg='a\nb'
 rc=0; (cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" true "$real_nl_arg") || rc=$?

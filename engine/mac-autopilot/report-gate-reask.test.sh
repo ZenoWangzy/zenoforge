@@ -33,7 +33,6 @@ session_usage_for_id() { printf '%s\n' '{"input_tokens":20,"cached_input_tokens"
 session_file_for_id() { printf '%s\n' "$fixture/sessions/$session_id.jsonl"; }
 claude_session_file_for_id() { printf '%s\n' "$fixture/sessions/$session_id.jsonl"; }
 session_tokens_for_id() { printf '20\n'; }
-# A re-ask is one dispatch whose log name carries the incident-report marker; record its prompt and output name.
 dispatch_if_room() {
   [[ "${4:-}" == *incident-report-* ]] || return 0
   RESUMES=$((RESUMES + 1)); RESUME_REPORT="$5"; RESUME_PROMPT="$8"
