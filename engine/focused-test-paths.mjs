@@ -760,6 +760,33 @@ function helperCallerTests(changedPaths, tracked, { baseRef, headRef, mappingRef
   return { tests, mappedPaths };
 }
 
+const trackedTestSources = (tracked, cwd) => [...tracked].filter((path) => /\.test\.(?:sh|mjs)$/.test(path))
+  .map((path) => [path, readTracked(path, cwd)]).filter(([, source]) => source !== undefined);
+
+function changedGhEndpointTests(changedPaths, tracked, { baseRef, headRef, cwd = process.cwd() }) {
+  const shellPaths = changedPaths.filter((path) => path.endsWith('.sh') && !path.endsWith('.test.sh'));
+  if (!baseRef || !headRef || shellPaths.length === 0) return [];
+  const diff = gitText(['diff', '--unified=0', `${baseRef}..${headRef}`, '--', ...shellPaths], cwd);
+  const isVariable = (segment) => /[$@{}]/.test(segment);
+  const patterns = new Set();
+  for (const line of diff.matchAll(/^[+-](?![+-]).*/gm)) {
+    for (const [endpoint] of line[0].matchAll(/repos\/[^\s"'?]+/g)) {
+      const segments = endpoint.split('/').slice(3).filter(Boolean);
+      if (segments.filter((segment) => !isVariable(segment)).length < 2) continue;
+      patterns.add(segments.map((segment) => isVariable(segment) ? '[^/\\s]+' : segment.replace(/[.*+?^()|[\]\\]/g, '\\$&')).join('/'));
+    }
+  }
+  if (patterns.size === 0) return [];
+  const sources = trackedTestSources(tracked, cwd);
+  const tests = new Set();
+  for (const pattern of patterns) {
+    const matches = sources.filter(([, source]) => new RegExp(pattern).test(source)).map(([path]) => path);
+    if (matches.length > 15) console.error(`focused-test-paths: gh endpoint ${pattern} selects ${matches.length} test files`);
+    matches.forEach((path) => tests.add(path));
+  }
+  return tests;
+}
+
 function changedShellLogKeyTests(changedPaths, tracked, { baseRef, headRef, cwd = process.cwd() }) {
   const shellPaths = changedPaths.filter((path) => path.endsWith('.sh'));
   if (!baseRef || !headRef || shellPaths.length === 0) return [];
@@ -769,8 +796,7 @@ function changedShellLogKeyTests(changedPaths, tracked, { baseRef, headRef, cwd 
     for (const quoted of line[0].matchAll(/"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g))
       for (const [, key] of (quoted[1] ?? quoted[2]).matchAll(/(?:^|[^A-Za-z0-9_{$])([a-z][a-z0-9_]{3,})=/g)) keys.add(key);
   if (keys.size === 0) return [];
-  const sources = [...tracked].filter((path) => /\.test\.(?:sh|mjs)$/.test(path))
-    .map((path) => [path, readTracked(path, cwd)]).filter(([, source]) => source !== undefined);
+  const sources = trackedTestSources(tracked, cwd);
   const tests = new Set();
   for (const key of keys) {
     const matches = sources.filter(([, source]) => source.includes(`${key}=`)).map(([path]) => path);
@@ -794,6 +820,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
   const tracked = trackedPaths instanceof Set ? trackedPaths : new Set(trackedPaths);
   const tests = new Set();
   for (const testPath of changedShellLogKeyTests(changedPaths, tracked, refs)) tests.add(testPath);
+  for (const testPath of changedGhEndpointTests(changedPaths, tracked, refs)) tests.add(testPath);
   const helperTests = helperCallerTests(changedPaths, tracked, {
     cwd: process.cwd(),
     ...refs,
