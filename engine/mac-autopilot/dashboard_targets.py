@@ -60,7 +60,7 @@ def _target(name, repo, runtime_dir, pause_file, now, luna_workers):
     freshness = dashboard_source_freshness.read_sources(
         runtime_dir, now, config.get("tick_seconds"), pause.get("since"), pause.get("paused")
     )
-    units = ledger_history.load_units(runtime_dir) if os.path.isfile(units_path) else None
+    units = ledger_history.load_unit_summaries(runtime_dir) if os.path.isfile(units_path) else None
     if units is not None:
         units = [dict(row, repo=row.get("repo") or repo) for row in units if isinstance(row, dict)]
     workers = _rows(workers_path, "workers")

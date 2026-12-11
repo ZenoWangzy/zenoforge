@@ -10,6 +10,7 @@ trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 
 sha1=0123456789abcdef0123456789abcdef01234567
 sha2=89abcdef0123456789abcdef0123456789abcdef
+fixture_repo=example-owner/engine-fixture
 at1="worker-died unit=issue-A at 2026-11-12T10:00:00Z count=3 secs=41 sha=$sha1"
 at2="worker-died unit=issue-A at 2026-11-12T11:30:00Z count=9 secs=77 sha=$sha2"
 
@@ -38,8 +39,8 @@ gh() { command gh "$@"; }
 export -f gh
 printf 'occurrence\n' > "$tmp/body.md"
 upsert() {
-  STUB_CLASS="$1" STUB_LOG="$tmp/log" ZF_REPO=ZenoWangzy/zenoforge ZF_ISSUE_LOCK_DIR="$tmp/lock" PATH="$tmp/bin:$PATH" \
-    bash "$here/../pipeline-issue-upsert.sh" --class "$2" --title t --body-file "$tmp/body.md" --repo ZenoWangzy/zenoforge 2>&1 || true
+  STUB_CLASS="$1" STUB_LOG="$tmp/log" ZF_REPO="$fixture_repo" ZF_ISSUE_LOCK_DIR="$tmp/lock" PATH="$tmp/bin:$PATH" \
+    bash "$here/../pipeline-issue-upsert.sh" --class "$2" --title t --body-file "$tmp/body.md" --repo "$fixture_repo" 2>&1 || true
 }
 out="$(upsert "$(key "$at1")" "$(key "$at2")")"
 [[ "$out" == *"commented issue #7"* ]] || fail "second occurrence must comment on the open incident: $out"

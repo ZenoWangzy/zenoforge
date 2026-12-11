@@ -34,13 +34,29 @@ merge_lane_refusal_class() {
   printf 'other\n'
 }
 
+merge_lane_refusal_repair_detail() {
+  local text="$1" line reason='' action='' separator='; fix: '
+  while IFS= read -r line; do
+    [[ "$line" == refusing\ to\ merge\ PR\ #* ]] || continue
+    reason="${line%%"$separator"*}"
+    [[ "$line" != *"$separator"* ]] || action="${line#*"$separator"}"
+    break
+  done <<< "$text"
+  if [[ -n "$reason" ]]; then
+    printf '%s%s\n' "$reason" "${action:+; fix: $action}"
+  else
+    merge_lane_refusal_summary "$text"
+  fi
+}
+
 merge_lane_record_refusal() {
-  local id="$1" pr="$2" text="$3" class summary update
+  local id="$1" pr="$2" text="$3" class summary repair_detail update
   class="$(merge_lane_refusal_class "$text")"
   summary="$(merge_lane_refusal_summary "$text")"
   update="$(hist merge-refused "class=$class")"
   if [[ "$class" == fix ]]; then
-    update+=" | .approved_sha=null | .repair_hint=$(js "Merge lane refusal requires a fix: $summary. Repair the stated cause on this existing PR branch, push the fix, and let PR CI validate the new head.") | .stage=\"repair-pending\""
+    repair_detail="$(merge_lane_refusal_repair_detail "$text")"
+    update+=" | .approved_sha=null | .repair_hint=$(js "Merge lane refusal requires a fix: $repair_detail. Repair the stated cause on this existing PR branch, push the fix, and let PR CI validate the new head.") | .stage=\"repair-pending\""
   fi
   say "merge skipped PR#$pr (synchronous squash merge failed: $summary; class=$class)"
   set_unit "$id" "$update" || return $?

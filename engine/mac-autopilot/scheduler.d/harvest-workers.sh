@@ -398,23 +398,25 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
           if [[ "$(unit_field "$unit" '.self_fix_active // false')" == true ]]; then
             set_unit "$unit" "$(hist self-fix-delivered) | .self_fix_active=false | .self_fix_pending=false | .self_check_sha=null | .self_check_status=null | .stage=.self_check_return_stage"
           else
-            local current_unit disposition_update head_class head_base delivered_head repair_workdir
+            local current_unit disposition_update head_class head_base delivered_head repair_workdir repair_pr repair_state repair_branch repair_pr_head repair_result
             if [[ "$(unit_field "$unit" '.author_dispositions_pending // false')" == true ]]; then
               current_unit="$(harvest_unit_snapshot "$unit")"
               disposition_update="$(review_dispositions_update "$rep" "$current_unit")"
             else
               disposition_update=""
             fi
-            # repair_head_class 的 ls-remote/pr view 在锁外跑（row 898）：verdict 已定，重取锁后重校验再套用
             if [[ -z "${HARVEST_REPAIR_CLS[$hkey]+x}" ]]; then
-              harvest_slow_yield harvest_repair_head_class_collect "$unit" "$(jqf -r '.workdir // empty' <<<"$w")" || return 1
+              harvest_slow_yield harvest_repair_run_collect "$unit" "$(jqf -r '.workdir // empty' <<<"$w")" || return 1
               harvest_row_revalidate "$w" || continue
               HARVEST_REPAIR_CLS["$hkey"]="$HARVEST_SLOW_RESULT"
             fi
-            read -r head_class head_base <<<"${HARVEST_REPAIR_CLS[$hkey]}"
-            repair_workdir="$(jqf -r '.workdir // empty' <<<"$w")"
-            delivered_head=""; [[ -z "$repair_workdir" ]] || delivered_head="$(git -C "$repair_workdir" rev-parse --verify HEAD 2>/dev/null || true)"
-            set_unit "$unit" "$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update | .author_dispositions_pending=false"
+            repair_result="${HARVEST_REPAIR_CLS[$hkey]}"
+            IFS=$'\t' read -r head_class head_base delivered_head repair_pr repair_state repair_branch repair_pr_head <<<"$repair_result"
+            if [[ "$head_class" == changed && "$repair_pr" =~ ^[1-9][0-9]*$ ]] && [[ "$repair_state" != OPEN || "$repair_branch" != "$(unit_field "$unit" '.branch // empty')" || "$repair_pr_head" != "$delivered_head" ]]; then
+              set_unit "$unit" "$(repair_pr_delivery_rejected_filter "$unit" "$repair_pr" "$repair_state" "$(unit_field "$unit" '.branch // empty')" "$repair_pr_head" "$delivered_head") $disposition_update"
+            else
+              set_unit "$unit" "$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update | .author_dispositions_pending=false"
+            fi
           fi
           # f6 复查（#4482）：repair/self-fix 推的新 head 重新过尺寸准入；超线同样转 supervisor 拆分
           local recheck_dir recheck_branch
