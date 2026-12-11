@@ -35,7 +35,7 @@ if [[ "$1" == api && "$2" == --method && "$3" == POST ]]; then
   jq -c --argjson n "$blocker" '. + [{"id":(10000+$n),"number":$n}]' "$deps" > "$deps.tmp" && mv "$deps.tmp" "$deps"
   exit 0
 fi
-if [[ "$1" == api && "$2" =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)/dependencies/blocked_by$ ]]; then
+if [[ "$1" == api && "$2" =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)/dependencies/blocked_by(\?per_page=[0-9]+)?$ ]]; then
   deps="$FAKE_DEPS_DIR/${BASH_REMATCH[1]}.json"
   if [[ -f "$deps" ]]; then cat "$deps"; else printf '[]\n'; fi
   exit 0

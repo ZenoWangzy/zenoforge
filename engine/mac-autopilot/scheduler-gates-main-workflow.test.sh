@@ -29,7 +29,6 @@ pipeline_unit() { # id pr → 一个已批准的流水线 PR（必需检查行�
     '{units:[{id:$id,pr:$pr,stage:"ready-to-merge",lane:"pr",approved_sha:$sha,history:[]}]}'
 }
 
-# 目标仓库：没有 pipeline-suites.yml（#4860 已删），main 门禁配到它必需的 CI 工作流。
 wf_repo="$fixture/wf-main-gate-repo"; rm -rf "$wf_repo"
 command git init -q -b main "$wf_repo"
 command git -C "$wf_repo" config user.email t@example.invalid; command git -C "$wf_repo" config user.name t

@@ -58,8 +58,21 @@ if ! git -C "$fixture/repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; the
   git -C "$fixture/repo" config user.name fixture
   git -C "$fixture/repo" config user.email fixture@example.invalid
   copy_decision_stage_map "$fixture/repo" "$script_dir/../eval/decision-stages.sh"
-  git -C "$fixture/repo" add engine/eval/decision-stages.sh
+  mkdir -p "$fixture/repo/docs/agents"
+  mkdir -p "$fixture/repo/.github/workflows"
+  : > "$fixture/repo/engine/alpha.sh"
+  : > "$fixture/repo/engine/shared-helper.sh"
+  : > "$fixture/repo/docs/agents/beta.md"
+  cat > "$fixture/repo/.github/workflows/pipeline-suites.yml" <<'YAML'
+name: Pipeline suites
+on:
+  pull_request:
+    paths:
+      - 'engine/**'
+YAML
+  git -C "$fixture/repo" add engine/eval/decision-stages.sh engine/alpha.sh engine/shared-helper.sh docs/agents/beta.md .github/workflows/pipeline-suites.yml
   git -C "$fixture/repo" commit -qm fixture
+  git -C "$fixture/repo" update-ref refs/remotes/origin/main HEAD
 fi
 # Repair now reads the failure itself, rather than sending just its path.
 printf 'VERDICT: REQUEST-CHANGES\nNew review failure\n' > "$sup/r.md"
@@ -68,7 +81,7 @@ printf 'VERDICT: REQUEST-CHANGES\nNew review failure\n' > "$sup/review-14.md"
 jq '.auto_merge = true | .advisor = false | .precheck = false' "$script_dir/config.template.json" > "$sup/autopi/config.json"
 echo '{"units":[]}' > "$sup/autopi/units.json"
 echo '{"workers":[]}' > "$sup/autopi/workers.json"
-export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$sup" MAC_AUTOPILOT_RUNTIME_DIR="$sup/autopi"
+export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$sup" MAC_AUTOPILOT_RUNTIME_DIR="$sup/autopi" ZF_REPO_DIR="$fixture/repo"
 # 本套件在本机跑时也会撞到生产 luna-slots 路径：指向 fixture，隔离在用的门。
 export LUNA_SLOTS="$fixture/luna-slots"; mkdir -p "$LUNA_SLOTS"
 export CODEX_SESSIONS_DIR="$fixture/sessions"
@@ -104,7 +117,7 @@ main_red_real="$(declare -f main_red_attribution)"
 main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
 # This suite tests scheduler gates and state transitions; reviewer-family
 # availability is covered by review-family.test.sh.
-pick_review_for_unit() { PICK_MODEL="GLM-5.3"; PICK_EFFORT=max; return 0; }
+pick_review_for_unit() { PICK_MODEL="claude-haiku-5-5"; PICK_EFFORT=high; return 0; }
 dispatch_issue_collect() {
   local numbers
   numbers="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1

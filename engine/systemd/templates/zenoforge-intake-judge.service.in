@@ -1,0 +1,9 @@
+[Unit]
+Description=Zenoforge intake priority judge
+
+[Service]
+Type=oneshot
+Environment=AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true
+ExecStart=@LIVE@/scheduler.sh --intake-judge
+StandardOutput=journal
+StandardError=journal

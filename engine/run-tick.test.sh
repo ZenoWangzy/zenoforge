@@ -1117,7 +1117,6 @@ else
 fi
 
 # --- unexpected internal failure: still explains itself, never silently --
-# --- (the class of hole the 21:22 incident investigation is about) -------
 fixture="$(make_fixture)"
 repo="${fixture%%|*}"
 blocked_parent="$(mktemp -d)"
