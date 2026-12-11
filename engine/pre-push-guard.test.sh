@@ -89,6 +89,26 @@ common="$(git -C "$repo" rev-parse --git-common-dir)"
 [[ "$common" == /* ]] || common="$repo/$common"
 set_remote_head "$base_sha"
 export PUSH_GUARD_MERGEABLE=CONFLICTING PUSH_GUARD_CHECKS="$pass_checks" PUSH_GUARD_CHECK_EXIT=0
+git -C "$repo" checkout -qb duplicate-rule-anchors "$local_sha"
+mkdir -p "$repo/docs"
+cat > "$repo/docs/enforced-rules.md" <<'EOF'
+| Rule | Enforcer |
+|---|---|
+| <a name="rule-duplicate"></a> First rule | `first` |
+| <a name="rule-duplicate"></a> Second rule | `second` |
+EOF
+git -C "$repo" add docs/enforced-rules.md
+git -C "$repo" -c user.name='Push Guard Test' -c user.email=push-guard@example.test commit -qm 'duplicate enforced-rule anchor'
+duplicate_anchor_sha="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" checkout -q agent/issue-123
+set_remote_head "$base_sha"
+if run_guard "$base_sha" agent/issue-123 "$duplicate_anchor_sha"; then
+  echo 'not ok - duplicate enforced-rule anchor allowed a worker push' >&2
+  exit 1
+fi
+grep -Fq 'duplicate rule anchor rule-duplicate' "$tmp/stderr" || { cat "$tmp/stderr" >&2; echo 'not ok - duplicate anchor refusal omitted the rule key' >&2; exit 1; }
+echo 'ok - duplicate enforced-rule anchor refuses a worker push'
+
 if run_guard "$base_sha" agent/issue-123 "$local_sha" 0; then echo 'not ok - manual code push without a local receipt' >&2; exit 1; fi
 grep -Fq 'no test receipt' "$tmp/stderr"
 echo 'ok - manual code push requires a local receipt'

@@ -605,6 +605,9 @@ if [[ "${1:-}" == --converge ]]; then
         bash "$new_engine_dir/mac-autopilot/engine-canary.sh" record-swap \
           "$old_engine_id" "$new_engine_id" "$old_engine_target" "$new_engine_target" \
           "$old_autopi_target" "$new_autopi_target"
+      [[ "$hook_status" != 0 ]] || bash "$here/engine-prune.sh" --versions "$engine_versions" \
+        --configs "${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}" --link "$live_link" --link "$autopi_link" \
+        || echo 'engine-sync: engine-versions prune failed' >&2
     fi
   fi
   active_engine_sha=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)

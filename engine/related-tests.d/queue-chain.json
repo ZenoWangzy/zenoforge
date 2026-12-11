@@ -1,0 +1,112 @@
+{
+  "engine/mac-autopilot/scheduler.d/dependencies.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/units.sh": [
+    "engine/formal/queue-chain/verify.test.sh"
+  ],
+  "engine/lib.d/recut.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/lib.d/hold-rule.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": [
+    "engine/formal/queue-chain/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/stop-loss.sh": [
+    "engine/formal/queue-chain/verify.test.sh"
+  ],
+  "engine/formal/queue-chain/replay.test.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/expected-replay.txt": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/verify-model.sh": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/FlushQueue.tla": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/WaitCycle.tla": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/RetryBound.tla": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/HoldRule.tla": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/flush-commit-then-fail.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/flush-no-flush-first.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/flush-queue.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/hold-no-final-release.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/hold-no-release-record.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/hold-rule-allowlisted.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/hold-rule-stop-loss.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/retry-bound.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/retry-no-fix-check.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/retry-no-recut-check.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/retry-no-repair-cap.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/wait-cycle.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/wait-no-handoff.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/wait-no-pair-break.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "docs/agents/practices.d/issue-3471-queue-chain-model.md": [
+    "engine/practices-index.test.mjs"
+  ],
+  "engine/formal/queue-chain/park-dep-dead-escalate.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/park-dep-dead.cfg": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/formal/queue-chain/ParkExit.tla": [
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dependencies-dead-root.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/no-human-wait.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dead-park-salvage.sh": [
+    "engine/formal/queue-chain/verify.test.sh",
+    "engine/formal/queue-chain/verify-model.test.sh"
+  ]
+}

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -64,6 +65,36 @@ class ConflictRepairsTest(unittest.TestCase):
         # a conflict before the window still shares its repair with one inside it: one repair
         old = {"id": "u4", "history": [{"stage": "merge-conflict", "at": "2026-10-28T08:00:00Z"}] + pair["history"]}
         self.assertEqual(self.count(old), 1)
+
+
+class UnitSummaryTest(unittest.TestCase):
+    def test_streamed_ledgers_keep_live_precedence_and_unit_summaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            (runtime / "units.json").write_text(json.dumps({"units": [
+                {"id": "issue-1", "title": "Live title", "task": "hidden prompt",
+                 "review_findings": [{"detail": "x"}], "history": [{"detail": "}" * 70000}]},
+                {"id": "issue-2", "title": "Live only", "history": [{"detail": "nested [ text"}]},
+            ]}, separators=(",", ":")))
+            (runtime / "units-archive.json").write_text(json.dumps({"units": [
+                {"id": "issue-1", "title": "Archived title"},
+                {"id": "issue-3", "title": "Archive only"},
+            ]}, separators=(",", ":")))
+
+            rows = ledger_history.load_units(runtime)
+            dashboard_rows = ledger_history.load_units(runtime, drop_fields={"task", "review_findings"})
+            summaries = ledger_history.load_unit_summaries(runtime)
+
+        self.assertEqual([row["id"] for row in rows], ["issue-1", "issue-2", "issue-3"])
+        self.assertEqual([row["title"] for row in rows], ["Live title", "Live only", "Archive only"])
+        self.assertEqual(rows[0]["task"], "hidden prompt")
+        self.assertNotIn("task", dashboard_rows[0])
+        self.assertNotIn("review_findings", dashboard_rows[0])
+        self.assertEqual(summaries, [
+            {"id": "issue-1", "title": "Live title"},
+            {"id": "issue-2", "title": "Live only"},
+            {"id": "issue-3", "title": "Archive only"},
+        ])
 
 
 if __name__ == "__main__":

@@ -250,10 +250,13 @@ slow_tick() {
 
 # A first new jqf function/return-code signature rolls both live links back and marks the bad version.
 make_swap_fixture canary-failure
+for n in 1 2 3 4 5 6 7; do mkdir -p "$CF_AGENT/engine-versions/stale-$n"; touch -d "2020-01-0$n" "$CF_AGENT/engine-versions/stale-$n"; done
 slow_tick
 slow_tick
 ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" \
   "$here/engine-sync.sh" --converge >/dev/null
+[[ ! -e "$CF_AGENT/engine-versions/stale-1" && -d "$CF_AGENT/engine-versions/stale-7" && -d "$CF_AGENT/engine-versions/old" ]] \
+  || { echo 'FAIL: converge did not prune old engine versions' >&2; exit 1; }
 slow_tick 'jqf error (rc=5) in f: invalid regular expression'
 [[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/old/engine" ]] \
   || { echo 'FAIL: new jqf signature did not roll engine-live back' >&2; exit 1; }

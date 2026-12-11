@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AUTOPI_INTAKE_JUDGE_DURING_PAUSE</key>
+		<string>true</string>
+	</dict>
+	<key>Label</key>
+	<string>zenoforge.zenoforge-intake-judge</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/zf-golden/supervisor/autopi-live/scheduler.sh</string>
+		<string>--intake-judge</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>8192</integer>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/zf-golden/.zenoforge/logs/units/zenoforge-intake-judge.log</string>
+	<key>StandardOutPath</key>
+	<string>/zf-golden/.zenoforge/logs/units/zenoforge-intake-judge.log</string>
+	<key>StartInterval</key>
+	<integer>60</integer>
+</dict>
+</plist>

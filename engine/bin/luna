@@ -13,7 +13,18 @@ unset CLAUDECODE
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 root=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 out="$root/luna/$key"
+engine_bin_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$engine_bin_dir/luna-worker-lifecycle.sh"
+unset LUNA_WORKER_TMPDIR LUNA_WORKER_TMP_ROOT
+trap 'luna_worker_tmpdir_remove' EXIT
 mkdir -p "$out" "$root/tmp/$key"
+wrapper_pid="$$"
+luna_worker_tmpdir_create "$root" "$key" "$wrapper_pid" "$out" || exit $?
+luna_worker_install_signal_traps
+worker_run_dir="$out/runs/$wrapper_pid"
+mkdir -p -- "$worker_run_dir" || exit $?
+if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]]; then scope="${ZF_WORKER_REMOTE_SCOPE_NAME:-}"
+else scope="luna-${key//[^A-Za-z0-9_-]/-}-$wrapper_pid"; fi
 rm -f "$out/rc" "$out/codex.pid" "$out/engine-version"; echo $$ >"$out/wrapper.pid"   # health-watch reads these
 run_cwd="$cwd"; [[ "$run_cwd" == /* ]] || run_cwd="$PWD/$run_cwd"; printf '%s\n' "$run_cwd" >"$out/cwd"
 engine_dir="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
@@ -61,7 +72,8 @@ chain_exit_trap() {
 }
 # The remote account is never root (the placement probe refuses uid 0) and has linger on, so local and
 # remote scopes both live in the user manager.
-chain_exit_trap 'rm -f -- "$wait_f" "$out/gate-wait"; clear_worker_gate_heartbeat; [[ -z "${scope:-}" ]] || systemctl --user stop "$scope.scope" >/dev/null 2>&1 || true'
+worker_scope_end_handled=0
+chain_exit_trap 'rm -f -- "$wait_f" "$out/gate-wait"; clear_worker_gate_heartbeat; [[ "${worker_scope_end_handled:-0}" == 1 ]] || { [[ -z "${scope:-}" ]] || systemctl --user stop "$scope.scope" >/dev/null 2>&1 || true; }'
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
   wait_attempt=0 gate_reload_at=""
   while :; do
@@ -81,13 +93,13 @@ if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
     luna_waiter_sleep "$slots" "$LUNA_WAIT_DELAY" || { echo 'luna: could not wait on capacity gate' >&2; exit 74; }
   done
 else
-  scope="${ZF_WORKER_REMOTE_SCOPE_NAME:-}"
   [[ "$scope" =~ ^zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8}$ ]] || { echo 'luna: invalid remote scope name' >&2; exit 2; }
   # A user manager without a delegated cpu controller refuses CPUWeight: log one line and run without the weight.
   systemctl --user set-property --runtime zf-remote.slice "CPUWeight=${ZF_WORKER_REMOTE_CPU_WEIGHT:-20}" >/dev/null 2>&1 \
     || echo 'luna: could not set zf-remote.slice CPUWeight (running without it)' >&2
   printf '%s\n' "$scope" >"$out/remote.scope"
 fi
+printf '%s.scope\n' "$scope" > "$LUNA_WORKER_TMPDIR/scope"
 # On 2026-11-29, host MCP processes added about 315 MB per worker; disable them to free worker capacity.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/codex-mcp.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/worker-output-cap.sh"
@@ -103,10 +115,6 @@ while IFS= read -r config_arg; do args+=("$config_arg"); done < <(codex_mcp_disa
 # took 8.7 GB and pushed memory pressure to 32%) is OOM-killed inside its job instead of freezing WSL.
 # One CPU budget across agent runs (maintainer 10-29 [...]); shared with dispatch-codex.sh.
 source "${ZF_ENGINE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}/thread-budget.sh" && agent_thread_budget
-[[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]] || scope="luna-${key//[^A-Za-z0-9_-]/-}-$$"
-trap 'exit 143' TERM
-trap 'exit 130' INT
-trap 'exit 129' HUP
 mem_high="$LUNA_MEM_HIGH"
 mem_max="${LUNA_MEM_MAX:-$(source "$engine_dir/config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_max)}"
 systemd_args=(--user --scope --quiet --slice="${ZF_WORKER_SLICE:-zf-workers.slice}" --unit="$scope")
@@ -114,7 +122,7 @@ cpu_weight="${AGENT_WORKER_CPU_WEIGHT:-10}"
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]]; then cpu_weight="${ZF_WORKER_REMOTE_CPU_WEIGHT:-20}"
 elif [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then cpu_weight=2000
 elif [[ ${LUNA_PRIORITY:-} == hotfix ]]; then cpu_weight=1000; fi
-codex_mcp_context_mode_sentinel_dir "$root/tmp/$key" && TMPDIR="$root/tmp/$key" PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/install-guard:$root/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+codex_mcp_context_mode_sentinel_dir "$TMPDIR" && PATH="$engine_bin_dir/install-guard:$root/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
   systemd-run "${systemd_args[@]}" -p TimeoutStopSec="${ZF_WORKER_SCOPE_STOP_SEC:-15}" -p MemoryHigh="${mem_high:-1536M}" -p MemoryMax="${mem_max:-2G}" -p CPUQuota="${LUNA_CPU_QUOTA:-${AGENT_WORKER_CPU_QUOTA:-200%}}" -p CPUWeight="$cpu_weight" -p TasksMax="${AGENT_WORKER_TASKS_MAX:-500}" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
   "$engine_dir/bin/worker-pid-namespace" "$agent_sandbox" codex "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "$out/last.md" -- codex ${CODEX_SEARCH:+--search} "${args[@]}" - < <(matt_codex_prompt_input "$prompt" "$run_cwd" "$MATT_CODEX_CONTEXT_ROOT") >"$out/events.jsonl" 2>"$out/stderr.log" &
 cpid=$!; echo "$cpid" >"$out/codex.pid"; sleep 3; rm -f -- "$wait_f" "$out/gate-wait"
@@ -128,6 +136,9 @@ read -r peak_bytes < "$peak_sample" 2>/dev/null || peak_bytes=''
 declare -F luna_record_scope_peak >/dev/null 2>&1 && luna_record_scope_peak luna "$scope" "$peak_bytes"
 rm -f -- "$peak_sample"
 echo "$rc" >"$out/rc"
+if luna_worker_scope_end_cleanup "$key" "$scope.scope" "$out" "$engine_dir" "$wrapper_pid" "$rc"; then
+  worker_scope_end_handled=1
+fi
 # EXIT cleanup also stops the scope if the wrapper is interrupted after launch.
 exit "$rc"
 }

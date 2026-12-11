@@ -53,6 +53,8 @@ if [ "${1:-}" = api ]; then
     if [ "$api_include" = 1 ]; then printf 'HTTP/1.1 200 OK\n\n%s\n' "$1"; else printf '%s\n' "$1"; fi
   }
   case "$*" in
+    *issues/1274/parent*) api_json '{"number":3228,"state":"open"}'; exit 0 ;;
+    *issues/*/parent*) printf 'HTTP/2.0 404 Not Found\n\n{"message":"Not Found"}\n' ; exit 1 ;;
     *issues/5336/sub_issues*) api_json '[{"number":5338,"state":"closed","closed_at":"2026-11-10T00:00:00Z","labels":[]}]'; exit 0 ;;
     *issues/5337/sub_issues*) printf 'fixture sub-issue read failed\n' >&2; exit 1 ;;
     *sub_issues*) api_json '[]'; exit 0 ;;
@@ -315,6 +317,23 @@ grep -Fq 'issue_transition: refused tracker parent #1273 -> active state ready-f
   || fail 'unreadable-child tracker state changed after refusal'
 [ "$(edit_count 1273)" -eq 0 ] || fail 'unreadable-child tracker refusal wrote labels'
 echo 'ok - stale trackers return to work only after every child is verified closed'
+
+live_labels 1274 tracker
+seed_state 1274 '{"state":"tracker","tracker_parent":true,"recut_children":[7074]}'
+: > "$GH_LOG"
+if ! out="$(ZF_GH_UNREADABLE_ISSUE=7074 bash "$CLI" 1274 ready-for-agent pipeline-requeue 2>"$err")"; then
+  cat "$err" >&2
+  fail 'a child issue with no native sub-issues stayed parked for an unreadable stale recut child'
+fi
+[ "$out" = 'transition #1274 tracker -> ready-for-agent (reason=pipeline-requeue)' ] \
+  || fail "unexpected child-of-epic transition line: $out"
+grep -Fq 'issue_transition: cleared stale tracker_parent on #1274' "$err" \
+  || fail "stale child tracker clear line missing: $(cat "$err")"
+grep -Fq 'issues/1274/parent' "$GH_LOG" \
+  || fail 'transition did not verify the issue parent through the native parent endpoint'
+[ "$(jq -r '.state' "$AGENT_HOME/state/1274.json")" = ready-for-agent ] \
+  || fail 'child of an epic did not leave tracker state'
+echo 'ok - an epic child with no native sub-issues is not kept as a tracker by stale recut state'
 
 # A state=tracker leaf can return to triage or dispatch, and a merged leaf can
 # enter release state. The same transition guard keeps a tracker with an open

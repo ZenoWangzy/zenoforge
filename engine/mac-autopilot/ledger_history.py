@@ -160,19 +160,107 @@ def uncovered_closes_line(value):
     return f"uncovered closes (7d): {value if value is not None else 'NO-DATA'}"
 
 
-def load_units(runtime_dir):
+def load_units(runtime_dir, drop_fields=()):
     """Runtime dir -> full unit list across the live ledger and the retirement archive."""
+    return _load_unique_units(runtime_dir, lambda unit: unit, drop_fields)
+
+
+def _unit_summary(unit):
+    summary = {"id": unit["id"]}
+    for field in ("title", "repo", "repository", "target_repository", "workdir", "cwd"):
+        if field in unit:
+            summary[field] = unit.get(field)
+    return summary
+
+
+def _load_unique_units(runtime_dir, project, drop_fields=()):
     by_id = {}
     for name in LEDGER_FILES:
+        rows = {}
         try:
-            with open(os.path.join(runtime_dir, name), encoding="utf-8") as source:
-                units = json.load(source).get("units") or []
+            for unit in _iter_ledger_units(os.path.join(runtime_dir, name), drop_fields):
+                if isinstance(unit, dict) and unit.get("id"):
+                    rows.setdefault(unit["id"], project(unit))
         except (OSError, ValueError, AttributeError):
             continue
-        for unit in units:
-            if isinstance(unit, dict) and unit.get("id"):
-                by_id.setdefault(unit["id"], unit)
+        for unit_id, row in rows.items():
+            by_id.setdefault(unit_id, row)
     return list(by_id.values())
+
+
+def load_unit_summaries(runtime_dir):
+    return _load_unique_units(runtime_dir, _unit_summary)
+
+
+def _iter_ledger_units(path, drop_fields=()):
+    with open(path, encoding="utf-8") as source:
+        buffer = source.read(65536)
+        match = re.match(r"\s*\{\s*\"units\"\s*:\s*\[", buffer)
+        if not match:
+            source.seek(0)
+            value = json.load(source)
+            for unit in value.get("units") or []:
+                if isinstance(unit, dict):
+                    for field in drop_fields:
+                        unit.pop(field, None)
+                yield unit
+            return
+        buffer = buffer[match.end():]
+        position = 0
+        while True:
+            while position < len(buffer) and buffer[position] in " \r\n\t,":
+                position += 1
+            if position == len(buffer):
+                chunk = source.read(65536)
+                if not chunk:
+                    raise ValueError("unterminated units array")
+                buffer = ""
+                position = 0
+                buffer += chunk
+                continue
+            if buffer[position] == "]":
+                return
+            if buffer[position] != "{":
+                raise ValueError("invalid unit row")
+            start = position
+            scan = start
+            depth = 0
+            quoted = False
+            escaped = False
+            end = None
+            while end is None:
+                while scan < len(buffer):
+                    char = buffer[scan]
+                    scan += 1
+                    if quoted:
+                        if escaped:
+                            escaped = False
+                        elif char == "\\":
+                            escaped = True
+                        elif char == '"':
+                            quoted = False
+                        continue
+                    if char == '"':
+                        quoted = True
+                    elif char in "[{":
+                        depth += 1
+                    elif char in "]}":
+                        depth -= 1
+                        if depth == 0:
+                            end = scan
+                            break
+                if end is None:
+                    chunk = source.read(65536)
+                    if not chunk:
+                        raise ValueError("unterminated unit row")
+                    buffer += chunk
+            unit = json.loads(buffer[start:end])
+            if isinstance(unit, dict):
+                for field in drop_fields:
+                    unit.pop(field, None)
+            buffer = buffer[end:]
+            position = 0
+            yield unit
 
 
 def live_ledger_readable(runtime_dir):

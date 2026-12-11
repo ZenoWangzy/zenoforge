@@ -1,0 +1,3 @@
+{
+  "tools/pr-runtime-class.sh": ["engine/pr-runtime-class.test.sh"]
+}
