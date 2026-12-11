@@ -156,7 +156,6 @@ await_rc() { # rc-file: poll for the waiter's exit code
   return 1
 }
 SCHED_LOCK_HELD=false
-# Row 898/g：补派自己的最长持锁记进 REFILL-TIMEOUT 行（先在锁内把起点回拨 2.5 s，不真睡）
 TICK_LOCAL_REFILL=true
 phase_mark harvest_workers
 acquire_scheduler_lock || fail 'own-hold probe could not take the ledger lock'
