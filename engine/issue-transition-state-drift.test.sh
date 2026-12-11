@@ -129,6 +129,37 @@ grep -Fq 'issue_transition: refused #5312 needs-advisor -> ready-for-human (reas
 }
 echo 'ok - drift to a disallowed live origin still refuses'
 
+# #3506: an open issue with no stage label (live labels empty) is rescued to
+# needs-triage whatever stage the cache still holds; other reasons stay refused.
+rescue_n=5320
+for cached in awaiting-release concluded wontfix duplicate released; do
+  for reason in unlabeled-rescue intake-unlabeled; do
+    rescue_n=$((rescue_n + 1))
+    LIVE_LABELS[$rescue_n]=""
+    state_merge "$rescue_n" "$(jq -cn --arg s "$cached" '{state:$s,deploy_state:"pending",run:{outcome:"merged",evidence:{pr_number:7}}}')"
+    rescue_err="$(mktemp)"
+    issue_transition "$rescue_n" needs-triage "$reason" 2>"$rescue_err" || {
+      echo "not ok - $reason refused from cached $cached" >&2
+      cat "$rescue_err" >&2
+      exit 1
+    }
+    [[ "$(state_read "$rescue_n" | jq -r .state)" == needs-triage ]]
+    grep -Fq -- '--add-label needs-triage' "$GH_WRITES"
+  done
+done
+for case_from in 'concluded supervisor-reconcile' 'on-hold unlabeled-rescue'; do
+  read -r cached reason <<< "$case_from"
+  rescue_n=$((rescue_n + 1))
+  LIVE_LABELS[$rescue_n]=""
+  state_merge "$rescue_n" "$(jq -cn --arg s "$cached" '{state:$s}')"
+  if issue_transition "$rescue_n" needs-triage "$reason" 2>/dev/null; then
+    echo "not ok - $reason allowed from cached $cached" >&2
+    exit 1
+  fi
+  [[ "$(state_read "$rescue_n" | jq -r .state)" == "$cached" ]]
+done
+echo 'ok - unlabeled rescue moves terminal cached stages to needs-triage; other reasons and on-hold stay refused'
+
 roadmap_ensure_issue_parent() { return 1; }
 state_merge 5313 '{"state":"needs-advisor"}'
 silent_err="$(mktemp)"
