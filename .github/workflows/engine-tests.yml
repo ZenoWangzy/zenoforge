@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     # Gate files (equal to the merge-pr.sh gate regex) plus engine/** and tools/**, which run only the focused selection; engine/pr-ci-gate-paths.test.sh checks both.
     paths:
       - engine/**
@@ -171,7 +172,7 @@ jobs:
           if-no-files-found: ignore
   suites:
     needs: select
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || needs.select.outputs.suites != '[]'))) }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || (needs.select.outputs.suites != '[]' && github.event.pull_request.draft == false)))) }}
     # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.ZF_LINUX_RUNNER || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     # Max healthy run: 47917226818 (shard 1, 74m); 1.5x rounded up = 111m.
