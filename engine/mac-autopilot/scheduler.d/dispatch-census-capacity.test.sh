@@ -39,8 +39,6 @@ write_workers() { # n live implement workers
   LIVE_WORKER_CACHE_UNTIL=0
 }
 
-# Incident #5147 shape: every gh call from dispatch_pending lands in this file; the canned
-# census answers `pr list`, and anything else fails loudly instead of touching the network.
 GH_CALLS="$fixture/gh-calls"
 FIXTURE_PRS="$fixture/prs.json"
 sha=2222222222222222222222222222222222222222
