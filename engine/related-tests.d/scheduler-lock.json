@@ -1,0 +1,51 @@
+{
+  "engine/mac-autopilot/scheduler.d/locks-views.sh": [
+    "engine/formal/scheduler-lock/verify-model.test.sh",
+    "engine/mac-autopilot/scheduler.d/locks-views-reclaim-race.test.sh"
+  ],
+  "engine/formal/scheduler-lock/verify-model.sh": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/verify-model.test.sh": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/SchedLock.tla": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/real.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/real-q3.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/real-ghost-q3.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/before-fix-mutex.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/before-fix-lostupdate.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/before-fix-holderrec.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/before-fix-startmatch.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/before-fix-ghost.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/mut-noreread.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/mut-noreclaim.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/formal/scheduler-lock/mut-norelease.cfg": [
+    "engine/formal/scheduler-lock/verify-model.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/locks-views-reclaim-race.test.sh": [
+    "engine/mac-autopilot/scheduler.d/locks-views-reclaim-race.test.sh"
+  ]
+}
