@@ -1,0 +1,65 @@
+{
+  "engine/release/channel.sh": [
+    "engine/formal/release-pin/verify-model.test.sh",
+    "engine/formal/release-pin/verify.test.sh"
+  ],
+  "engine/release/channel.test.sh": [
+    "engine/formal/release-pin/verify.test.sh"
+  ],
+  "engine/lib.d/transport.sh": [
+    "engine/formal/release-pin/verify.test.sh"
+  ],
+  "engine/engine-pin.sh": [
+    "engine/formal/release-pin/verify-model.test.sh",
+    "engine/formal/release-pin/verify.test.sh"
+  ],
+  "tools/pin-vecta.sh": [
+    "engine/formal/release-pin/verify-model.test.sh",
+    "engine/formal/release-pin/verify.test.sh"
+  ],
+  "engine/formal/release-pin/ReleasePin.tla": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/PinPersist.tla": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/verify-model.sh": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/replay.test.sh": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/related-tests.d/release-pin.json": [
+    "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/formal/release-pin/real.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/real-samehost.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/no-lock.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/no-lease.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/wrong-target.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/no-readback.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/stale-rollback.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/live-guard.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/pin-real.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ],
+  "engine/formal/release-pin/no-check-guard.cfg": [
+    "engine/formal/release-pin/verify-model.test.sh"
+  ]
+}
