@@ -17,6 +17,7 @@ const {
   focusedTestPaths,
   intersectingFocusedTestPaths,
   orderFocusedTestPaths,
+  routesToDaggerSuite,
   RELATED_TESTS,
   AUDIT_TESTS,
 } = await import('./focused-test-paths.mjs');
@@ -474,6 +475,33 @@ test('selects tests for changed quoted shell log keys and skips broad keys', () 
   }
 });
 
+test('selects tests that stub a changed gh api endpoint without naming the changed function', () => {
+  const root = mkdtempSync(join(tmpdir(), 'focused-gh-endpoints-'));
+  const shell = 'scripts/fetch.sh';
+  const blockedTest = 'engine/stub-blocked-by.test.sh';
+  const commentsTest = 'engine/stub-pr-comments.test.sh';
+  const otherTest = 'engine/stub-other-endpoint.test.sh';
+  const genericTests = Array.from({ length: 20 }, (_, index) => `engine/stub-issue-${index}.test.sh`);
+  const tracked = new Set([shell, blockedTest, commentsTest, otherTest, ...genericTests]);
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    mkdirSync(join(root, 'engine'), { recursive: true });
+    writeFileSync(join(root, shell), 'fetch() {\n  gh api "repos/$1/issues/$2/dependencies/blocked_by"\n  gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments"\n  gh api "repos/$1/issues/$2"\n}\n');
+    writeFileSync(join(root, blockedTest), "[[ $1 =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)/dependencies/blocked_by$ ]]\n");
+    writeFileSync(join(root, commentsTest), "case $* in 'api --paginate repos/{owner}/{repo}/pulls/505/comments'*) cat comments.json ;; esac\n");
+    writeFileSync(join(root, otherTest), 'case $2 in repos/o/r/issues/7/labels) echo ok ;; esac\n');
+    for (const path of genericTests) writeFileSync(join(root, path), 'case $2 in repos/o/r/issues/7) echo ok ;; esac\n');
+    git('init', '-q'); git('config', 'user.name', 'fixture'); git('config', 'user.email', 'fixture@example.invalid');
+    git('add', '.'); git('commit', '-qm', 'base');
+    const baseRef = git('rev-parse', 'HEAD');
+    writeFileSync(join(root, shell), 'fetch() {\n  gh api "repos/$1/issues/$2/dependencies/blocked_by?per_page=100"\n  set -- api --paginate "repos/{owner}/{repo}/pulls/$pr/comments"\n  gh api "repos/$1/issues/$2?x=1"\n}\n');
+    git('add', shell); git('commit', '-qm', 'change endpoints');
+
+    assert.deepEqual(focusedTestPaths([shell], tracked, { baseRef, headRef: 'HEAD', cwd: root }), [blockedTest, commentsTest]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('routes CI infrastructure changes through focused contracts', () => {
   const suite = 'engine/ci-infrastructure-focused.test.sh';
   const tracked = new Set([suite]);
@@ -485,6 +513,24 @@ test('routes CI infrastructure changes through focused contracts', () => {
     'scripts/production-image-contract.json',
   ]) {
     assert.ok(focusedTestPaths([path], tracked).includes(suite), path);
+  }
+});
+
+test('routes Dagger scope through the target pipeline suite roots', () => {
+  const root = mkdtempSync(join(tmpdir(), 'focused-dagger-scope-'));
+  const configRoot = join(root, '.zenoforge');
+  const priorConfigRoot = process.env.ZF_CONFIG_ROOT;
+  const suite = 'project-tests/ci-infrastructure-focused.test.sh';
+  mkdirSync(configRoot, { recursive: true });
+  writeFileSync(join(configRoot, 'ci.json'), JSON.stringify({ pipeline_suite_roots: ['project-tests'] }));
+  process.env.ZF_CONFIG_ROOT = configRoot;
+  try {
+    assert.equal(routesToDaggerSuite(['.dagger/src/index.ts'], new Set([suite]), { cwd: root }), true);
+    assert.equal(routesToDaggerSuite(['docs/overview.md'], new Set([suite]), { cwd: root }), false);
+  } finally {
+    if (priorConfigRoot === undefined) delete process.env.ZF_CONFIG_ROOT;
+    else process.env.ZF_CONFIG_ROOT = priorConfigRoot;
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

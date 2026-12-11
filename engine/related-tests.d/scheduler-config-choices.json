@@ -1,5 +1,6 @@
 {
-  "engine/mac-autopilot/config-reconcile.sh": ["engine/mac-autopilot/engine-canary.test.sh", "engine/hotfix/hf-accept.test.sh", "engine/mac-autopilot/node_health.test.sh"],
+  "engine/mac-autopilot/config-reconcile.sh": ["engine/mac-autopilot/engine-canary.test.sh", "engine/hotfix/hf-accept.test.sh", "engine/mac-autopilot/node_health.test.sh", "engine/mac-autopilot/durable-hold-failure.test.sh"],
+  "engine/mac-autopilot/config.template.json": ["engine/mac-autopilot/durable-hold-failure.test.sh"],
   "engine/mac-autopilot/engine-canary.sh": ["engine/mac-autopilot/engine-canary.test.sh"],
   "engine/related-tests.d/scheduler-config-choices.json": ["engine/focused-test-paths.test.mjs"]
 }

@@ -55,8 +55,8 @@ for t in "${suites[@]}"; do
     *) cmd=(bash "$t") ;;
   esac
   log="test-logs/${t//\//__}.log"; mkdir -p test-logs
-  # Scheduler partitions run real ticks and retain the existing scheduler limit.
-  limit=$timeout_s; [[ $t == engine/mac-autopilot/scheduler.test.sh || $t == engine/mac-autopilot/scheduler-part-*.test.sh ]] && limit=${SCHEDULER_SUITE_TIMEOUT:-3000}
+  # Scheduler partitions run real ticks and retain the existing scheduler limit; the gates aggregate runs ~8 min on main, so the 600s shard limit cut it (#2705 run 47831094030).
+  limit=$timeout_s; [[ $t == engine/mac-autopilot/scheduler.test.sh || $t == engine/mac-autopilot/scheduler-part-*.test.sh || $t == engine/mac-autopilot/scheduler-gates.test.sh ]] && limit=${SCHEDULER_SUITE_TIMEOUT:-3000}
   if timeout -s KILL "$limit" "${cmd[@]}" > "$log" 2>&1; then
     pass=$((pass + 1)); echo "PASS $t"; rm -f "$log"
   else

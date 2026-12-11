@@ -2,6 +2,7 @@
 Both read the sampler's metrics/traffic-<UTC day>.jsonl files. The last line of a day's file holds that day's totals.
 Readers skip what they cannot read and never raise, so one bad day cannot break the dashboard."""
 import json, os
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 def _day_path(agent_home, day):
@@ -16,7 +17,10 @@ def _partial(coverage):
 def _read_day(path, day):
     try:
         with open(path) as stream:
-            last = [line for line in stream.read().splitlines() if line.strip()][-1]
+            last = None
+            for line in stream:
+                if line.strip():
+                    last = line
         daily = json.loads(last)["daily"]
         return {
             "day": day.isoformat(),
@@ -31,14 +35,21 @@ def _read_day(path, day):
 
 def history(agent_home):
     """Today's hourly samples, last 180 rows: [{"t", "gbh"}]."""
-    rows = []
+    lines = deque(maxlen=180)
     try:
         with open(_day_path(agent_home, datetime.now(timezone.utc).date())) as stream:
-            for line in stream.read().splitlines()[-180:]:
-                row = json.loads(line)
-                rows.append({"t": row.get("sampled_epoch"), "gbh": row.get("gb_per_hour")})
+            for line in stream:
+                if line.strip():
+                    lines.append(line)
     except (OSError, ValueError):
         pass
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            break
+        rows.append({"t": row.get("sampled_epoch"), "gbh": row.get("gb_per_hour")})
     return rows
 
 def days(agent_home, count=14):
