@@ -545,7 +545,7 @@
 3	engine/mac-autopilot/zf-main-ci.sh
 2	engine/main-ci-red-replay.mjs
 6	engine/main-ci-red-scope.test.sh
-67	engine/main-red-bisect.test.sh
+66	engine/main-red-bisect.test.sh
 1	engine/main-release-ready-cache.test.sh
 13	engine/matt-skills.sh
 2	engine/matt-skills.test.sh
