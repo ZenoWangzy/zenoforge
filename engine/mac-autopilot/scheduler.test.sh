@@ -377,7 +377,6 @@ for path in Path(os.environ["SESSION_FIXTURE_ROOT"]).glob("*/*/*/*.jsonl"):
     path.write_text("".join(json.dumps(event) + "\n" for event in events))
 PY
 SESSIONS_DIR="$fixture_sessions"
-TODAY="$(TZ="$SESSION_TZ" date +%Y-%m-%d)"
 budget_result="$(update_budget)"
 # codex input_tokens 已含 cached：total = in + out（cached 不重复计）
 jq -e --arg today "$TODAY" '
