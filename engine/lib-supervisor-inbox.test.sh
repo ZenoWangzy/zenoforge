@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Supervisor inbox and wake-budget cases from the library suite.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-lib-helpers.sh"
-# Supervisor events must use the shared append seam so every inbox wake is
-# counted, and each metric row must remain one line.
 if declare -F supervisor_inbox_append >/dev/null; then
   AGENT_HOME="$INBOX_HELPER_HOME"
   if supervisor_inbox_append test-kind $'alpha\nbeta\tgamma\rdelta'; then
@@ -19,8 +16,6 @@ if declare -F supervisor_inbox_append >/dev/null; then
     echo 'not ok - shared inbox helper appends event'
     FAILED=1
   fi
-  # The supervisor empties the inbox after each wake; the same key must not
-  # come back until its 24-hour window has passed.
   : > "$INBOX_HELPER_HOME/supervisor-inbox"
   supervisor_inbox_append_once 'once-key trace_ids=abc' 'once-key trace_ids=abc first'
   : > "$INBOX_HELPER_HOME/supervisor-inbox"
@@ -73,8 +68,6 @@ assert_contains 'pending and stale-SHA ops acceptance were both rejected' "$OPS_
 rm -rf -- "$OPS_TRANSITION_HOME"
 if [[ "${LIB_TEST_OPS_TRANSITION_ONLY:-0}" == 1 ]]; then lib_case_exit; fi
 
-# The one-time helper must use the shared writer and keep its daily ticket
-# collapse outside the inbox, which the supervisor clears after each wake.
 INBOX_ONCE_HOME="$(mktemp -d)"
 AGENT_HOME="$INBOX_ONCE_HOME"
 supervisor_inbox_append_once 'repeat-dispatch issue=#990001 run=2' \
@@ -93,7 +86,6 @@ assert_true 'repeat-dispatch run=4 wakes as a loop signal' \
   grep -Fq $'\trepeat-dispatch\trepeat-dispatch issue=#990001 unit=implement run=4' "$INBOX_ONCE_HOME/logs/supervisor-wakes.log"
 rm -rf -- "$INBOX_ONCE_HOME"
 
-# Run >=4 bypasses per-ticket collapse, action-rate demotion, and daily budget.
 INBOX_LOOP_HOME="$(mktemp -d)"
 AGENT_HOME="$INBOX_LOOP_HOME"
 mkdir -p "$INBOX_LOOP_HOME/logs" "$INBOX_LOOP_HOME/night"
@@ -113,7 +105,6 @@ assert_true 'loop signal event is recorded as a wake' \
     "$INBOX_LOOP_HOME"/logs/supervisor-alerts-*.jsonl
 rm -rf -- "$INBOX_LOOP_HOME"
 
-# Per-target collapse for actionable classes; exact-text collapse without targets.
 INBOX_COLLAPSE_HOME="$(mktemp -d)"
 AGENT_HOME="$INBOX_COLLAPSE_HOME"
 supervisor_inbox_append main-red-suite 'same failure text'
@@ -127,7 +118,6 @@ assert_eq 'targetless alerts collapse only when text matches exactly' 2 \
   "$(grep -cF $'\tmain-red-suite\t' "$INBOX_COLLAPSE_HOME/logs/supervisor-wakes.log")"
 rm -rf -- "$INBOX_COLLAPSE_HOME"
 
-# The default class budget is 20, independently for each class.
 INBOX_DEFAULT_HOME="$(mktemp -d)"
 AGENT_HOME="$INBOX_DEFAULT_HOME"
 for budget_case in $(seq 1 21); do
@@ -140,7 +130,6 @@ assert_eq 'default class budget allows 20 pipeline-ci-auto-revert wakes' 20 \
   "$(awk -F '\t' '$2 == "pipeline-ci-auto-revert" { count++ } END { print count + 0 }' "$INBOX_DEFAULT_HOME/logs/supervisor-wakes.log")"
 rm -rf -- "$INBOX_DEFAULT_HOME"
 
-# ticket-progress wakes once per ticket/day and still honors action-rate demotion.
 INBOX_PROGRESS_HOME="$(mktemp -d)"
 AGENT_HOME="$INBOX_PROGRESS_HOME"
 supervisor_inbox_append ticket-progress 'issue=#990101 status=STUCK reason=first'
@@ -160,7 +149,6 @@ assert_true 'ticket-progress demotion is recorded for the health report' \
     "$INBOX_PROGRESS_HOME"/logs/supervisor-alerts-*.jsonl
 rm -rf -- "$INBOX_PROGRESS_HOME"
 
-# node-stuck cadence already bounds alert volume; same known episode must re-wake.
 INBOX_NODE_HOME="$(mktemp -d)"
 AGENT_HOME="$INBOX_NODE_HOME"
 mkdir -p "$INBOX_NODE_HOME/night"
@@ -189,8 +177,6 @@ assert_eq 'efficiency regression alerts are not collapsed by inbox target state'
 rm -rf -- "$INBOX_EFFICIENCY_HOME"
 
 
-# A transient generic health-check BROKEN sample is report-only; the existing
-# node-stuck-30min class owns persistent failures.
 AGENT_HOME="$INBOX_HELPER_HOME"
 supervisor_inbox_append health-check 'BROKEN node-health interrupted exit=143'
 supervisor_inbox_append health-check 'OK node-health recovered'
