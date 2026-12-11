@@ -11,5 +11,5 @@ jq -e 'type == "array" and all(.[]; type == "array")
   and all(.[][]; type == "object" and (.body | type == "string"))' \
   <<<"$comments" >/dev/null 2>&1 || exit 3
 jq -e --arg marker "$marker" '[.[][] | select(.body | contains($marker))] | length > 0' \
-  <<<"$comments" >/dev/null 2>&1 || exit 2
+  <<<"$comments" >/dev/null 2>&1 || exit 1
 jq -cn --argjson issue "$issue" --arg marker "$marker" '{issue:$issue,marker:$marker}'
