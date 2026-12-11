@@ -233,7 +233,6 @@ case "$mode" in
     while :; do read -r -t 0.05 _ || true; done
     ;;
   queued)
-    # Never passes the capacity gate: no codex.pid, no events (2026-11-07 vecta-roll-count sat 14 min like this).
     trap 'exit 143' TERM
     while :; do read -r -t 0.05 _ || true; done
     ;;

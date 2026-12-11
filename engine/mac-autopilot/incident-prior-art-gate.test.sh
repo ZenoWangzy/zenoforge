@@ -77,7 +77,6 @@ printf '%s' "$with_how_why_citation" > "$report"
 [[ "$(incident_review_verdict "$ordinary_unit" READY "$report")" == READY ]] \
   || { echo 'not ok - READY review rejected a why section with a commit SHA citation' >&2; exit 1; }
 printf 'ok - READY review with a commit SHA in why is accepted\n'
-# Row 949: GLM-5.3 writes "## how（…）"; the annotated heading counts, an absent one still fails.
 printf '%s' $'## decision-log\nTried the gate.\n\n## how（触及代码目前如何工作）\nThe report gate checks reports.\n\n## why (history)\nCommit 97ed8be records the gate.\n' > "$report"
 [[ -z "$(how_why_gate_reason "$ordinary_unit" "$report")" ]] \
   || { echo "not ok - an annotated how/why heading was rejected ($(how_why_gate_reason "$ordinary_unit" "$report"))" >&2; exit 1; }
