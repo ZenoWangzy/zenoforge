@@ -106,6 +106,20 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" == *'; class=fix)'* ]] || fail "fix refusal class was absent from the lane log: $error_line"
 jq -e '.units[0] | .stage == "repair-pending" and .approved_sha == null and (.repair_hint | contains("paired evaluation admission: candidate input is unmeasurable")) and .history[-1].stage == "merge-refused" and .history[-1].result == "class=fix"' "$UNITS" >/dev/null \
   || fail "fix refusal was not handed to repair with its reason: $(cat "$UNITS")"
+
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+land_merge_pr() {
+  printf '%s\n' \
+    'merge-pr: receipt: ci-green 5 checks at 081787c006f6' \
+    "refusing to merge PR #21: override hotfix/hf-brief-lint.test.sh: three-way merge conflicts (1 hunk(s)) between the pack copy and the PR's engine/hotfix/hf-brief-lint.test.sh; the pin would refuse every pin after this merge, so resolve the pack copy first; fix: make the PR copy and the pack copy three-way merge, then push" \
+    'refuse:merge-pr:fix' >&2
+  return 1
+}
+merge_entry
+eval "$real_land_merge_pr"
+jq -e '.units[0] | .repair_hint | contains("three-way merge conflicts (1 hunk(s))") and contains("fix: make the PR copy and the pack copy three-way merge, then push")' "$UNITS" >/dev/null \
+  || fail "repair hint lost the refusal's corrective action: $(field pr-clean .repair_hint)"
+
 [[ "$(merge_lane_refusal_class $'refuse:merge:head-moved:1111111111111111111111111111111111111111')" == transient ]] \
   || fail 'head-moved was not classified as transient'
 [[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \
