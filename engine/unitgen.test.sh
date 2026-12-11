@@ -238,6 +238,9 @@ for name, script in (
         plist = plistlib.load(source)
     assert plist["ProgramArguments"] == [f"{live}/{script}"]
     assert plist["KeepAlive"] is True
+judge = plistlib.loads((directory / "zenoforge.zenoforge-intake-judge.plist").read_bytes())
+assert judge["StartInterval"] == 60 and "KeepAlive" not in judge
+assert judge["ProgramArguments"] == [f"{live}/scheduler.sh", "--intake-judge"]
 PY
 PATH="$tmp/bin:$PATH" LAUNCHCTL_LOG="$tmp/launchctl.log" ZF_TIMERS=launchd \
   python3 "$dir/unitgen.py" install --live "$live" --launchagents-dir "$launchagents_out"
