@@ -37,7 +37,7 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | 5 | U5 | Land queue requests | `land-direct-pending` and `land-queue` (engine/formal) | 4 | 4 | 16 | #3518, #3519 |
 | 6 | U6 | Queue, park, recut and self-fix chain | unit-lifecycle covers stage exits only | 4 | 4 | 16 | #3471 |
 | 7 | U7 | Stage-label external effects | github-stage-labels covers the graph only | 4 | 4 | 16 | #3472 |
-| 8 | U8 | Coordination effect intents | none | 3 | 5 | 15 | none filed |
+| 8 | U8 | Coordination effect intents | `coord-effects` (engine/formal) | 3 | 5 | 15 | #3520 |
 | 9 | U9 | Quota holds and budget ledger | none | 4 | 3 | 12 | #3470 |
 | - | M1 | Unit ledger stage graph | unit-lifecycle `lifecycle.cfg` | 5 | 3 | 15 | covered |
 | - | M2 | Merge lane passes | unit-lifecycle `merge-flock.cfg` | 5 | 3 | 15 | covered |
@@ -45,7 +45,7 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | - | M4 | Issue stage-label graph and stale write | github-stage-labels | 4 | 3 | 12 | covered |
 | - | M5 | Implement-unit claim, one ticket and two ticks | dispatch-claim | 5 | 3 | 15 | covered, finding F1 open |
 
-The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; U5 has #3518 and #3519, U4 has #3517 for the revert hold, and no modeling issue is filed for the others. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
+The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; U5 has #3518 and #3519, U4 has #3517 for the revert hold, U8 has #3520, and no modeling issue is filed for the others. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
 
 U2 and U4 rank above some seed rows but are outside the five seed areas. No modeling issue is filed for U2 yet (U4 has #3517 for the revert hold only); that is a deliberate deferral until the five seed models (#3468 to #3472) are under way. U8 is the same.
 
@@ -122,13 +122,13 @@ U2 and U4 rank above some seed rows but are outside the five seed areas. No mode
 - Model: github-stage-labels covers the transition graph and a stale read under the lock (M4). Its README excludes failed or retried GitHub writes, human edits, issue closure and reason-specific guards (`engine/formal/github-stage-labels/README.md:11` (`The race model allows one candidate transition`)); that exclusion is exactly this row.
 - Rank: harm 4 (an issue stuck in two stages or none), reach 4 (needs partial GitHub failures and human edits).
 
-### U8. Coordination effect intents (no modeling issue filed)
+### U8. Coordination effect intents (#3520)
 
-- State: `intents[<key>].state` (`pending`, `complete`, `unknown`) inside the claim record, with class `once` or `idempotent` (`engine/coord/effects.sh:86` (`merge|push|revert) class=idempotent ;;`), `engine/coord/effects.sh:87` (`deploy|mail|comment) class=once ;;`)).
+- State: `intents[<key>].state` (`pending`, `done`, `unknown`, `cleared`) inside the claim record, with class `once` or `idempotent` (`engine/coord/effects.sh:86` (`merge|push|revert) class=idempotent ;;`), `engine/coord/effects.sh:87` (`deploy|mail|comment) class=once ;;`)).
 - Writers: `engine/coord/effects.sh:81` (`effect_begin() {`), `engine/coord/effects.sh:119` (`effect_complete() {`), `engine/coord/effects.sh:143` (`effect_unknown() {`), `engine/coord/effects.sh:158` (`effect_reconcile() {`), through `engine/coord/effects.sh:3` (`_effect_write_intent() {`). Users: the merge call `engine/lib.d/merge-lane.sh:143` (`effect_run "$effect_claim" "$effect_key" merge -- guarded_write land_merge_pr`) and the comment call `engine/pipeline-issue-upsert.sh:149` (`effect_run "$comment_claim" "$comment_key" comment`). The effects file is loaded only when `ZF_COORD` is `on` (`engine/config.sh:215` (`source "$ZF_ENGINE_DIR/coord/effects.sh"`)); with the default off, `coord-off.sh` runs the command with no record (`engine/coord-off.sh:63` (`effect_begin() { return 0; }`), `engine/coord-off.sh:73` (`effect_run() {`)).
 - Events: begin, complete, mark unknown after an ambiguous result, reconcile, and an operator clear (documented in `engine/coord/README.md`).
 - Guards: the owner must hold the claim (`engine/coord/effects.sh:105` (`record="$(coord_assert_owned "$claim" "$owner")" || return $?`)); a repeated key returns the recorded state instead of running again (`engine/coord/effects.sh:108` (`EFFECT_STATE="$(jq -r --arg key "$effect_key"`)); writes pass the expected prior state (`engine/coord/effects.sh:116` (`_effect_write_intent "$claim" "$owner" "$effect_key" "$intent" absent`)).
-- Model: none. `engine/coord/sim/` is a simulator used by the coordination tests, not a TLC model.
+- Model: `EffectIntents.tla`, `engine/formal/coord-effects/EffectIntents.tla` with `real-*` configs and one broken config per invariant (#3520); the real-code replay is `engine/formal/coord-effects/replay.test.sh`. `engine/coord/sim/` is a simulator used by the coordination tests, not a TLC model.
 - Rank: harm 3 (a duplicated once-only effect, only when coordination is on), reach 5 (needs a crash between the effect and its record).
 
 ### U9. Quota holds and budget ledger (#3470)

@@ -1,0 +1,94 @@
+{
+  "engine/coord/effects.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/ctl.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/reconcile.d/comment.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/reconcile.d/merge.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/reconcile.d/mail.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/reconcile.d/deploy.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/reconcile.d/push.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/coord/reconcile.d/revert.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh",
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/formal/coord-effects/verify-model.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/verify-model.test.sh": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/EffectIntents.tla": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/replay.test.sh": [
+    "engine/formal/coord-effects/replay.test.sh"
+  ],
+  "engine/formal/coord-effects/real-comment.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/real-mail.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/real-idem.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/real-crash.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/real-safe.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/before-comment.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/before-cleared.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/before-idem.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-prune-once.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-no-exit-gate.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-rerun.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-phantom.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-foreign.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-order.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-clearany.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ],
+  "engine/formal/coord-effects/mut-type.cfg": [
+    "engine/formal/coord-effects/verify-model.test.sh"
+  ]
+}
