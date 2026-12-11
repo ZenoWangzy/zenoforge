@@ -22,7 +22,7 @@ const DEPENDENCY_FILE_TESTS = Object.freeze([
   'scripts/ensure-ci-runner-disk.test.mjs',
   'scripts/deploy-regression-contract.test.mjs',
 ].map(packPath));
-const CI_TREE_TESTS = Object.freeze([
+export const CI_TREE_TESTS = Object.freeze([
   'engine/ci-infrastructure-focused.test.sh', 'engine/ci-toolchain-preflight.test.mjs',
   'engine/ci-wiring-pr-skips-full-plane.test.mjs',
   'scripts/ci/dagger-input.test.mjs',
@@ -898,14 +898,24 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
     }
   }
 
+  if (changedPaths.some((path) => path.startsWith('.dagger/'))) {
+    for (const candidate of resolveTrackedSuitePaths(CI_TREE_TESTS, tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
+  }
+
   if (tracked.has(packPath('engine/ci-infrastructure-focused.test.sh')) && changedPaths.some((path) => (
-    path.startsWith('.dagger/') || path.startsWith('scripts/ci/') || path.startsWith('.github/workflows/')
+    path.startsWith('scripts/ci/') || path.startsWith('.github/workflows/')
     || path === 'scripts/check-production-image-contract.mjs' || path === 'scripts/production-image-contract.json'
   ))) tests.add(packPath('engine/ci-infrastructure-focused.test.sh'));
 
   // 11-17: scheduler.test.sh alone runs partition 0 only (SCHED_TEST_PART), so #1226's PR CI missed a red part-1.
   if (tests.has(packPath('engine/mac-autopilot/scheduler.test.sh'))) for (let p = 1; p <= 7; p++) { const c = packPath(`engine/mac-autopilot/scheduler-part-${p}.test.sh`); if (tracked.has(c)) tests.add(c); }
   return [...tests].sort();
+}
+
+export function routesToDaggerSuite(changedPaths, trackedPaths, refs = {}) {
+  const repoRoot = refs.cwd ?? process.cwd();
+  const daggerSuites = new Set(resolveTrackedSuitePaths(CI_TREE_TESTS, trackedPaths, repoRoot));
+  return focusedTestPaths(changedPaths, trackedPaths, refs).some((path) => daggerSuites.has(path));
 }
 
 // A suite that failed last time runs first; then fastest first. Unknown suites take the median slot.
@@ -934,6 +944,17 @@ export function intersectingFocusedTestPaths(branchChangedPaths, mainChangedPath
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [mode, oldBase, newMain] = process.argv.slice(2);
+  if (mode === '--routes-to-dagger-suite') {
+    if (process.argv.length !== 3) {
+      console.error(`Usage: node ${process.argv[1]} --routes-to-dagger-suite < FOOTPRINT_JSON`);
+      process.exit(2);
+    }
+    const footprint = JSON.parse(readFileSync(0, 'utf8'));
+    const repoRoot = process.env.ZF_REPO_DIR || process.cwd();
+    const tracked = new Set(execFileSync('git', ['ls-files'], { encoding: 'utf8', cwd: repoRoot }).trim().split('\n').filter(Boolean));
+    await new Promise((resolve) => process.stdout.write(`${routesToDaggerSuite(footprint, tracked, { cwd: repoRoot })}\n`, resolve));
+    process.exit(0);
+  }
   if (!['--intersection', '--range'].includes(mode) || !oldBase || !newMain || process.argv.length !== 5) {
     console.error(`Usage: node ${process.argv[1]} --intersection OLD_MAIN NEW_MAIN | --range FROM TO`);
     process.exit(2);
