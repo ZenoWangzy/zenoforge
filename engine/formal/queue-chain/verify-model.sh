@@ -30,7 +30,7 @@ while IFS=: read -r module cfg want inv; do
   elif [[ -n "$inv" ]] && grep -q "Invariant $inv is violated" <<< "$out"; then got=FAIL
   else got=ERROR; fi
   states="$(sed -n 's/^[0-9]* states generated, \([0-9]*\) distinct states found.*/\1/p' <<< "$out" | tail -1)"
-  note=""; [[ "$cfg" != park-dep-dead ]] || note="; open finding #3483"
+  note=""; [[ "$cfg" != park-dep-dead ]] || note="; the design before #3483"
   echo "TLC $cfg: $got (expected $want${inv:+, $inv}; ${states:-?} distinct states$note)"
   [[ "$got" != ERROR ]] || printf '%s\n' "$out" >&2
   [[ "$got" == "$want" ]] || rc=1

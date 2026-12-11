@@ -5,7 +5,7 @@ Properties checked, each with the harm it prevents:
 | Rule | Harm if it breaks |
 |---|---|
 | A queued dependency write is flushed at most once, and a batch holds at most one stage write per unit (`FlushOnce`, `OneStagePerBatch`) | a refused batch is replayed on top of a committed one: counters double, history duplicates |
-| A unit parked in `blocked-external` always has a releasing event, including when the waits form a cycle (`EveryCycleBroken`). A `dep-dead-repeat` park does not: its only exit is delivery of a predecessor proved dead (`ParkedHasExit`, open finding F1, #3483) | two or more units wait on each other forever, or a unit stays parked with nothing to release it |
+| A unit parked in `blocked-external` always has a releasing event, including when the waits form a cycle (`EveryCycleBroken`). A `dep-dead-repeat` park does not: its only exit is delivery of a predecessor proved dead (`ParkedHasExit`, finding F1, #3483, fixed: `dep_dead_to_triage` routes the ticket to `needs-triage`) | two or more units wait on each other forever, or a unit stays parked with nothing to release it |
 | A hold ruling that reports success leaves no hold, and a hold released before the ruling is recorded (`RuleReleasesHold`, `ReleaseRecorded`) | the ruling returns 0 and the issue stays on-hold, or a release leaves no trace |
 | Recut rounds, self-fix attempts and repair rounds are bounded between rulings (`RecutBounded`, `SelfFixBounded`, `RepairBounded`) | a ticket loops through recut, self-fix or repair without end |
 
@@ -54,10 +54,10 @@ To run TLC locally set `TLA_HOME` to a directory with `jre/bin/java` and `tla2to
 | Model | Code |
 |---|---|
 | `Die` | `dep_predecessor_dead` (`scheduler.d/dependencies-dead-root.sh:2`): closed undelivered, no open PR, no live worker, no live child |
-| `ReleaseOnce` | `dep_dead_sweep` second branch: `dep_stop_waiting` (`dependencies.sh:630-631`, `239-242`) |
+| `ReleaseOnce` | `dep_dead_sweep` second branch: `dep_stop_waiting` (`dependencies.sh:644-645`, `239-242`) |
 | `BlockAgain` | the worker reports `BLOCKED-ON` the same predecessor; `park_blocked` (`dependencies.sh:10-38`) |
-| `ParkRepeat` | `dep_dead_sweep` third branch: `.stage="parked" | .parked_reason="dep-dead-repeat"` and a line in `alerts/events.md`, no `to_supervisor` (`dependencies.sh:633-635`); `EscalateOnRepeatPark` is the design that adds the request |
-| `ReleaseDelivered` | `dep_dead_unpark` first branch (`dependencies.sh:647-652`) and the release loop (`dependencies.sh:505-508`) |
+| `ParkRepeat` | `dep_dead_sweep` third branch: `.stage="parked" | .parked_reason="dep-dead-repeat"` and a line in `alerts/events.md`, no `to_supervisor`, as before #3483; `EscalateOnRepeatPark` is the exit the fix adds (`dep_dead_to_triage`: ticket to `needs-triage`, a second block to `to_supervisor`) |
+| `ReleaseDelivered` | `dep_dead_unpark` first branch (`dependencies.sh:663-669`) and the release loop (`dependencies.sh:505-508`) |
 
 `HoldRule.tla`
 
@@ -83,8 +83,8 @@ TLC results below are from tla2tools v1.8.0 (local); the CI test runs v1.7.4. `v
 | `retry-no-recut-check` | `recut_loop_limit_reached` removed | FAIL `RecutBounded` | 12 |
 | `retry-no-fix-check` | `self_check_fixes < 2` removed | FAIL `SelfFixBounded` | 22 |
 | `retry-no-repair-cap` | `repair_cap_admission` removed | FAIL `RepairBounded` | 45 |
-| `park-dep-dead` | code today: the repeat park is released only by delivery | FAIL `ParkedHasExit` (open finding F1, #3483) | 7 |
-| `park-dep-dead-escalate` | the repeat park also asks the supervisor | PASS | 7 |
+| `park-dep-dead` | the design before #3483: the repeat park is released only by delivery | FAIL `ParkedHasExit` (finding F1, #3483, fixed) | 7 |
+| `park-dep-dead-escalate` | code today: the repeat park routes the ticket to triage, and a second block asks the supervisor | PASS | 7 |
 | `hold-rule-allowlisted` | allowlisted hold, pre-release then ruling | PASS | 6 |
 | `hold-rule-stop-loss` | ruling that leaves the hold, released by the final step | PASS | 6 |
 | `hold-no-final-release` | final step removed | FAIL `RuleReleasesHold` | 5 |
@@ -102,8 +102,8 @@ TLC results below are from tla2tools v1.8.0 (local); the CI test runs v1.7.4. `v
 | `repair-1-round` ... `repair-after-hard-tier` | one failed round admits; two with no plan go to the supervisor; two with a plan escalate to the hard tier; after a hard-tier failure the supervisor gets it |
 | `self-fix-0-fixes` ... `self-fix-2-fixes` | a red self-check with 0 or 1 fixes sets `self_fix_pending`; with 2 it routes to `repair-pending` |
 | `recut-round-1` ... `recut-after-hold-expiry` | rounds 1 and 2 route to `needs-recut`; round 3 holds with kind `recut-loop`; `recut-after-hold-expiry` simulates the expiry (a stub puts the state back to `ready-for-agent`; `hold_sweep` does not run) and shows only that `route_to_recut` at 2 rounds holds again. That `recut_rounds` survives a real expiry is read from `holds.sh`, not replayed: if `hold_sweep` started to clear it, this line would not notice |
-| `dep-dead-repeat-park-dead-predecessor` | the real sweeps park a unit on a dead predecessor, and three rounds of `dep_dead_sweep`, `dep_dead_unpark`, `dep_hold_parked`, `supervisor_parked_unpark_sweeps` leave it parked with `supervisor_calls=0` and no `dead_park_exit_candidates` row (finding F1) |
-| `dep-dead-repeat-park-delivered-predecessor` | the same park is released once the predecessor is delivered |
+| `dep-dead-repeat-park-dead-predecessor` | three rounds of `dep_dead_sweep`, `dep_dead_unpark`, `dep_hold_parked`, `supervisor_parked_unpark_sweeps` on a unit that blocked again on a dead predecessor make one `needs-triage` route and one comment (`triage_routes=1 triage_comments=1`) and leave the unit `implement-pending`, not parked (finding F1 fixed) |
+| `dep-dead-repeat-park-delivered-predecessor` | a parked unit is released once the predecessor is delivered, with no triage route |
 | `hold-allowlisted-requeue` | the hold is released before the ruling and a release record exists |
 | `hold-stop-loss-approve-keeps-hold` | a ruling that leaves the hold is followed by the final release |
 | `hold-pre-release-refused` | a failed pre-release returns 1 and `scheduler.sh --rule` is not run |
@@ -111,7 +111,7 @@ TLC results below are from tla2tools v1.8.0 (local); the CI test runs v1.7.4. `v
 
 ## Findings
 
-**F1 (open, #3483, product code untouched).** A unit parked as `dep-dead-repeat` has one releasing event, delivery of its predecessor, and the park only happens after `dep_predecessor_dead` proved that predecessor can never deliver. No sweep releases it or asks the supervisor. Counterexample (`park-dep-dead`): the predecessor dies, the unit is released once, blocks on it again, parks. The replay reproduces it on the real functions: `stage=parked ... supervisor_calls=0`. `park-dep-dead-escalate` shows the fix design passes. `engine/formal/unit-lifecycle/WaitingStates.tla` lists `parked/dep-dead-repeat` in `KnownParks` as a baseline gap, so `NoUnexpectedGaps` does not report it. The dashboard text for this park (`engine/mac-autopilot/dashboard_ready_queue.py:16`) calls it a terminal park: it is released only when the predecessor is later delivered, and otherwise stays parked. `token-hard-park` is worded the same way (permanent, no automatic release). So the missing exit may be a design choice, not an oversight. #3483 asks to escalate it to the supervisor, which changes that design; its decision owner must confirm that, so read F1 as a request to change the design and not as a defect proven against the code. When #3483 is fixed, set `park-dep-dead` to PASS in `verify-model.sh`, update `expected-replay.txt`, and remove F1 here.
+**F1 (fixed, #3483).** A unit parked as `dep-dead-repeat` had one releasing event, delivery of its predecessor, and the park only happened after `dep_predecessor_dead` proved that predecessor can never deliver. Counterexample (`park-dep-dead`, kept as the design before the fix): the predecessor dies, the unit is released once, blocks on it again, parks. The fix (`dep_dead_to_triage` in `scheduler.d/dependencies.sh`): the ticket goes to `needs-triage` (reason `dep-dead-repeat`) with a comment naming the dead predecessor and the evidence, the park state is cleared, and a second block on the same predecessor goes to `to_supervisor` instead, so there is one route and one comment per predecessor. A refused label write keeps the old park, and `dep_dead_unpark` retries the route on every sweep. `engine/formal/unit-lifecycle/WaitingStates.tla` still lists `parked/dep-dead-repeat` in `KnownParks`: the retry window keeps that park briefly.
 
 No other counterexample on the current code: every other rule above holds, and each of those invariants fails on its broken variant.
 

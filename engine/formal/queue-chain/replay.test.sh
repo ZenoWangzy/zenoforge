@@ -148,8 +148,10 @@ park_case() {
          "$(unit_row issue-200 200 closed | jq -c '.note="closed undelivered"')"
   DEP_DELIVERED_CACHE=()
   [[ "$pred_state" != delivered ]] || DEP_DELIVERED_CACHE[200]=1
-  : > "$fixture/supervisor-calls"
+  : > "$fixture/supervisor-calls"; : > "$fixture/triage-routes"; : > "$fixture/triage-comments"
   to_supervisor() { echo "$1" >> "$fixture/supervisor-calls"; return 0; }
+  scheduler_issue_transition() { echo "$1:$2:$3" >> "$fixture/triage-routes"; return 0; }
+  dispatch_issue_path_comment() { echo "$1" >> "$fixture/triage-comments"; return 0; }
   [[ -f "$A/workers.json" ]] || echo '{"workers":[]}' > "$A/workers.json"
   scheduler_issue_state() { echo '{"state":"ready-for-agent"}'; }
   tick_prs() { echo '[]'; }
@@ -164,7 +166,7 @@ park_case() {
     dep_hold_parked
     supervisor_parked_unpark_sweeps
   done
-  echo "stage=$(jq -r '.units[0].stage' "$UNITS") reason=$(jq -r '.units[0].parked_reason // "none"' "$UNITS") supervisor_calls=$(wc -l < "$fixture/supervisor-calls" | tr -d ' ') exit_candidates=$(dead_park_exit_candidates '[]' | wc -l | tr -d ' ')"
+  echo "stage=$(jq -r '.units[0].stage' "$UNITS") reason=$(jq -r '.units[0].parked_reason // "none"' "$UNITS") supervisor_calls=$(wc -l < "$fixture/supervisor-calls" | tr -d ' ') triage_routes=$(wc -l < "$fixture/triage-routes" | tr -d ' ') triage_comments=$(wc -l < "$fixture/triage-comments" | tr -d ' ') exit_candidates=$(dead_park_exit_candidates '[]' | wc -l | tr -d ' ')"
 }
 result dep-dead-repeat-park-dead-predecessor "$(park_case dead)"
 result dep-dead-repeat-park-delivered-predecessor "$(park_case delivered)"
