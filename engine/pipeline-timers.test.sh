@@ -173,3 +173,28 @@ rm "$stop_root/agent/state/ZENOFORGE-STOP"
 run_stop_timers
 grep -Fxq -- '--user enable --now zenoforge-probe.timer' "$stop_root/systemctl.log" || { echo 'pipeline-timers: no enable without ZENOFORGE-STOP' >&2; exit 1; }
 [[ -f "$stop_root/state/zenoforge-probe.timer.enabled" ]]
+
+home_stop_root="$(mktemp -d)"
+mkdir -p "$home_stop_root/home/.zenoforge/state" "$home_stop_root/bin" "$home_stop_root/repo/.zenoforge/systemd" "$home_stop_root/agent" "$home_stop_root/units" "$home_stop_root/state"
+cp "$root/repo/.zenoforge/systemd/pipeline-timers.list" "$home_stop_root/repo/.zenoforge/systemd/"
+cp "$root/repo/.zenoforge/systemd/zenoforge-probe.service" "$root/repo/.zenoforge/systemd/zenoforge-probe.timer" "$home_stop_root/repo/.zenoforge/systemd/"
+cp "$root/bin/systemctl" "$home_stop_root/bin/systemctl"
+run_home_stop_timers() {
+  env -u ZF_HOME -u ZF_STATE_HOME -u ZF_STOP_FILE HOME="$home_stop_root/home" \
+  CALL_LOG="$home_stop_root/systemctl.log" TIMER_STATE_DIR="$home_stop_root/state" UNIT_DIR="$home_stop_root/units" \
+  AGENT_HOME="$home_stop_root/agent" ZF_REPO_DIR="$home_stop_root/repo" \
+  ZF_CONFIG_ROOT="$home_stop_root/repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_REPO=example/repo \
+  SYSTEMD_USER_UNIT_DIR="$home_stop_root/units" ZF_TIMERS=systemd ZF_UNIT_PREFIX=zenoforge PATH="$home_stop_root/bin:$PATH" \
+    bash "$engine_dir/pipeline-timers.sh"
+}
+: > "$home_stop_root/home/.zenoforge/state/ZENOFORGE-STOP"
+run_home_stop_timers 2> "$home_stop_root/stderr"
+grep -Fq 'left zenoforge-probe.timer alone: ZENOFORGE-STOP is set' "$home_stop_root/stderr" || { echo 'pipeline-timers: STOP under HOME not read when AGENT_HOME points elsewhere' >&2; exit 1; }
+if grep -Eq -- '--user (enable|start)' "$home_stop_root/systemctl.log"; then
+  echo 'pipeline-timers: enabled a factory timer while HOME ZENOFORGE-STOP is set' >&2
+  exit 1
+fi
+rm "$home_stop_root/home/.zenoforge/state/ZENOFORGE-STOP"
+: > "$home_stop_root/systemctl.log"
+run_home_stop_timers
+grep -Fxq -- '--user enable --now zenoforge-probe.timer' "$home_stop_root/systemctl.log" || { echo 'pipeline-timers: no enable without HOME ZENOFORGE-STOP' >&2; exit 1; }
