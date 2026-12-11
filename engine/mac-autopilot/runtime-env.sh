@@ -121,20 +121,20 @@ ap_oom_evidence() { # minutes
 # 每拍 PR 与 run 快照（pr-run-snapshot.json，scheduler 每拍写一次，运行目录下）：bell、zombie-watch、dashboard 读它，不再各自列 run。
 # 它是写它的主机本拍的读缓存，GitHub 没有的它都没有，别的主机自己重建。分区为 null 或文件缺失/格式错 = 不可用，读的人不据此决策；
 # 过期只按身份判（run id、head SHA 对不上），不按时钟。
-pr_run_snapshot_publish() { # dir prs unfinished main_ci main_suites infra_runs main_head；每个分区不是 JSON 数组就写 null
+pr_run_snapshot_publish() {
   local dir="$1" tmp part i; local -a files=()
   tmp="$(mktemp "$dir/.pr-run-snapshot.XXXXXX")" || return 1
-  for i in 2 3 4 5 6; do
+  for i in 2 3 4 5 6 7; do
     part="$(mktemp "$dir/.pr-run-snapshot-part.XXXXXX")" || { rm -f "$tmp" "${files[@]}"; return 1; }
     files+=("$part")
     jq -ce 'select(type=="array")' <<<"${!i:-}" > "$part" 2>/dev/null || true
     [[ -s "$part" ]] || echo null > "$part"
   done
-  if jq -n --arg tick "$(date -u +%FT%TZ)" --arg main "${7:-}" \
+  if jq -n --arg tick "$(date -u +%FT%TZ)" --arg main "${8:-}" \
       --slurpfile prs "${files[0]}" --slurpfile unfinished "${files[1]}" --slurpfile ci "${files[2]}" \
-      --slurpfile suites "${files[3]}" --slurpfile infra "${files[4]}" \
+      --slurpfile suites "${files[3]}" --slurpfile engine_tests "${files[4]}" --slurpfile infra "${files[5]}" \
       '{schema: 1, tick: $tick, main_head: $main, prs: $prs[0], unfinished_runs: $unfinished[0],
-        main_runs: {CI: $ci[0], "Pipeline suites": $suites[0]}, infra_runs: $infra[0]}' > "$tmp" \
+        main_runs: {CI: $ci[0], "Pipeline suites": $suites[0], "engine-tests": $engine_tests[0]}, infra_runs: $infra[0]}' > "$tmp" \
     && [[ -s "$tmp" ]] && mv -f "$tmp" "$dir/pr-run-snapshot.json"; then
     rm -f "${files[@]}"; return 0
   fi
