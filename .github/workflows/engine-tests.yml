@@ -132,7 +132,10 @@ jobs:
           fi
           suite_list=''
           if [[ "$full_suite" != true ]]; then
-            suite_list="$(node engine/focused-test-paths.mjs --range "$base_sha" "$HEAD_SHA")"
+            # PRs run the direct selection; the main push run adds the tests that only mention a changed file name, batched over the PRs since the last green head.
+            focus_direct=0
+            if [[ "$EVENT_NAME" == pull_request ]]; then focus_direct=1; fi
+            suite_list="$(ZF_FOCUS_DIRECT="$focus_direct" node engine/focused-test-paths.mjs --range "$base_sha" "$HEAD_SHA")"
             if [[ "$EVENT_NAME" == pull_request && -f engine/focused-selection-misses.mjs ]]; then
               node engine/focused-selection-misses.mjs --record \
                 --sha "$HEAD_SHA" --pr "${{ github.event.pull_request.number }}" --base-sha "$base_sha" \
