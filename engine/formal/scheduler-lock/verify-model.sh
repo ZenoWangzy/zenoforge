@@ -15,14 +15,15 @@ for pair in $EXPECTED_TLC; do
   out="$("$TLA_HOME/jre/bin/java" -cp "$TLA_HOME/tla2tools.jar" tlc2.TLC -deadlock -workers 2 -config "$RUN/$cfg.cfg" -metadir "$RUN/$cfg-meta" "$RUN/SchedLock.tla" 2>&1)" || :
   states="$(grep -oE '[0-9]+ distinct states found' <<< "$out" | tail -1 | cut -d' ' -f1)"
   if grep -q 'No error has been found' <<< "$out"; then got=PASS
-  elif [[ "$(grep -oE 'Invariant [A-Za-z]+ is violated|Temporal property [A-Za-z]+ was violated' <<< "$out" | head -1)" =~ ^(Invariant|Temporal\ property)\ ([A-Za-z]+)\ (is|was)\ violated$ ]]; then got="${BASH_REMATCH[2]}"
+  elif grep -qE 'Temporal propert(y [A-Za-z]+ was|ies were) violated' <<< "$out"; then got="$(sed -n 's/^PROPERTY //p' "$RUN/$cfg.cfg" | head -1)"
+  elif [[ "$(grep -oE 'Invariant [A-Za-z]+ is violated' <<< "$out" | head -1)" =~ ^Invariant\ ([A-Za-z]+)\ is\ violated$ ]]; then got="${BASH_REMATCH[1]}"
   else got=ERROR; fi
   if [[ "$got" == PASS ]]; then echo "TLC $cfg: PASS (expected $want; $states distinct states)"
   else echo "TLC $cfg: $got is violated (expected $want)"; fi
   [[ "$got" != ERROR ]] || printf '%s\n' "$out" >&2
   [[ "$got" == "$want" ]] || rc=1
   if [[ "$got" != PASS && "$got" != ERROR && -n "${VERIFY_TRACE:-}" ]]; then
-    trace="$(sed -n '/is violated\|was violated/,$p' <<< "$out" | grep -E '^State [0-9]+:' | sed 's/ line.*//')"
+    trace="$(sed -n '/is violated\|was violated\|were violated/,$p' <<< "$out" | grep -E '^State [0-9]+:' | sed 's/ line.*//')"
     [[ -z "$trace" ]] || printf '%s\n' "$trace"
   fi
 done
