@@ -122,7 +122,7 @@ if [[ "$1 $2" == "run view" ]]; then
   run_id=$3 want_json=0
   for arg in "$@"; do [[ $arg != --json ]] || want_json=1; done
   if ((want_json)); then
-    jq --argjson id "$run_id" '[.[] | select(.databaseId == $id)][0] | {url,headSha,conclusion,name,jobs}' "$RUNS_JSON"
+    jq --argjson id "$run_id" '[.[] | select(.databaseId == $id)][0] | {url,headSha,status,conclusion,attempt,name,jobs}' "$RUNS_JSON"
     [[ ${LOG_FAILED_FAIL_AFTER_JSON:-0} != 1 ]] || : >"$RUN_FAIL_LOG_ONCE"
   elif [[ -e $RUN_FAIL_LOG_ONCE ]]; then
     rm -f "$RUN_FAIL_LOG_ONCE"
@@ -134,6 +134,12 @@ if [[ "$1 $2" == "run view" ]]; then
 fi
 if [[ "$1 $2" == "run rerun" ]]; then
   printf 'run rerun %s\n' "$3" >>"$RERUN_LOG"
+  if [[ " $* " == *" --failed "* && -n ${RERUN_OUTCOME:-} ]]; then # the failed-job rerun finishes at once with RERUN_OUTCOME
+    jq --argjson id "$3" --arg cc "$RERUN_OUTCOME" \
+      'map(if .databaseId == $id and .conclusion == "failure" then .attempt += 1 | .status = "completed" | .conclusion = $cc else . end)' \
+      "$RUNS_JSON" >"$RUNS_JSON.next"
+    mv -- "$RUNS_JSON.next" "$RUNS_JSON"
+  fi
   exit 0
 fi
 if [[ "$1 $2" == "workflow run" ]]; then
@@ -189,7 +195,7 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
   export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LIST_LOG=$d/run-list.log RUN_WORKFLOW=engine-tests RUN_LOGS=$d/logs RUN_FAIL_LOG_ONCE=$d/fail-log-once RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt PR_CLAIM_FIXTURE=$d/pr-claim.txt PR_CREATED=$d/pr-created.json ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
-  export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0
+  export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0 RERUN_OUTCOME=failure
   jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
   : >"$DISPATCH_LOG"
@@ -232,8 +238,14 @@ complete_verdicts() {
     "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
   mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
 }
-run() { # [script args] -> out, rc
+run() { # [script args] -> out, rc; a tick that requests a failed-job rerun is followed by one tick that decides
+  local first
   rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
+  if [[ $out == *"rerunning the failed jobs of run"* ]]; then
+    first=$out
+    rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
+    out=$first$'\n'$out
+  fi
 }
 run_push_failure() {
   local fake_bin=${work%/work}/bin
@@ -269,8 +281,11 @@ head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
 no_conflict_alert() { ! alert_has MAIN-RED-REVERT-CONFLICT; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
+no_revert_branch() { [[ -z "$(revert_ref)" ]]; }
+no_flaky() { [[ ! -s $ZF_MAIN_RED_REVERT_HOME/main-red-revert.flaky ]]; }
 subject_is() { local ref; ref="$(revert_ref)"; [[ -n "$ref" && $(git -C "$bare" log -1 --format=%s "$ref") == "$1" ]]; }
 pr_created_for_main() { jq -e --arg head "$(revert_ref)" --arg body_marker '## prior-art' '.base == "main" and .head == $head and (.body | contains($body_marker))' "$PR_CREATED" >/dev/null 2>&1; }
+pr_body_has_failure_context() { jq -e '.body | contains("Failed run: #2") and contains("Failed job or suite: engine/mac-autopilot/main-red-bisect.test.sh") and contains("Failing log line: FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1")' "$PR_CREATED" >/dev/null 2>&1; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
 rerun_count_is() { [[ $(grep -Fxc "run rerun $1" "$RERUN_LOG" || true) -eq $2 ]]; }
 not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! grep -Fxq "$1" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"; }
@@ -299,6 +314,7 @@ check "(a) revert commit has the Revert subject" subject_is 'Revert "break the b
 check "(a) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
 check "(a) main remains red until the PR is merged" head_is "$b"
 check "(a) PR uses main and includes prior art" pr_created_for_main
+check "(a) PR body names the failed run, job and log line" pr_body_has_failure_context
 
 case_dir cli
 RUN_WORKFLOW=cli-tests
@@ -466,7 +482,7 @@ case_dir h
 g=$(put a.txt good green); b=$(put a.txt bad "break")
 runs "$g:completed:success:1" "$b:completed:failure:2"
 run --dry-run
-check "(h) prints WOULD-REVERT with the culprit" grep -q "^WOULD-REVERT $b break\$" <<<"$out"
+check "(h) prints the failed-job rerun it would request before any revert" grep -Fxq "WOULD-RERUN-FAILED 2 ${b:0:7}" <<<"$out"
 check "(h) nothing pushed" head_is "$b"
 check "(h) no state file, no alert" dry_left_nothing
 
@@ -972,6 +988,7 @@ check "(at) unavailable failure context leaves the red SHA undecided" not_decide
 check "(at) unavailable failure context leaves the existing PR body untouched" jq -e '.body == "stale failure details"' "$PR_CREATED"
 check "(at) unavailable failure context reports the deferral" grep -Fq 'failed check details unavailable for engine-tests run 2; no revert' <<<"$out"
 runs "$g:completed:success:1" "$b:completed:failure:2"
+rm -f "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.failed-reruns"
 failed_files 2 engine/mac-autopilot/scheduler.test.sh tools/second.test.sh
 run
 check "(at) stale open PR body is refreshed with the failed check" jq -e --arg value 'Failed check: engine-tests' '.body | contains($value)' "$PR_CREATED"
@@ -980,6 +997,8 @@ check "(at) stale open PR body is refreshed with the failed suite" jq -e --arg v
 check "(at) failed suites are separated by comma and space" jq -e --arg value 'Failed job or suite: engine/mac-autopilot/scheduler.test.sh, tools/second.test.sh' '.body | contains($value)' "$PR_CREATED"
 check "(at) alert records the same failure context" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/2; failed job/suite engine/mac-autopilot/scheduler.test.sh' "$ZF_ALERTS_FILE"
 : >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+rm -f "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.failed-reruns"
+runs "$g:completed:success:1" "$b:completed:failure:2"
 export LOG_FAILED_FAIL_AFTER_JSON=1
 run
 unset LOG_FAILED_FAIL_AFTER_JSON
@@ -1025,6 +1044,42 @@ run
 jq -r '.body' "$PR_CREATED" > "$tmp/au-body.md"
 check "(au) repeated update does not duplicate the context" test "$(grep -Fxc 'Run URL: https://github.com/test/zenoforge/actions/runs/3' "$tmp/au-body.md")" -eq 1
 check "(au) repeated update does not alert again" alert_count_is 2
+
+case_dir rr-pass
+RERUN_OUTCOME=success
+g=$(put a.txt good green); b=$(put a.txt bad "break the flaky test")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+failed_files 2 engine/roadmap-issue-create.test.sh
+run
+check "(rr-pass) asks once for the failed-job rerun" rerun_count_is 2 1
+check "(rr-pass) a rerun that passes opens no revert" no_revert_branch
+check "(rr-pass) head untouched" head_is "$b"
+check "(rr-pass) records one flaky line" test "$(wc -l <"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.flaky")" -eq 1
+check "(rr-pass) flaky line names the test path and both attempts" grep -Fq 'engine/roadmap-issue-create.test.sh run 2 attempt 1 failed, run 2 attempt 2 success' "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.flaky"
+run
+check "(rr-pass) later ticks still open no revert" no_revert_branch
+check "(rr-pass) later ticks add no second flaky line" test "$(wc -l <"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.flaky")" -eq 1
+
+case_dir rr-fail
+g=$(put a.txt good green); b=$(put a.txt bad "break the test")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+failed_files 2 engine/roadmap-issue-create.test.sh
+run
+check "(rr-fail) reverts when the same test fails again on the rerun" origin_file_is a.txt good
+check "(rr-fail) asks once for the failed-job rerun" rerun_count_is 2 1
+check "(rr-fail) writes no flaky record" no_flaky
+
+case_dir rr-replay
+g=$(put a.txt good green); b=$(put a.txt bad "revert input 904ac1d")
+runs "$g:completed:success:46877234000:1" "$b:completed:failure:46877235324:1"
+failed_files 46877235324 engine/roadmap-issue-create.test.sh
+first=$(cd "$work" && bash "$script" --repo test/zenoforge 2>&1)
+check "(rr-replay) the first tick reruns run 46877235324" grep -Fq 'rerunning the failed jobs of run 46877235324' <<<"$first"
+check "(rr-replay) the rerun is requested with --failed" rerun_count_is 46877235324 1
+check "(rr-replay) no revert before the rerun completes" no_revert_branch
+check "(rr-replay) head untouched before the rerun completes" head_is "$b"
+run
+check "(rr-replay) reverts after the rerun fails the same test" origin_file_is a.txt good
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
