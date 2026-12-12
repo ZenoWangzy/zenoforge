@@ -246,4 +246,19 @@ PAUSE_FILE="$fixture/PAUSE" merge_entry
 rm -f "$fixture/PAUSE"
 ( exec 8>"$A/.merge-lane.lock"; flock -x 8; merge_entry; [[ ${#GH_MERGES[@]} == 0 ]] ) || fail '--merge ran a pass while another pass held the merge lock'
 grep -Fq 'merge lane busy' "$LOG" || fail 'the skipped pass was not logged'
+build_state="$fixture/build-state"
+old_tmp="$fixture/shared-tmp"
+mkdir -p "$old_tmp"
+: > "$old_tmp/.merge-lane.lock"
+chmod 000 "$old_tmp/.merge-lane.lock"
+(
+  unset A
+  TMPDIR="$old_tmp"
+  ZF_STATE_DIR="$build_state"
+  MERGE_LANE_WAIT=0
+  run_merge_lane_pass() { : > "$fixture/build-self-check-ran"; }
+  run_merge_lane_guarded
+) || fail 'build self-check could not acquire its lock with A unset and the old shared lock unwritable'
+[[ -f "$build_state/.merge-lane.lock" ]] || fail 'build self-check did not lock under its own state dir'
+[[ -f "$fixture/build-self-check-ran" ]] || fail 'build self-check did not run after acquiring its lock'
 printf 'ok - --merge: merges a CLEAN PR with the budget spent, no lock held, no work started, skips a busy lane\n'
