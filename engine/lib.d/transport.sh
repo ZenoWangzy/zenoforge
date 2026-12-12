@@ -584,22 +584,16 @@ gh_timeout() {
       response_file="$(mktemp)" || { rm -f -- "$stderr_file"; return 1; }
       if command timeout "${timeout_options[@]}" "$timeout_value" gh "$@" >"$response_file" 2>"$stderr_file"; then status=0; else status=$?; fi
       response="$(cat "$response_file")"
+      cat "$response_file"
     elif command timeout "${timeout_options[@]}" "$timeout_value" gh "$@" 2>"$stderr_file"; then
       status=0
-      cat "$stderr_file" >&2
     else
       status=$?
-      stderr="$(cat "$stderr_file")"
-      [ "$api_include" = 1 ] && cat "$response_file"
-      if gh_rate_limit_handle_failure "$api_class" "$stderr" "$response"; then
-        gh_failure_log "$stderr" >&2
-        status=75
-      else
-        cat "$stderr_file" >&2
-      fi
     fi
-    if [ "$status" -eq 0 ] && [ "$api_include" = 1 ]; then
-      cat "$response_file"
+    if [ "$status" -ne 0 ] && stderr="$(cat "$stderr_file")" && gh_rate_limit_handle_failure "$api_class" "$stderr" "$response"; then
+      gh_failure_log "$stderr" >&2
+      status=75
+    else
       cat "$stderr_file" >&2
     fi
     rm -f -- "$stderr_file" "$response_file"
