@@ -28,14 +28,16 @@ chmod +x "$test_env_bin/gh"
 
 "$SCRIPT_DIR/roadmap.sh" --refresh-snapshot > "$AGENT_HOME/refresh.out" 2> "$AGENT_HOME/refresh.err"
 snapshot="$AGENT_HOME/night/roadmap-tree.snapshot.json"
+repo_snapshot="$AGENT_HOME/night/roadmap-tree.fixture-repo.snapshot.json"
 if ! jq -e '.repo == "fixture/repo" and (.fetched_at | type == "number") and (.tree.roots | length == 0)' "$snapshot" >/dev/null; then
   cat "$snapshot" >&2
   exit 1
 fi
+jq -e '.repo == "fixture/repo" and (.tree.roots | length == 0)' "$repo_snapshot" >/dev/null
 grep -Fq 'api graphql' "$ROADMAP_REFRESH_GH_LOG"
 printf '%s\n' 'ok - refresh command writes the roadmap snapshot'
 
-rm -f -- "$snapshot"
+rm -f -- "$snapshot" "$repo_snapshot"
 touch "$ROADMAP_REFRESH_GH_FAIL"
 if "$SCRIPT_DIR/roadmap.sh" --refresh-snapshot > "$AGENT_HOME/failure.out" 2> "$AGENT_HOME/failure.err"; then
   printf '%s\n' 'not ok - refresh command succeeds when gh fails' >&2
@@ -46,4 +48,5 @@ fi
 (( refresh_rc != 0 ))
 grep -Fq 'fixture gh error: unavailable' "$AGENT_HOME/failure.err"
 [[ ! -e "$snapshot" ]]
+[[ ! -e "$repo_snapshot" ]]
 printf '%s\n' 'ok - refresh command reports gh failure and exits nonzero'

@@ -96,8 +96,22 @@ roadmap_cache_path() {
   printf '%s.roadmap.json\n' "$1"
 }
 
+roadmap_snapshot_legacy_path() {
+  printf '%s\n' "${AGENT_HOME:?}/night/roadmap-tree.snapshot.json"
+}
+
 roadmap_snapshot_path() {
-  printf '%s\n' "${ZF_ROADMAP_SNAPSHOT_FILE:-${AGENT_HOME:?}/night/roadmap-tree.snapshot.json}"
+  local repo="${1:-}" key
+  if [[ -n "${ZF_ROADMAP_SNAPSHOT_FILE:-}" ]]; then
+    printf '%s\n' "$ZF_ROADMAP_SNAPSHOT_FILE"
+  elif [[ -n "$repo" ]]; then
+    key="${repo//%/%25}"
+    key="${key//-/%2D}"
+    key="${key//\//-}"
+    printf '%s\n' "${AGENT_HOME:?}/night/roadmap-tree.${key}.snapshot.json"
+  else
+    roadmap_snapshot_legacy_path
+  fi
 }
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-snapshot.sh"
@@ -184,7 +198,7 @@ roadmap_tree_normalize_pages() {
 }
 
 roadmap_fetch_tree() {
-  local cache_file="$1" repo="$2" owner name query raw tree tmp snapshot page_size
+  local cache_file="$1" repo="$2" owner name query raw tree tmp snapshot legacy page_size
   owner="${repo%%/*}"
   name="${repo#*/}"
   [[ -n "$owner" && -n "$name" && "$name" != "$repo" ]] || return 64
@@ -201,13 +215,13 @@ roadmap_fetch_tree() {
     rm -f -- "$tmp"
     return 1
   fi
-  snapshot="$(roadmap_snapshot_path)" || return 1
-  mkdir -p -- "$(dirname -- "$snapshot")" || return 1
-  tmp="$(mktemp "$snapshot.XXXXXX")" || return 1
-  if ! jq -cn --arg repo "$repo" --slurpfile tree "$cache_file" \
-    '{repo:$repo,fetched_at:(now | floor),tree:$tree[0]}' > "$tmp" || ! mv -f -- "$tmp" "$snapshot"; then
-    rm -f -- "$tmp"
-    return 1
+  snapshot="$(roadmap_snapshot_path "$repo")" || return 1
+  roadmap_snapshot_write "$snapshot" "$repo" "$cache_file" || return 1
+  if [[ -z "${ZF_ROADMAP_SNAPSHOT_FILE:-}" ]]; then
+    legacy="$(roadmap_snapshot_legacy_path)" || return 1
+    if [[ "$legacy" != "$snapshot" ]]; then
+      roadmap_snapshot_write "$legacy" "$repo" "$cache_file" || return 1
+    fi
   fi
 }
 
