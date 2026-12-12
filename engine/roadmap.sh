@@ -691,3 +691,29 @@ roadmap_health_assess() {
          + " item-keys=" + (if ($keys|length)>0 then ($keys|join(",")) else "none" end))}
   '
 }
+
+roadmap_refresh_snapshot() {
+  local repo="${1:-${ZF_REPO:-${REPO:-}}}" refresh_dir repo_dir origin rc
+  if [[ -z "$repo" ]]; then
+    repo_dir="${ZF_REPO_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
+    origin="$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
+    repo="$(sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' <<< "$origin")"
+  fi
+  [[ -n "$repo" ]] || { printf '%s\n' 'roadmap: repository is not configured' >&2; return 64; }
+  mkdir -p -- "${AGENT_HOME:?}/night" || return 1
+  refresh_dir="$(mktemp -d "$AGENT_HOME/night/.roadmap-refresh.XXXXXX")" || return 1
+  if roadmap_fetch_tree "$refresh_dir/tree.json" "$repo"; then rc=0; else rc=$?; fi
+  rm -rf -- "$refresh_dir"
+  return "$rc"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" != --refresh-snapshot || $# -ne 1 ]]; then
+    printf 'usage: %s --refresh-snapshot\n' "${0##*/}" >&2
+    exit 64
+  fi
+  source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || exit $?
+  zf_factory_apply_runtime_scope || exit $?
+  roadmap_refresh_snapshot "${ZF_REPO:-${REPO:-}}"
+  exit $?
+fi
