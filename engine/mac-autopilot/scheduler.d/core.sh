@@ -350,7 +350,10 @@ gh_api_cached() { # [-p] key url [gh api 参数…]；--jq 的输出即缓存正
   local paginate=false
   [[ "${1:-}" == "-p" ]] && { paginate=true; shift; }
   local key="$1" url="$2"; shift 2
-  local etag="" first out body next pages=0
+  local etag="" first out body next pages=0 jq_output=false arg
+  for arg in "$@"; do
+    case "$arg" in -q|--jq|-q=*|--jq=*) jq_output=true ;; esac
+  done
   mkdir -p "$GH_ETAG_DIR" 2>/dev/null || return 1
   local -a cond=()
   [[ ! -r "$GH_ETAG_DIR/$key.etag" ]] || IFS= read -r etag <"$GH_ETAG_DIR/$key.etag" || etag=""
@@ -359,9 +362,17 @@ gh_api_cached() { # [-p] key url [gh api 参数…]；--jq 的输出即缓存正
   out="${out//$'\r'/}"  # 头部行以 CRLF 结尾：先去掉 \r，空行分隔与 ETag/Link 值才干净
   first="$(head -n1 <<<"$out")"
   if [[ "$first" == *" 304 "* ]]; then
-    [[ -f "$GH_ETAG_DIR/$key.body" ]] || return 1
-    cat "$GH_ETAG_DIR/$key.body"
-    return 0
+    if [[ -f "$GH_ETAG_DIR/$key.body" ]] \
+      && { [[ "$jq_output" == true ]] \
+        || { [[ "$paginate" == true ]] && jq -se 'length > 0 and all(.[]; type == "array")' "$GH_ETAG_DIR/$key.body" >/dev/null 2>&1; } \
+        || { [[ "$paginate" != true ]] && jq -se 'length == 1' "$GH_ETAG_DIR/$key.body" >/dev/null 2>&1; }; }; then
+      cat "$GH_ETAG_DIR/$key.body"
+      return $?
+    fi
+    rm -f -- "$GH_ETAG_DIR/$key.etag"
+    out="$(gh api -i "$url" "$@" 2>/dev/null)" || :
+    out="${out//$'\r'/}"
+    first="$(head -n1 <<<"$out")"
   fi
   [[ "$first" == *" 200 OK"* ]] || return 1
   etag="$(grep -i '^etag: ' <<<"$out" | head -1 | cut -d' ' -f2-)"
