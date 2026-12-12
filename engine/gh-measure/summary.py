@@ -26,6 +26,14 @@ def is_failure(row):
     return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
 
 
+def is_network_failure(row):
+    if str(row[5]) == "143":
+        return True
+    if str(row[5]) == "0" or len(row) < 8:
+        return False
+    return row[7] in {"connection", "dns", "timeout", "tls"}
+
+
 def service_rows(path, unit, offset, identity=None):
     try:
         with open(path, encoding="utf-8", errors="replace") as calls:
@@ -64,12 +72,18 @@ def service_failures(path, unit, file_snapshot):
         current = service_rows(path, unit, 0)
         recent = (rotated or []) + (current or [])
     recent.sort(key=lambda item: item[0])
-    if len(recent) < MIN_RECENT_CALLS or any(int(row[5]) == 0 for _, row in recent):
+    streak = []
+    for _, row in recent:
+        if is_network_failure(row):
+            streak.append(row)
+        else:
+            streak.clear()
+    if len(streak) < MIN_RECENT_CALLS:
         return ""
-    first = recent[0][1][0]
-    last = recent[-1][1]
-    error_class = last[7] if len(last) > 7 and last[7] else "other"
-    count = len(recent)
+    first = streak[0][0]
+    last = streak[-1]
+    error_class = "timeout" if str(last[5]) == "143" else last[7] if len(last) > 7 and last[7] else "other"
+    count = len(streak)
     return f"{count}/{count} gh calls failed since {first}, last error {error_class}"
 
 

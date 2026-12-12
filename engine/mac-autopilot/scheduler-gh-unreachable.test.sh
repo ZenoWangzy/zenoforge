@@ -17,7 +17,12 @@ cat > "$fixture/bin/real-gh" <<'FAKE'
 #!/usr/bin/env bash
 case "${1:-}" in
   fail) printf 'dial tcp: connection timed out\n' >&2; exit 1 ;;
+  tls-timeout) printf 'net/http: TLS handshake timeout\n' >&2; exit 1 ;;
   success) printf 'ok\n' ;;
+  api)
+    path="${!#}"
+    [[ "$path" == */not-modified ]] || exit 2
+    printf 'HTTP/2 304 Not Modified\n'; exit 1 ;;
   *) exit 2 ;;
 esac
 FAKE
@@ -32,7 +37,7 @@ mv "$ZF_GH_MEASURE_FILE" "$ZF_GH_MEASURE_FILE.1"
 for _ in 1 2 3 4; do "$script_dir/../gh-measure/bin/gh" fail >/dev/null 2>&1 || :; done
 first="$(tail -n 1 "$ZF_GH_MEASURE_FILE.1" | cut -f1)"
 log_gh_service_unreachable "$measure_snapshot"
-grep -Fq "GitHub unreachable from this service: 5/5 gh calls failed since $first, last error other" "$LOG" \
+grep -Fq "GitHub unreachable from this service: 5/5 gh calls failed since $first, last error connection" "$LOG" \
   || fail 'five consecutive gh failures did not produce the service-unreachable say line'
 [[ "$(grep -c 'NODE-GITHUB-UNREACHABLE' "$A/alerts/node-health.md" || true)" == 1 ]] \
   || fail 'five consecutive gh failures did not raise one node-health alert'
@@ -48,16 +53,31 @@ log_gh_service_unreachable "$measure_snapshot"
 [[ "$(grep -c 'NODE-GITHUB-UNREACHABLE' "$A/alerts/node-health.md" || true)" == 1 ]] \
   || fail 'a successful gh call raised another service-unreachable alert'
 
-nonzero_calls="$fixture/nonzero.tsv"
-nonzero_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-for number in 1 2 3 4 5; do
-  error_class=other
-  [[ "$number" != 1 ]] || error_class=304
-  printf '%s\tfixture.service\tfixture.sh\tpr view\t\t1\t5\t%s\n' "$nonzero_at" "$error_class" >> "$nonzero_calls"
+export ZF_GH_MEASURE_UNIT=fixture-http.service
+http_snapshot="$(gh_measure_snapshot)"
+for _ in 1 2 3 4 5 6; do
+  "$script_dir/../gh-measure/bin/gh" api -i repos/o/r/issues/304/not-modified >/dev/null 2>&1 || :
 done
-nonzero_summary="$(python3 "$script_dir/../gh-measure/summary.py" service-failures "$nonzero_calls" fixture.service 0:0:0)"
-[[ "$nonzero_summary" == "5/5 gh calls failed since $nonzero_at, last error other" ]] \
-  || fail 'nonzero rc rows were not counted independently of their error class'
+[[ "$(tail -n 1 "$ZF_GH_MEASURE_FILE" | cut -f6,8)" == $'1\t304' ]] \
+  || fail 'conditional HTTP 304 did not retain its nonzero exit and response class'
+say_lines="$(grep -c 'GitHub unreachable from this service:' "$LOG" || true)"
+log_gh_service_unreachable "$http_snapshot"
+[[ "$(grep -c 'GitHub unreachable from this service:' "$LOG" || true)" == "$say_lines" ]] \
+  || fail 'six 304 responses produced a service-unreachable line'
+[[ "$(grep -c 'service=fixture-http.service' "$A/alerts/node-health.md" || true)" == 0 ]] \
+  || fail 'six 304 responses raised a node-health alert'
+
+export ZF_GH_MEASURE_UNIT=fixture-tls.service
+tls_snapshot="$(gh_measure_snapshot)"
+for _ in 1 2 3 4 5; do "$script_dir/../gh-measure/bin/gh" tls-timeout >/dev/null 2>&1 || :; done
+[[ "$(tail -n 1 "$ZF_GH_MEASURE_FILE" | cut -f6,8)" == $'1\ttls' ]] \
+  || fail 'TLS handshake timeout was not classified as a transport failure'
+tls_first="$(tail -n 5 "$ZF_GH_MEASURE_FILE" | head -n 1 | cut -f1)"
+log_gh_service_unreachable "$tls_snapshot"
+grep -Fq "GitHub unreachable from this service: 5/5 gh calls failed since $tls_first, last error tls" "$LOG" \
+  || fail 'five consecutive TLS timeouts did not produce the service-unreachable line'
+[[ "$(grep -c 'service=fixture-tls.service' "$A/alerts/node-health.md" || true)" == 1 ]] \
+  || fail 'five consecutive TLS timeouts did not raise one node-health alert'
 
 unknown_calls="$fixture/unknown-unit.tsv"
 unknown_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
