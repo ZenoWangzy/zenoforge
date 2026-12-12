@@ -35,7 +35,7 @@ log_gh_service_unreachable() {
   local snapshot="${1:-}" unit summary alert_file stamp hour marker
   [[ "$snapshot" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || return 0
   [[ -s "$measure_file" ]] || return 0
-  unit="$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)"
+  unit="${ZF_GH_MEASURE_UNIT:-$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)}"
   unit="${unit:-?}"
   [[ "$unit" != '?' ]] || return 0
   summary="$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/../../gh-measure/summary.py" service-failures "$measure_file" "$unit" "$snapshot")" || return 0

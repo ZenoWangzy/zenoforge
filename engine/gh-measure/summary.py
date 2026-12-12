@@ -64,7 +64,7 @@ def service_failures(path, unit, file_snapshot):
         current = service_rows(path, unit, 0)
         recent = (rotated or []) + (current or [])
     recent.sort(key=lambda item: item[0])
-    if len(recent) < MIN_RECENT_CALLS or any(not is_failure(row) for _, row in recent):
+    if len(recent) < MIN_RECENT_CALLS or any(int(row[5]) == 0 for _, row in recent):
         return ""
     first = recent[0][1][0]
     last = recent[-1][1]

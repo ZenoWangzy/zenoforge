@@ -147,7 +147,7 @@ retry_after="$(header_value retry-after "$stdout_file" "$stderr_file")"
   else
     sub="$sub ${2:-}"
   fi
-  unit="$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)"
+  unit="${ZF_GH_MEASURE_UNIT:-$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)}"
   caller="${ZF_GH_CALLER:-}" p=$PPID
   if [[ -z "$caller" ]]; then
     for _ in 1 2 3 4 5 6; do

@@ -23,7 +23,7 @@ case "${1:-}" in
 esac
 FAKE
 chmod +x "$fixture/bin/real-gh"
-export ZF_GH_REAL="$fixture/bin/real-gh" ZF_GH_MEASURE_FILE="$fixture/gh-calls.tsv"
+export ZF_GH_REAL="$fixture/bin/real-gh" ZF_GH_MEASURE_FILE="$fixture/gh-calls.tsv" ZF_GH_MEASURE_UNIT=fixture.service
 export PATH="$script_dir/../gh-measure/bin:$PATH"
 
 "$script_dir/../gh-measure/bin/gh" success >/dev/null 2>&1
@@ -48,6 +48,17 @@ log_gh_service_unreachable "$measure_snapshot"
   || fail 'a successful gh call did not clear the service-unreachable condition'
 [[ "$(grep -c 'NODE-GITHUB-UNREACHABLE' "$A/alerts/node-health.md" || true)" == 1 ]] \
   || fail 'a successful gh call raised another service-unreachable alert'
+
+nonzero_calls="$fixture/nonzero.tsv"
+nonzero_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for number in 1 2 3 4 5; do
+  error_class=other
+  [[ "$number" != 1 ]] || error_class=304
+  printf '%s\tfixture.service\tfixture.sh\tpr view\t\t1\t5\t%s\n' "$nonzero_at" "$error_class" >> "$nonzero_calls"
+done
+nonzero_summary="$(python3 "$script_dir/../gh-measure/summary.py" service-failures "$nonzero_calls" fixture.service 0:0:0)"
+[[ "$nonzero_summary" == "5/5 gh calls failed since $nonzero_at, last error other" ]] \
+  || fail 'nonzero rc rows were not counted independently of their error class'
 
 unknown_calls="$fixture/unknown-unit.tsv"
 unknown_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
