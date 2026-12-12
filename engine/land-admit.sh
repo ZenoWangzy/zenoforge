@@ -298,7 +298,7 @@ land_merge_pr() {
   land_pr_prompt_byte_budget_check "$pr" "$head_sha" "$repo" || return 1
   land_merge_lane_assert || return $?
   land_engine_pr_ci_gate "$pr" "$head_sha" "$repo" || return $?
-  if gh "${merge_args[@]}"; then
+  if ZF_LAND_MERGE_CONTEXT=1 gh "${merge_args[@]}"; then
     return 0
   else
     gh_rc=$?

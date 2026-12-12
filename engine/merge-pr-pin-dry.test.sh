@@ -204,6 +204,7 @@ sed -i '/^ZF_CI_RUNNER_USER=/d' "$live_artifact/engine/deploy.env"
 if try_change README.md; then fail 'missing live target configuration passed the dry run'; fi
 grep -Fq 'pin-build: required target configuration preflight failed: Missing target configuration: CI_RUNNER_USER' "$fixture/result.log" \
   || fail 'regression #2592 did not quote the required target configuration refusal line'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a missing target configuration was found only after the artifact build'
 printf 'TARGET_CI_RUNNER_PREFIX=fixture\nTARGET_CI_RUNNER_USER=fixture\nTARGET_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
 printf 'ZF_CI_RUNNER_PREFIX=fixture\nZF_CI_RUNNER_USER=fixture\nZF_CI_SUITES_LANE=fixture\n' > "$live_artifact/engine/deploy.env"
 
@@ -217,7 +218,14 @@ export PIN_OVERRIDE_REFUSE=1
 if try_change README.md; then fail 'an override three-way conflict passed the dry run'; fi
 grep -Fq 'pin-vecta: refusing pin: override hotfix/hf-apply-dist.test.sh: three-way merge conflicts (2 hunk(s))' "$fixture/result.log" \
   || fail 'regression #1951 did not quote the override three-way merge refusal line'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'an override conflict was found only after the artifact build'
 unset PIN_OVERRIDE_REFUSE
+saved_override_target="$ZF_OVERRIDE_TARGET"
+export ZF_OVERRIDE_TARGET="$fixture/no-such-checkout"
+if try_change README.md; then fail 'a missing override target checkout passed the dry run'; fi
+grep -Fq 'host alert: override target checkout' "$fixture/result.log" || fail 'a missing override target checkout was not a host alert'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a missing override target checkout still built the artifact'
+export ZF_OVERRIDE_TARGET="$saved_override_target"
 unset PIN_LS_REMOTE_MODE PIN_LS_REMOTE_SHA
 
 ls_remote_error="fatal: unable to access 'https://github.com/example-owner/engine-fixture/': CONNECT tunnel failed, response 504"

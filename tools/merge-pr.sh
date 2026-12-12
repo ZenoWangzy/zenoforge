@@ -52,6 +52,7 @@ fi
 merge_pr_refuse() { local fix="${3:-}" refusal_class=fix reason="${2,,}"
   case "$reason" in
     'parallel rebase'*|'lock held'*|'lock is held'*|'lock busy'*|'merge lock held'*|'merge lock is held'*|'merge lock busy'*|'merge in progress'*|'merge is in progress'*|'another merge'*|'pr head changed before the pin dry run'*) refusal_class=contention ;;
+    'host alert'*) refusal_class=host ;;
     'could not'*|cannot*) refusal_class=transient; : "${fix:=retry; if it repeats check gh auth status, the network and the checkout path}" ;;
     *) if [[ "$reason" == *'waits for PR CI:'* ]] || [[ "$reason" == *'pending checks:'* && "$reason" != *'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
   esac
@@ -215,7 +216,7 @@ merge_pr_changed_files_json() {
 }
 
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id run_conclusion jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details candidate="${6:-}" protect_engine_tests="${7:-false}" reuse=false
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id run_conclusion jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details candidate="${6:-}" protect_engine_tests="${7:-false}" reuse=false empty_sel=false
   files="$(merge_pr_changed_files_json "$pr" "$head_sha")" || { printf 'could not read PR files for cli checks\n'; return 1; }
   engine="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/engine-tests.yml")" || { printf 'could not read engine-tests pull_request paths\n'; return 1; }
   jobs='[]'
@@ -273,19 +274,24 @@ merge_pr_ci_green_check_count() {
           | if ($selectors | length) != 1 or $selectors[0].status != "completed" or $selectors[0].conclusion != "success" then error("invalid selection") else
             ($selectors[0]) as $selector
             | ([$selector.steps[]? | select(.name == "Confirm update-branch reuse marker")]) as $markers
+            | ([$selector.steps[]? | select(.name == "Confirm empty selection marker")]) as $empty_markers
             | ([$all[] | select(.run_attempt == $attempt and .name == "suites")]) as $skipped_suites
             | ([$all[] | select(.run_attempt == $attempt and (.name | startswith("suites")))]) as $selection
             | if $run_conclusion == "success" and ($markers | length) == 1 and $markers[0].status == "completed" and $markers[0].conclusion == "success"
               and ($skipped_suites | length) == 1 and $skipped_suites[0].status == "completed" and $skipped_suites[0].conclusion == "skipped"
-              and ($selection | length) == 1 then {reuse:true,selection:[]}
+              and ($selection | length) == 1 then {reuse:true,empty:false,selection:[]}
+              elif $run_conclusion == "success" and ($empty_markers | length) == 1 and $empty_markers[0].status == "completed" and $empty_markers[0].conclusion == "success"
+              and ($skipped_suites | length) == 1 and $skipped_suites[0].status == "completed" and $skipped_suites[0].conclusion == "skipped"
+              and ($selection | length) == 1 then {reuse:false,empty:true,selection:[]}
               elif ($selection | length) == 0 or any($selection[]; .name | test("^suites \\([0-9]+\\)$") | not)
                 or (($selection | map(.name) | unique | length) != ($selection | length)) then error("invalid selection") else
                 ($selection | map(.name)) as $names
                 | [$all[] | select(.run_attempt >= $attempt and (.name as $name | $names | index($name) != null))]
                 | group_by(.name) | map(max_by([.run_attempt, .id])) as $selected
-                | {reuse:false,selection:$selected} end end end end
+                | {reuse:false,empty:false,selection:$selected} end end end end
       ' <<<"$jobs" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
     reuse="$(jq -r '.reuse' <<<"$jobs")"
+    empty_sel="$(jq -r '.empty' <<<"$jobs")"
     jobs="$(jq -c '.selection' <<<"$jobs")"
     if [[ "$reuse" == true ]]; then
       [[ -n "$candidate" ]] || candidate="$(merge_pr_update_branch_reuse "$pr" "$head_sha" 2>/dev/null)" || candidate=''
@@ -298,7 +304,7 @@ merge_pr_ci_green_check_count() {
   [[ "$head_cli" != true ]] || cli=true
   view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
-  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --arg reuse "$reuse" --arg protect_engine_tests "$protect_engine_tests" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
+  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --arg reuse "$reuse" --arg empty_sel "$empty_sel" --arg protect_engine_tests "$protect_engine_tests" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
     def excluded_name($name): any($excluded[]; . == $name);
     def check_unlisted:
@@ -312,7 +318,9 @@ merge_pr_ci_green_check_count() {
         .status == "COMPLETED"
         and (if $strict == "true" then .conclusion == "SUCCESS"
           or ($reuse == "true" and .workflowName == "engine-tests" and .name == "suites" and .conclusion == "SKIPPED")
+          or ($empty_sel == "true" and .workflowName == "engine-tests" and .name == "suites" and .conclusion == "SKIPPED")
           or ($reuse == "true" and .workflowName == "engine-tests" and .name == "tighten-ratchet-baselines" and .conclusion == "SKIPPED")
+          or ($empty_sel == "true" and .workflowName == "engine-tests" and .name == "tighten-ratchet-baselines" and .conclusion == "SKIPPED")
           else (.conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL") end)
       elif .__typename == "StatusContext" then .state == "SUCCESS" and $strict == "false"
       else false end;
