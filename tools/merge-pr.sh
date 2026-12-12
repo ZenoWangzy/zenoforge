@@ -49,6 +49,17 @@ if ! source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/la
   return 1 2>/dev/null || exit 1
 fi
 
+merge_pr_external_source_failure() {
+  local head_sha="$1" reason="$2" url job log
+  [[ "$head_sha" =~ ^[0-9a-f]{40}$ && "$reason" == 'failed checks: clean-host-install' ]] || return 1
+  url="$(gh api "repos/{owner}/{repo}/commits/$head_sha/check-runs?check_name=clean-host-install&per_page=10" --jq '[.check_runs[] | select(.conclusion == "failure") | .details_url] | first // empty' 2>/dev/null)" || return 1
+  job="$(sed -n 's#.*/job/\([0-9][0-9]*\).*#\1#p' <<<"$url")"
+  [[ -n "$job" ]] || return 1
+  log="$(gh api "repos/{owner}/{repo}/actions/jobs/$job/logs" 2>/dev/null)" || return 1
+  grep -Eq 'E: Failed to fetch https?://' <<<"$log" \
+    && grep -Eq '403 Forbidden|404 Not Found|Could not resolve|Connection failed|Connection timed out' <<<"$log"
+}
+
 merge_pr_refuse() { local fix="${3:-}" refusal_class=fix reason="${2,,}"
   case "$reason" in
     'parallel rebase'*|'lock held'*|'lock is held'*|'lock busy'*|'merge lock held'*|'merge lock is held'*|'merge lock busy'*|'merge in progress'*|'merge is in progress'*|'another merge'*|'pr head changed before the pin dry run'*) refusal_class=contention ;;
@@ -655,6 +666,10 @@ merge_pr_gate_ci_ok() {
         return 1
         ;;
       *'failed checks:'*)
+        if merge_pr_external_source_failure "$head_sha" "$reason"; then
+          merge_pr_refuse "$pr" "cannot merge yet: $reason, its log shows an external package source failing" 'wait for the package source to recover, rerun clean-host-install on this head, then rerun tools/merge-pr.sh <pr>'
+          return 1
+        fi
         merge_pr_refuse "$pr" "$reason" 'read the failed or cancelled check details, repair failed checks or rerun cancelled workflows, push an updated head, then wait for PR CI'
         return 1
         ;;
@@ -916,6 +931,10 @@ merge_pr_checks_and_merge() {
     local failed_csv blocked_csv
     failed_csv="$(merge_pr_join_checks "${failed_names[@]}")"
     blocked_csv="$(merge_pr_join_checks "${blocked_names[@]}")"
+    if merge_pr_external_source_failure "$gate_sha" "failed checks: $failed_csv"; then
+      merge_pr_refuse "$pr" "cannot merge yet: failed checks: $failed_csv, its log shows an external package source failing" 'wait for the package source to recover, rerun clean-host-install on this head, then rerun tools/merge-pr.sh <pr>'
+      return 1
+    fi
     merge_pr_refuse "$pr" "failed checks: $failed_csv" "read each failing check (gh pr checks $pr), fix the cause, push, then wait for PR CI on the new head; exception only: checks without a matching ZF_MERGE_OVERRIDE: $blocked_csv"
     return 1
   fi
