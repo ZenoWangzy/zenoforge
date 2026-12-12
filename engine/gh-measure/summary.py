@@ -2,6 +2,7 @@
 """Summarize gh-measure rows: where the pipeline's GitHub calls come from, how often they fail, how long they take.
 Usage: summary.py <calls.tsv> [top]; combine <calls.tsv>.1 with <calls.tsv> first for a day that spans a rotation.
 """
+import os
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -25,19 +26,31 @@ def is_failure(row):
     return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
 
 
-def service_failures(path, unit, now=None, window_seconds=600):
-    now = now if now is not None else datetime.now().astimezone().timestamp()
+def service_failures(path, unit, file_snapshot):
+    if not unit or unit == "?":
+        return ""
+    try:
+        device, inode, offset = (int(value) for value in file_snapshot.split(":"))
+    except ValueError:
+        return ""
     recent = []
-    for index, line in enumerate(open(path, encoding="utf-8", errors="replace")):
-        row = line.rstrip("\n").split("\t")
-        if len(row) < 7 or row[1] != unit or not row[5].lstrip("-").isdigit():
-            continue
-        try:
-            at = datetime.fromisoformat(row[0].replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            continue
-        if 0 <= now - at < window_seconds:
-            recent.append((at, index, row))
+    try:
+        with open(path, encoding="utf-8", errors="replace") as calls:
+            current = os.fstat(calls.fileno())
+            if (device, inode) != (current.st_dev, current.st_ino) or offset > current.st_size:
+                offset = 0
+            calls.seek(offset)
+            for index, line in enumerate(calls):
+                row = line.rstrip("\n").split("\t")
+                if len(row) < 7 or row[1] != unit or not row[5].lstrip("-").isdigit():
+                    continue
+                try:
+                    at = datetime.fromisoformat(row[0].replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+                recent.append((at, index, row))
+    except OSError:
+        return ""
     if len(recent) < MIN_RECENT_CALLS or any(not is_failure(row) for _, _, row in recent):
         return ""
     recent.sort(key=lambda item: (item[0], item[1]))
@@ -161,9 +174,9 @@ def bytes_by_endpoint(path, day):
 
 if __name__ == "__main__":
     if sys.argv[1] == "service-failures":
-        if len(sys.argv) not in (4, 5):
-            raise SystemExit("usage: summary.py service-failures <calls.tsv> <unit> [window-seconds]")
-        summary = service_failures(sys.argv[2], sys.argv[3], window_seconds=int(sys.argv[4]) if len(sys.argv) == 5 else 600)
+        if len(sys.argv) != 5:
+            raise SystemExit("usage: summary.py service-failures <calls.tsv> <unit> <device:inode:size>")
+        summary = service_failures(sys.argv[2], sys.argv[3], sys.argv[4])
         if summary:
             print(summary)
         sys.exit(0)
