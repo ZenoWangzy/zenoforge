@@ -735,6 +735,7 @@ main_red_failure_signature() {
 
 main_red_persist_incident_class() (
   local incident_record="$1" issue culprit red_sha run_id revert_sha workflow failure_signature
+  local issue_state
   local repo_dir repo_name paths_json record encoded marker comment_body source_paths_text
   local -a source_paths=()
   issue="$(jq -er '.issue | select(type == "number")' <<< "$incident_record")" || return 64
@@ -770,7 +771,8 @@ main_red_persist_incident_class() (
 $source_paths_text
 
 $marker"
-  guarded_write gh issue edit "$issue" --repo "$repo_name" --add-label incident || return 1
+  issue_state="$(state_read "$issue" | jq -er '.state | strings | select(length > 0)')" || return 1
+  REPO="$repo_name" issue_transition "$issue" "$issue_state" main-red-incident || return 1
   REPO="$repo_name" guarded_issue_comment "$issue" "$comment_body"
 )
 
@@ -844,7 +846,7 @@ main 的自动化验证变红，二分定位到本 ticket 的合入提交是罪�
   if declare -F state_requeue >/dev/null 2>&1; then
     state_requeue "$issue" "" "main-red-revert" || return 1
   else
-    guarded_write gh issue edit "$issue" --repo "$repo_name" --add-label ready-for-agent || return 1
+    REPO="$repo_name" issue_transition "$issue" ready-for-agent main-red-revert || return 1
   fi
   revert_sha="${6:-}"
   if [[ -z "$revert_sha" && "$revert_ref" =~ ^direct-main\ commit\ ([0-9a-f]{40})$ ]]; then
@@ -853,19 +855,21 @@ main 的自动化验证变红，二分定位到本 ticket 的合入提交是罪�
   if [[ -z "$revert_sha" ]]; then
     revert_sha="$(jq -r '.revert_head // empty' "$session_file" 2>/dev/null || true)"
   fi
-  workflow="${7:-$(jq -r '.red_workflow // "ci.yml"' "$session_file" 2>/dev/null || printf 'ci.yml')}"
-  failure_signature="${8:-}"
-  if [[ -z "$failure_signature" ]]; then
-    failure_signature="$(main_red_failure_signature "$run_id" "$workflow")" || return 1
-  else
-    failure_signature="$workflow: $failure_signature"
+  if [[ -n "$revert_sha" ]]; then
+    workflow="${7:-$(jq -r '.red_workflow // "ci.yml"' "$session_file" 2>/dev/null || printf 'ci.yml')}"
+    failure_signature="${8:-}"
+    if [[ -z "$failure_signature" ]]; then
+      failure_signature="$(main_red_failure_signature "$run_id" "$workflow")" || return 1
+    else
+      failure_signature="$workflow: $failure_signature"
+    fi
+    incident_record="$(jq -cn --argjson issue "$issue" --arg culprit "$culprit" --arg red "$red_sha" \
+      --arg run "$run_id" --arg revert "$revert_sha" --arg workflow "$workflow" \
+      --arg signature "$failure_signature" \
+      '{schema_version:1,issue:$issue,culprit_sha:$culprit,red_sha:$red,run_id:$run,revert_sha:$revert,
+        workflow:$workflow,failure_signature:$signature}')" || return 1
+    main_red_persist_incident_class "$incident_record" || return 1
   fi
-  incident_record="$(jq -cn --argjson issue "$issue" --arg culprit "$culprit" --arg red "$red_sha" \
-    --arg run "$run_id" --arg revert "$revert_sha" --arg workflow "$workflow" \
-    --arg signature "$failure_signature" \
-    '{schema_version:1,issue:$issue,culprit_sha:$culprit,red_sha:$red,run_id:$run,revert_sha:$revert,
-      workflow:$workflow,failure_signature:$signature}')" || return 1
-  main_red_persist_incident_class "$incident_record" || return 1
   main_red_log "ticket #$issue reopened after culprit ${culprit:0:12}"
 }
 
