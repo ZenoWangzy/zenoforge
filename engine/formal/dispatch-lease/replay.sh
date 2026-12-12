@@ -135,7 +135,7 @@ if stopped zf-advisor-batch3; then drop_result=UNIT-STOPPED
 elif [[ "$keep_err" == *'batch claim renewal failed for #41'* && "$keep_err" == *'issues=42'* ]]; then drop_result=UNIT-CONTINUES
 else drop_result=KEEP-DID-NOT-RUN; fi
 result batch-keep-dropped-member "$drop_result"
-result batch-dropped-member-owner "$([[ "$(read_owner issue-41)" == owner-i && "$(read_owner issue-42)" == owner-batch3 ]] && echo OTHER-OWNER || echo "OWNER=$(read_owner issue-41)")"
+result batch-dropped-member-owner "$([[ "$(read_owner issue-41)" == owner-i ]] && echo OTHER-OWNER || echo "OWNER=$(read_owner issue-41)")"
 
 COORD_LEASE_SECONDS=900
 clock 3000

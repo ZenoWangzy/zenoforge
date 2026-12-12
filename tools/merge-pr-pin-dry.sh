@@ -78,7 +78,7 @@ merge_pr_pin_dry_ok() (
   if ! target_config_output="$(env -i PATH="$PATH" ZF_CONFIG_ROOT="$(merge_pr_override_target)/.zenoforge" node "$candidate_artifact/engine/ci-target-config.mjs" --check-required "$home/engine.env" "$live_artifact/engine/deploy.env" 2>&1)"; then
     target_config_reason="$(grep -m1 '^Missing target configuration:' <<<"$target_config_output" || tail -n 1 <<<"$target_config_output")"
     [[ -n "$target_config_reason" ]] || target_config_reason='required target configuration check returned no output'
-    merge_pr_refuse "$pr" "pin-build: required target configuration preflight failed: $target_config_reason" 'add the missing value to the live target configuration, then push and retry'
+    merge_pr_refuse "$pr" "pin-build: required target configuration preflight failed: $target_config_reason" 'host side: the live target configuration on this host lacks a required key or cannot be read; fix it on the host, the worker must not change code'
     return 1
   fi
   live_sha="$(sed -n 's/^engine_sha=//p' "$live_artifact/BUILD-INFO" 2>/dev/null | head -n 1)"
