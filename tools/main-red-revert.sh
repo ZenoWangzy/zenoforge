@@ -7,6 +7,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
+LOG_DIR=${LOG_DIR:-${AGENT_HOME:-$home}/logs}
+declare -F guarded_write >/dev/null || guarded_write() { "$@"; }
+declare -F guarded_issue_comment >/dev/null || guarded_issue_comment() { printf '%s\n' "$2" | gh issue comment "$1" --repo "$REPO" --body-file -; }
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
 state=$home/main-red-revert.last
 hold_alerted=$home/main-red-revert.hold-alerted
@@ -38,6 +41,8 @@ while (($#)); do
 done
 # Default repo comes from the clone's origin, so no repository name is written in the script.
 repo=${repo:-$(git remote get-url origin | sed -E 's#^(https?://[^/]+/|[^@]+@[^:]+:)##; s#\.git$##')}
+REPO=${REPO:-$repo}
+export REPO
 
 alert() { # <NAME> <details>: echoed always, appended to the alerts file unless dry run
   local name=$1 details=$2 line
@@ -753,6 +758,10 @@ else
     fi
   done
 fi
+actual_revert_sha="$(git -C "$wt" log --format=%H --grep="This reverts commit $culprit." -1 HEAD 2>/dev/null)" \
+  || { alert MAIN-RED-REVERT-CONFLICT "could not identify the revert commit for ${culprit:0:7}"; exit 1; }
+[[ "$actual_revert_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || { alert MAIN-RED-REVERT-CONFLICT "revert commit unavailable for ${culprit:0:7}"; exit 1; }
 pr_number=$(gh pr list -R "$repo" --head "$revert_branch" --state open --json number -q '.[0].number // empty' 2>/dev/null || true)
 pr_title="Revert ${subject} after ${workflow} failure"
 pr_body_file="$(dirname -- "$wt")/revert-pr-body.md"
@@ -815,6 +824,16 @@ else
   fi
 fi
 [[ $pr_number =~ ^[1-9][0-9]*$ ]] || { alert MAIN-RED-REVERT-CONFLICT "revert PR number unavailable for ${culprit:0:7}"; exit 1; }
+if [[ -z "$pin_culprit" ]]; then
+  incident_issue="$(main_red_ticket_for_culprit "$culprit" "$subject" "$repo" 2>/dev/null || true)"
+  if [[ "$incident_issue" =~ ^[1-9][0-9]*$ ]]; then
+    if ! main_red_reopen_ticket "$incident_issue" "$culprit" "$failure_head_sha" "$id" \
+        "PR #$pr_number" "$actual_revert_sha" "$workflow" "$failure_job_or_suite"; then
+      alert MAIN-RED-REVERT-CONFLICT "could not record the incident class on issue #$incident_issue for ${culprit:0:7}"
+      exit 1
+    fi
+  fi
+fi
 if ((pr_opened || pr_body_changed)); then
   if ((pr_opened)); then pr_action=opened; else pr_action=updated; fi
   if [[ -n $pin_culprit ]]; then

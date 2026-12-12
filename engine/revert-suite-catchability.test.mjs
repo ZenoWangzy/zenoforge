@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { escapeTestCommand } from './mac-autopilot/scheduler.d/escape-suite-runner.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -75,6 +76,23 @@ function runFixture(options) {
     rmSync(fixture.repo, { recursive: true, force: true });
     throw error;
   }
+}
+
+function replayHistoricalRevert(revert, head, escapeTest) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('bash', [
+      join(root, 'tools/measure-revert-catchability.sh'),
+      revert,
+      '--head', head,
+      '--test', escapeTest,
+    ], { cwd: root });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 test('prints caught and names the test that went red after reapplication', () => {
@@ -155,5 +173,28 @@ test('reports not caught when the registered PR escape test already fails on cur
     assert.match(result.stderr, /Escape test fails on current origin\/main: engine\/sample\.test\.sh rc=1/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('all six #2096 reverts are caught by their registered property tests', { timeout: 1_200_000 }, async () => {
+  const head = git(root, 'rev-parse', 'HEAD');
+  const fixtures = [
+    ['d4183450af948909b9937729259deb8637c90012', 'engine/land-admit-cache-property.test.mjs'],
+    ['aaa8a9eeab0730295227f6c653bfd1eab1e0b5e6', 'engine/land-admit-cache-property.test.mjs'],
+    ['5f33deb942440f77f8ad20a0938df6c0aaaf0d8f', 'engine/lib.d/transport-wrapper-property.test.mjs'],
+    ['c32ddb5ae86e6f64c97e6e60b6db7cdc79aade64', 'engine/lib.d/transport-wrapper-property.test.mjs'],
+    ['d325c25d9014265e72da15620c2c326a25d41802', 'engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs'],
+    ['a62e7b746134627c2930bf13bf1baa23144ffc4d', 'engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs'],
+  ];
+  for (const [, escapeTest] of fixtures) {
+    assert.ok(escapeTestCommand(root, head, escapeTest), `registered escape test ${escapeTest}`);
+  }
+  const results = await Promise.all(fixtures.map(([revert, escapeTest]) => replayHistoricalRevert(revert, head, escapeTest)));
+  for (let index = 0; index < fixtures.length; index += 1) {
+    const [revert, escapeTest] = fixtures[index];
+    const result = results[index];
+    assert.equal(result.status, 0, `revert ${revert}: ${result.stderr}`);
+    assert.equal(result.stdout, 'caught\n', `revert ${revert}: ${result.stderr}`);
+    assert.ok(result.stderr.includes(`tests went red: ${escapeTest} rc=`), `revert ${revert}: ${result.stderr}`);
   }
 });
