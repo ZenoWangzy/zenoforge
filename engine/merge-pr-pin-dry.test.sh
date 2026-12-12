@@ -300,5 +300,20 @@ git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$sha"
 : > "$PIN_GATE_CALLS"
 if merge_pr_pin_dry_ok 17 "$sha" >"$fixture/tracked.log" 2>&1; then fail 'a git-tracked file dropped while still referenced passed the dry run'; fi
 grep -Fq 'DROPPED but still referenced: lib-tracked.sh (referenced at config.sh:2)' "$fixture/tracked.log" || fail 'a git-tracked dropped reference was not refused by name'
+grep -Fq 'refuse:merge-pr:fix' "$fixture/tracked.log" || fail 'a PR-only dropped reference was not classed fix'
+
+git -C "$repo" fetch -q origin main
+git -C "$repo" checkout -q -B main-drops-file origin/main
+git -C "$repo" rm -q engine/lib-tracked.sh
+git -C "$repo" commit -qm 'fixture main drops a file that config still references'
+broken_main="$(git -C "$repo" rev-parse HEAD)"
+git --git-dir="$fixture/origin.git" fetch -q "$repo" "$broken_main"
+git --git-dir="$fixture/origin.git" update-ref refs/heads/main "$broken_main"
+git -C "$repo" fetch -q origin main
+if try_change README.md; then fail 'a PR refused because main itself fails the dropped-file check passed'; else status=$?; fi
+[[ "$status" == 1 ]] || fail "gate baseline refusal returned status $status"
+grep -Fq 'cannot judge this PR: the gate baseline fails on main too' "$fixture/result.log" || fail 'gate baseline refusal did not name the gate baseline'
+grep -Fq 'alert: gate baseline fails on main: dropped-file-refs-check: DROPPED but still referenced: lib-tracked.sh' "$fixture/result.log" || fail 'gate baseline refusal wrote no alert line'
+grep -Fq 'refuse:merge-pr:transient' "$fixture/result.log" || fail 'gate baseline refusal was not classed transient'
 
 printf 'merge-pr-pin-dry.test.sh: every engine PR runs artifact, target config, dropped-file, and override checks PASS\n'

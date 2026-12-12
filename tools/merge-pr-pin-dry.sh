@@ -21,6 +21,23 @@ merge_pr_override_conflict() {
   return 1
 }
 
+merge_pr_base_dropped_refusal() {
+  local base_sha="$1" root="$2" live_base="$3" live_artifact="$4" work="$5" cache out reason base_dir
+  cache="${TMPDIR:-/tmp}/zf-pin-dry-base-$base_sha"
+  if [[ ! -f "$cache" ]]; then
+    base_dir="$work/base-$base_sha"
+    mkdir -p "$base_dir" && git -C "$root" archive --format=tar "$base_sha" engine | tar -x -C "$base_dir" || return 1
+    if out="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_base" "$base_dir" 2>&1)"; then
+      reason=''
+    else
+      reason="$(grep -m1 '^dropped-file-refs-check: ' <<<"$out" || tail -n 1 <<<"$out")"
+      reason="${reason:-dropped-file-refs-check: check failed without a diagnostic}"
+    fi
+    printf '%s\n' "$reason" > "$cache.tmp.$BASHPID" && mv -f "$cache.tmp.$BASHPID" "$cache" || return 1
+  fi
+  cat "$cache"
+}
+
 merge_pr_pin_dry_ok() (
   local pr="$1" head_sha="$2" root ref fetched output home live_engine_link live_artifact main_sha current_main ls_remote_status artifact_root candidate_artifact target_config_output target_config_reason dropped_output dropped_reason live_sha live_base
   root="$(merge_pr_root)" || { merge_pr_refuse "$pr" 'cannot find the engine repository for artifact preflight'; return 1; }
@@ -95,6 +112,15 @@ merge_pr_pin_dry_ok() (
   if ! dropped_output="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_base" "$candidate_artifact" 2>&1)"; then
     dropped_reason="$(grep -m1 '^dropped-file-refs-check: ' <<<"$dropped_output" || tail -n 1 <<<"$dropped_output")"
     [[ -n "$dropped_reason" ]] || dropped_reason='dropped-file-refs-check: check failed without a diagnostic'
+    if ! base_reason="$(merge_pr_base_dropped_refusal "$main_sha" "$root" "$live_base" "$live_artifact" "$artifact_root")"; then
+      merge_pr_refuse "$pr" 'cannot run the dropped-file check on engine main for the gate baseline' 'retry; if it repeats, check the engine repository has origin/main'
+      return 1
+    fi
+    if [[ -n "$base_reason" && "$base_reason" == "$dropped_reason" ]]; then
+      printf 'alert: gate baseline fails on main: %s\n' "$base_reason" >&2
+      merge_pr_refuse "$pr" "cannot judge this PR: the gate baseline fails on main too ($base_reason); PR refusal was: $dropped_reason" 'the gate baseline is broken on main, not in this PR: fix the gate or the host, then retry'
+      return 1
+    fi
     merge_pr_refuse "$pr" "$dropped_reason" 'restore the dropped engine file or remove the remaining reference, then push and retry'
     return 1
   fi
