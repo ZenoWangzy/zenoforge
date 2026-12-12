@@ -88,6 +88,8 @@ jobs:
             git show origin/main:tools/check-pr-adr-numbers.mjs > "$RUNNER_TEMP/check-pr-adr-numbers.mjs"
             node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"
           fi
+      - name: Check main-only jobs have a PR-side check or a reason
+        run: node engine/workflow-pr-skip-lint.mjs
       - id: select
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -252,6 +254,8 @@ jobs:
       contents: write
     runs-on: ubuntu-24.04
     # 50 successful runs across PR/main variants: max 81s; 1.5x rounded up = 3m.
+    # The PR-side ratchet check is suites shard 0's "Tighten ratchet baselines" step; this job only commits lowered baselines to main.
+    # pr-check: suites
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
