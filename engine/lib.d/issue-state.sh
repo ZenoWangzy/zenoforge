@@ -502,6 +502,10 @@ issue_transition_allowed() {
   local from="$1" to="$2" reason="$3"
   issue_transition_state_is_valid "$from" && issue_transition_state_is_valid "$to" || return 1
   case "$reason" in
+    main-red-incident)
+      [ "$from" = "$to" ] && return 0
+      return 1
+      ;;
     close-reconcile:*)
       case "$to" in concluded|duplicate|wontfix) ;; *) return 1 ;; esac
       case "$from" in concluded|duplicate|wontfix|released|closed) return 1 ;; esac
@@ -715,6 +719,10 @@ issue_transition() (
   fi
   if [ "$from" = awaiting-release ] && [ "$to" = awaiting-release ] && [ "$reason" = release-ready-for-human-clear ]; then
     issue_transition_clear_ready_for_human "$n"; return $?
+  fi
+  if [ "$reason" = main-red-incident ]; then
+    [ "$skip_label_write" = 1 ] || guarded_write gh issue edit "$n" --repo "$REPO" --add-label incident || return 1
+    return 0
   fi
   if [ "$from" = on-hold ] && [ "$to" = awaiting-release ] && [ "$reason" = ops-acceptance-passed ]; then
     jq -e '
