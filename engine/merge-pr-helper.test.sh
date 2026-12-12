@@ -1413,4 +1413,27 @@ run_repo_context a/b "$repo_context_checkout"
 run_repo_context a/b "$repo_context_checkout" '' helpers
 run_repo_context g/r "$repo_context_gitlab" '' refuse
 run_repo_context explicit-owner/explicit-repo "$repo_context_checkout" explicit-owner/explicit-repo
+ext_sha="$(printf 'a%.0s' {1..40})"
+ext_log='E: Failed to fetch https://packages.microsoft.com/repos/x/InRelease  403 Forbidden [IP: 1.2.3.4 443]'
+(
+  gh() {
+    case "$*" in
+      *check-runs*) printf '%s\n' 'https://github.com/o/r/actions/runs/9/job/77' ;;
+      *actions/jobs/77/logs*) printf '%s\n' "$ext_log" 'Process completed with exit code 100.' ;;
+      *) return 1 ;;
+    esac
+  }
+  merge_pr_external_source_failure "$ext_sha" 'failed checks: clean-host-install'
+) || fail 'clean-host-install failing on an external package source was not classed transient'
+ext_log='npm ERR! test failed: assertion mismatch'
+if (
+  gh() {
+    case "$*" in
+      *check-runs*) printf '%s\n' 'https://github.com/o/r/actions/runs/9/job/77' ;;
+      *actions/jobs/77/logs*) printf '%s\n' "$ext_log" ;;
+      *) return 1 ;;
+    esac
+  }
+  merge_pr_external_source_failure "$ext_sha" 'failed checks: clean-host-install'
+); then fail 'a clean-host-install test failure was classed as an external source failure'; fi
 echo 'PASS merge-pr selects only GitHub origins, scopes the chosen repository to merge helpers, and uses the default when no origin exists'
