@@ -229,7 +229,8 @@ land_merge_lane_assert() {
 land_engine_pr_ci_gate() {
   local pr="${1:-}" head_sha="${2:-}" repo="${3:-${GH_REPO:-${REPO:-${ZF_REPO:-}}}}"
   local engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" root="${ZF_REPO_DIR:-}" gate_script output status
-  [[ -n "$repo" && "${repo,,}" == "${engine_repo,,}" ]] || return 0
+  [[ -n "$repo" ]] || { printf 'engine PR CI gate: merge repo unknown, refusing; fix: pass --repo <owner/name> to land_merge_pr\n' >&2; return 1; }
+  [[ "${repo,,}" == "${engine_repo,,}" ]] || return 0
   if declare -F merge_pr_gate_ci_ok >/dev/null \
     && [[ "${LAND_MERGE_PR_REFUSAL:-}" == 1 && "${LAND_ENGINE_PR_CI_GATE_PASSED_HEAD:-}" == "$head_sha" ]]; then
     return 0
