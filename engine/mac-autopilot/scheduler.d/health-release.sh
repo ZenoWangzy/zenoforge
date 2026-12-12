@@ -7,7 +7,41 @@ declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURC
 run_node_health() {
   [[ -f "$HERE/node_health.py" ]] || return 0
   local work=(--file-issues --inbox); [[ ! -e "$PAUSE_FILE" ]] || work=() # paused: score only, open no issues or inbox events
-  python3 "$HERE/quota_spend.py" --runtime "$A" --hours 5 --alert "${work[@]}" --json "$A/node-health.json" > "$A/node-health.txt" 2>>"$A/autopilot.err" || say "node health scoring failed"
+  local tick_limit="${AUTOPI_TICK_LIMIT_SECONDS:-1800}" budget detail rc=0 reason pending cleanup_error="" stage=""
+  budget=$((tick_limit - SECONDS - 60))
+  if (( budget <= 0 )); then
+    say "node health scoring skipped: tick budget exhausted elapsed=${SECONDS}s limit=${tick_limit}s"
+  elif ! stage="$(mktemp "$A/node-health.json.quota-$BASHPID.XXXXXX" 2>>"$A/autopilot.err")"; then
+    say "node health scoring failed: stage creation failed"
+  else
+    detail="$(ZF_NODE_HEALTH_STAGE="$stage" timeout --signal=TERM --kill-after=30 "${budget}s" \
+      python3 "$HERE/quota_spend.py" --runtime "$A" --hours 5 --alert "${work[@]}" --json "$A/node-health.json" \
+      2>&1 > "$A/node-health.txt")" || rc=$?
+    [[ -z "$detail" ]] || printf '%s\n' "$detail" >> "$A/autopilot.err"
+    if (( rc != 0 )); then
+      reason="${detail##*$'\n'}"
+      case "$rc" in
+        124) reason="timed out after ${budget}s" ;;
+        137) reason="exit status 137 (SIGKILL or equivalent; source unknown)" ;;
+        *) [[ -n "$reason" ]] || reason="exit status $rc" ;;
+      esac
+      if [[ -s "$stage" ]] && jq -e 'type == "object" and (.generated_at | type == "string") and (.metrics | type == "array")' "$stage" >/dev/null 2>&1; then
+        if ! mv -f -- "$stage" "$A/node-health.json"; then
+          reason="$reason; scored stage replacement failed"
+        fi
+      fi
+    fi
+    for pending in "$stage"*; do
+      [[ -e "$pending" ]] || continue
+      rm -f -- "$pending" || cleanup_error="stage cleanup failed"
+    done
+    if (( rc != 0 )); then
+      [[ -z "$cleanup_error" ]] || reason="$reason; $cleanup_error"
+      say "node health scoring failed rc=$rc: $reason"
+    elif [[ -n "$cleanup_error" ]]; then
+      say "node health scoring failed: $cleanup_error"
+    fi
+  fi
   # Per-station throughput, stall and admission gaps (NODE-HEALTH.md "Stations"); STALLED lines go to the same alerts/node-health.md.
   if [[ -f "$HERE/station_health.py" ]]; then
     python3 "$HERE/station_health.py" --runtime "$A" --pause-file "$PAUSE_FILE" --alert 2>>"$A/autopilot.err" || say "station health failed"

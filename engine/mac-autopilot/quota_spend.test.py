@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -154,6 +155,68 @@ class QuotaSpend(unittest.TestCase):
         self.assertTrue(problems[("codex", "gateway", "chat")])
         self.assertEqual(got["rows"][0]["raw_tokens"], 12)
         self.assertIsNone(got["rows"][0]["fresh_tokens"])
+
+    def test_scored_stage_is_promoted_and_failure_reason_is_said(self):
+        runtime = os.path.join(self.root, "health-runtime")
+        here = os.path.join(self.root, "health-scripts")
+        say_log = os.path.join(self.root, "say.log")
+        os.makedirs(runtime)
+        os.makedirs(here)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_spend.py"), encoding="utf-8") as source:
+            with open(os.path.join(here, "quota_spend.py"), "w", encoding="utf-8") as target:
+                target.write(source.read())
+        with open(os.path.join(here, "node_health.py"), "w", encoding="utf-8") as target:
+            target.write("""import json, sys
+args = sys.argv[1:]
+path = args[args.index("--json") + 1]
+with open(path, "w", encoding="utf-8") as output:
+    json.dump({"generated_at": "2026-12-12T00:00:00Z", "window_hours": 5, "metrics": []}, output)
+""")
+        with open(os.path.join(here, "worker_cost.py"), "w", encoding="utf-8") as target:
+            source_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker_cost.py")
+            target.write(
+                "import importlib.util, time\n"
+                f"spec = importlib.util.spec_from_file_location('_worker_cost', {source_path!r})\n"
+                "worker = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(worker)\n"
+                "globals().update({key: value for key, value in vars(worker).items() if not key.startswith('__')})\n"
+                "def run_rows(sup):\n"
+                "    time.sleep(3)\n"
+                "    return []\n"
+            )
+        output = os.path.join(runtime, "node-health.json")
+        old = {"generated_at": "2026-12-11T00:00:00Z", "metrics": []}
+        scored = {"generated_at": "2026-12-12T00:00:00Z", "window_hours": 5, "metrics": []}
+        with open(output, "w", encoding="utf-8") as target:
+            json.dump(old, target)
+        script = """set -euo pipefail
+hand_priority_state_file() { :; }
+slow_call_yield() { :; }
+cpu_snapshot() { :; }
+A=$1
+HERE=$2
+PAUSE_FILE=$3
+SAY_LOG=$4
+say() { printf '%s\\n' "$*" >> "$SAY_LOG"; }
+AUTOPI_TICK_LIMIT_SECONDS=61
+SECONDS=0
+source "$5"
+run_node_health
+"""
+        result = subprocess.run(
+            ["bash", "-c", script, "health-release-test", runtime, here,
+             os.path.join(self.root, "PAUSE"), say_log,
+             os.path.join(os.path.dirname(__file__), "scheduler.d", "health-release.sh")],
+            capture_output=True, text=True,
+            env={"PATH": os.environ.get("PATH", ""),
+                 "PYTHONPATH": os.path.dirname(os.path.abspath(__file__))},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(name.startswith("node-health.json.quota-") for name in os.listdir(runtime)))
+        with open(say_log, encoding="utf-8") as source:
+            self.assertIn("timed out after 1s", source.read())
+        with open(output, encoding="utf-8") as source:
+            self.assertEqual(json.load(source), scored)
 
 
 if __name__ == "__main__":

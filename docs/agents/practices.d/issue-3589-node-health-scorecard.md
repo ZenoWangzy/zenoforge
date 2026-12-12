@@ -1,0 +1,1 @@
+| Node-health scoring uses the scheduler tick's remaining time; a valid scorer stage is published when quota work fails, failures are sent through scheduler `say`, and invocation-owned stage files are cleaned. | test: `engine/mac-autopilot/quota_spend.test.py` | [register row](../../enforced-rules.md#rule-n3589-node-health-scorecard) |
