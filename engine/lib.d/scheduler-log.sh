@@ -14,6 +14,10 @@ scheduler_log_append() {
   local file="$1" line="$2" status=0
   scheduler_log_lock "$file" || return 1
   printf '%s\n' "$line" >> "$file" || status=$?
+  if [[ "${RULE_COMMAND:-false}" == true && "$file" == "${LOG:-}" \
+    && "$line" == *'supervisor arbitration unit='*'; leaving the unit at supervisor-review' ]]; then
+    printf '%s\n' "${line#*] }" >&2 || :
+  fi
   scheduler_log_unlock
   return "$status"
 }
