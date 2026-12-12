@@ -797,6 +797,43 @@ test('a same-class PR is refused until its registered escape test catches the or
   }), null);
 });
 
+test('a #1989-shaped same-path PR is refused after the #1989 revert until its escape test catches it', () => {
+  const revert = 'aaa8a9eeab0730295227f6c653bfd1eab1e0b5e6';
+  const escapeTest = 'engine/land-admit-cache-property.test.mjs';
+  const record = {
+    schema_version: 1,
+    issue: 1989,
+    culprit_sha: 'cfa341f699bce20df48fac4bdff99c7a4340c66e',
+    red_sha: '2'.repeat(40),
+    run_id: '46240000000',
+    revert_sha: revert,
+    workflow: 'engine-tests',
+    failure_signature: 'engine-tests:engine/land-admit.test.sh',
+    source_paths: ['engine/land-admit.sh'],
+  };
+  const comment = `Confirmed revert incident class.\nSource path: engine/land-admit.sh\n<!-- zf-revert-incident-class:v1:${revert}:${Buffer.from(JSON.stringify(record)).toString('base64')} -->`;
+  const [incident] = parseRevertIncidentClasses([{ number: 1989, state: 'OPEN', comments: [{ body: comment }] }]);
+  const replay = () => ({
+    status: 0,
+    stdout: 'caught\n',
+    stderr: `tests went red: ${escapeTest} rc=1\n`,
+  });
+  const check = (body) => revertIncidentClassCheckFailure({
+    body,
+    paths: ['engine/land-admit.sh'],
+    classes: [incident],
+    head: 'c'.repeat(40),
+    testsForClass: () => [escapeTest],
+    replay,
+  });
+  const refusal = check('Cache PR file lists by head SHA in the admission path.');
+  assert.match(refusal, /missing non-empty ## root-cause/);
+  assert.match(refusal, /missing escape-test line/);
+  assert.match(refusal, new RegExp(revert));
+
+  assert.equal(check(`## root-cause\nThe cache key ignored the head SHA.\n\n## recurrence-guard\nkind: test\nescape-test: ${escapeTest}\n`), null);
+});
+
 test('a closed incident class remains active until main push suites pass on their own SHA', () => {
   const guardSha = 'a'.repeat(40);
   const incident = {
