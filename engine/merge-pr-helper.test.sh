@@ -936,6 +936,13 @@ PR_CI_ROLLUP=$reuse_rollup
 PR_ENGINE_JOBS="$(jq -c '(.jobs[0].steps | map(if .name == "Confirm update-branch reuse marker" then .conclusion="failure" | .status="completed" else . end)) as $steps | .jobs[0].steps=$steps' <<<"$PR_ENGINE_JOBS")"
 expect_receipt_refusal 'reuse run without a successful marker' 'could not read engine-tests suite selection'
 PR_ENGINE_JOBS="$(jq -c '(.jobs[0].steps | map(if .name == "Confirm update-branch reuse marker" then .conclusion="success" else . end)) as $steps | .jobs[0].steps=$steps' <<<"$PR_ENGINE_JOBS")"
+PR_ENGINE_JOBS="$(jq -c '.jobs[0].steps |= map(if .name == "Confirm update-branch reuse marker" then .name = "Confirm empty selection marker" else . end)' <<<"$PR_ENGINE_JOBS")"
+if ! count="$(merge_pr_ci_green_check_count 17 "$PR_HEAD" true 2>"$fixture/check-output")"; then
+  fail "strict receipt rejected a confirmed empty selection: $(cat "$fixture/check-output")"
+fi
+PR_ENGINE_JOBS="$(jq -c '.jobs[0].steps |= map(select(.name != "Confirm empty selection marker"))' <<<"$PR_ENGINE_JOBS")"
+expect_receipt_refusal 'skipped suites without an empty-selection marker' 'could not read engine-tests suite selection'
+PR_ENGINE_JOBS="$(jq -c '.jobs[0].steps += [{name:"Confirm update-branch reuse marker",status:"completed",conclusion:"success"}]' <<<"$PR_ENGINE_JOBS")"
 PR_FILES='["engine/update-branch-reuse.mjs","engine/extra.txt"]'
 PR_UPDATE_BRANCH_REUSE_RESULT=none
 expect_receipt_refusal 'extra file change without CI' 'pending checks: engine-tests run not started'

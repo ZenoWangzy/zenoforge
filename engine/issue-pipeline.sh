@@ -1870,7 +1870,7 @@ pipeline_system_hand_external_pr_conclusion() {
         *) echo "issue-pipeline: PR #$pr_number engine CI unreadable; leave open" >&2; return 2 ;;
       esac
     fi
-    gh pr merge "$pr_number" --repo "$INFRA" --squash --delete-branch \
+    ZF_LAND_MERGE_CONTEXT=1 gh pr merge "$pr_number" --repo "$INFRA" --squash --delete-branch \
       --match-head-commit "$head_sha" || merge_status=$?
     pr_json="$(gh pr view "$pr_number" --repo "$INFRA" \
       --json number,state,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,isDraft,mergedAt,mergeCommit,body,files,changedFiles,statusCheckRollup)" || return 2
