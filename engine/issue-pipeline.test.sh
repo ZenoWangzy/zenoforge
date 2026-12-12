@@ -602,10 +602,19 @@ source "$SCRIPT_DIR/lib.sh"
 eval "$ROUTE_FN"
 NIGHT="$AGENT_HOME/night"
 REPO=test/repo
-INFRA=example-org/example-infra
+INFRA="${FASTLANE_EXTERNAL_INFRA:-example-org/example-infra}"
 REPO_DIR="$MODEL_POLICY_TEST_REPO"
 mkdir -p "$NIGHT"
 pipeline_system_issue_matches() { return 0; }
+land_engine_pr_ci_gate() {
+  local pr="$1" head="$2" repo="$3" result="${FASTLANE_EXTERNAL_GATE_RESULT:-pass}"
+  [[ "$repo" == ZenoWangzy/zenoforge ]] || return 0
+  printf 'engine-ci-gate:%s:%s\n' "$pr" "$result" >> "$FASTLANE_EXTERNAL_LOG"
+  case "$result" in
+    pending) echo 'refuse:merge-pr:pending'; return 75 ;;
+    fix) echo 'refuse:merge-pr:fix'; return 76 ;;
+  esac
+}
 pipeline_system_finish_external_landing() {
   printf "close:%s:%s:%s:%s\n" "$FASTLANE_EXTERNAL_MODE" "$2" "$3" "$4" >> "$FASTLANE_EXTERNAL_LOG"
 }
@@ -685,6 +694,24 @@ assert_contains "already-merged factory PR closes without another merge" \
   "$(cat "$FASTLANE_EXTERNAL_LOG")" 'status:manual-merged:0'
 assert_eq "only open green factory PR is merged by caretaker" 1 \
   "$(grep '^merge:green:pr merge' "$FASTLANE_EXTERNAL_LOG" | wc -l | tr -d ' ')"
+FASTLANE_EXTERNAL_ENGINE_LOG="$FASTLANE_EXTERNAL_HOME/engine-gate.log"
+FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge FASTLANE_EXTERNAL_GATE_RESULT=pending \
+  AGENT_HOME="$FASTLANE_EXTERNAL_HOME/agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_ENGINE_LOG" \
+  bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" 2>&1)"
+assert_contains "engine external PR reaches the shared CI gate" \
+  "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'engine-ci-gate:991113:pending'
+assert_contains "engine external PR with missing CI rows stays parked" \
+  "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'status:green:0'
+assert_eq "engine external PR pending at the shared gate is not merged" '' \
+  "$(grep '^merge:green:' "$FASTLANE_EXTERNAL_ENGINE_LOG" || true)"
+FASTLANE_EXTERNAL_ENGINE_LOG="$FASTLANE_EXTERNAL_HOME/engine-gate-failed.log"
+FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge FASTLANE_EXTERNAL_GATE_RESULT=fix \
+  AGENT_HOME="$FASTLANE_EXTERNAL_HOME/agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_ENGINE_LOG" \
+  bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" 2>&1)"
+assert_contains "engine external PR with failed or cancelled CI returns to hand repair" \
+  "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'status:green:3'
+assert_eq "engine external PR failed at the shared gate is not merged" '' \
+  "$(grep '^merge:green:' "$FASTLANE_EXTERNAL_ENGINE_LOG" || true)"
 rm -rf "$FASTLANE_EXTERNAL_HOME"
 rm -rf "$FASTLANE_HOME"
 

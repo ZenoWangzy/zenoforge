@@ -414,7 +414,7 @@ rebase_agent_pr_onto_main() {
 merge_agent_pr() {
   local n="$1" pr_number="$2" match_head_commit="$3" unattended="${4:-0}"
   local grace_seconds="${5:-0}" merge_wait_log="${6:-$LOG_DIR/merge-wait-$n.log}"
-  local merge_subject merge_body
+  local merge_subject merge_body merge_status
   local fix_forward=0 fix_forward_reason="" fix_forward_expected_head=""
   local current_pr_json current_checks current_checks_outcome review_state review_verdict reviewed_head_sha
   local expected_packages_json changed_path
@@ -772,10 +772,19 @@ merge_agent_pr() {
     MERGE_GATE_FAILURE_REASON="$MERGE_RESULT_FOCUSED_FAILURE"
     return 1
   fi
-  if ! guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit"; then
+  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit"; then
+    :
+  else
+    merge_status=$?
     if [ "${PR_MERGE_LOCK_FAILED:-0}" = "1" ]; then
       MERGE_GATE_FAILURE_KIND="lock"
       MERGE_GATE_FAILURE_REASON="could not acquire the merge lock within $((MERGE_LOCK_WAIT_SECONDS / 60)) minutes"
+    elif [[ "$merge_status" == 75 ]]; then
+      MERGE_GATE_FAILURE_KIND="checks"
+      MERGE_GATE_FAILURE_REASON="engine PR CI is pending; retry after the selected checks finish"
+    elif [[ "$merge_status" == 76 ]]; then
+      MERGE_GATE_FAILURE_KIND="checks"
+      MERGE_GATE_FAILURE_REASON="engine PR CI failed or was cancelled; repair failed checks or rerun cancelled workflows, then retry"
     else
       MERGE_GATE_FAILURE_KIND="merge"
       MERGE_GATE_FAILURE_REASON="the shared GitHub merge operation refused the PR"

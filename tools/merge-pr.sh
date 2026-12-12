@@ -53,7 +53,7 @@ merge_pr_refuse() { local fix="${3:-}" refusal_class=fix reason="${2,,}"
   case "$reason" in
     'parallel rebase'*|'lock held'*|'lock is held'*|'lock busy'*|'merge lock held'*|'merge lock is held'*|'merge lock busy'*|'merge in progress'*|'merge is in progress'*|'another merge'*|'pr head changed before the pin dry run'*) refusal_class=contention ;;
     'could not'*|cannot*) refusal_class=transient; : "${fix:=retry; if it repeats check gh auth status, the network and the checkout path}" ;;
-    *) if [[ "$reason" == *'pending checks:'* && "$reason" != *'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
+    *) if [[ "$reason" == *'waits for PR CI:'* ]] || [[ "$reason" == *'pending checks:'* && "$reason" != *'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
   esac
   printf 'refusing to merge PR #%s: %s%s\n' "$1" "$2" "${fix:+; fix: $fix}" >&2
   printf 'refuse:merge-pr:%s\n' "$refusal_class" >&2
@@ -205,12 +205,18 @@ merge_pr_update_branch_reuse() {
   printf '%s\n' "$candidate"
 }
 
-merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details candidate="${6:-}" reuse=false
-  files="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null | jq -sec '
+merge_pr_changed_files_json() {
+  local pr="$1" head_sha="$2" file_rows
+  file_rows="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null)" || return 1
+  jq -sec '
     if length == 0 or any(.[]; type != "array") or any(.[][]; (.filename | type != "string" or length == 0) or (.previous_filename != null and (.previous_filename | type != "string" or length == 0))) then error("invalid files") else
       [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
-  ' 2>/dev/null)" || { printf 'could not read PR files for cli checks\n'; return 1; }
+  ' <<<"$file_rows" 2>/dev/null
+}
+
+merge_pr_ci_green_check_count() {
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id run_conclusion jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details candidate="${6:-}" protect_engine_tests="${7:-false}" reuse=false
+  files="$(merge_pr_changed_files_json "$pr" "$head_sha")" || { printf 'could not read PR files for cli checks\n'; return 1; }
   engine="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/engine-tests.yml")" || { printf 'could not read engine-tests pull_request paths\n'; return 1; }
   jobs='[]'
   if [[ "$engine" == true ]]; then
@@ -242,6 +248,17 @@ merge_pr_ci_green_check_count() {
     fi
     [[ "$run" != null ]] || { printf 'pending checks: engine-tests run not started\n'; return 1; }
     [[ "$(jq -r '.status' <<<"$run")" == completed ]] || { printf 'pending checks: engine-tests run\n'; return 1; }
+    run_conclusion="$(jq -r '.conclusion // empty' <<<"$run")"
+    case "$run_conclusion" in
+      cancelled)
+        printf 'cancelled checks: engine-tests run\n'
+        return 1
+        ;;
+      failure|timed_out|action_required|startup_failure)
+        printf 'failed checks: engine-tests run\n'
+        return 1
+        ;;
+    esac
     run_id="$(jq -r '.id' <<<"$run")"
     jobs="$(gh api --paginate "repos/{owner}/{repo}/actions/runs/$run_id/jobs?per_page=100&filter=all" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
     jobs="$(jq -sec --arg sha "$head_sha" --argjson run "$run_id" --arg run_conclusion "$(jq -r '.conclusion // empty' <<<"$run")" '
@@ -281,9 +298,15 @@ merge_pr_ci_green_check_count() {
   [[ "$head_cli" != true ]] || cli=true
   view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
-  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --arg reuse "$reuse" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
+  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --arg reuse "$reuse" --arg protect_engine_tests "$protect_engine_tests" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
-    def unlisted: . as $check | any($excluded[]; . == $check) | not;
+    def excluded_name($name): any($excluded[]; . == $name);
+    def check_unlisted:
+      . as $check | ($check.name // $check.context) as $name
+      | (($protect_engine_tests == "true" and $check.workflowName == "engine-tests") or (excluded_name($name) | not));
+    def required_unlisted:
+      . as $need | (($protect_engine_tests == "true" and $need.workflow == "engine-tests") or (excluded_name($need.name) | not));
+    def job_unlisted: ($protect_engine_tests == "true" or (excluded_name(.name) | not));
     def completed_success:
       if .__typename == "CheckRun" then
         .status == "COMPLETED"
@@ -304,13 +327,13 @@ merge_pr_ci_green_check_count() {
       | map(max_by(check_run_time))) as $newest_check_runs
     | ([$checks[] | select(.__typename != "CheckRun" or check_run_time == null)]) as $single_checks
     | ($newest_check_runs + $single_checks) as $current_checks
-    | ($current_checks | map(select((.name // .context) | unlisted))) as $counted_checks
-    | ([$jobs[] | {name, id, workflow:"engine-tests"}] + (if $cli then [{name:"cli", workflow:"cli-tests"}] else [] end) | map(select(.name | unlisted))) as $required
+    | ($current_checks | map(select(check_unlisted))) as $counted_checks
+    | ([$jobs[] | {name, id, workflow:"engine-tests"}] + (if $cli then [{name:"cli", workflow:"cli-tests"}] else [] end) | map(select(required_unlisted))) as $required
     | ([$required[] | . as $need | select(any($counted_checks[]; required_check($need)) | not) | .name]) as $missing
     | ([$counted_checks[] | select((.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")) | (.name // .context)]
-      + [$jobs[] | select((.name | unlisted) and .status != "completed") | .name] | unique) as $pending
+      + [$jobs[] | select(job_unlisted and .status != "completed") | .name] | unique) as $pending
     | ([$counted_checks[] | select(completed_success | not) | select((.__typename == "CheckRun" and .status == "COMPLETED") or (.__typename == "StatusContext" and .state != "PENDING") or (.__typename != "CheckRun" and .__typename != "StatusContext")) | (.name // .context)]
-      + [$jobs[] | select((.name | unlisted) and .status == "completed" and .conclusion != "success") | .name]
+      + [$jobs[] | select(job_unlisted and .status == "completed" and .conclusion != "success") | .name]
       + [$required[] | . as $need | $counted_checks[] | select(required_check($need) and .status == "COMPLETED" and .conclusion != "SUCCESS") | .name] | unique) as $failed
     | ([if ($missing | length) > 0 then "missing required checks: " + ($missing | join(", ")) else empty end,
         if ($pending | length) > 0 then "pending checks: " + ($pending | join(", ")) else empty end,
@@ -397,7 +420,7 @@ merge_pr_test_receipt_ok() {
   fi
   if [[ "$is_engine_repo" == true ]] && merge_pr_non_runtime "$pr" "$view" \
     && count="$(merge_pr_light_checks_ok "$head_sha" < <(gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null))"; then
-    printf 'merge-pr: receipt: non-runtime PR, %s light checks green at %.12s; suites not awaited, main CI verifies after the merge\n' "$count" "$head_sha" >&2
+    printf 'merge-pr: receipt: non-runtime PR, %s light checks green at %.12s; engine PR merge gate checks selected CI rows\n' "$count" "$head_sha" >&2
     return 0
   fi
   if [[ "$is_engine_repo" == true ]]; then
@@ -408,6 +431,13 @@ merge_pr_test_receipt_ok() {
   if [[ -n "$count" ]]; then
     printf 'merge-pr: receipt: ci-green %s checks at %.12s\n' "$count" "$head_sha" >&2
     return 0
+  fi
+  if [[ "$is_engine_repo" == true && "$reason" == 'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then
+    reason="pending checks: missing PR CI rows: ${reason#missing required checks: }"
+  fi
+  if [[ "$is_engine_repo" == true && "$reason" == *'failed checks:'* ]]; then
+    merge_pr_refuse "$pr" "$reason" 'read the failed or cancelled check details, repair failed checks or rerun cancelled workflows, push an updated head, then wait for PR CI'
+    return 1
   fi
   merge_pr_refuse "$pr" "${reason:-PR CI has not completed all required test checks for $head_sha}" 'wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>'
   return 1
@@ -589,13 +619,98 @@ MERGE_PR_GATE_RE='^(tools/((merge-pr|merge-pr-bootstrap|pin-vecta|auto-pin)|merg
 # Code that deletes clones and refs is held the same way: #485 reached main 95s into a CI run that then failed.
 # A PR whose focused selection is empty skips the suites job (bucket "skipping"): that is a pass, not a wait (11-17).
 merge_pr_gate_ci_ok() {
-  local pr="$1" checks_json="$2" gate waiting
-  [[ ",${ZF_MERGE_OVERRIDE:-}," != *,gate-ci,* ]] || return 0
-  gate="$(merge_pr_view "$pr" body,files,commits 2>/dev/null | jq -r --arg re "$MERGE_PR_GATE_RE" '[.files[].path | select(test($re))] | .[0] // ""')" || gate=unreadable
-  [[ -n "$gate" ]] || return 0
+  local pr="$1" checks_json="$2" is_engine_repo="${3:-false}" excluded="${4:-[]}" head_sha="${5:-}" gate waiting view files engine cancelled workflow reason count
+  if [[ ",${ZF_MERGE_OVERRIDE:-}," == *,gate-ci,* && "$is_engine_repo" != true ]]; then return 0; fi
+  if [[ "$is_engine_repo" == true ]]; then
+    cancelled="$(jq -r '[.[] | select(.bucket == "cancel") | .name] | unique | join(", ")' <<<"$checks_json")"
+    if [[ -n "$cancelled" ]]; then
+      merge_pr_refuse "$pr" "cancelled PR CI checks: $cancelled" 'read the cancelled check details, rerun the cancelled workflow on this head, then rerun tools/merge-pr.sh <pr>'
+      return 1
+    fi
+    if [[ -z "$head_sha" ]]; then
+      head_sha="$(merge_pr_head_sha "$pr")" || {
+        merge_pr_refuse "$pr" 'could not read the PR head for the engine-tests merge gate'
+        return 1
+      }
+    fi
+    files="$(merge_pr_changed_files_json "$pr" "$head_sha")" || {
+      merge_pr_refuse "$pr" 'could not read PR files for the engine-tests gate'
+      return 1
+    }
+    workflow="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/engine-tests.yml"
+    engine="$(merge_pr_cli_required "$files" "$workflow")" || {
+      merge_pr_refuse "$pr" 'could not read engine-tests pull_request paths for the merge gate'
+      return 1
+    }
+    [[ "$engine" == true ]] || return 0
+    gate='engine PR'
+    if count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded" '' true)"; then
+      return 0
+    else
+      reason="$count"
+    fi
+    case "$reason" in
+      *'cancelled checks:'*)
+        merge_pr_refuse "$pr" "$reason" 'read the cancelled check details, rerun the cancelled workflow on this head, then rerun tools/merge-pr.sh <pr>'
+        return 1
+        ;;
+      *'failed checks:'*)
+        merge_pr_refuse "$pr" "$reason" 'read the failed or cancelled check details, repair failed checks or rerun cancelled workflows, push an updated head, then wait for PR CI'
+        return 1
+        ;;
+      *'pending checks:'*|*'missing required checks:'*)
+        merge_pr_refuse "$pr" "$gate waits for PR CI: $reason" 'wait for the listed checks to finish, then rerun tools/merge-pr.sh <pr>'
+        return 1
+        ;;
+      *)
+        merge_pr_refuse "$pr" "$reason"
+        return 1
+        ;;
+    esac
+  else
+    if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)"; then
+      gate=unreadable
+    else
+      gate="$(jq -r --arg re "$MERGE_PR_GATE_RE" '[.files[].path | select(test($re))] | .[0] // ""' <<<"$view" 2>/dev/null)" || gate=unreadable
+    fi
+    [[ -n "$gate" ]] || return 0
+  fi
+  cancelled="$(jq -r --arg engine "$is_engine_repo" '[.[] | select(.bucket == "cancel" and ($engine == "true" or (.name | startswith("suites")))) | .name] | unique | join(", ")' <<<"$checks_json")"
+  if [[ -n "$cancelled" ]]; then
+    merge_pr_refuse "$pr" "cancelled PR CI checks: $cancelled" 'read the cancelled check details, rerun the cancelled workflow on this head, then rerun tools/merge-pr.sh <pr>'
+    return 1
+  fi
   waiting="$(jq -r '[.[] | select(.bucket == "pending" or ((.name | startswith("suites")) and (.bucket | IN("pass", "skipping") | not))) | .name] + (if any(.[]; .name | startswith("suites")) then [] else ["suites not started"] end) | join(", ")' <<<"$checks_json")"
   [[ -n "$waiting" ]] || return 0
   merge_pr_refuse "$pr" "gate file $gate waits for PR CI: $waiting" 'wait for the listed checks to finish, then rerun tools/merge-pr.sh <pr>'
+}
+
+merge_pr_check_engine_ci() {
+  local pr="${1:-}" head_sha="${2:-}" repo current_head checks_json
+  if [[ ! "$pr" =~ ^[0-9]+$ || ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    merge_pr_refuse "$pr" 'engine CI check requires a PR number and full head SHA' 'pass a PR number and full head SHA: tools/merge-pr.sh --check-engine-ci <pr> <sha>'
+    return 1
+  fi
+  repo="$(merge_pr_repo_choice "$pr")" || return 1
+  local -x GH_REPO="$repo"
+  merge_pr_is_engine_repo "$repo" || return 0
+  current_head="$(merge_pr_head_sha "$pr")" || {
+    merge_pr_refuse "$pr" 'could not read the PR head for the engine-tests merge gate'
+    return 1
+  }
+  if [[ "$current_head" != "$head_sha" ]]; then
+    merge_pr_refuse "$pr" "PR head $current_head does not match requested SHA $head_sha" 'refresh the candidate head, then retry'
+    return 1
+  fi
+  checks_json="$(gh pr checks "$pr" --repo "$repo" --json name,bucket,link 2>/dev/null)" || checks_json=
+  if ! merge_pr_checks_valid "$checks_json"; then
+    checks_json="$(merge_pr_checks_rest "$pr" 2>/dev/null)" || checks_json=
+  fi
+  if ! merge_pr_checks_valid "$checks_json"; then
+    merge_pr_refuse "$pr" 'could not read PR checks for the engine-tests merge gate'
+    return 1
+  fi
+  merge_pr_gate_ci_ok "$pr" "$checks_json" true '[]' "$head_sha"
 }
 
 # A merged PR's own CI proves nothing the main run will not, and it holds hosted slots through a merge burst.
@@ -609,7 +724,7 @@ merge_pr_cancel_ci() {
 
 # GraphQL gh pr merge refused: squash over REST pinned to the head read here, then drop the head ref. A PR closed meanwhile is a stop.
 merge_pr_squash() {
-  local pr="$1" sha="$2" LAND_MERGE_PR_REFUSAL=1; [[ "$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" != closed ]] || { merge_pr_refuse "$pr" 'closed after the lane read it; reopen it to land (11-19: #1283 merged 49 s after its close)'; return 1; }
+  local pr="$1" sha="$2" LAND_MERGE_PR_REFUSAL=1 LAND_ENGINE_PR_CI_GATE_PASSED_HEAD="${MERGE_PR_ENGINE_CI_GATE_PASSED_HEAD:-}"; [[ "$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" != closed ]] || { merge_pr_refuse "$pr" 'closed after the lane read it; reopen it to land (11-19: #1283 merged 49 s after its close)'; return 1; }
   LAND_MERGE_REST_FALLBACK=1 land_merge_pr "$pr" "$sha" --delete-branch || return 1
 }
 
@@ -700,7 +815,7 @@ merge_pr_unreported_checks_pending() {
 }
 
 merge_pr_checks_and_merge() {
-  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false repo_name repo_json repo_lookup_error_file repo_lookup_error
+  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false MERGE_PR_ENGINE_CI_GATE_PASSED_HEAD='' repo_name repo_json repo_lookup_error_file repo_lookup_error
   local repo_lookup_command='gh api "repos/{owner}/{repo}" | jq -er full_name'
   local -x GH_REPO="${GH_REPO:-}"
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
@@ -813,7 +928,8 @@ merge_pr_checks_and_merge() {
   fi
   merge_pr_test_receipt_ok "$pr" "$is_engine_repo" "$gate_sha" "$receipt_excluded" || return 1
   merge_pr_size_ok "$pr" || return 1
-  [[ "$is_engine_repo" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
+  merge_pr_gate_ci_ok "$pr" "$checks_json" "$is_engine_repo" "$receipt_excluded" "$gate_sha" || return 1
+  [[ "$is_engine_repo" != true ]] || MERGE_PR_ENGINE_CI_GATE_PASSED_HEAD="$gate_sha"
   [[ "$is_engine_repo" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
   [[ "$is_engine_repo" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
   [[ "$is_engine_repo" == true ]] || merge_pr_review_family_ok "$pr" || return 1
@@ -850,5 +966,10 @@ merge_pr_gate() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  merge_pr_checks_and_merge "$@"
+  if [[ "${1:-}" == --check-engine-ci ]]; then
+    shift
+    merge_pr_check_engine_ci "$@"
+  else
+    merge_pr_checks_and_merge "$@"
+  fi
 fi

@@ -1861,6 +1861,15 @@ pipeline_system_hand_external_pr_conclusion() {
       echo "issue-pipeline: external factory PR #$pr_number for #$n is not cleanly mergeable; dispatching hand repair" >&2
       return 3
     fi
+    if land_engine_pr_ci_gate "$pr_number" "$head_sha" "$INFRA"; then
+      :
+    else
+      case "$?" in
+        75) echo "issue-pipeline: PR #$pr_number engine CI pending; hold for retry" >&2; return 0 ;;
+        76) echo "issue-pipeline: PR #$pr_number engine CI failed or cancelled; send for repair" >&2; return 3 ;;
+        *) echo "issue-pipeline: PR #$pr_number engine CI unreadable; leave open" >&2; return 2 ;;
+      esac
+    fi
     gh pr merge "$pr_number" --repo "$INFRA" --squash --delete-branch \
       --match-head-commit "$head_sha" || merge_status=$?
     pr_json="$(gh pr view "$pr_number" --repo "$INFRA" \

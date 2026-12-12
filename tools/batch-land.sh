@@ -6,6 +6,7 @@ REPO=${BATCH_REPO:-ZenoWangzy/zenoforge}
 WORKFLOW=${BATCH_WORKFLOW:-engine-tests}
 POLL_SECONDS=${BATCH_POLL_SECONDS:-60}
 POLL_MAX=${BATCH_POLL_MAX:-240}
+merge_pr_script=${BATCH_MERGE_PR_SCRIPT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/merge-pr.sh}
 
 dry=0
 prs=()
@@ -30,7 +31,7 @@ if ((dry)); then
   for n in "${prs[@]}"; do echo "DRY-RUN: git merge ${head_of[$n]}  # PR #$n into $batch"; done
   echo "DRY-RUN: git push origin $batch; gh workflow run $WORKFLOW -R $REPO --ref $batch"
   for n in "${prs[@]}"; do
-    echo "DRY-RUN: gh pr merge $n -R $REPO --squash --delete-branch --match-head-commit ${head_of[$n]}"
+    echo "DRY-RUN: GH_REPO=$REPO bash tools/merge-pr.sh $n ${head_of[$n]}"
   done
   echo "DRY-RUN: red batches are bisected at run time; the bisection is not simulated"
   exit 0
@@ -85,9 +86,16 @@ try_batch() {
 }
 
 land() {
-  local n ids id
+  local n ids id merge_output
   for n in "$@"; do
-    gh pr merge "$n" -R "$REPO" --squash --delete-branch --match-head-commit "${head_of[$n]}"
+    if merge_output="$(GH_REPO="$REPO" bash "$merge_pr_script" "$n" "${head_of[$n]}" 2>&1)"; then
+      [[ -z "$merge_output" ]] || printf '%s\n' "$merge_output"
+    else
+      [[ -z "$merge_output" ]] || printf '%s\n' "$merge_output" >&2
+      echo "batch-land: PR #$n was not merged by tools/merge-pr.sh; left open for retry" >&2
+      SKIPPED+=("$n")
+      continue
+    fi
     MERGED+=("$n")
     ids=$(gh run list -R "$REPO" --branch "${ref_of[$n]}" --status queued --json databaseId --jq '.[].databaseId')
     for id in $ids; do gh run cancel "$id" -R "$REPO"; done
@@ -112,5 +120,5 @@ bisect() {
 }
 
 bisect "${prs[@]}"
-echo "batch-land: merged ${MERGED[*]:-none}; skipped (conflict) ${SKIPPED[*]:-none}; bad (red) ${BAD[*]:-none}"
+echo "batch-land: merged ${MERGED[*]:-none}; skipped ${SKIPPED[*]:-none}; bad (red) ${BAD[*]:-none}"
 ((${#BAD[@]} == 0 && ${#SKIPPED[@]} == 0))
