@@ -97,6 +97,10 @@ if grep -qE '^Kind: read-only[[:space:]]*$' "$prompt"; then
   brief_read_only=1
   brief_report=$(sed -n 's/^Report: //p' "$prompt" | head -1)
 fi
+brief_roi_skip=0
+if grep -qE '^ROI: skip[[:space:]]*$' "$prompt"; then
+  brief_roi_skip=1
+fi
 if (( brief_read_only )); then
   scratch_ancestor=$S
   while [[ ! -d $scratch_ancestor ]]; do
@@ -145,6 +149,8 @@ roi_run=''
 worker_owner_pid=$BASHPID
 if (( brief_read_only )); then
   printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
+elif (( brief_roi_skip )); then
+  printf '[%s] ROI skipped; reason=brief ROI: skip\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
 else
   roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
   [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
