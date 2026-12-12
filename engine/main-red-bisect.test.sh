@@ -167,7 +167,10 @@ case "${1:-} ${2:-}" in
     esac
     ;;
   "issue view")
-    if [[ " $* " == *" --json number,title,body,state,labels "* ]]; then
+    if [[ " $* " == *" --json state,body "* ]]; then
+      jq -cn --arg state "${FAKE_ISSUE_STATE:-CLOSED}" --rawfile body "$state/incident-issue-body" \
+        '{state:$state,body:$body}'
+    elif [[ " $* " == *" --json number,title,body,state,labels "* ]]; then
       jq -cn --argjson number "$3" --rawfile body "$state/created-issue-body" \
         '{number:$number,title:"Main red streak incident",body:$body,state:"OPEN",labels:[{name:"pipeline-system"},{name:"ready-for-agent"}]}'
     else
@@ -175,7 +178,16 @@ case "${1:-} ${2:-}" in
     fi
     exit 0 ;;
   "issue reopen") printf 'reopen %s\n' "$3" >> "$state/actions.log"; exit 0 ;;
-  "issue edit") printf 'edit %s %s\n' "$3" "$*" >> "$state/actions.log"; exit 0 ;;
+  "issue edit")
+    printf 'edit %s %s\n' "$3" "$*" >> "$state/actions.log"
+    body_file=""
+    previous=""
+    for arg in "$@"; do
+      [[ "$previous" != --body-file ]] || body_file="$arg"
+      previous="$arg"
+    done
+    [[ -z "$body_file" ]] || cp "$body_file" "$state/incident-issue-body"
+    exit 0 ;;
   "issue comment")
     issue_number="$3"
     body_file=""
@@ -184,7 +196,10 @@ case "${1:-} ${2:-}" in
       shift
     done
     printf 'issue comment %s\n' "$issue_number" >> "$state/actions.log"
-    [ -n "$body_file" ] && cat "$body_file" >> "$state/actions.log"
+    if [ -n "$body_file" ]; then
+      cat "$body_file" >> "$state/actions.log"
+      cat "$body_file" >> "$state/incident-issue-comments"
+    fi
     exit 0 ;;
   "pr list")
     if [[ " $* " == *" --json number,files "* ]]; then cat "$state/open-prs.json"; fi
@@ -197,6 +212,8 @@ chmod +x "$FAKE_BIN/gh"
 printf '{}' > "$FAKE_GH_STATE/per-sha-runs.json"
 printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/pipeline-suites-runs.json"
 printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/engine-test-runs.json"
+printf 'Prior issue context.\n' > "$FAKE_GH_STATE/incident-issue-body"
+: > "$FAKE_GH_STATE/incident-issue-comments"
 printf '[]\n' > "$FAKE_GH_STATE/open-prs.json"
 
 main_runs() { # <green-conclusion> <red-conclusion> [red run_attempt] -> completed-runs.json
@@ -349,6 +366,19 @@ assert_contains "the culprit's ticket gets the bisect evidence" "$CALLS" "issue 
 assert_contains "the evidence names the culprit commit" "$CALLS" "$CULPRIT_SHA"
 assert_contains "the evidence links the revert PR" "$CALLS" "#6001"
 assert_contains "the closed ticket is reopened" "$CALLS" "reopen 4102"
+REVERT_SHA="$(session_json | jq -r .revert_head)"
+assert_contains "the original ticket gets a persisted incident class" "$(cat "$FAKE_GH_STATE/incident-issue-comments")" \
+  "zf-revert-incident-class:v1:$REVERT_SHA:"
+assert_eq "incident recording leaves the issue body untouched" 'Prior issue context.' \
+  "$(<"$FAKE_GH_STATE/incident-issue-body")"
+assert_contains "the original ticket gets the incident label" "$CALLS" "--add-label incident"
+INCIDENT_RECORD="$(grep -o "zf-revert-incident-class:v1:$REVERT_SHA:[A-Za-z0-9+/=]*" \
+  "$FAKE_GH_STATE/incident-issue-comments" | cut -d: -f4 | base64 -d)"
+assert_eq "the incident class stores the original ticket" 4102 "$(jq -r .issue <<< "$INCIDENT_RECORD")"
+assert_eq "the incident class stores the culprit SHA" "$CULPRIT_SHA" "$(jq -r .culprit_sha <<< "$INCIDENT_RECORD")"
+assert_eq "the incident class stores the confirmed revert SHA" "$REVERT_SHA" "$(jq -r .revert_sha <<< "$INCIDENT_RECORD")"
+assert_eq "the incident class stores the failed run id" 501 "$(jq -r .run_id <<< "$INCIDENT_RECORD")"
+assert_eq "the incident class stores the changed source path" fixture-3.txt "$(jq -r '.source_paths[0]' <<< "$INCIDENT_RECORD")"
 assert_eq "the issue ledger returns to implementation" ready-for-agent "$(jq -r .state "$STATE_DIR/4102.json")"
 assert_eq "the issue ledger resets the implement attempt budget" 0 "$(jq -r .attempts "$STATE_DIR/4102.json")"
 # Naming a culprit does not open the ordinary merge gate; only the revert PR

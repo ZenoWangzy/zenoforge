@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { escapeTestCommand } from './mac-autopilot/scheduler.d/escape-suite-runner.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -75,6 +76,83 @@ function runFixture(options) {
     rmSync(fixture.repo, { recursive: true, force: true });
     throw error;
   }
+}
+
+function replayHistoricalRevert(revert, head, escapeTest) {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'revert-catch-candidate-'));
+  const candidate = join(tempRoot, 'worktree');
+  const registry = '.zenoforge/state/escape-suites.json';
+  try {
+    execFileSync('git', ['-C', root, 'worktree', 'add', '--detach', candidate, revert], { stdio: 'pipe' });
+    for (const path of [registry, escapeTest]) {
+      const destination = join(candidate, path);
+      mkdirSync(destination.slice(0, destination.lastIndexOf('/')), { recursive: true });
+      writeFileSync(destination, git(root, 'show', head + ':' + path));
+    }
+    execFileSync('git', ['-C', candidate, 'add', '--', registry, escapeTest], { stdio: 'pipe' });
+    execFileSync('git', [
+      '-C', candidate,
+      '-c', 'user.name=Revert test fixture',
+      '-c', 'user.email=revert-test@example.invalid',
+      'commit', '-m', 'Add registered escape test to historical candidate',
+    ], { stdio: 'pipe' });
+  } catch (error) {
+    try {
+      execFileSync('git', ['-C', root, 'worktree', 'remove', '--force', candidate], { stdio: 'ignore' });
+    } catch {}
+    rmSync(tempRoot, { recursive: true, force: true });
+    throw error;
+  }
+  const candidateHead = git(candidate, 'rev-parse', 'HEAD');
+  const cleanup = () => {
+    execFileSync('git', ['-C', root, 'worktree', 'remove', '--force', candidate], { stdio: 'ignore' });
+    rmSync(tempRoot, { recursive: true, force: true });
+  };
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const child = spawn('bash', [
+      join(root, 'tools', 'measure-revert-catchability.sh'),
+      revert,
+      '--head', candidateHead,
+      '--test', escapeTest,
+    ], { cwd: candidate, env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    child.once('error', (error) => {
+      try {
+        cleanup();
+      } catch (cleanupError) {
+        reject(cleanupError);
+        return;
+      }
+      reject(error);
+    });
+    child.once('close', (status) => {
+      try {
+        cleanup();
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      resolve({ status, stdout, stderr });
+    });
+  });
+}
+
+function ensureOriginMainHistory(repo, commits) {
+  const isAncestor = (commit) => spawnSync('git', [
+    '-C', repo, 'merge-base', '--is-ancestor', commit, 'origin/main',
+  ], { encoding: 'utf8' }).status === 0;
+  if (commits.every(isAncestor)) return;
+  const shallow = git(repo, 'rev-parse', '--is-shallow-repository') === 'true';
+  const args = ['-C', repo, 'fetch', '--no-tags'];
+  if (shallow) args.push('--unshallow');
+  args.push('origin', '+refs/heads/main:refs/remotes/origin/main');
+  execFileSync('git', args, { stdio: 'pipe' });
+  assert.ok(commits.every(isAncestor), 'historical reverts are not reachable from origin/main after fetching main history');
 }
 
 test('prints caught and names the test that went red after reapplication', () => {
@@ -155,5 +233,67 @@ test('reports not caught when the registered PR escape test already fails on cur
     assert.match(result.stderr, /Escape test fails on current origin\/main: engine\/sample\.test\.sh rc=1/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('fetches complete origin/main history before replaying historical reverts', () => {
+  const { repo, revert, head } = makeFixture({ red: true, registeredTest: true });
+  const remote = mkdtempSync(join(tmpdir(), 'revert-catch-origin-'));
+  try {
+    execFileSync('git', ['init', '--bare', '-q', '-b', 'main', remote]);
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'push', '--quiet', 'origin', `${head}:refs/heads/main`);
+    git(repo, 'update-ref', 'refs/remotes/origin/main', head);
+    writeFileSync(join(repo, '.git', 'shallow'), `${head}\n`);
+    assert.equal(git(repo, 'rev-parse', '--is-shallow-repository'), 'true');
+    const shallowReplay = spawnSync('bash', [
+      join(root, 'tools/measure-revert-catchability.sh'),
+      revert,
+      '--head', head,
+      '--test', 'engine/sample.test.sh',
+    ], { cwd: repo, encoding: 'utf8' });
+    assert.equal(shallowReplay.status, 64);
+    assert.match(shallowReplay.stderr, /Commit is not on origin\/main/);
+    ensureOriginMainHistory(repo, [revert]);
+    assert.equal(git(repo, 'rev-parse', '--is-shallow-repository'), 'false');
+    assert.equal(spawnSync('git', [
+      '-C', repo, 'merge-base', '--is-ancestor', revert, 'origin/main',
+    ]).status, 0);
+    const replay = spawnSync('bash', [
+      join(root, 'tools/measure-revert-catchability.sh'),
+      revert,
+      '--head', head,
+      '--test', 'engine/sample.test.sh',
+    ], { cwd: repo, encoding: 'utf8' });
+    assert.equal(replay.status, 0, replay.stderr);
+    assert.equal(replay.stdout, 'caught\n');
+  } finally {
+    rmSync(remote, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('all six #2096 reverts are caught by their registered property tests', { timeout: 1_200_000 }, async () => {
+  const head = git(root, 'rev-parse', 'HEAD');
+  const fixtures = [
+    ['d4183450af948909b9937729259deb8637c90012', 'engine/land-admit-cache-property.test.mjs'],
+    ['aaa8a9eeab0730295227f6c653bfd1eab1e0b5e6', 'engine/land-admit-cache-property.test.mjs'],
+    ['5f33deb942440f77f8ad20a0938df6c0aaaf0d8f', 'engine/lib.d/transport-wrapper-property.test.mjs'],
+    ['c32ddb5ae86e6f64c97e6e60b6db7cdc79aade64', 'engine/lib.d/transport-wrapper-property.test.mjs'],
+    ['d325c25d9014265e72da15620c2c326a25d41802', 'engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs'],
+    ['a62e7b746134627c2930bf13bf1baa23144ffc4d', 'engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs'],
+  ];
+  ensureOriginMainHistory(root, fixtures.map(([revert]) => revert));
+  for (const [, escapeTest] of fixtures) {
+    assert.ok(escapeTestCommand(root, head, escapeTest), `registered escape test ${escapeTest}`);
+  }
+  const results = await Promise.all(fixtures.map(([revert, escapeTest]) => replayHistoricalRevert(revert, head, escapeTest)));
+  for (let index = 0; index < fixtures.length; index += 1) {
+    const [revert, escapeTest] = fixtures[index];
+    const result = results[index];
+    const details = `revert ${revert}: ${result.stderr}`;
+    assert.ok(result.status === 0, details);
+    assert.ok(result.stdout === 'caught\n', details);
+    assert.ok(result.stderr.includes(`tests went red: ${escapeTest} rc=`), details);
   }
 });
