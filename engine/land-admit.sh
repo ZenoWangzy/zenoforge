@@ -229,7 +229,10 @@ land_merge_lane_assert() {
 land_engine_pr_ci_gate() {
   local pr="${1:-}" head_sha="${2:-}" repo="${3:-${GH_REPO:-${REPO:-${ZF_REPO:-}}}}"
   local engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" root="${ZF_REPO_DIR:-}" gate_script output status
-  [[ -n "$repo" && "${repo,,}" == "${engine_repo,,}" ]] || return 0
+  if [[ -z "$repo" ]]; then
+    repo="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" && [[ -n "$repo" ]] || return 1
+  fi
+  [[ "${repo,,}" == "${engine_repo,,}" ]] || return 0
   if declare -F merge_pr_gate_ci_ok >/dev/null \
     && [[ "${LAND_MERGE_PR_REFUSAL:-}" == 1 && "${LAND_ENGINE_PR_CI_GATE_PASSED_HEAD:-}" == "$head_sha" ]]; then
     return 0

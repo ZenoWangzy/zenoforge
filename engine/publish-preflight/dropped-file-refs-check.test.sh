@@ -36,4 +36,9 @@ out=$(run 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: unreferenc
 ln -s "$t/gone/.gitnexus-next.h1zEIc" "$t/new/.gitnexus-next.h1zEIc"
 ln -s "$t/gone/release.sh" "$t/new/release.sh"
 out=$(run 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: dangling link: $out"; exit 1; }
+bl="$test_env_root/dropped-boundary"; mkdir -p "$bl/base/engine/mac-autopilot" "$bl/new/engine/mac-autopilot"
+printf 'zenoforge_sha=%s\n' "$engine_sha" > "$bl/new/BUILD-INFO"
+echo 'echo watch' > "$bl/base/engine/mac-autopilot/zombie-watch.sh"
+printf '%s\n' 'echo myzombie-watch.sh' 'echo zombie-watch.sh.bak' > "$bl/new/engine/mac-autopilot/keep.sh"
+out=$(python3 -I "$here/dropped-file-refs-check.py" "$bl/base" "$bl/new" 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: substring or dotted name counted as a reference: $out"; exit 1; }
 echo "dropped-file-refs-check.test.sh: PASS"

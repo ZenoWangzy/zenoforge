@@ -112,7 +112,7 @@ engine_batch_land() {
   script="$(jqf -r '.engine_batch_land.merge_script // empty' <<<"$CFG")"
   limit="$(jqf -r '.engine_batch_land.limit_seconds // 240' <<<"$CFG")"; [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=240
   max_prs="$(jqf -r '.engine_batch_land.max_per_pass // 5' <<<"$CFG")"; [[ "$max_prs" =~ ^[1-9][0-9]*$ ]] || max_prs=5
-  mtimeout="$(jqf -r '.engine_batch_land.merge_timeout_seconds // 560' <<<"$CFG")"; [[ "$mtimeout" =~ ^[1-9][0-9]*$ ]] || mtimeout=560
+  mtimeout="$(jqf -r '.engine_batch_land.merge_timeout_seconds // 900' <<<"$CFG")"; [[ "$mtimeout" =~ ^[1-9][0-9]*$ ]] || mtimeout=900
   if [[ ! -f "$script" ]]; then
     say "engine batch land: merge_script ${script:-unset} is missing; nothing landed"
     return 0

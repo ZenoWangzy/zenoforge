@@ -51,9 +51,10 @@ fi
 
 merge_pr_refuse() { local fix="${3:-}" refusal_class=fix reason="${2,,}"
   case "$reason" in
-    'parallel rebase'*|'lock held'*|'lock is held'*|'lock busy'*|'merge lock held'*|'merge lock is held'*|'merge lock busy'*|'merge in progress'*|'merge is in progress'*|'another merge'*|'pr head changed before the pin dry run'*) refusal_class=contention ;;
+    'parallel rebase'*|'lock held'*|'lock is held'*|'lock busy'*|'merge lock held'*|'merge lock is held'*|'merge lock busy'*|'merge in progress'*|'merge is in progress'*|'another merge'*|'pr head changed before the pin dry run'*|'pr head changed before the engine artifact preflight'*) refusal_class=contention ;;
+    *'live engine artifact is unavailable'*|*'artifact preflight timed out'*|*'required target configuration preflight failed'*) refusal_class=transient; : "${fix:=host side: fix the live engine artifact or target configuration on this host; the worker must not change code; retry once the host is fixed}" ;;
     'could not'*|cannot*) refusal_class=transient; : "${fix:=retry; if it repeats check gh auth status, the network and the checkout path}" ;;
-    *) if [[ "$reason" == *'waits for PR CI:'* ]] || [[ "$reason" == *'pending checks:'* && "$reason" != *'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
+    *) if [[ "$reason" == *'waits for pr ci:'* ]] || [[ "$reason" == *'pending checks:'* && "$reason" != *'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
   esac
   printf 'refusing to merge PR #%s: %s%s\n' "$1" "$2" "${fix:+; fix: $fix}" >&2
   printf 'refuse:merge-pr:%s\n' "$refusal_class" >&2
@@ -303,9 +304,9 @@ merge_pr_ci_green_check_count() {
     def excluded_name($name): any($excluded[]; . == $name);
     def check_unlisted:
       . as $check | ($check.name // $check.context) as $name
-      | (($protect_engine_tests == "true" and $check.workflowName == "engine-tests") or (excluded_name($name) | not));
+      | (($protect_engine_tests == "true" and ($check.workflowName == "engine-tests" or $check.workflowName == "cli-tests")) or (excluded_name($name) | not));
     def required_unlisted:
-      . as $need | (($protect_engine_tests == "true" and $need.workflow == "engine-tests") or (excluded_name($need.name) | not));
+      . as $need | (($protect_engine_tests == "true" and ($need.workflow == "engine-tests" or $need.workflow == "cli-tests")) or (excluded_name($need.name) | not));
     def job_unlisted: ($protect_engine_tests == "true" or (excluded_name(.name) | not));
     def completed_success:
       if .__typename == "CheckRun" then

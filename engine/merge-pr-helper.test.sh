@@ -118,6 +118,12 @@ assert_refusal_class 'merge lock held by another lane' contention \
 assert_refusal_class 'another merge is in progress' contention \
   'refusing to merge PR #17: another merge is in progress'
 assert_refusal_class 'pending checks: x' pending 'refusing to merge PR #17: pending checks: x'
+assert_refusal_class 'engine PR waits for PR CI: missing required checks: cli' pending \
+  'refusing to merge PR #17: engine PR waits for PR CI: missing required checks: cli'
+assert_refusal_class 'selected sha=0123: live engine artifact is unavailable' transient \
+  'refusing to merge PR #17: selected sha=0123: live engine artifact is unavailable; fix: host side: fix the live engine artifact or target configuration on this host; the worker must not change code; retry once the host is fixed'
+assert_refusal_class 'PR head changed before the engine artifact preflight' contention \
+  'refusing to merge PR #17: PR head changed before the engine artifact preflight'
 assert_refusal_class 'missing required checks: x' fix 'refusing to merge PR #17: missing required checks: x'
 assert_refusal_class 'failed checks are blocked while another check is in progress' fix \
   'refusing to merge PR #17: failed checks are blocked while another check is in progress'
@@ -826,6 +832,7 @@ expect_receipt_refusal 'skipped required suite' 'failed checks: suites (3)'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set cli COMPLETED SKIPPED
 expect_receipt_refusal 'skipped required cli' 'failed checks: cli'
+(ci_set cli COMPLETED FAILURE; ZF_MERGE_OVERRIDE=cli expect_receipt_refusal 'cli-tests failure cannot be overridden by check name' 'failed checks: cli')
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED FAILURE
 rm -f "$receipt_dir/$rsha"
