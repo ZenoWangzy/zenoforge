@@ -28,8 +28,10 @@ export PATH="$script_dir/../gh-measure/bin:$PATH"
 
 "$script_dir/../gh-measure/bin/gh" success >/dev/null 2>&1
 measure_snapshot="$(gh_measure_snapshot)"
-for _ in 1 2 3 4 5; do "$script_dir/../gh-measure/bin/gh" fail >/dev/null 2>&1 || :; done
-first="$(tail -n 5 "$ZF_GH_MEASURE_FILE" | head -1 | cut -f1)"
+"$script_dir/../gh-measure/bin/gh" fail >/dev/null 2>&1 || :
+mv "$ZF_GH_MEASURE_FILE" "$ZF_GH_MEASURE_FILE.1"
+for _ in 1 2 3 4; do "$script_dir/../gh-measure/bin/gh" fail >/dev/null 2>&1 || :; done
+first="$(tail -n 1 "$ZF_GH_MEASURE_FILE.1" | cut -f1)"
 log_gh_service_unreachable "$measure_snapshot"
 grep -Fq "GitHub unreachable from this service: 5/5 gh calls failed since $first, last error other" "$LOG" \
   || fail 'five consecutive gh failures did not produce the service-unreachable say line'

@@ -26,21 +26,17 @@ def is_failure(row):
     return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
 
 
-def service_failures(path, unit, file_snapshot):
-    if not unit or unit == "?":
-        return ""
-    try:
-        device, inode, offset = (int(value) for value in file_snapshot.split(":"))
-    except ValueError:
-        return ""
-    recent = []
+def service_rows(path, unit, offset, identity=None):
     try:
         with open(path, encoding="utf-8", errors="replace") as calls:
             current = os.fstat(calls.fileno())
-            if (device, inode) != (current.st_dev, current.st_ino) or offset > current.st_size:
+            if identity and (identity != (current.st_dev, current.st_ino)):
+                return None
+            if offset < 0 or offset > current.st_size:
                 offset = 0
             calls.seek(offset)
-            for index, line in enumerate(calls):
+            rows = []
+            for line in calls:
                 row = line.rstrip("\n").split("\t")
                 if len(row) < 7 or row[1] != unit or not row[5].lstrip("-").isdigit():
                     continue
@@ -48,14 +44,30 @@ def service_failures(path, unit, file_snapshot):
                     at = datetime.fromisoformat(row[0].replace("Z", "+00:00")).timestamp()
                 except ValueError:
                     continue
-                recent.append((at, index, row))
+                rows.append((at, row))
+            return rows
     except OSError:
+        return None
+
+
+def service_failures(path, unit, file_snapshot):
+    if not unit or unit == "?":
         return ""
-    if len(recent) < MIN_RECENT_CALLS or any(not is_failure(row) for _, _, row in recent):
+    try:
+        device, inode, offset = (int(value) for value in file_snapshot.split(":"))
+    except ValueError:
         return ""
-    recent.sort(key=lambda item: (item[0], item[1]))
-    first = recent[0][2][0]
-    last = recent[-1][2]
+    identity = (device, inode)
+    recent = service_rows(path, unit, offset, identity)
+    if recent is None:
+        rotated = service_rows(path + ".1", unit, offset, identity)
+        current = service_rows(path, unit, 0)
+        recent = (rotated or []) + (current or [])
+    recent.sort(key=lambda item: item[0])
+    if len(recent) < MIN_RECENT_CALLS or any(not is_failure(row) for _, row in recent):
+        return ""
+    first = recent[0][1][0]
+    last = recent[-1][1]
     error_class = last[7] if len(last) > 7 and last[7] else "other"
     count = len(recent)
     return f"{count}/{count} gh calls failed since {first}, last error {error_class}"
