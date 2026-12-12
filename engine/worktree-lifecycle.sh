@@ -11,7 +11,9 @@ MANIFEST="${ZF_WORKTREE_CLEANUP_MANIFEST:-$NIGHT/worktree-cleanup-manifest.txt}"
 AGENTS_FILE="${ZF_HAND_AGENTS_FILE:-$NIGHT/agents.txt}"
 REPO=""; REPO_ROOT=""
 REAP_REMOTE_HEADS=""
-_WORKTREE_LIFECYCLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"; source "$_WORKTREE_LIFECYCLE_DIR/proc.sh"
+_WORKTREE_LIFECYCLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$_WORKTREE_LIFECYCLE_DIR/lib.d/worktree-cleanup-manifest.sh"
+source "$_WORKTREE_LIFECYCLE_DIR/proc.sh"
 [[ -r "$_WORKTREE_LIFECYCLE_DIR/night/hand-exit-handoff.sh" ]] && source "$_WORKTREE_LIFECYCLE_DIR/night/hand-exit-handoff.sh"
 REPO_NAME=""
 ACTIVE_UNITS=""
@@ -152,20 +154,6 @@ refresh_origin() {
 }
 
 pid_start_ticks() { pid_start_id "$1"; }
-
-manifest_record() {
-  local action="$1" name="$2" head="$3" detail="${4:-}"
-  mkdir -p -- "$(dirname -- "$MANIFEST")" || return 1
-  exec 9>>"$MANIFEST" || return 1
-  flock -x 9 || return 1
-  if [ ! -s "$MANIFEST" ]; then
-    printf 'time_utc\taction\tname\thead_sha\tdetail\n' >&9 || return 1
-  fi
-  printf '%s\t%s\t%s\t%s\t%s\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$action" "$name" "$head" "$detail" >&9 || return 1
-  flock -u 9 || true
-  exec 9>&-
-}
 
 record_kept_worktree() {
   local target="$1" head="$2" reason="$3"
