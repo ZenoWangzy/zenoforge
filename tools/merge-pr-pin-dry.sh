@@ -22,7 +22,7 @@ merge_pr_override_conflict() {
 }
 
 merge_pr_pin_dry_ok() (
-  local pr="$1" head_sha="$2" root ref fetched output home live_engine_link live_artifact main_sha current_main ls_remote_status artifact_root candidate_artifact target_config_output target_config_reason dropped_output dropped_reason
+  local pr="$1" head_sha="$2" root ref fetched output home live_engine_link live_artifact main_sha current_main ls_remote_status artifact_root candidate_artifact target_config_output target_config_reason dropped_output dropped_reason live_sha live_base
   root="$(merge_pr_root)" || { merge_pr_refuse "$pr" 'cannot find the engine repository for artifact preflight'; return 1; }
   land_script_dir="$root/engine"
   if [[ ! -r "$land_script_dir/land-direct-main-policy.sh" ]] || ! source "$land_script_dir/land-direct-main-policy.sh"; then
@@ -81,7 +81,18 @@ merge_pr_pin_dry_ok() (
     merge_pr_refuse "$pr" "pin-build: required target configuration preflight failed: $target_config_reason" 'host side: the live target configuration on this host lacks a required key or cannot be read; fix it on the host, the worker must not change code'
     return 1
   fi
-  if ! dropped_output="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_artifact" "$candidate_artifact" 2>&1)"; then
+  live_sha="$(sed -n 's/^engine_sha=//p' "$live_artifact/BUILD-INFO" 2>/dev/null | head -n 1)"
+  [[ -n "$live_sha" ]] || live_sha="$(sed -n 's/^zenoforge_sha=//p' "$live_artifact/BUILD-INFO" 2>/dev/null | head -n 1)"
+  if [[ ! "$live_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    merge_pr_refuse "$pr" "selected sha=$head_sha: live engine artifact BUILD-INFO records no engine SHA" 'check the live engine artifact BUILD-INFO'
+    return 1
+  fi
+  live_base="$artifact_root/live-$live_sha"
+  if ! { git -C "$root" archive --format=tar -o "$live_base.tar" "$live_sha" engine && mkdir -p "$live_base" && tar -x -f "$live_base.tar" -C "$live_base"; }; then
+    merge_pr_refuse "$pr" "could not read live engine $live_sha from git for the dropped-file check" 'retry; if it repeats, check the engine repository has the live commit'
+    return 1
+  fi
+  if ! dropped_output="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_base" "$candidate_artifact" 2>&1)"; then
     dropped_reason="$(grep -m1 '^dropped-file-refs-check: ' <<<"$dropped_output" || tail -n 1 <<<"$dropped_output")"
     [[ -n "$dropped_reason" ]] || dropped_reason='dropped-file-refs-check: check failed without a diagnostic'
     merge_pr_refuse "$pr" "$dropped_reason" 'restore the dropped engine file or remove the remaining reference, then push and retry'

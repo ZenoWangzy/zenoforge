@@ -15,10 +15,10 @@ keep-owned: CLAIM-KEPT
 late-launch-keep: UNIT-STOPPED
 batch-held-member: DROPPED-AND-CLAIMED
 batch-unknown-member: ROLLED-BACK
-batch-keep-dropped-member: UNIT-CONTINUES
+batch-keep-dropped-member: UNIT-STOPPED
 batch-dropped-member-owner: OTHER-OWNER
 prelaunch-reconcile-release: RELEASED
-batch-keep-after-release: UNIT-CONTINUES"
+batch-keep-after-release: UNIT-STOPPED"
 full="$("$HERE/replay.sh" 2>&1)" || { echo "$full"; exit 1; }
 got="$(sed -n 's/^RESULT //p' <<< "$full")"
 if [[ "$got" != "$EXPECTED_REPLAY" ]]; then

@@ -12,7 +12,7 @@ live="$agent/engine-live"
 capture_root="$fixture/version"
 mkdir -p "$fixture/bin" "$fixture/tmp" "$engine_repo/engine" "$snapshot/build/pack/scripts/agent" \
   "$snapshot/skills/synthetic-code-review" "$snapshot/skills/web-advisor-provider" \
-  "$agent/engine-versions"
+  "$agent/engine-versions" "$agent/checkout/scripts"
 export TMPDIR="$fixture/tmp" PATH="$fixture/bin:$PATH"
 
 cleanup_fixture() {
@@ -193,7 +193,7 @@ wait_for_report() {
 
 setup_live() {
   local home="$1"
-  mkdir -p "$home/engine-versions/$old_engine/engine"
+  mkdir -p "$home/engine-versions/$old_engine/engine" "$home/checkout/scripts"
   printf 'zenoforge_sha=%s\nid=%s\n' "$old_engine" "$old_engine" > "$home/engine-versions/$old_engine/BUILD-INFO"
   printf 'supervisor_inbox_append_once() { printf "%%s\\n" "$2" >> "$AGENT_HOME/supervisor-inbox"; }\n' \
     > "$home/engine-versions/$old_engine/engine/lib.sh"

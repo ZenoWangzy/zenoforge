@@ -55,8 +55,9 @@ auto_pin_reseed_active() {
   seed_rec=$(jq -r '.seed // empty' "$ZF_STATE_HOME/engine-pin-configs/$active/build.json" 2>/dev/null || true)
   seed_now=$(git -C "$target" log -1 --format=%H -- .zenoforge 2>/dev/null || true)
   [[ -n "$seed_now" && "$seed_now" != "$seed_rec" ]] || return 0
+  bash "$C/tools/pin-reseed.sh" "$active" "$target" && return 0
+  echo "auto-pin: re-seed failed for active=$active" >&2
   bash "$C/tools/pin-reseed.sh" --check "$active" "$target" || true
-  bash "$C/tools/pin-reseed.sh" "$active" "$target" || echo "auto-pin: re-seed failed for active=$active" >&2
   return 0
 }
 

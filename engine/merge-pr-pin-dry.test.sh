@@ -25,7 +25,7 @@ ln -s "$live_artifact/engine" "$AGENT_HOME/engine-live"
 fail() { printf 'merge-pr-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
 
 git init -q -b main "$repo"
-for path in README.md engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/ordinary.sh \
+for path in README.md engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/ordinary.sh engine/skills/solve/SKILL.md engine/lib-tracked.sh \
   engine/mac-autopilot/health-standards.json engine/policies/default.yml engine/policies/multiline.json \
   tools/pin-vecta.sh tools/zf-pin-dry.sh tools/merge-pr.sh tools/quick-land.sh \
   .agents/skills/implement/SKILL.md .zenoforge/build.json .zenoforge/build/overrides.tsv \
@@ -33,9 +33,12 @@ for path in README.md engine/land-direct-main.sh engine/land-direct-main-policy.
   mkdir -p "$repo/$(dirname -- "$path")"
   printf 'base\n' > "$repo/$path"
 done
+printf 'source "$here/host-lease.sh"\nsource "$here/lib-tracked.sh"\n' > "$repo/engine/config.sh"
 cp "$MODEL_POLICY_TEST_REPO/engine/ci-target-config.mjs" "$MODEL_POLICY_TEST_REPO/engine/pack-dir.mjs" "$repo/engine/"
 git -C "$repo" add .
 git -C "$repo" commit -qm 'fixture base'
+base_sha="$(git -C "$repo" rev-parse HEAD)"
+printf 'engine_sha=%s\n' "$base_sha" > "$live_artifact/BUILD-INFO"
 git clone -q --bare "$repo" "$fixture/origin.git"
 git -C "$repo" remote add origin "$fixture/origin.git"
 git -C "$repo" fetch -q origin main:refs/remotes/origin/main
@@ -146,6 +149,7 @@ try_change() {
     for line in {1..8}; do printf 'echo step %s\n' "$line"; done >> "$repo/engine/bin/luna-ticket"
     printf 'source skills/solve/SKILL.md\n' >> "$repo/engine/bin/luna-ticket"
     git -C "$repo" add engine/bin/luna-ticket
+    git -C "$repo" rm -q engine/skills/solve/SKILL.md
   fi
   git -C "$repo" commit -qm 'fixture candidate'
   sha="$(git -C "$repo" rev-parse HEAD)"
@@ -282,5 +286,19 @@ fi
 grep -Fq 'engine main changed during the artifact preflight' "$fixture/moved.log" \
   || fail 'main advance during artifact preflight was not explained'
 grep -Fq "17 $sha" "$PIN_UPDATE_CALLS" || fail 'main advance did not route the checked head for update'
+
+git -C "$repo" fetch -q origin main
+printf 'host lease\n' > "$live_artifact/engine/host-lease.sh"
+if ! try_change README.md; then fail "a host-provided live file that config references was refused: $(cat "$fixture/result.log")"; fi
+rm -f "$live_artifact/engine/host-lease.sh"
+git -C "$repo" checkout -q -B tracked-drop origin/main
+git -C "$repo" rm -q engine/lib-tracked.sh
+git -C "$repo" commit -qm 'fixture drops a tracked file that is still referenced'
+sha="$(git -C "$repo" rev-parse HEAD)"
+git --git-dir="$fixture/origin.git" fetch -q "$repo" "$sha"
+git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$sha"
+: > "$PIN_GATE_CALLS"
+if merge_pr_pin_dry_ok 17 "$sha" >"$fixture/tracked.log" 2>&1; then fail 'a git-tracked file dropped while still referenced passed the dry run'; fi
+grep -Fq 'DROPPED but still referenced: lib-tracked.sh (referenced at config.sh:2)' "$fixture/tracked.log" || fail 'a git-tracked dropped reference was not refused by name'
 
 printf 'merge-pr-pin-dry.test.sh: every engine PR runs artifact, target config, dropped-file, and override checks PASS\n'
