@@ -186,6 +186,16 @@ run_bwrap_case() {
 }
 run_bwrap_case read-only-bwrap 0
 run_bwrap_case read-only-bwrap-events 1
+roi_skip_brief="$root/roi-skip.md"
+printf '%s\n' 'ROI: skip' > "$roi_skip_brief"
+status=0
+timeout 10 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
+  WORKER_SCRATCH_ROOT="$root/roi-skip-scratch" WORKER_BACKEND=luna ZF_WORKER_HOST=local \
+  ZF_WORKER_REMOTE_INNER=1 \
+  bash "$bin/worker" roi-skip "$root/non-git-cwd" "$roi_skip_brief" \
+  > "$root/roi-skip.stdout" 2> "$root/roi-skip.stderr" || status=$?
+grep -Fq 'ROI skipped; reason=brief ROI: skip' "$root/roi-skip-scratch/luna/roi-skip/placement.log" || { printf 'ROI: skip brief did not skip ROI\n' >&2; exit 1; }
+! grep -Fq 'pending ROI event' "$root/roi-skip-scratch/luna/roi-skip/startup-error.log" 2>/dev/null || { printf 'ROI: skip brief refused on ROI\n' >&2; exit 1; }
 startup_brief="$root/startup-failure.md"
 printf '%s\n' 'Issue: #42' > "$startup_brief"
 status=0

@@ -268,6 +268,8 @@ def run_worker(work, key):
 
 ## This run
 
+ROI: skip
+
 - Notes to check, one subdirectory per project: `{work}/notes/` (edit or delete these files only).
 - New notes (at most {MAX_NEW}) go in `{work}/new/` as `<slug>.md`.
 - Report file: `{work}/report.jsonl`, one JSON object per line.

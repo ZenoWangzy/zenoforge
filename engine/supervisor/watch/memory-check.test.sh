@@ -34,6 +34,7 @@ run_prompt() {
 MC_POLICY_FILE="$live_policy" run_prompt "$fx/configured.prompt"
 [[ $(cat "$fx/configured.prompt.backend") == luna ]] || fail 'memory maintenance did not use Luna'
 grep -qF "Live policy authority: \"$live_policy\"." "$fx/configured.prompt" || fail "configured live policy source missing from prompt"
+grep -qE '^ROI: skip[[:space:]]*$' "$fx/configured.prompt" || fail "prompt lacks ROI: skip, so the worker refuses without a pending ROI event"
 env -u MC_POLICY_FILE HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$fx/unconfigured.prompt" MC_BACKEND_CAPTURE="$fx/unconfigured.prompt.backend" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
 [[ $(cat "$fx/unconfigured.prompt.backend") == luna ]] || fail 'memory maintenance did not use Luna without a live policy source'
 grep -qF 'Live policy source unavailable for this run.' "$fx/unconfigured.prompt" || fail "unset live policy source not identified"
