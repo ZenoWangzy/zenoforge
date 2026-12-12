@@ -20,6 +20,12 @@ import { formalDocPath, openFindingFailures, openFindingLint } from './open-find
 
 export { capturedErrorFailures } from './captured-error-lint.mjs';
 export { reLandCheckFailure, reLandPullRequest } from './reland-lint.mjs';
+export {
+  parseRevertIncidentClasses,
+  revertIncidentClassCheckFailure,
+  revertIncidentClassResolved,
+  revertIncidentGuardShas,
+} from './reland-lint.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRepo = path.resolve(scriptDir, '..');

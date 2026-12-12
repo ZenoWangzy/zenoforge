@@ -16,6 +16,10 @@ import {
   runLessonLintLifecycle,
   reLandCheckFailure,
   reLandPullRequest,
+  parseRevertIncidentClasses,
+  revertIncidentClassCheckFailure,
+  revertIncidentClassResolved,
+  revertIncidentGuardShas,
   runLessonLints,
   utcStampLint,
   utcStampFailures,
@@ -704,6 +708,201 @@ test('ordinary PRs are outside the re-land check', () => {
     title: 'Require replay proof for restored changes',
     body: 'The lint covers re-landed changes.\nHistorical replay outcomes: #1708, #1646, #2090.\n',
   }).candidate, false);
+});
+
+test('the exact merged historical re-lands remain clear of the pre-merge lint', () => {
+  const historicalRelands = [
+    {
+      number: 1708,
+      title: 'Re-land #1695 with a guard for the missing scheduler bridge helper',
+      body: 'Re-lands #1695 (reverted as d325c25d after the VectA pin failed with a missing scheduler helper).',
+    },
+    {
+      number: 1646,
+      title: 'Re-land remaining gh callers through the transport wrapper (Refs #1432)',
+      body: 'Re-land the eligible changes from #1633. The callers now load the GitHub transport wrapper.',
+    },
+    {
+      number: 2090,
+      title: 'Reapply credentials model policy and stabilize waiter sampling',
+      body: 'Refs #2048\n\nThe #2056 revert had retired the credentials policy regression.',
+    },
+  ];
+  for (const pullRequest of historicalRelands) {
+    assert.equal(reLandPullRequest(pullRequest).candidate, true, `PR #${pullRequest.number} is a re-land`);
+    assert.equal(reLandCheckFailure({ ...pullRequest, state: 'MERGED' }), null, `PR #${pullRequest.number} is already merged`);
+  }
+});
+
+test('a same-class PR is refused until its registered escape test catches the original revert', () => {
+  const revert = 'd4183450af948909b9937729259deb8637c90012';
+  const escapeTest = 'engine/land-admit-cache-property.test.mjs';
+  const record = {
+    schema_version: 1,
+    issue: 1910,
+    culprit_sha: '4c8576a7e81703db7d3b686e886ed6aae9a5197a',
+    red_sha: '1'.repeat(40),
+    run_id: '46230650225',
+    revert_sha: revert,
+    workflow: 'engine-tests',
+    failure_signature: 'engine-tests:engine/mac-autopilot/scheduler-gates.test.sh',
+    source_paths: ['engine/land-admit.sh'],
+  };
+  const comment = `Confirmed revert incident class.\nSource path: engine/land-admit.sh\n<!-- zf-revert-incident-class:v1:${revert}:${Buffer.from(JSON.stringify(record)).toString('base64')} -->`;
+  const [incident] = parseRevertIncidentClasses([{ number: 1910, state: 'OPEN', comments: [{ body: comment }] }]);
+  assert.equal(incident.revert_sha, revert);
+  assert.deepEqual(incident.source_paths, ['engine/land-admit.sh']);
+  const replay = () => ({
+    status: 0,
+    stdout: 'caught\n',
+    stderr: `tests went red: ${escapeTest} rc=1\n`,
+  });
+  const refusal = revertIncidentClassCheckFailure({
+    body: 'Cache PR file lists by head SHA.',
+    paths: ['engine/land-admit.sh'],
+    classes: [incident],
+    head: 'b'.repeat(40),
+    testsForClass: () => [escapeTest],
+    replay,
+  });
+  assert.match(refusal, /missing non-empty ## root-cause/);
+  assert.match(refusal, /missing escape-test line/);
+  assert.match(refusal, new RegExp(revert));
+
+  const guardedBody = `Fixes #1910\n\n## root-cause\nThe cache key used the wrong revision.\n\n## recurrence-guard\nkind: test\nescape-test: ${escapeTest}\n`;
+  assert.match(revertIncidentClassCheckFailure({
+    body: guardedBody,
+    paths: ['docs/readme.md'],
+    classes: [incident],
+    head: 'b'.repeat(40),
+    testsForClass: () => [escapeTest],
+    replay,
+  }), /closing guard must change its source path or registered escape-test/);
+  assert.equal(revertIncidentClassCheckFailure({
+    body: guardedBody,
+    paths: [escapeTest],
+    classes: [incident],
+    head: 'b'.repeat(40),
+    testsForClass: () => [escapeTest],
+    replay,
+  }), null);
+  const sourceGuardBody = `## root-cause\nThe cache key used the wrong revision.\n\n## recurrence-guard\nkind: test\nescape-test: ${escapeTest}\n`;
+  assert.equal(revertIncidentClassCheckFailure({
+    body: sourceGuardBody,
+    paths: ['engine/land-admit.sh'],
+    classes: [incident],
+    head: 'b'.repeat(40),
+    testsForClass: () => [escapeTest],
+    replay,
+  }), null);
+});
+
+test('a #1989-shaped same-path PR is refused after the #1989 revert until its escape test catches it', () => {
+  const revert = 'aaa8a9eeab0730295227f6c653bfd1eab1e0b5e6';
+  const escapeTest = 'engine/land-admit-cache-property.test.mjs';
+  const record = {
+    schema_version: 1,
+    issue: 1989,
+    culprit_sha: 'cfa341f699bce20df48fac4bdff99c7a4340c66e',
+    red_sha: '2'.repeat(40),
+    run_id: '46240000000',
+    revert_sha: revert,
+    workflow: 'engine-tests',
+    failure_signature: 'engine-tests:engine/land-admit.test.sh',
+    source_paths: ['engine/land-admit.sh'],
+  };
+  const comment = `Confirmed revert incident class.\nSource path: engine/land-admit.sh\n<!-- zf-revert-incident-class:v1:${revert}:${Buffer.from(JSON.stringify(record)).toString('base64')} -->`;
+  const [incident] = parseRevertIncidentClasses([{ number: 1989, state: 'OPEN', comments: [{ body: comment }] }]);
+  const replay = () => ({
+    status: 0,
+    stdout: 'caught\n',
+    stderr: `tests went red: ${escapeTest} rc=1\n`,
+  });
+  const check = (body) => revertIncidentClassCheckFailure({
+    body,
+    paths: ['engine/land-admit.sh'],
+    classes: [incident],
+    head: 'c'.repeat(40),
+    testsForClass: () => [escapeTest],
+    replay,
+  });
+  const refusal = check('Cache PR file lists by head SHA in the admission path.');
+  assert.match(refusal, /missing non-empty ## root-cause/);
+  assert.match(refusal, /missing escape-test line/);
+  assert.match(refusal, new RegExp(revert));
+
+  assert.equal(check(`## root-cause\nThe cache key ignored the head SHA.\n\n## recurrence-guard\nkind: test\nescape-test: ${escapeTest}\n`), null);
+});
+
+test('a closed incident class remains active until main push suites pass on their own SHA', () => {
+  const guardSha = 'a'.repeat(40);
+  const incident = {
+    issue_state: 'CLOSED',
+    closed_at: '2026-12-12T00:00:00Z',
+    guard_shas: [guardSha],
+  };
+  const greenRun = {
+    created_at: '2026-12-11T23:59:59Z',
+    event: 'push',
+    head_branch: 'main',
+    head_sha: guardSha,
+    status: 'completed',
+    conclusion: 'success',
+    jobs: [
+      { name: 'suites (0)', status: 'completed', conclusion: 'success' },
+      { name: 'suites (1)', status: 'completed', conclusion: 'success' },
+    ],
+  };
+  assert.equal(revertIncidentClassResolved(incident, []), false);
+  assert.equal(revertIncidentClassResolved(incident, [greenRun]), true);
+  assert.equal(revertIncidentClassResolved({ ...incident, guard_shas: [] }, [greenRun]), false);
+  assert.equal(revertIncidentClassResolved(incident, [{
+    ...greenRun,
+    head_sha: 'b'.repeat(40),
+  }]), false);
+  assert.equal(revertIncidentClassResolved(incident, [{
+    ...greenRun,
+    event: 'workflow_dispatch',
+  }]), false);
+  assert.equal(revertIncidentClassResolved(incident, [{
+    ...greenRun,
+    jobs: [{ name: 'suites (0)', status: 'completed', conclusion: 'skipped' }],
+  }]), false);
+  assert.equal(revertIncidentClassResolved(incident, [{
+    ...greenRun,
+    head_sha: '',
+  }]), false);
+});
+
+test('a reopened incident only inherits the guard SHA from its current close', () => {
+  const oldSha = 'a'.repeat(40);
+  const guardSha = 'b'.repeat(40);
+  const issue = { state: 'CLOSED', closedAt: '2026-12-12T00:00:00Z' };
+  const comments = [
+    {
+      created_at: '2026-12-10T00:00:00Z',
+      body: `结案：land-queue ticket=12345678901234567890 sha=${oldSha} outcome=green`,
+    },
+    {
+      created_at: '2026-12-12T00:00:02Z',
+      body: `结案：land-queue ticket=12345678901234567890 sha=${guardSha} outcome=green`,
+    },
+  ];
+  const mergedPullRequests = [
+    {
+      state: 'MERGED',
+      baseRefName: 'main',
+      mergedAt: '2026-12-10T00:00:00Z',
+      mergeCommit: { oid: oldSha },
+    },
+    {
+      state: 'MERGED',
+      baseRefName: 'main',
+      mergedAt: '2026-12-12T00:00:01Z',
+      mergeCommit: { oid: guardSha },
+    },
+  ];
+  assert.deepEqual(revertIncidentGuardShas(issue, comments, mergedPullRequests), [guardSha]);
 });
 
 test('unavailable pull-request metadata defers instead of refusing the PR', () => {

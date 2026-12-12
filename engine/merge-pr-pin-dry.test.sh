@@ -59,6 +59,11 @@ case "${1:-}" in
     mkdir -p "$artifact"
     git -C "$2" archive "$3" engine | tar -x -C "$artifact"
     printf 'engine_sha=%s\n' "$3" > "$artifact/BUILD-INFO"
+    if [[ -f "$runner_dir/inject-artifact" ]]; then
+      mkdir -p "$artifact/bin"
+      printf '#!/usr/bin/env bash\nsource skills/solve/SKILL.md\n' > "$artifact/bin/luna-ticket"
+      rm -f "$artifact/engine/skills/solve/SKILL.md"
+    fi
     ;;
   --artifact-check)
     [[ $# == 2 && -f "$2/BUILD-INFO" && ! -e "$2/PACK-FILES" && ! -e "$2/.zenoforge" ]] || exit 3
@@ -204,6 +209,7 @@ sed -i '/^ZF_CI_RUNNER_USER=/d' "$live_artifact/engine/deploy.env"
 if try_change README.md; then fail 'missing live target configuration passed the dry run'; fi
 grep -Fq 'pin-build: required target configuration preflight failed: Missing target configuration: CI_RUNNER_USER' "$fixture/result.log" \
   || fail 'regression #2592 did not quote the required target configuration refusal line'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a missing target configuration was found only after the artifact build'
 printf 'TARGET_CI_RUNNER_PREFIX=fixture\nTARGET_CI_RUNNER_USER=fixture\nTARGET_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
 printf 'ZF_CI_RUNNER_PREFIX=fixture\nZF_CI_RUNNER_USER=fixture\nZF_CI_SUITES_LANE=fixture\n' > "$live_artifact/engine/deploy.env"
 
@@ -211,13 +217,26 @@ export PIN_DROPPED_REFERENCE=1
 if try_change README.md; then fail 'a dropped but referenced engine file passed the dry run'; fi
 grep -Fq 'dropped-file-refs-check: DROPPED but still referenced: skills/solve/SKILL.md (referenced at bin/luna-ticket:10)' "$fixture/result.log" \
   || fail 'regression #1507 did not quote the dropped-file reference refusal line'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a dropped-file reference was found only after the artifact build'
 unset PIN_DROPPED_REFERENCE
+: > "$live_artifact/engine/inject-artifact"
+if try_change README.md; then fail 'a consumer script injected into the artifact that references a dropped file passed the dry run'; fi
+grep -Fq 'DROPPED but still referenced: skills/solve/SKILL.md' "$fixture/result.log" || fail 'an artifact-level dropped reference was not refused after the build'
+[[ -s "$PIN_GATE_CALLS" ]] || fail 'the artifact-level dropped reference case never reached the build'
+rm -f "$live_artifact/engine/inject-artifact"
 
 export PIN_OVERRIDE_REFUSE=1
 if try_change README.md; then fail 'an override three-way conflict passed the dry run'; fi
 grep -Fq 'pin-vecta: refusing pin: override hotfix/hf-apply-dist.test.sh: three-way merge conflicts (2 hunk(s))' "$fixture/result.log" \
   || fail 'regression #1951 did not quote the override three-way merge refusal line'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'an override conflict was found only after the artifact build'
 unset PIN_OVERRIDE_REFUSE
+saved_override_target="$ZF_OVERRIDE_TARGET"
+export ZF_OVERRIDE_TARGET="$fixture/no-such-checkout"
+if try_change README.md; then fail 'a missing override target checkout passed the dry run'; fi
+grep -Fq 'host alert: override target checkout' "$fixture/result.log" || fail 'a missing override target checkout was not a host alert'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a missing override target checkout still built the artifact'
+export ZF_OVERRIDE_TARGET="$saved_override_target"
 unset PIN_LS_REMOTE_MODE PIN_LS_REMOTE_SHA
 
 ls_remote_error="fatal: unable to access 'https://github.com/example-owner/engine-fixture/': CONNECT tunnel failed, response 504"
@@ -300,5 +319,20 @@ git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$sha"
 : > "$PIN_GATE_CALLS"
 if merge_pr_pin_dry_ok 17 "$sha" >"$fixture/tracked.log" 2>&1; then fail 'a git-tracked file dropped while still referenced passed the dry run'; fi
 grep -Fq 'DROPPED but still referenced: lib-tracked.sh (referenced at config.sh:2)' "$fixture/tracked.log" || fail 'a git-tracked dropped reference was not refused by name'
+grep -Fq 'refuse:merge-pr:fix' "$fixture/tracked.log" || fail 'a PR-only dropped reference was not classed fix'
+
+git -C "$repo" fetch -q origin main
+git -C "$repo" checkout -q -B main-drops-file origin/main
+git -C "$repo" rm -q engine/lib-tracked.sh
+git -C "$repo" commit -qm 'fixture main drops a file that config still references'
+broken_main="$(git -C "$repo" rev-parse HEAD)"
+git --git-dir="$fixture/origin.git" fetch -q "$repo" "$broken_main"
+git --git-dir="$fixture/origin.git" update-ref refs/heads/main "$broken_main"
+git -C "$repo" fetch -q origin main
+if try_change README.md; then fail 'a PR refused because main itself fails the dropped-file check passed'; else status=$?; fi
+[[ "$status" == 1 ]] || fail "gate baseline refusal returned status $status"
+grep -Fq 'cannot judge this PR: the gate baseline fails on main too' "$fixture/result.log" || fail 'gate baseline refusal did not name the gate baseline'
+grep -Fq 'alert: gate baseline fails on main: dropped-file-refs-check: DROPPED but still referenced: lib-tracked.sh' "$fixture/result.log" || fail 'gate baseline refusal wrote no alert line'
+grep -Fq 'refuse:merge-pr:transient' "$fixture/result.log" || fail 'gate baseline refusal was not classed transient'
 
 printf 'merge-pr-pin-dry.test.sh: every engine PR runs artifact, target config, dropped-file, and override checks PASS\n'

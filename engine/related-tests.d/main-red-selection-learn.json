@@ -1,0 +1,8 @@
+{
+  "engine/lib.d/main-red-bisect.sh": [
+    "engine/main-red-selection-learn.test.sh"
+  ],
+  "engine/focused-selection-misses.mjs": [
+    "engine/main-red-selection-learn.test.sh"
+  ]
+}

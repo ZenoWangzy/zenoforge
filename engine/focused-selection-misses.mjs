@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
@@ -49,6 +49,22 @@ export function recordFocusedSelection({ sha, changedPaths, selectedTests, pr, p
   if (base !== undefined) record.base_sha = base;
   if (at !== undefined) record.recorded_at = at;
   return record;
+}
+
+export function learnSelectionEscapes({ changedPaths, selectedTests, failingTests } = {}, mapping = {}) {
+  const changed = pathList(changedPaths ?? [], 'changed paths');
+  const selected = new Set(pathList(selectedTests ?? [], 'selected tests'));
+  const added = [];
+  for (const test of pathList(failingTests ?? [], 'failing tests')) {
+    if (selected.has(test)) continue;
+    for (const path of changed) {
+      const tests = Array.isArray(mapping[path]) ? mapping[path] : [];
+      if (tests.includes(test)) continue;
+      mapping[path] = [...tests, test];
+      added.push([path, test]);
+    }
+  }
+  return added;
 }
 
 function property(row, ...names) {
@@ -252,7 +268,7 @@ function readInput(file) {
 }
 
 function usage() {
-  return 'Usage: node engine/focused-selection-misses.mjs --record --sha SHA --changed-paths PATHS --selected-tests TESTS [--pr N] [--base-sha SHA] [--recorded-at ISO] | --report FILE';
+  return 'Usage: node engine/focused-selection-misses.mjs --record --sha SHA --changed-paths PATHS --selected-tests TESTS [--pr N] [--base-sha SHA] [--recorded-at ISO] | --report FILE | --learn --mapping FILE --changed-paths PATHS --selected-tests TESTS --failing-tests TESTS';
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
@@ -268,6 +284,20 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
         recordedAt: argumentValue(args, '--recorded-at'),
       });
       process.stdout.write(`${JSON.stringify(record)}\n`);
+    } else if (args[0] === '--learn') {
+      const file = argumentValue(args, '--mapping');
+      if (!file) throw new Error(usage());
+      const mapping = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+      const added = learnSelectionEscapes({
+        changedPaths: lines(argumentValue(args, '--changed-paths')),
+        selectedTests: lines(argumentValue(args, '--selected-tests')),
+        failingTests: lines(argumentValue(args, '--failing-tests')),
+      }, mapping);
+      if (added.length > 0) {
+        const sorted = Object.fromEntries(Object.entries(mapping).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+        writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`);
+      }
+      process.stdout.write(`${added.length}\n`);
     } else if (args[0] === '--report' || args[0] === '--misses') {
       process.stdout.write(`${JSON.stringify(focusedSelectionMissReport(readInput(args[1] ?? '-')))}\n`);
     } else throw new Error(usage());

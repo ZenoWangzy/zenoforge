@@ -79,6 +79,9 @@ quick_land_refusal() { # <number of --test> <prior-art text> [test commands] →
       *.md) ;;
       *) code=1 ;;
     esac
+    if [[ "$path" != *.md && "$path" != engine/prompts/* && -f .github/workflows/engine-tests.yml ]] && land_engine_pin_sensitive_path "$path"; then
+      echo "engine code $path cannot go direct to main: open a PR and land it with bash tools/merge-pr.sh <pr>"; return 0
+    fi
   done <<<"$paths"
   hit="$(git diff --cached --name-only --diff-filter=DR --no-renames | grep -E '^engine/.*\.test\.(sh|py|mjs)$' | head -1 || true)"
   [[ -z "$hit" ]] || { echo "deletes or renames away test suite: $hit"; return 0; }

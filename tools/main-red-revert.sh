@@ -7,16 +7,21 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
+LOG_DIR=${LOG_DIR:-${AGENT_HOME:-$home}/logs}
+declare -F guarded_write >/dev/null || guarded_write() { "$@"; }
+declare -F guarded_issue_comment >/dev/null || guarded_issue_comment() { printf '%s\n' "$2" | gh issue comment "$1" --repo "$REPO" --body-file -; }
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
 state=$home/main-red-revert.last
 hold_alerted=$home/main-red-revert.hold-alerted
 rerun_state=$home/main-red-revert.reruns
 newer_rerun_state=$home/main-red-revert.newer-reruns
+failed_rerun_state=$home/main-red-revert.failed-reruns
+flaky_state=$home/main-red-revert.flaky
 verdict_dispatch_state=$home/main-red-revert.verdict-dispatches
 run_log_state=$home/main-red-revert.run.last
 wait_newer_alert_state=$home/main-red-revert.wait-newer.last
 alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$home}/logs/head-watch.alerts}
-dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head='' id='' pin_run_url='' run_url='' failure_job_or_suite='' failure_head_sha='' failure_context_loaded=0
+dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head='' id='' pin_run_url='' run_url='' failure_job_or_suite='' failure_head_sha='' failure_context_loaded=0 pin_refusal='' pin_source=''
 while (($#)); do
   case $1 in
     --dry-run) dry=1; shift ;;
@@ -29,11 +34,15 @@ while (($#)); do
     --failed-head) failed_head=$2; shift 2 ;;
     --run-id) id=$2; shift 2 ;;
     --run-url) pin_run_url=$2; shift 2 ;;
+    --pin-refusal) pin_refusal=$2; shift 2 ;;
+    --pin-source) pin_source=$2; shift 2 ;;
     *) echo "usage: main-red-revert.sh [--dry-run] [--repo <owner/name>] [--workflow engine-tests] [--branch main]" >&2; exit 2 ;;
   esac
 done
 # Default repo comes from the clone's origin, so no repository name is written in the script.
 repo=${repo:-$(git remote get-url origin | sed -E 's#^(https?://[^/]+/|[^@]+@[^:]+:)##; s#\.git$##')}
+REPO=${REPO:-$repo}
+export REPO
 
 alert() { # <NAME> <details>: echoed always, appended to the alerts file unless dry run
   local name=$1 details=$2 line
@@ -113,8 +122,78 @@ open_teammate_issue() (
 )
 failed_files() {
   local log
-  log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
+  log=$(gh run view "$1" --repo "$repo" ${2:+--attempt "$2"} --log-failed 2>/dev/null) || return 1
   printf '%s\n' "$log" | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u
+}
+failed_identity() {
+  local files
+  files=$(failed_files "$@" 2>/dev/null) || files=
+  printf '%s\n' "${files:-<no named test>}"
+}
+record_flaky() {
+  local id=$1 requested=$2 attempt=$3 cc=$4 test
+  shift 4
+  ((dry)) && return 0
+  mkdir -p "$home"
+  for test in "$@"; do
+    printf '%s %s flaky %s run %s attempt %s failed, run %s attempt %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$test" \
+      "$id" "$requested" "$id" "$attempt" "$cc" >>"$flaky_state"
+  done
+}
+resolve_failed_reruns() {
+  local id requested run_json st cc attempt
+  local -a keep=() orig=()
+  [[ -f $failed_rerun_state ]] || return 0
+  ((dry)) && return 0
+  while read -r id requested; do
+    [[ $id =~ ^[1-9][0-9]*$ && $requested =~ ^[1-9][0-9]*$ ]] || continue
+    run_json=$(gh run view "$id" --repo "$repo" --json status,conclusion,attempt 2>/dev/null) || { keep+=("$id $requested"); continue; }
+    st=$(jq -r '.status // ""' <<<"$run_json")
+    cc=$(jq -r '.conclusion // ""' <<<"$run_json")
+    attempt=$(jq -r '.attempt // 1' <<<"$run_json")
+    if [[ $st == completed && $cc == success ]] && ((attempt > requested)); then
+      mapfile -t orig < <(cat "$home/main-red-revert.rerun-$id.tests" 2>/dev/null)
+      record_flaky "$id" "$requested" "$attempt" success "${orig[@]}"
+    else
+      keep+=("$id $requested")
+    fi
+  done <"$failed_rerun_state"
+  : >"$failed_rerun_state"
+  ((${#keep[@]})) && printf '%s\n' "${keep[@]}" | tail -n 30 >>"$failed_rerun_state"
+  return 0
+}
+rerun_gate() {
+  local run_json st cc attempt requested orig new common
+  local -a gone=()
+  local tests=$home/main-red-revert.rerun-$id.tests
+  run_json=$(gh run view "$id" --repo "$repo" --json status,conclusion,attempt 2>/dev/null) \
+    || { echo "main-red-revert: run $id unavailable before any revert; no revert"; exit 0; }
+  st=$(jq -r '.status // ""' <<<"$run_json")
+  cc=$(jq -r '.conclusion // ""' <<<"$run_json")
+  attempt=$(jq -r '.attempt // 1' <<<"$run_json")
+  requested=$(awk -v run_id="$id" '$1 == run_id { a = $2 } END { print a }' "$failed_rerun_state" 2>/dev/null || true)
+  if [[ -z $requested ]] && ((attempt == 1)); then
+    if ((dry)); then echo "WOULD-RERUN-FAILED $id ${culprit:0:7}"; exit 0; fi
+    mkdir -p "$home"
+    failed_identity "$id" >"$tests"
+    gh run rerun "$id" --repo "$repo" --failed >/dev/null || { echo "main-red-revert: rerun request failed for run $id; retrying next tick"; exit 0; }
+    printf '%s %s\n' "$id" "$attempt" >>"$failed_rerun_state"
+    echo "rerunning the failed jobs of run $id before any revert of ${culprit:0:7}"
+    exit 0
+  fi
+  if [[ $st != completed ]] || { [[ -n $requested ]] && ((attempt <= requested)); }; then
+    echo "waiting for the rerun of run $id ($st, attempt $attempt)"; exit 0
+  fi
+  if [[ -n $requested ]]; then orig=$(cat "$tests" 2>/dev/null || true); else requested=$((attempt - 1)); orig=$(failed_identity "$id" "$requested"); fi
+  new=$(failed_identity "$id")
+  common=$(comm -12 <(sort -u <<<"$orig") <(sort -u <<<"$new"))
+  if [[ $cc == failure && -n $common ]]; then return 0; fi
+  if [[ $cc != success && $cc != failure ]]; then
+    alert MAIN-RED-NO-CULPRIT "rerun of run $id ended $cc; culprit ${culprit:0:7} not reverted"; decided; exit 0
+  fi
+  if [[ $cc == failure ]]; then mapfile -t gone < <(comm -23 <(sort -u <<<"$orig") <(sort -u <<<"$new")); else mapfile -t gone < <(sort -u <<<"$orig"); fi
+  record_flaky "$id" "$requested" "$attempt" "$cc" "${gone[@]}"
+  decided; exit 0
 }
 load_failure_context() {
   local run_id=$1 expected_sha=${failure_head_sha:-${decision_sha:-$failed_head}} run_json suites job_names
@@ -312,6 +391,7 @@ if ((dry)) || [[ ! -f $run_log_state ]] || [[ $(<"$run_log_state") != "$run_verd
     printf '%s\n' "$run_verdict" >"$run_log_state"
   fi
 fi
+resolve_failed_reruns
 read_run "" completed ignore-cancelled
 [[ $st == completed ]] || { echo "no completed main run, nothing to do"; exit 0; }
 decision_sha=$run_sha
@@ -573,6 +653,7 @@ if [[ -n $holder ]]; then
   fi
   exit 0
 fi
+[[ -n $pin_source ]] || rerun_gate
 if ((dry)); then echo "WOULD-REVERT $culprit $subject"; exit 0; fi
 rm -f "$hold_alerted"
 if [[ -n $pin_culprit ]]; then failure_head_sha=$failed_head; else failure_head_sha=$culprit; fi
@@ -677,16 +758,32 @@ else
     fi
   done
 fi
+actual_revert_sha="$(git -C "$wt" log --format=%H --grep="This reverts commit $culprit." -1 HEAD 2>/dev/null)" \
+  || { alert MAIN-RED-REVERT-CONFLICT "could not identify the revert commit for ${culprit:0:7}"; exit 1; }
+[[ "$actual_revert_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || { alert MAIN-RED-REVERT-CONFLICT "revert commit unavailable for ${culprit:0:7}"; exit 1; }
 pr_number=$(gh pr list -R "$repo" --head "$revert_branch" --state open --json number -q '.[0].number // empty' 2>/dev/null || true)
 pr_title="Revert ${subject} after ${workflow} failure"
 pr_body_file="$(dirname -- "$wt")/revert-pr-body.md"
 pr_opened=0 pr_body_changed=0 pr_action=''
+if [[ -n $pin_culprit ]]; then
+  pr_title="Revert ${subject} after engine pin preparation failure"
+  pr_intro="Automated revert: engine pin preparation (pin dry run) failed at ${culprit:0:7}; last pinned ${pinned:0:7}, failed head ${failed_head:0:7}."
+  pr_evidence="Pin refusal from $pin_source:
+$(sed 's/^/> /' <<<"$pin_refusal")"
+else
+  pr_intro="Automated revert after $workflow failed at ${culprit:0:7}."
+  failing_line=$(main_red_failure_message "$id") || failing_line='none in the failed run log'
+  pr_evidence="Failing log line: $failing_line"
+fi
 cat >"$pr_body_file" <<EOF
-Automated revert after $workflow failed at ${culprit:0:7}.
+$pr_intro
 
 Failed check: $workflow
 Run URL: $run_url
+Failed run: #$id
 Failed job or suite: $failure_job_or_suite
+$pr_evidence
 
 This reverts commit $culprit.
 
@@ -727,6 +824,16 @@ else
   fi
 fi
 [[ $pr_number =~ ^[1-9][0-9]*$ ]] || { alert MAIN-RED-REVERT-CONFLICT "revert PR number unavailable for ${culprit:0:7}"; exit 1; }
+if [[ -z "$pin_culprit" ]]; then
+  incident_issue="$(main_red_ticket_for_culprit "$culprit" "$subject" "$repo" 2>/dev/null || true)"
+  if [[ "$incident_issue" =~ ^[1-9][0-9]*$ ]]; then
+    if ! main_red_reopen_ticket "$incident_issue" "$culprit" "$failure_head_sha" "$id" \
+        "PR #$pr_number" "$actual_revert_sha" "$workflow" "$failure_job_or_suite"; then
+      alert MAIN-RED-REVERT-CONFLICT "could not record the incident class on issue #$incident_issue for ${culprit:0:7}"
+      exit 1
+    fi
+  fi
+fi
 if ((pr_opened || pr_body_changed)); then
   if ((pr_opened)); then pr_action=opened; else pr_action=updated; fi
   if [[ -n $pin_culprit ]]; then

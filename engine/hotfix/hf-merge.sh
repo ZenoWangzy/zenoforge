@@ -22,7 +22,7 @@ coord_source_if_enabled
 source "$here/../land-admit.sh"
 # Same setting lib.sh resolves; this script runs without sourcing it.
 UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
-info=$(gh pr view "$pr" --json title,labels,state,headRefOid,body,statusCheckRollup)
+info=$(gh pr view "$pr" --json title,labels,state,headRefOid,body,statusCheckRollup,url)
 jq -e '.state == "OPEN" and any(.labels[]; .name == "hotfix")' <<<"$info" >/dev/null || { echo 'hf-merge: open PR with hotfix label required' >&2; exit 1; }
 head_sha=$(jq -r '.headRefOid // empty' <<<"$info")
 [[ "$head_sha" =~ ^[0-9a-f]{40,64}$ ]] || { echo 'hf-merge: cannot read current PR head SHA' >&2; exit 1; }
@@ -53,8 +53,9 @@ while IFS= read -r check; do
 done < <(jq -r '.required[]' "$required_checks_file")
 
 title=$(jq -r '.title' <<<"$info")
+repo=$(jq -r '.url // ""' <<<"$info" | sed -nE 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#p')
 if coord_lane_run merge "${ZF_COORD_MERGE_LANE_WAIT_SECONDS:-${MERGE_LOCK_WAIT_SECONDS:-4200}}" \
-    land_merge_pr "$pr" "$head_sha" --subject "$title [hotfix] (#$pr)"; then
+    land_merge_pr "$pr" "$head_sha" --repo "$repo" --subject "$title [hotfix] (#$pr)"; then
   :
 else
   merge_lane_status=$?

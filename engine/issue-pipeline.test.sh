@@ -659,7 +659,7 @@ for mode in green pending red product product-after-merge manual-merged; do
   export FASTLANE_EXTERNAL_ISSUE FASTLANE_EXTERNAL_STATE FASTLANE_EXTERNAL_MODE
   FASTLANE_EXTERNAL_MERGE_SHA=abcdef0123456789abcdef0123456789abcdef01
   export FASTLANE_EXTERNAL_MERGE_SHA
-  printf "STATUS: DONE\nUpdated PR: https://github.com/example-org/example-infra/pull/991113\n" > "$NIGHT/hand-$FASTLANE_EXTERNAL_ISSUE.report"
+  printf "STATUS: DONE\nUpdated PR: https://github.com/%s/pull/991113\n" "$INFRA" > "$NIGHT/hand-$FASTLANE_EXTERNAL_ISSUE.report"
   status=0
   pipeline_system_hand_report_conclusion "$FASTLANE_EXTERNAL_ISSUE" \
     '{"number":991016,"title":"External factory work","body":"pipeline-system","comments":[],"labels":[{"name":"pipeline-system"},{"name":"on-hold"}],"state":"OPEN"}' || status=$?
@@ -709,7 +709,7 @@ FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge FASTLAN
   AGENT_HOME="$FASTLANE_EXTERNAL_HOME/agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_ENGINE_LOG" \
   bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" 2>&1)"
 assert_contains "engine external PR with failed or cancelled CI returns to hand repair" \
-  "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'status:green:3'
+  "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'status:green:1'
 assert_eq "engine external PR failed at the shared gate is not merged" '' \
   "$(grep '^merge:green:' "$FASTLANE_EXTERNAL_ENGINE_LOG" || true)"
 rm -rf "$FASTLANE_EXTERNAL_HOME"
