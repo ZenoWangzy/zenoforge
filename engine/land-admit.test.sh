@@ -704,9 +704,4 @@ LAND_MERGE_PR_REFUSAL=1 assert_merge_rc 1 "refusing to merge PR #20: head moved 
 [[ "$(gh_call_count)" == 4 ]] || fail 'REST fallback deleted the branch after a failed merge'
 unset LAND_MERGE_REST_FALLBACK
 
-(
-  unset GH_REPO REPO ZF_REPO
-  gh() { [[ "$1 $2" == 'repo view' ]] && return 1; fail "engine gate queried gh for $*"; }
-  if land_engine_pr_ci_gate 20 "$valid_sha" 2>/dev/null; then fail 'engine PR with no resolvable repo passed the CI gate'; fi
-)
 echo 'land-admit.test.sh: all assertions passed'

@@ -341,6 +341,9 @@ gh() {
       ;;
   esac
 }
+set -a
+export fixture test_env_root repo file_calls check_calls workflow_run_calls suite_calls $(compgen -v PR_)
+export -f gh pr_view_head_sha gh_key_cache_root
 PR_FILES='["tools/pin-fail-triage.sh"]'
 : > "$fixture/gh-calls"
 PR_CI_HEAD="$sha"
@@ -354,7 +357,7 @@ assert_refuses "PR head $PR_HEAD does not match requested SHA $sha" 'stale SHA'
   || fail "stale SHA made unexpected gh calls: $(cat "$fixture/gh-calls")"
 PR_HEAD="$sha"
 : > "$fixture/gh-calls"
-merge_pr_gate 17 "$sha" "$repo" >/dev/null
+GH_REPO=example-maintainer/example-repo merge_pr_gate 17 "$sha" "$repo" >/dev/null
 grep -Fxq "merge:pr merge 17 --squash --delete-branch --match-head-commit $PR_HEAD" "$fixture/gh-calls" \
   || fail "same-head green PR CI did not squash merge: $(cat "$fixture/gh-calls")"
 # GraphQL refuses the head and `gh pr checks` (shared-account rate limit): the head, the checks and the squash merge all come from REST.
@@ -698,7 +701,7 @@ expect_receipt_refusal 'engine gate PR with a missing selected suite row' 'engin
 PR_FILES='["safe/check-gh-flags.sh"]'
 PR_FILE_STATUSES='[{"filename":"safe/check-gh-flags.sh","previous_filename":"engine/check-gh-flags.sh"}]'
 PR_DIFF=$'diff --git a/engine/check-gh-flags.sh b/safe/check-gh-flags.sh\nrename from engine/check-gh-flags.sh\nrename to safe/check-gh-flags.sh\nindex 1111111..2222222 100644\n--- a/engine/check-gh-flags.sh\n+++ b/safe/check-gh-flags.sh\n@@ -1 +1 @@\n-# old note\n+# updated note'
-expect_receipt_refusal 'engine path renamed away still requires its selected suite row' 'engine PR waits for PR CI: missing required checks: suites (0)'
+expect_receipt_refusal 'engine path renamed away still requires its selected suite row' 'pending checks: missing PR CI rows: suites (0)'
 [[ "$(tail -n 1 "$fixture/check-output")" == 'refuse:merge-pr:pending' ]] \
   || fail "renamed engine path missing row was not retryable: $(cat "$fixture/check-output")"
 PR_FILE_STATUSES='[]'
@@ -841,12 +844,12 @@ PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED FAILURE
 PR_JOB_FAILURE='suites (3)' PR_CHECKS='[{"name":"suites (3)","bucket":"fail"}]'
 : > "$fixture/gh-calls"
-check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)" \
-  || fail "a failed suite named in ZF_MERGE_OVERRIDE was refused by the receipt: $check_output"
-[[ "$check_output" == *'explicit ZF_MERGE_OVERRIDE allows failed checks: suites (3)'* && "$check_output" == *"receipt: ci-green 9 checks at ${rsha:0:12}"* ]] \
-  || fail "an overridden failed suite did not leave a receipt of the other nine checks: $check_output"
-grep -Fxq "merge:pr merge 17 --squash --delete-branch --match-head-commit $rsha" "$fixture/gh-calls" \
-  || fail "a failed suite named in ZF_MERGE_OVERRIDE did not squash merge: $(cat "$fixture/gh-calls")"
+if check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)"; then
+  fail "a failed engine suite named in ZF_MERGE_OVERRIDE merged: $check_output"
+fi
+[[ "$check_output" == *'refusing to merge PR #17: failed checks: suites (3)'* ]] \
+  || fail "a failed engine suite named in ZF_MERGE_OVERRIDE did not refuse at the receipt: $check_output"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'an overridden failed engine suite reached merge'
 ci_set 'suites (5)' COMPLETED FAILURE
 : > "$fixture/gh-calls"
 if check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)"; then
@@ -1291,6 +1294,9 @@ echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or 
 repo_context_dir="$fixture/repo-context"
 repo_context_checkout="$fixture/repo-context-checkout"
 repo_context_gitlab="$fixture/repo-context-gitlab"
+set +a
+export -nf gh pr_view_head_sha gh_key_cache_root
+export -n ZF_ENGINE_REPO
 repo_context_bin="$fixture/repo-context-bin"
 repo_context_calls="$fixture/repo-context-calls"
 repo_context_output="$fixture/repo-context-output"

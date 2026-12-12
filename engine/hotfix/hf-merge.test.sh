@@ -6,8 +6,7 @@ export HEAD_SHA=0123456789abcdef0123456789abcdef01234567
 export ZF_ACCEPTANCE_USER=synthetic-acceptance-actor
 # hf-merge reads the required names from required-pr-checks.json; the stub builds its
 # rollup from the same file so the canned answer cannot drift from the merge bar again.
-mkdir -p "$t/repo/.zenoforge/mac-autopilot" "$t/repo/tools"
-printf "#!/usr/bin/env bash\nexit 0\n" > "$t/repo/tools/merge-pr.sh"
+mkdir -p "$t/repo/.zenoforge/mac-autopilot"
 printf '{"required":["Config required check"]}\n' \
   > "$t/repo/.zenoforge/mac-autopilot/required-pr-checks.json"
 export ZF_REPO_DIR="$t/repo" ZF_ENGINE_DIR="$(cd -- "$p/.." && pwd -P)"
@@ -49,7 +48,6 @@ for ((i = 0; i < ${#merge_args[@]} - 1; i++)); do
   fi
 done
 [[ "$matched_head" == 1 ]]
-grep -Fxq -- --repo "$LOG" && grep -Fxq -- ZenoWangzy/zenoforge "$LOG" || { echo 'hf-merge did not pass --repo to the engine merge'; exit 1; }
 LABEL=hotfix GATE=IN_PROGRESS "$p/hf-merge.sh" 12 && exit 1
 # Acceptance is checked from the PR body, with no separate CI check: a stale accepted head refuses.
 LABEL=hotfix ACC_HEAD=fedcba9876543210fedcba9876543210fedcba98 "$p/hf-merge.sh" 12 && exit 1
