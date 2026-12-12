@@ -458,6 +458,65 @@ read_gh_call 2
 assert_gh_arg --squash
 assert_gh_pair --match-head-commit "$valid_sha"
 
+engine_gate_root="$test_env_root/engine-gate-root"
+mkdir -p "$engine_gate_root/engine/eval" "$engine_gate_root/tools"
+cp "$repo_root/engine/eval/decision-stages.sh" "$engine_gate_root/engine/eval/decision-stages.sh"
+cat > "$engine_gate_root/tools/merge-pr.sh" <<'GATE'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == --check-engine-ci && "$2" == 17 && "$3" == "$EXPECTED_GATE_SHA" \
+  && "$GH_REPO" == ZenoWangzy/zenoforge ]] || exit 90
+printf '%s\n' "$GH_REPO:$2:$3" >> "$EXPECTED_GATE_LOG"
+if [[ "${EXPECTED_GATE_RC:-0}" != 0 ]]; then
+  if [[ "${EXPECTED_GATE_KIND:-pending}" == fix ]]; then
+    echo 'refusing to merge PR #17: failed checks: suites (0); fix: repair failed checks or rerun cancelled workflows' >&2
+    echo 'refuse:merge-pr:fix' >&2
+  else
+    echo 'refusing to merge PR #17: engine PR waits for PR CI: pending checks: suites (0)' >&2
+    echo 'refuse:merge-pr:pending' >&2
+  fi
+  exit "$EXPECTED_GATE_RC"
+fi
+GATE
+chmod +x "$engine_gate_root/tools/merge-pr.sh"
+(
+  LAND_ADMIT_ENGINE_DIR="$engine_gate_root/engine"
+  ZF_REPO_DIR="$engine_gate_root"
+  ZF_ENGINE_REPO=ZenoWangzy/zenoforge
+  EXPECTED_GATE_SHA="$valid_sha"
+  EXPECTED_GATE_LOG="$test_env_root/engine-gate.log"
+  GH_FILES_JSON_OUTPUT='[{"filename":"src/ordinary.ts"}]'
+  export LAND_ADMIT_ENGINE_DIR ZF_REPO_DIR ZF_ENGINE_REPO EXPECTED_GATE_SHA EXPECTED_GATE_LOG GH_FILES_JSON_OUTPUT
+  reset_gh_calls
+  land_merge_pr 17 "$valid_sha" --repo ZenoWangzy/zenoforge \
+    || fail 'engine PR did not pass through the shared own-green check before merge'
+  [[ "$(cat "$EXPECTED_GATE_LOG")" == "ZenoWangzy/zenoforge:17:$valid_sha" ]] \
+    || fail 'engine PR own-green check did not receive the pinned head and repo'
+  [[ "$(gh_call_count)" == 2 ]] || fail 'engine PR own-green check did not precede the merge mutation'
+  EXPECTED_GATE_RC=1
+  export EXPECTED_GATE_RC
+  reset_gh_calls
+  if land_merge_pr 17 "$valid_sha" --repo ZenoWangzy/zenoforge >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+    fail 'engine PR reached merge after the shared own-green check refused'
+  fi
+  [[ "$(cat "$test_env_root/stderr")" == *'refuse:merge-pr:pending'* ]] \
+    || fail 'engine PR own-green refusal did not preserve its retryable classification'
+  [[ "$(gh_call_count)" == 1 ]] || fail 'engine PR own-green refusal reached the merge mutation'
+  EXPECTED_GATE_RC=1
+  EXPECTED_GATE_KIND=fix
+  export EXPECTED_GATE_RC EXPECTED_GATE_KIND
+  reset_gh_calls
+  if land_merge_pr 17 "$valid_sha" --repo ZenoWangzy/zenoforge >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+    fail 'engine PR reached merge after the shared own-green check reported failed CI'
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 76 ]] || fail "engine PR failed CI returned $rc instead of fix status 76"
+  [[ "$(cat "$test_env_root/stderr")" == *'refuse:merge-pr:fix'* ]] \
+    || fail 'engine PR own-green failure did not preserve its fix classification'
+  [[ "$(gh_call_count)" == 1 ]] || fail 'engine PR failed own-green check reached the merge mutation'
+)
+
 reset_gh_calls
 assert_merge_rc 0 '' 17 "$valid_sha" --delete-branch
 read_gh_call 2

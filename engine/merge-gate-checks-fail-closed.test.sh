@@ -82,7 +82,10 @@ guarded_write() {
   fi
   return 0
 }
-guarded_pr_merge() { MERGE_CALLS=$((MERGE_CALLS + 1)); MERGE_HEAD_SEEN="${4:-}"; return 0; }
+guarded_pr_merge() {
+  if [[ "${SHARED_CI_GATE_STATUS:-0}" != 0 ]]; then return "$SHARED_CI_GATE_STATUS"; fi
+  MERGE_CALLS=$((MERGE_CALLS + 1)); MERGE_HEAD_SEEN="${4:-}"; return 0
+}
 main_fix_forward_reserve() { FIX_FORWARD_RESERVE_CALLS=$((FIX_FORWARD_RESERVE_CALLS + 1)); return 0; }
 main_fix_forward_carried_capacity_check() { [[ "$CHECKS_SCENARIO" == capacity-only ]]; }
 main_fix_forward_carried_pr_registered() { [[ "$FIX_FORWARD_CARRIED_APPROVED" == 1 ]]; }
@@ -191,6 +194,34 @@ fi
 assert_eq "passing check rows admit the merge path" 0 "$status"
 assert_eq "passing checks call the guarded merge exactly once" 1 "$MERGE_CALLS"
 assert_eq "passing checks mark the PR ready exactly once" 1 "$READY_CALLS"
+
+CHECKS_SCENARIO=pass
+SHARED_CI_GATE_STATUS=75
+MERGE_CALLS=0
+if merge_agent_pr 760001 760002 "$FIX_FORWARD_HEAD_SHA" 1 0 "$test_root/engine-ci-pending.log"; then
+  status=0
+else
+  status=$?
+fi
+assert_eq "shared engine CI gate pending returns to retry" 1 "$status"
+assert_eq "shared engine CI pending remains a checks refusal" checks "$MERGE_GATE_FAILURE_KIND"
+assert_eq "shared engine CI pending reason survives the merge wrapper" \
+  'engine PR CI is pending; retry after the selected checks finish' "$MERGE_GATE_FAILURE_REASON"
+assert_eq "shared engine CI pending does not reach merge mutation" 0 "$MERGE_CALLS"
+
+SHARED_CI_GATE_STATUS=76
+MERGE_CALLS=0
+if merge_agent_pr 760001 760002 "$FIX_FORWARD_HEAD_SHA" 1 0 "$test_root/engine-ci-failed.log"; then
+  status=0
+else
+  status=$?
+fi
+assert_eq "shared engine CI failure returns a refusal" 1 "$status"
+assert_eq "shared engine CI failure remains a checks refusal" checks "$MERGE_GATE_FAILURE_KIND"
+assert_eq "shared engine CI failure tells the worker to repair or rerun" \
+  'engine PR CI failed or was cancelled; repair failed checks or rerun cancelled workflows, then retry' "$MERGE_GATE_FAILURE_REASON"
+assert_eq "shared engine CI failure does not reach merge mutation" 0 "$MERGE_CALLS"
+unset SHARED_CI_GATE_STATUS
 
 CHECKS_SCENARIO=pass
 EXPECTED_PACKAGES_JSON='["packages/a"]'

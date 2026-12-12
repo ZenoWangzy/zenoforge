@@ -1,6 +1,7 @@
 # Shared admission checks for every landing entry point.
 # Each function returns 0 to admit and 1 to refuse.
 LAND_ADMIT_ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+unset MERGE_PR_ENGINE_CI_GATE_PASSED_HEAD LAND_ENGINE_PR_CI_GATE_PASSED_HEAD
 land_always_loaded_text_byte_budget_check() {
   local root="${1:-}" changed="${2:-}" path budget=8192 bytes total=0 files=''
   [[ -d "$root" ]] || { printf 'always-loaded text byte budget: repository root is unavailable\n' >&2; return 1; }
@@ -225,6 +226,36 @@ land_merge_lane_assert() {
   return "$status"
 }
 
+land_engine_pr_ci_gate() {
+  local pr="${1:-}" head_sha="${2:-}" repo="${3:-${GH_REPO:-${REPO:-${ZF_REPO:-}}}}"
+  local engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" root="${ZF_REPO_DIR:-}" gate_script output status
+  [[ -n "$repo" && "${repo,,}" == "${engine_repo,,}" ]] || return 0
+  if declare -F merge_pr_gate_ci_ok >/dev/null \
+    && [[ "${LAND_MERGE_PR_REFUSAL:-}" == 1 && "${LAND_ENGINE_PR_CI_GATE_PASSED_HEAD:-}" == "$head_sha" ]]; then
+    return 0
+  fi
+  if [[ -n "$root" && -r "$root/tools/merge-pr.sh" ]]; then
+    gate_script="$root/tools/merge-pr.sh"
+  else
+    root="$(git -C "$LAND_ADMIT_ENGINE_DIR" rev-parse --show-toplevel 2>/dev/null)" || root=
+    gate_script="$root/tools/merge-pr.sh"
+  fi
+  [[ -n "$root" && -r "$gate_script" ]] || {
+    printf 'engine PR CI gate: tools/merge-pr.sh is unavailable; fix: restore the repository merge helper\n' >&2
+    return 1
+  }
+  if output="$(GH_REPO="$repo" bash "$gate_script" --check-engine-ci "$pr" "$head_sha" 2>&1)"; then
+    [[ -z "$output" ]] || printf '%s\n' "$output"
+    return 0
+  else
+    status=$?
+  fi
+  [[ -z "$output" ]] || printf '%s\n' "$output" >&2
+  if [[ "$output" == *'refuse:merge-pr:pending'* ]]; then return 75; fi
+  if [[ "$output" == *'refuse:merge-pr:fix'* ]]; then return 76; fi
+  return "$status"
+}
+
 land_merge_pr() {
   local pr="${1-}" head_sha="${2-}" repo="" gh_rc head_json head_ref out
   local -a merge_args=() repo_args=() view_args=() api_args=()
@@ -265,6 +296,7 @@ land_merge_pr() {
   merge_args+=(--match-head-commit "$head_sha")
   land_pr_prompt_byte_budget_check "$pr" "$head_sha" "$repo" || return 1
   land_merge_lane_assert || return $?
+  land_engine_pr_ci_gate "$pr" "$head_sha" "$repo" || return $?
   if gh "${merge_args[@]}"; then
     return 0
   else
