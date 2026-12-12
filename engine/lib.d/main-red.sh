@@ -721,23 +721,151 @@ main_red_direct_landing_issue() {
 }
 
 
-main_red_reopen_ticket() {
-  local issue="$1" culprit="$2" red_sha="$3" run_id="$4" revert_ref="$5" state
-  state="$(gh issue view "$issue" --repo "$REPO" --json state -q .state 2>/dev/null)" || return 1
-  if [ "$state" = "CLOSED" ]; then
-    guarded_write gh issue reopen "$issue" --repo "$REPO" || return 1
+main_red_failure_signature() {
+  local run_id="$1" workflow="$2" run_json details
+  [[ "$run_id" =~ ^[1-9][0-9]*$ && -n "$workflow" ]] || return 1
+  run_json="$(gh run view "$run_id" --repo "$REPO" --json jobs 2>/dev/null)" || return 1
+  details="$(jq -er '[.jobs[]? | select(.conclusion == "failure" or any(.steps[]?; .conclusion == "failure")) | .name as $job
+    | ([.steps[]? | select(.conclusion == "failure") | .name] | map(select(type == "string" and length > 0)) | unique) as $steps
+    | if ($steps | length) > 0 then $job + ":" + ($steps | join(",")) else $job end]
+    | unique | join("; ") | select(length > 0)' <<< "$run_json")" || return 1
+  printf '%s: %s\n' "$workflow" "$details"
+}
+
+
+main_red_persist_incident_class() (
+  local incident_record="$1" issue culprit red_sha run_id revert_sha workflow failure_signature
+  local repo_dir repo_name paths_json record encoded marker comment_body source_paths_text
+  local -a source_paths=()
+  issue="$(jq -er '.issue | select(type == "number")' <<< "$incident_record")" || return 64
+  culprit="$(jq -er '.culprit_sha | select(type == "string")' <<< "$incident_record")" || return 64
+  red_sha="$(jq -er '.red_sha | select(type == "string")' <<< "$incident_record")" || return 64
+  run_id="$(jq -er '.run_id | tostring' <<< "$incident_record")" || return 64
+  revert_sha="$(jq -er '.revert_sha | select(type == "string")' <<< "$incident_record")" || return 64
+  workflow="$(jq -er '.workflow | select(type == "string")' <<< "$incident_record")" || return 64
+  failure_signature="$(jq -er '.failure_signature | select(type == "string")' <<< "$incident_record")" || return 64
+  [[ "$issue" =~ ^[1-9][0-9]*$ && "$culprit" =~ ^[0-9a-f]{40}$ && "$red_sha" =~ ^[0-9a-f]{40}$ \
+    && "$run_id" =~ ^[1-9][0-9]*$ && "$revert_sha" =~ ^[0-9a-f]{40}$ \
+    && "$workflow" =~ ^[A-Za-z0-9_.-]+$ && -n "$failure_signature" ]] || return 64
+  repo_dir="${REPO_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"
+  [[ -n "$repo_dir" ]] || return 1
+  repo_name="${REPO:-$(git -C "$repo_dir" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##')}"
+  [[ "$repo_name" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+  git -C "$repo_dir" cat-file -e "$revert_sha^{commit}" 2>/dev/null || return 1
+  git -C "$repo_dir" show -s --format=%B "$revert_sha" 2>/dev/null | grep -Fxq "This reverts commit $culprit." || return 1
+  mapfile -d '' -t source_paths < <(git -C "$repo_dir" diff --no-renames --name-only -z "$culprit^1" "$culprit" 2>/dev/null)
+  ((${#source_paths[@]} > 0)) || return 1
+  paths_json="$(jq -cn --args '$ARGS.positional | unique' -- "${source_paths[@]}")" || return 1
+  record="$(jq -c --argjson paths "$paths_json" '.source_paths = $paths' <<< "$incident_record")" || return 1
+  encoded="$(printf '%s' "$record" | base64 | tr -d '\r\n')" || return 1
+  marker="<!-- zf-revert-incident-class:v1:$revert_sha:$encoded -->"
+  source_paths_text="$(printf '%s\n' "${source_paths[@]}" | sed 's/^/- Source path: /')"
+  comment_body="Confirmed revert incident class.
+
+- Culprit: $culprit
+- Revert: $revert_sha
+- Workflow: $workflow
+- Run: $run_id
+- Failure signature: $failure_signature
+$source_paths_text
+
+$marker"
+  guarded_write gh issue edit "$issue" --repo "$repo_name" --add-label incident || return 1
+  REPO="$repo_name" guarded_issue_comment "$issue" "$comment_body"
+)
+
+
+main_red_issue_refs_from_text() {
+  local -a closing_refs=() ticket_refs=()
+  mapfile -t closing_refs < <(printf '%s\n' "$1" \
+    | grep -Eio '(fixes|closes|resolves)[[:space:]]+#[1-9][0-9]*' \
+    | grep -Eo '[1-9][0-9]*' | sort -u || true)
+  if ((${#closing_refs[@]} == 1)); then
+    printf '%s\n' "${closing_refs[0]}"
+    return 0
   fi
-  guarded_issue_comment "$issue" "$BOT_DISCLAIMER
+  ((${#closing_refs[@]} == 0)) || return 1
+  mapfile -t ticket_refs < <(printf '%s\n' "$1" \
+    | grep -Eio '^[[:space:]]*(refs?|references?|issue)([[:space:]]+|:[[:space:]]*)#?[1-9][0-9]*' \
+    | grep -Eo '[1-9][0-9]*' | sort -u || true)
+  ((${#ticket_refs[@]} == 1)) || return 1
+  printf '%s\n' "${ticket_refs[0]}"
+}
+
+
+main_red_ticket_for_culprit() {
+  local culprit="$1" subject="$2" repo_name="${3:-${REPO:-}}" body pull_requests pull_request
+  local -a issue_refs=()
+  if [[ "$subject" =~ ^fix\(\#([1-9][0-9]*)\): ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  body="$(git show -s --format=%B "$culprit" 2>/dev/null || true)"
+  mapfile -t issue_refs < <(main_red_issue_refs_from_text "$body")
+  if ((${#issue_refs[@]} == 1)); then
+    printf '%s\n' "${issue_refs[0]}"
+    return 0
+  fi
+  [[ "$repo_name" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+  pull_requests="$(gh api "repos/$repo_name/commits/$culprit/pulls" --jq '.[].number' 2>/dev/null || true)"
+  while IFS= read -r pull_request; do
+    [[ "$pull_request" =~ ^[1-9][0-9]*$ ]] || continue
+    body="$(gh pr view "$pull_request" --repo "$repo_name" --json body -q .body 2>/dev/null)" || continue
+    mapfile -t issue_refs < <(main_red_issue_refs_from_text "$body")
+    if ((${#issue_refs[@]} == 1)); then
+      printf '%s\n' "${issue_refs[0]}"
+      return 0
+    fi
+  done <<< "$pull_requests"
+  return 1
+}
+
+
+main_red_reopen_ticket() {
+  local issue="$1" culprit="$2" red_sha="$3" run_id="$4" revert_ref="$5"
+  local agent_home session_file state revert_sha workflow failure_signature repo_name incident_record
+  agent_home="${AGENT_HOME:-${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}}"
+  repo_name="${REPO:-$(git remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##')}"
+  session_file="$agent_home/main-red/$red_sha.json"
+  state="$(gh issue view "$issue" --repo "$repo_name" --json state -q .state 2>/dev/null)" || return 1
+  if [ "$state" = "CLOSED" ]; then
+    guarded_write gh issue reopen "$issue" --repo "$repo_name" || return 1
+  fi
+  guarded_issue_comment "$issue" "${BOT_DISCLAIMER:-}
 
 main 的自动化验证变红，二分定位到本 ticket 的合入提交是罪魁，已自动回滚。
 
 - 罪魁提交：$culprit
 - 首红 SHA：${red_sha}（run ${run_id}，同一 SHA 重跑一次仍红，排除 flaky）
 - 回滚：$revert_ref
-- 证据：engine 的 main-red 会话（$AGENT_HOME/main-red/）
+- 证据：engine 的 main-red 会话（$agent_home/main-red/）
 
 请基于回滚合入后的 origin/main 重新应用改动并修复根因，先让对应主线验证通过再重新交付。" || return 1
-  state_requeue "$issue" "" "main-red-revert" || return 1
+  if declare -F state_requeue >/dev/null 2>&1; then
+    state_requeue "$issue" "" "main-red-revert" || return 1
+  else
+    guarded_write gh issue edit "$issue" --repo "$repo_name" --add-label ready-for-agent || return 1
+  fi
+  revert_sha="${6:-}"
+  if [[ -z "$revert_sha" && "$revert_ref" =~ ^direct-main\ commit\ ([0-9a-f]{40})$ ]]; then
+    revert_sha="${BASH_REMATCH[1]}"
+  fi
+  if [[ -z "$revert_sha" ]]; then
+    revert_sha="$(jq -r '.revert_head // empty' "$session_file" 2>/dev/null || true)"
+  fi
+  workflow="${7:-$(jq -r '.red_workflow // "ci.yml"' "$session_file" 2>/dev/null || printf 'ci.yml')}"
+  failure_signature="${8:-}"
+  if [[ -z "$failure_signature" ]]; then
+    failure_signature="$(main_red_failure_signature "$run_id" "$workflow")" || return 1
+  else
+    failure_signature="$workflow: $failure_signature"
+  fi
+  incident_record="$(jq -cn --argjson issue "$issue" --arg culprit "$culprit" --arg red "$red_sha" \
+    --arg run "$run_id" --arg revert "$revert_sha" --arg workflow "$workflow" \
+    --arg signature "$failure_signature" \
+    '{schema_version:1,issue:$issue,culprit_sha:$culprit,red_sha:$red,run_id:$run,revert_sha:$revert,
+      workflow:$workflow,failure_signature:$signature}')" || return 1
+  main_red_persist_incident_class "$incident_record" || return 1
   main_red_log "ticket #$issue reopened after culprit ${culprit:0:12}"
 }
 

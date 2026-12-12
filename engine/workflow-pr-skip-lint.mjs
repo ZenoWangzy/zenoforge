@@ -1,6 +1,6 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const UNKNOWN = Symbol('unknown');
 const PUSH_TO_MAIN = { 'github.event_name': 'push', 'github.ref': 'refs/heads/main' };
@@ -139,7 +139,7 @@ export function lintWorkflowDirectory(directory) {
     .flatMap((file) => workflowPrSkipProblems(readFileSync(join(directory, file), 'utf8'), file));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const problems = lintWorkflowDirectory(process.argv[2] ?? '.github/workflows');
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
