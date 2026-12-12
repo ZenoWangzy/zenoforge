@@ -1020,7 +1020,7 @@ unset LOG_FAILED_FAIL_AFTER_JSON
 check "(at) falls back to the failed job when run-log fetch fails" jq -e --arg value 'Failed job or suite: engine-tests / fixture' '.body | contains($value)' "$PR_CREATED"
 check "(at) failed-job fallback alert records the validated context" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/2; failed job/suite engine-tests / fixture' "$ZF_ALERTS_FILE"
 pin_culprit=$(put b.txt bad 'fix(#9001): pin build break')
-jq -cn --argjson number 9001 '{number:$number,title:"Pinned ticket",body:"",state:"OPEN",labels:[],assignees:[]}' >"$ISSUES_JSON"
+jq -cn --argjson number 9001 '[{number:$number,title:"Pinned ticket",body:"",state:"OPEN",labels:[],assignees:[]}]' >"$ISSUES_JSON"
 runs "$g:completed:success:1" "$b:completed:failure:2" "$pin_culprit:completed:failure:3"
 failed_files 3 tools/main-red-revert.test.sh
 rm -f "$PR_FIXTURE" "$PR_CLAIM_FIXTURE"
@@ -1066,7 +1066,7 @@ check "(au) repeated update does not alert again" alert_count_is 2
 case_dir av
 g=$(put a.txt good green); b=$(put a.txt bad 'break the build' 'Refs #6100')
 runs "$g:completed:success:1" "$b:completed:failure:2"
-jq -cn --argjson number 6100 '{number:$number,title:"Existing ticket",body:"Prior issue context.",state:"CLOSED",labels:[],assignees:[]}' >"$ISSUES_JSON"
+jq -cn --argjson number 6100 '[{number:$number,title:"Existing ticket",body:"Prior issue context.",state:"CLOSED",labels:[],assignees:[]}]' >"$ISSUES_JSON"
 run
 check "(av) ordinary revert records a confirmed incident class" issue_comments_contains 'zf-revert-incident-class:v1:'
 check "(av) ordinary revert preserves the original ticket body" issue_body_contains 'Prior issue context.'
