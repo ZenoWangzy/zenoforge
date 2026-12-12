@@ -25,6 +25,29 @@ def is_failure(row):
     return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
 
 
+def service_failures(path, unit, now=None, window_seconds=600):
+    now = now if now is not None else datetime.now().astimezone().timestamp()
+    recent = []
+    for index, line in enumerate(open(path, encoding="utf-8", errors="replace")):
+        row = line.rstrip("\n").split("\t")
+        if len(row) < 7 or row[1] != unit or not row[5].lstrip("-").isdigit():
+            continue
+        try:
+            at = datetime.fromisoformat(row[0].replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if 0 <= now - at < window_seconds:
+            recent.append((at, index, row))
+    if len(recent) < MIN_RECENT_CALLS or any(not is_failure(row) for _, _, row in recent):
+        return ""
+    recent.sort(key=lambda item: (item[0], item[1]))
+    first = recent[0][2][0]
+    last = recent[-1][2]
+    error_class = last[7] if len(last) > 7 and last[7] else "other"
+    count = len(recent)
+    return f"{count}/{count} gh calls failed since {first}, last error {error_class}"
+
+
 def spikes(path, now=None):
     """Call sites with >=50% failures in the last hour whose prior 24 h failure rate was below 5%."""
     now = now or datetime.now().astimezone().timestamp()
@@ -137,6 +160,13 @@ def bytes_by_endpoint(path, day):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "service-failures":
+        if len(sys.argv) not in (4, 5):
+            raise SystemExit("usage: summary.py service-failures <calls.tsv> <unit> [window-seconds]")
+        summary = service_failures(sys.argv[2], sys.argv[3], window_seconds=int(sys.argv[4]) if len(sys.argv) == 5 else 600)
+        if summary:
+            print(summary)
+        sys.exit(0)
     if "--fetchers" in sys.argv:
         if len(sys.argv) != 5 or sys.argv[2:4] != ["--fetchers", "--day"]:
             raise SystemExit("usage: summary.py <calls.tsv> --fetchers --day YYYY-MM-DD")

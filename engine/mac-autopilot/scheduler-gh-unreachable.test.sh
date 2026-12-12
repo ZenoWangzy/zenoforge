@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$script_dir/../test-env.sh"
+
+fixture="$test_env_root/scheduler-gh-unreachable"
+A="$fixture/autopi"
+LOG="$A/scheduler.log"
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mkdir -p "$A/alerts" "$fixture/bin"
+source "$script_dir/scheduler.d/core.sh"
+source "$script_dir/scheduler.d/health-release.sh"
+
+fail() { echo "not ok - $*" >&2; cat "$LOG" >&2; cat "$A/alerts/node-health.md" >&2 2>/dev/null || :; exit 1; }
+
+cat > "$fixture/bin/real-gh" <<'FAKE'
+#!/usr/bin/env bash
+case "${1:-}" in
+  fail) printf 'dial tcp: connection timed out\n' >&2; exit 1 ;;
+  success) printf 'ok\n' ;;
+  *) exit 2 ;;
+esac
+FAKE
+chmod +x "$fixture/bin/real-gh"
+export ZF_GH_REAL="$fixture/bin/real-gh" ZF_GH_MEASURE_FILE="$fixture/gh-calls.tsv"
+export PATH="$script_dir/../gh-measure/bin:$PATH"
+
+for _ in 1 2 3 4 5; do "$script_dir/../gh-measure/bin/gh" fail >/dev/null 2>&1 || :; done
+first="$(cut -f1 "$ZF_GH_MEASURE_FILE" | head -1)"
+log_gh_service_unreachable
+grep -Fq "GitHub unreachable from this service: 5/5 gh calls failed since $first, last error other" "$LOG" \
+  || fail 'five consecutive gh failures did not produce the service-unreachable say line'
+[[ "$(grep -c 'NODE-GITHUB-UNREACHABLE' "$A/alerts/node-health.md" || true)" == 1 ]] \
+  || fail 'five consecutive gh failures did not raise one node-health alert'
+
+log_gh_service_unreachable
+[[ "$(grep -c 'NODE-GITHUB-UNREACHABLE' "$A/alerts/node-health.md" || true)" == 1 ]] \
+  || fail 'the same service outage raised a second alert in the hour'
+say_lines="$(grep -c 'GitHub unreachable from this service:' "$LOG" || true)"
+"$script_dir/../gh-measure/bin/gh" success >/dev/null 2>&1
+log_gh_service_unreachable
+[[ "$(grep -c 'GitHub unreachable from this service:' "$LOG" || true)" == "$say_lines" ]] \
+  || fail 'a successful gh call did not clear the service-unreachable condition'
+[[ "$(grep -c 'NODE-GITHUB-UNREACHABLE' "$A/alerts/node-health.md" || true)" == 1 ]] \
+  || fail 'a successful gh call raised another service-unreachable alert'
+
+echo 'ok - repeated service gh failures alert once per hour and recover after success'
