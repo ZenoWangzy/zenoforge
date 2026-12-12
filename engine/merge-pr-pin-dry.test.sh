@@ -11,14 +11,21 @@ mkdir -p "$repo/engine/mac-autopilot" "$repo/engine/policies" "$repo/tools" \
 export GIT_AUTHOR_NAME='merge pin fixture' GIT_AUTHOR_EMAIL='merge-pin@example.invalid'
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export PIN_GATE_CALLS="$fixture/pin.calls" PIN_UPDATE_CALLS="$fixture/update.calls"
-export AGENT_HOME="$fixture/agent"
-mkdir -p "$AGENT_HOME"
+export AGENT_HOME="$fixture/agent" ZF_OVERRIDE_TARGET="$fixture/target"
+mkdir -p "$AGENT_HOME" "$ZF_OVERRIDE_TARGET/.zenoforge"
+printf '{"env_prefix":"TARGET_"}\n' > "$ZF_OVERRIDE_TARGET/.zenoforge/config.json"
+printf 'TARGET_CI_RUNNER_PREFIX=fixture\nTARGET_CI_RUNNER_USER=fixture\nTARGET_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
+mkdir -p "$live_artifact/engine/publish-preflight"
+printf 'ZF_CI_RUNNER_PREFIX=fixture\nZF_CI_RUNNER_USER=fixture\nZF_CI_SUITES_LANE=fixture\n' > "$live_artifact/engine/deploy.env"
+cp "$MODEL_POLICY_TEST_REPO/engine/publish-preflight/dropped-file-refs-check.py" \
+  "$MODEL_POLICY_TEST_REPO/engine/publish-preflight/suite-set-check.py" \
+  "$MODEL_POLICY_TEST_REPO/engine/publish-preflight/intended_changes.py" "$live_artifact/engine/publish-preflight/"
 ln -s "$live_artifact/engine" "$AGENT_HOME/engine-live"
 
 fail() { printf 'merge-pr-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
 
 git init -q -b main "$repo"
-for path in engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/ordinary.sh \
+for path in README.md engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/ordinary.sh \
   engine/mac-autopilot/health-standards.json engine/policies/default.yml engine/policies/multiline.json \
   tools/pin-vecta.sh tools/zf-pin-dry.sh tools/merge-pr.sh tools/quick-land.sh \
   .agents/skills/implement/SKILL.md .zenoforge/build.json .zenoforge/build/overrides.tsv \
@@ -26,6 +33,7 @@ for path in engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/
   mkdir -p "$repo/$(dirname -- "$path")"
   printf 'base\n' > "$repo/$path"
 done
+cp "$MODEL_POLICY_TEST_REPO/engine/ci-target-config.mjs" "$MODEL_POLICY_TEST_REPO/engine/pack-dir.mjs" "$repo/engine/"
 git -C "$repo" add .
 git -C "$repo" commit -qm 'fixture base'
 git clone -q --bare "$repo" "$fixture/origin.git"
@@ -37,27 +45,67 @@ cp "$MODEL_POLICY_TEST_REPO/engine/rule-file-paths.sh" "$repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/tools/merge-pr-pin-dry.sh" "$helper/"
 source "$helper/merge-pr-pin-dry.sh"
 
+cat > "$live_artifact/engine/pin-build.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+runner_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+case "${1:-}" in
+  --artifact-build)
+    [[ $# == 5 && "$4" == --out ]] || exit 2
+    artifact="$5/$3"
+    mkdir -p "$artifact"
+    git -C "$2" archive "$3" engine | tar -x -C "$artifact"
+    printf 'engine_sha=%s\n' "$3" > "$artifact/BUILD-INFO"
+    ;;
+  --artifact-check)
+    [[ $# == 2 && -f "$2/BUILD-INFO" && ! -e "$2/PACK-FILES" && ! -e "$2/.zenoforge" ]] || exit 3
+    ;;
+  --artifact-preflight)
+    [[ $# == 2 && -f "$2/BUILD-INFO" ]] || exit 4
+    [[ ! -v AGENT_HOME && ! -v ZF_REPO_DIR && ! -v ZF_CONFIG_ROOT && ! -v VECTA_REPO_DIR && ! -v ZF_LOCAL_CLONE ]] || exit 5
+    if [[ -f "$runner_dir/refuse-preflight" ]]; then
+      printf 'fixture refusal: unsupported engine gate\n' >&2
+      exit 7
+    fi
+    ;;
+  *) exit 2 ;;
+esac
+SH
+chmod +x "$live_artifact/engine/pin-build.sh"
+
+export PIN_GATE_REFUSE_MARKER="$live_artifact/engine/refuse-preflight"
 cat > "$helper/zf-pin-dry.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 3 ]] || exit 2
-printf '%s\n' "$*" >> "$PIN_GATE_CALLS"
+[[ $# == 5 && "$4" == --keep-artifact-in ]] || exit 2
+printf '%s %s %s\n' "$1" "$2" "$3" >> "$PIN_GATE_CALLS"
+if [[ "${PIN_GATE_REFUSE:-1}" == 1 ]]; then touch "$PIN_GATE_REFUSE_MARKER"; else rm -f "$PIN_GATE_REFUSE_MARKER"; fi
 if [[ "${PIN_GATE_ADVANCE_MAIN:-0}" == 1 ]]; then git --git-dir="$PIN_GATE_REMOTE" update-ref refs/heads/main "$PIN_GATE_NEW_MAIN"; fi
-if [[ "${PIN_GATE_REFUSE:-1}" == 1 ]]; then
-  printf 'zf-pin-dry: selected sha=%s refused: fixture refusal\n' "$2" >&2
-  exit 1
-fi
-if [[ "${PIN_GATE_ADVANCE_MAIN:-0}" == 1 ]]; then
-  git --git-dir="$PIN_GATE_REMOTE" update-ref refs/heads/main "$PIN_GATE_NEW_MAIN"
-fi
-printf 'zf-pin-dry: selected sha=%s passed\n' "$2"
+if bash "$MODEL_POLICY_TEST_REPO/tools/zf-pin-dry.sh" "$@"; then status=0; else status=$?; fi
+if [[ "${PIN_GATE_ADVANCE_MAIN:-0}" == 1 ]]; then git --git-dir="$PIN_GATE_REMOTE" update-ref refs/heads/main "$PIN_GATE_NEW_MAIN"; fi
+rm -f "$PIN_GATE_REFUSE_MARKER"
+exit "$status"
 SH
 chmod +x "$helper/zf-pin-dry.sh"
 
+cat > "$helper/pin-vecta.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 3 && "$3" == --override-check ]] || exit 2
+printf '%s %s %s\n' "$1" "$2" "$3" >> "$PIN_OVERRIDE_CALLS"
+if [[ "${PIN_OVERRIDE_REFUSE:-0}" == 1 ]]; then
+  printf 'pin-vecta: refusing pin: override hotfix/hf-apply-dist.test.sh: three-way merge conflicts (2 hunk(s))\n' >&2
+  exit 1
+fi
+printf 'pin-vecta: override-check ok sha=%s\n' "$1"
+SH
+chmod +x "$helper/pin-vecta.sh"
+export PIN_OVERRIDE_CALLS="$fixture/override.calls"
+: > "$PIN_OVERRIDE_CALLS"
+mkdir -p "$live_artifact/engine/skills/solve"
+printf 'old skill\n' > "$live_artifact/engine/skills/solve/SKILL.md"
+
 merge_pr_root() { printf '%s\n' "$repo"; }
-gh_key_cache_repo() { [[ "${PR_REPO_ERROR:-0}" != 1 ]] || return 1; printf 'example-owner/engine-fixture\n'; }
-[[ "$(gh_key_cache_repo)" == 'example-owner/engine-fixture' ]] || fail 'key-cache fixture returned the engine repository identity'
-gh_pr_files_cached() { jq -cn --argjson files "$PR_FILES" '$files | map(if type == "string" then {filename:.} else . end)'; }
 merge_pr_head_sha() { printf '%s\n' "$sha"; }
 merge_pr_refuse() {
   local refusal_class=fix reason="${2,,}"
@@ -92,19 +140,26 @@ try_change() {
   git -C "$repo" checkout -q -B candidate origin/main
   printf 'changed\n' >> "$repo/$path"
   git -C "$repo" add "$path"
+  if [[ "${PIN_DROPPED_REFERENCE:-0}" == 1 ]]; then
+    mkdir -p "$repo/engine/bin"
+    printf '#!/usr/bin/env bash\n' > "$repo/engine/bin/luna-ticket"
+    for line in {1..8}; do printf 'echo step %s\n' "$line"; done >> "$repo/engine/bin/luna-ticket"
+    printf 'source skills/solve/SKILL.md\n' >> "$repo/engine/bin/luna-ticket"
+    git -C "$repo" add engine/bin/luna-ticket
+  fi
   git -C "$repo" commit -qm 'fixture candidate'
   sha="$(git -C "$repo" rev-parse HEAD)"
   git --git-dir="$fixture/origin.git" fetch -q "$repo" "$sha"
   git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$sha"
-  PR_FILES=$(jq -cn --arg path "$path" '[$path]')
   : > "$PIN_GATE_CALLS"
+  : > "$PIN_OVERRIDE_CALLS"
   output="$fixture/result.log"
   merge_pr_pin_dry_ok 17 "$sha" >"$output" 2>&1 || status=$?
   return "$status"
 }
 
 for path in engine/ordinary.sh .agents/skills/implement/SKILL.md tools/pin-vecta.sh \
-  tools/zf-pin-dry.sh tools/merge-pr.sh tools/quick-land.sh; do
+  tools/zf-pin-dry.sh tools/merge-pr.sh tools/quick-land.sh README.md; do
   if try_change "$path"; then fail "$path passed after the artifact runner refused"; fi
   [[ "$(cat "$PIN_GATE_CALLS")" == "$repo $sha $live_artifact" ]] || fail "$path did not pass only engine repo, selected SHA, and live artifact"
   grep -Fq "selected sha=$sha refused: fixture refusal" "$fixture/result.log" || fail "$path refusal omitted its selected SHA or reason"
@@ -112,8 +167,8 @@ done
 
 for path in .zenoforge/build.json .zenoforge/build/overrides.tsv \
   .zenoforge/build/pack/config.json .zenoforge/build/intended-changes.tsv; do
-  if ! try_change "$path"; then fail "$path product config change was blocked: $(cat "$fixture/result.log")"; fi
-  [[ ! -s "$PIN_GATE_CALLS" ]] || fail "$path product config change invoked the engine artifact gate"
+  if try_change "$path"; then fail "$path bypassed the engine artifact gate after it refused"; fi
+  [[ "$(cat "$PIN_GATE_CALLS")" == "$repo $sha $live_artifact" ]] || fail "$path did not invoke the engine artifact gate"
 done
 
 git -C "$repo" checkout -q -B candidate origin/main
@@ -122,24 +177,43 @@ git -C "$repo" commit -qm 'fixture rename'
 sha="$(git -C "$repo" rev-parse HEAD)"
 git --git-dir="$fixture/origin.git" fetch -q "$repo" "$sha"
 git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$sha"
-PR_FILES="[{\"filename\":\"renamed-lander.txt\",\"previous_filename\":\"engine/land-direct-main.sh\"}]"
 : > "$PIN_GATE_CALLS"
+: > "$PIN_OVERRIDE_CALLS"
 if merge_pr_pin_dry_ok 17 "$sha" >"$fixture/rename.log" 2>&1; then
   fail 'renaming an engine admission file bypassed artifact preflight'
 fi
 [[ "$(cat "$PIN_GATE_CALLS")" == "$repo $sha $live_artifact" ]] || fail 'the previous engine path was not checked'
 
-PR_REPO_ERROR=1
-if merge_pr_pin_dry_ok 17 "$sha" >"$fixture/repo-error.log" 2>&1; then fail 'unreadable engine repository identity bypassed artifact preflight'; fi
-[[ "$(cat "$fixture/repo-error.log")" == *'could not read PR files for the engine artifact preflight'* ]] || fail 'repository identity refusal lost its reason'
-unset PR_REPO_ERROR
-
 export PIN_GATE_REFUSE=0
 main_sha="$(git --git-dir="$fixture/origin.git" rev-parse refs/heads/main)"
 export PIN_LS_REMOTE_MODE=sha PIN_LS_REMOTE_SHA="$main_sha"
-if ! try_change engine/ordinary.sh; then fail "a passing artifact preflight with the same main SHA blocked merge: $(cat "$fixture/result.log")"; fi
+dry_run_started=$SECONDS
+if ! try_change README.md; then fail "a docs-only engine PR did not pass the dry run: $(cat "$fixture/result.log")"; fi
+((SECONDS - dry_run_started < 60)) || fail 'a docs-only engine PR took a minute or more in the fixture'
 [[ "$(cat "$fixture/result.log")" == *"selected sha=$sha passed"* ]] || fail 'accepted artifact preflight omitted the selected SHA'
+[[ "$(cat "$PIN_GATE_CALLS")" == "$repo $sha $live_artifact" ]] || fail 'the docs-only PR skipped the artifact dry run'
+[[ "$(cat "$PIN_OVERRIDE_CALLS")" == "$sha $ZF_OVERRIDE_TARGET --override-check" ]] || fail 'the docs-only PR skipped the override check'
 [[ ! -s "$PIN_UPDATE_CALLS" ]] || fail 'the same engine main SHA requested a branch update'
+
+sed -i '/^TARGET_CI_RUNNER_USER=/d' "$AGENT_HOME/engine.env"
+sed -i '/^ZF_CI_RUNNER_USER=/d' "$live_artifact/engine/deploy.env"
+if try_change README.md; then fail 'missing live target configuration passed the dry run'; fi
+grep -Fq 'pin-build: required target configuration preflight failed: Missing target configuration: CI_RUNNER_USER' "$fixture/result.log" \
+  || fail 'regression #2592 did not quote the required target configuration refusal line'
+printf 'TARGET_CI_RUNNER_PREFIX=fixture\nTARGET_CI_RUNNER_USER=fixture\nTARGET_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
+printf 'ZF_CI_RUNNER_PREFIX=fixture\nZF_CI_RUNNER_USER=fixture\nZF_CI_SUITES_LANE=fixture\n' > "$live_artifact/engine/deploy.env"
+
+export PIN_DROPPED_REFERENCE=1
+if try_change README.md; then fail 'a dropped but referenced engine file passed the dry run'; fi
+grep -Fq 'dropped-file-refs-check: DROPPED but still referenced: skills/solve/SKILL.md (referenced at bin/luna-ticket:10)' "$fixture/result.log" \
+  || fail 'regression #1507 did not quote the dropped-file reference refusal line'
+unset PIN_DROPPED_REFERENCE
+
+export PIN_OVERRIDE_REFUSE=1
+if try_change README.md; then fail 'an override three-way conflict passed the dry run'; fi
+grep -Fq 'pin-vecta: refusing pin: override hotfix/hf-apply-dist.test.sh: three-way merge conflicts (2 hunk(s))' "$fixture/result.log" \
+  || fail 'regression #1951 did not quote the override three-way merge refusal line'
+unset PIN_OVERRIDE_REFUSE
 unset PIN_LS_REMOTE_MODE PIN_LS_REMOTE_SHA
 
 ls_remote_error="fatal: unable to access 'https://github.com/example-owner/engine-fixture/': CONNECT tunnel failed, response 504"
@@ -178,7 +252,6 @@ git -C "$repo" commit -qm 'fixture stale candidate'
 sha="$(git -C "$repo" rev-parse HEAD)"
 git --git-dir="$fixture/origin.git" fetch -q "$repo" "$sha"
 git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$sha"
-PR_FILES='["engine/ordinary.sh"]'
 : > "$PIN_UPDATE_CALLS"
 if PIN_GATE_REFUSE=0 merge_pr_pin_dry_ok 17 "$sha" >"$fixture/stale.log" 2>&1; then fail 'a stale candidate bypassed branch-update admission'; else status=$?; fi
 [[ "$status" == 73 ]] || fail 'a stale candidate did not request branch update'
@@ -210,4 +283,4 @@ grep -Fq 'engine main changed during the artifact preflight' "$fixture/moved.log
   || fail 'main advance during artifact preflight was not explained'
 grep -Fq "17 $sha" "$PIN_UPDATE_CALLS" || fail 'main advance did not route the checked head for update'
 
-printf 'merge-pr-pin-dry.test.sh: engine artifacts gate code and skills; product config skips it PASS\n'
+printf 'merge-pr-pin-dry.test.sh: every engine PR runs artifact, target config, dropped-file, and override checks PASS\n'

@@ -28,9 +28,6 @@ SH
 head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 repo="$fixture/repo"
 
-merge_pr_override_hit $'engine/ordinary.sh' && fail 'a PR without an override path matched the target table'
-merge_pr_override_hit $'engine/ordinary.sh\nengine/hotfix/one.sh' || fail 'a PR touching an override path did not match'
-
 export PIN_OVERRIDE_RESULT=conflict
 if merge_pr_override_conflict 17 "$repo" "$head" > "$fixture/conflict.log" 2>&1; then
   fail 'a conflicting override was admitted'
@@ -41,5 +38,6 @@ grep -Fq 'fix: update the target copy' "$fixture/conflict.log" || fail 'the refu
 
 export PIN_OVERRIDE_RESULT=clean
 merge_pr_override_conflict 17 "$repo" "$head" > "$fixture/clean.log" 2>&1 || fail 'a cleanly merging override was refused'
-grep -Fxq "$head $target --override-check" "$PIN_OVERRIDE_CALLS" || fail 'the gate did not run the override check on the PR head'
+[[ "$(cat "$PIN_OVERRIDE_CALLS")" == "$head $target --override-check
+$head $target --override-check" ]] || fail 'both override checks did not run on the PR head'
 printf 'merge-pr-override-gate.test.sh: PASS\n'
