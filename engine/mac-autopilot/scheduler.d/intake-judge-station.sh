@@ -44,7 +44,7 @@ intake_judge_claim_end() {
 intake_judge_station_query_candidates() {
   local labels label repo rows
   local -a label_rows=()
-  labels="$(jqf -r '[((.issue_intake.labels // [])[]), ((.issue_intake.product_labels // ["ready-for-agent"])[])] | unique | .[]' <<<"$CFG")" || return 1
+  labels="$(jqf -r '[((.issue_intake.labels // [])[]), ((.issue_intake.product_labels // ["ready-for-agent"])[]), "needs-advisor"] | unique | .[]' <<<"$CFG")" || return 1
   while IFS= read -r label; do [[ -z "$label" ]] || label_rows+=("$label"); done <<<"$labels"
   (( ${#label_rows[@]} > 0 )) || { printf '[]\n'; return 0; }
   repo="${REPO:-${ZF_REPO:-}}"

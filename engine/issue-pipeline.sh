@@ -795,6 +795,7 @@ dispatch_advisor_batch() {
   fi
   if [ "$poll_only" != "1" ]; then
     for n in $NEEDS_ADVISOR_IDS; do
+      advisor_issue_priority_pending "$n" && continue
       if pipeline_advisor_issue_skip_inflight "$n"; then
         continue
       fi

@@ -53,6 +53,10 @@ case "$JUDGE_MODE" in
   skip) echo 'intake-priority: skipped (missing-typesafe-key)' ;;
   *) exit 2 ;;
 esac
+if [[ "$JUDGE_MODE" == apply && "$number" == 3580 ]]; then
+  jq 'map(if .number == 3580 then .labels += [{name:"priority:normal"}] else . end)' "$CANDIDATE_FILE" > "$CANDIDATE_FILE.tmp"
+  mv -f -- "$CANDIDATE_FILE.tmp" "$CANDIDATE_FILE"
+fi
 STUB
 cat > "$fixture/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -85,7 +89,8 @@ gh() {
     label="${label%%&*}"
     page="${page%%&*}"
     printf '%s\n' "$*" >> "$QUERY_CALLS"
-    if [[ "${QUERY_OVERLAP:-false}" == true ]]; then
+    if [[ "${QUERY_OVERLAP:-false}" == true && ! -e "$QUERY_CALLS.overlap-done" ]]; then
+      : > "$QUERY_CALLS.overlap-done"
       issue="$(jq -c 'first(.[] | select(.number == 1))' "$CANDIDATE_FILE")"
       intake_judge_claim_begin 1 1200 || return 98
       intake_priority_judge_issue "$issue" 1 "$REPO" || { intake_judge_claim_end; return 98; }
@@ -121,8 +126,8 @@ reset() {
     "$A/.intake-judge-candidates.json.lock" "$PAUSE_FILE"
   rm -f "$A/.intake-judge-consumed.tsv"
   rm -f "$A/intake-skip-noted.tsv" "$A/intake-skip-noted.tsv.lock"
-  : > "$LOG"; : > "$JUDGE_CALLS"; : > "$QUERY_CALLS"; : > "$CONTEXT_CALLS"; echo 0 > "$ACTIVE_FILE"; echo 0 > "$MAX_ACTIVE_FILE"
-  JUDGE_MODE=apply; SCHEMA_OK=true; make_candidates
+  : > "$LOG"; : > "$JUDGE_CALLS"; : > "$QUERY_CALLS"; : > "$CONTEXT_CALLS"; rm -f "$QUERY_CALLS.overlap-done"; echo 0 > "$ACTIVE_FILE"; echo 0 > "$MAX_ACTIVE_FILE"
+  JUDGE_MODE=apply; SCHEMA_OK=true; QUERY_OVERLAP=false; make_candidates
 }
 
 reset; touch "$PAUSE_FILE"
@@ -174,13 +179,13 @@ ZF_INTAKE_JUDGE_PER_PASS=4 ZF_INTAKE_JUDGE_PARALLEL=2 intake_judge_station_pass 
 [[ "$(cat "$MAX_ACTIVE_FILE")" == 2 ]] || fail "parallelism was not bounded at two: $(cat "$MAX_ACTIVE_FILE")"
 line="$(grep 'intake-judge done' "$LOG")"
 [[ "$line" =~ intake-judge\ done\ secs=[0-9]+\ judged=4\ applied=4\ fallback=2\ deferred=2\ rc=0 ]] || fail "pass summary was wrong: $line"
-[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 1 ]] || fail 'the station did not populate one candidate snapshot'
+[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 2 ]] || fail 'the station did not populate one candidate snapshot'
 grep -Fq 'labels=ready-for-agent' "$QUERY_CALLS" || fail 'the station did not use the configured intake-label query'
 [[ ! -s "$CONTEXT_CALLS" ]] || fail 'the station fetched dependency context that judging does not use'
 # The next pass consumes the rest of that snapshot without another full candidate scan or a repeat judge.
 ZF_INTAKE_JUDGE_PER_PASS=4 ZF_INTAKE_JUDGE_PARALLEL=2 intake_judge_station_pass || fail 'the cached follow-up pass failed'
 [[ "$(sort -n "$JUDGE_CALLS" | paste -sd, -)" == '1,2,3,4,5,6' ]] || fail "the next pass repeated a judge or skipped candidates: $(cat "$JUDGE_CALLS")"
-[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 1 ]] || fail 'the station rescanned candidates before its snapshot expired'
+[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 2 ]] || fail 'the station rescanned candidates before its snapshot expired'
 
 reset
 jq -cn '[range(1;251) | {number:.,title:("issue " + tostring),body:"",state:"OPEN",
@@ -188,10 +193,10 @@ jq -cn '[range(1;251) | {number:.,title:("issue " + tostring),body:"",state:"OPE
 ZF_INTAKE_JUDGE_PER_PASS=2 ZF_INTAKE_JUDGE_PARALLEL=2 intake_judge_station_pass || fail 'the paginated pass failed'
 [[ "$(sort -n "$JUDGE_CALLS" | paste -sd, -)" == '1,2' ]] || fail 'the station missed the two oldest unlabelled issues'
 [[ "$(grep 'intake-judge done' "$LOG")" =~ judged=2\ applied=2 ]] || fail 'the paginated pass did not report both issues judged and applied'
-[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 3 ]] || fail 'the station did not scan all three REST pages once'
+[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 4 ]] || fail 'the station did not scan all three REST pages once'
 [[ ! -s "$CONTEXT_CALLS" ]] || fail 'the station fetched dependency context that judging does not use'
 ZF_INTAKE_JUDGE_PER_PASS=2 intake_judge_station_pass || fail 'the cached paginated follow-up pass failed'
-[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 3 ]] || fail 'the station repeated the paginated scan before its snapshot expired'
+[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 4 ]] || fail 'the station repeated the paginated scan before its snapshot expired'
 [[ "$(sort -n "$JUDGE_CALLS" | paste -sd, -)" == '1,2' ]] || fail 'the cached pass repeated a judged issue'
 
 # A held-provider deferral neither stamps nor consumes the snapshot row; the next pass retries it.
@@ -281,5 +286,40 @@ grep -Fq 'ExecStart=@LIVE@/scheduler.sh --intake-judge' "$engine_dir/systemd/tem
 grep -Fq 'OnActiveSec=1min' "$engine_dir/systemd/zenoforge-intake-judge.timer" || fail 'the dedicated judge timer does not start after one minute'
 grep -Fq 'OnUnitActiveSec=1min' "$engine_dir/systemd/zenoforge-intake-judge.timer" || fail 'the dedicated judge timer does not repeat every minute'
 grep -Fq 'zenoforge-intake-judge.timer - timer-alerted-zenoforge-intake-judge.timer' "$engine_dir/systemd/pipeline-timers.list" || fail 'the dedicated judge timer is not managed by the pipeline timer reconciler'
+
+reset
+jq -cn '[{number:3580,title:"needs-advisor bug without priority",body:"",state:"OPEN",labels:[{name:"bug"},{name:"needs-advisor"}]}]' > "$CANDIDATE_FILE"
+dispatch_after_priority() (
+  source "$engine_dir/lib.d/dispatch-gates.sh"
+  eval "$(sed -n '/^dispatch_advisor_batch() {/,/^}/p' "$engine_dir/issue-pipeline.sh")"
+  ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="$fixture/repo" ZF_CONFIG_ROOT="$fixture/repo"
+  ADVISOR_RUNTIME_MAX_SEC=60 UNIT_PREFIX_TRANSIENT=zf
+  ZF_ADVISOR_BATCH_UNIT_ENV=()
+  NEEDS_ADVISOR_IDS=3580 ADVISOR_QUEUE_SNAPSHOT="$priority_snapshot"
+  zf_advisor_batch_runner() { printf '%s\n' "$ZF_INTAKE_PRIORITY_SCRIPT"; }
+  pipeline_advisor_issue_skip_inflight() { return 1; }
+  hand_agent_issue_is_live_owned() { return 1; }
+  issue_spend_budget_status() { printf 'clear\t0\t0\n'; }
+  ensure_issue_roadmap_parent_for_dispatch() { return 0; }
+  agent_memory_floor_allows() { return 0; }
+  stage_unit_active() { return 1; }
+  coord_new_owner() { printf 'fixture-owner'; }
+  pipeline_batch_claim_acquire() { return 0; }
+  pipeline_batch_claim_keep() { :; }
+  pipeline_batch_launch() { printf 'dispatch:%s\n' "$2"; }
+  dispatch_advisor_batch 0
+)
+priority_snapshot="$(jq -c '[.[] | select(.number == 3580)]' "$CANDIDATE_FILE")"
+dispatch_output="$(dispatch_after_priority)"
+[[ -z "$dispatch_output" ]] || fail "the advisor dispatched an unclassified needs-advisor issue: $dispatch_output"
+ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1 intake_judge_station_pass || fail 'the needs-advisor judge pass failed'
+[[ "$(cat "$JUDGE_CALLS")" == 3580 ]] || fail 'the needs-advisor bug was not judged before advisor dispatch'
+grep -Fq 'labels=needs-advisor' "$QUERY_CALLS" || fail 'the station snapshot did not query needs-advisor issues'
+grep -Fq 'intake-priority: applied issue=#3580 priority=normal' "$LOG" || fail 'the needs-advisor bug did not receive a priority'
+priority_snapshot="$(jq -c '[.[] | select(.number == 3580)]' "$CANDIDATE_FILE")"
+jq -e 'any(.[]; .number == 3580 and any(.labels[]?; .name == "priority:normal"))' <<<"$priority_snapshot" >/dev/null \
+  || fail 'the advisor snapshot did not contain the priority written by the judge'
+dispatch_output="$(dispatch_after_priority)"
+[[ "$dispatch_output" == 'dispatch:3580' ]] || fail "the advisor did not receive the issue after the judge wrote its priority: $dispatch_output"
 
 echo 'intake-judge-station.test.sh: pass (oldest-first cap, cached snapshot, tick overlap, refresh race, parallel bound, claims, freshness fallback, no-stamp skip and concurrent cooldown writes)'

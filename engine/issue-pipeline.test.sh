@@ -2305,6 +2305,7 @@ run_batch_admission_case() (
   ZF_ENGINE_DIR="$SCRIPT_DIR" UNIT_PREFIX_TRANSIENT=zf
   DRY_RUN=0
   NEEDS_ADVISOR_IDS=910101
+  ADVISOR_QUEUE_SNAPSHOT='[{"number":910101,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]}]'
   RELEASE_RUNTIME_MAX_SEC=60
   ADVISOR_RUNTIME_MAX_SEC=60
   TRIAGE_RUNTIME_MAX_SEC=60
@@ -3045,6 +3046,7 @@ run_advisor_route_failure_case() (
   ADVISOR_RUNTIME_MAX_SEC=60 UNIT_PREFIX_TRANSIENT=zf ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$AGENT_HOME" ZF_CONFIG_ROOT="$AGENT_HOME"
   ZF_ADVISOR_BATCH_UNIT_ENV=()
   NEEDS_ADVISOR_IDS="7044 7045"
+  ADVISOR_QUEUE_SNAPSHOT='[{"number":7044,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]},{"number":7045,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]}]'
   printf '#!/usr/bin/env bash\n' > "$AGENT_HOME/runner.sh"; chmod +x "$AGENT_HOME/runner.sh"
   zf_advisor_batch_runner() { printf '%s\n' "$AGENT_HOME/runner.sh"; }
   pipeline_advisor_issue_skip_inflight() { return 1; }

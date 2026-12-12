@@ -1,0 +1,10 @@
+{
+  "engine/lib.d/dispatch-gates.sh": [
+    "engine/issue-pipeline.test.sh",
+    "engine/mac-autopilot/intake-judge-station.test.sh"
+  ],
+  "engine/issue-pipeline.sh": [
+    "engine/issue-pipeline.test.sh",
+    "engine/mac-autopilot/intake-judge-station.test.sh"
+  ]
+}
