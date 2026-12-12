@@ -46,8 +46,29 @@ merge_pr_base_dropped_refusal() {
   cat "$cache"
 }
 
+merge_pr_dropped_gate() {
+  local pr="$1" live_artifact="$2" live_base="$3" tree="$4" root="$5" main_sha="$6" work="$7" dropped_output dropped_reason base_reason
+  if dropped_output="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_base" "$tree" 2>&1)"; then
+    printf '%s\n' "$dropped_output" >&2
+    return 0
+  fi
+  dropped_reason="$(grep -m1 '^dropped-file-refs-check: ' <<<"$dropped_output" || tail -n 1 <<<"$dropped_output")"
+  [[ -n "$dropped_reason" ]] || dropped_reason='dropped-file-refs-check: check failed without a diagnostic'
+  if ! base_reason="$(merge_pr_base_dropped_refusal "$main_sha" "$root" "$live_base" "$live_artifact" "$work")"; then
+    merge_pr_refuse "$pr" 'cannot run the dropped-file check on engine main for the gate baseline' 'retry; if it repeats, check the engine repository has origin/main'
+    return 1
+  fi
+  if [[ -n "$base_reason" && "$base_reason" == "$dropped_reason" ]]; then
+    printf 'alert: gate baseline fails on main: %s\n' "$base_reason" >&2
+    merge_pr_refuse "$pr" "cannot judge this PR: the gate baseline fails on main too ($base_reason); PR refusal was: $dropped_reason" 'the gate baseline is broken on main, not in this PR: fix the gate or the host, then retry'
+    return 1
+  fi
+  merge_pr_refuse "$pr" "$dropped_reason" 'restore the dropped engine file or remove the remaining reference, then push and retry'
+  return 1
+}
+
 merge_pr_pin_dry_ok() (
-  local pr="$1" head_sha="$2" head_root root ref fetched output home live_engine_link live_artifact main_sha current_main ls_remote_status artifact_root candidate_artifact target_config_output target_config_reason dropped_output dropped_reason live_sha live_base
+  local pr="$1" head_sha="$2" head_root root ref fetched output home live_engine_link live_artifact main_sha current_main ls_remote_status artifact_root candidate_artifact target_config_output target_config_reason live_sha live_base
   root="$(merge_pr_root)" || { merge_pr_refuse "$pr" 'cannot find the engine repository for artifact preflight'; return 1; }
   land_script_dir="$root/engine"
   if [[ ! -r "$land_script_dir/land-direct-main-policy.sh" ]] || ! source "$land_script_dir/land-direct-main-policy.sh"; then
@@ -114,21 +135,7 @@ merge_pr_pin_dry_ok() (
     merge_pr_refuse "$pr" "could not read live engine $live_sha from git for the dropped-file check" 'retry; if it repeats, check the engine repository has the live commit'
     return 1
   fi
-  if ! dropped_output="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_base" "$head_root" 2>&1)"; then
-    dropped_reason="$(grep -m1 '^dropped-file-refs-check: ' <<<"$dropped_output" || tail -n 1 <<<"$dropped_output")"
-    [[ -n "$dropped_reason" ]] || dropped_reason='dropped-file-refs-check: check failed without a diagnostic'
-    if ! base_reason="$(merge_pr_base_dropped_refusal "$main_sha" "$root" "$live_base" "$live_artifact" "$artifact_root")"; then
-      merge_pr_refuse "$pr" 'cannot run the dropped-file check on engine main for the gate baseline' 'retry; if it repeats, check the engine repository has origin/main'
-      return 1
-    fi
-    if [[ -n "$base_reason" && "$base_reason" == "$dropped_reason" ]]; then
-      printf 'alert: gate baseline fails on main: %s\n' "$base_reason" >&2
-      merge_pr_refuse "$pr" "cannot judge this PR: the gate baseline fails on main too ($base_reason); PR refusal was: $dropped_reason" 'the gate baseline is broken on main, not in this PR: fix the gate or the host, then retry'
-      return 1
-    fi
-    merge_pr_refuse "$pr" "$dropped_reason" 'restore the dropped engine file or remove the remaining reference, then push and retry'
-    return 1
-  fi
+  merge_pr_dropped_gate "$pr" "$live_artifact" "$live_base" "$head_root" "$root" "$main_sha" "$artifact_root" || return 1
   if ! output="$(bash "$merge_pr_pin_dry_tools_dir/zf-pin-dry.sh" "$root" "$head_sha" "$live_artifact" --keep-artifact-in "$artifact_root" 2>&1)"; then
     local pin_refusal
     pin_refusal="$(grep -m1 '^zf-pin-dry: selected sha=.* refused:' <<<"$output" || tail -n 1 <<<"$output")"
@@ -141,6 +148,13 @@ merge_pr_pin_dry_ok() (
     merge_pr_refuse "$pr" "zf-pin-dry: selected sha=$head_sha refused: candidate engine artifact was not retained for compatibility checks"
     return 1
   fi
+  if ! target_config_output="$(env -i PATH="$PATH" ZF_CONFIG_ROOT="$(merge_pr_override_target)/.zenoforge" node "$candidate_artifact/engine/ci-target-config.mjs" --check-required "$home/engine.env" "$live_artifact/engine/deploy.env" 2>&1)"; then
+    target_config_reason="$(grep -m1 '^Missing target configuration:' <<<"$target_config_output" || tail -n 1 <<<"$target_config_output")"
+    [[ -n "$target_config_reason" ]] || target_config_reason='required target configuration check returned no output'
+    merge_pr_refuse "$pr" "pin-build: required target configuration preflight failed: $target_config_reason" 'host side: the live target configuration on this host lacks a required key or cannot be read; fix it on the host, the worker must not change code'
+    return 1
+  fi
+  merge_pr_dropped_gate "$pr" "$live_artifact" "$live_base" "$candidate_artifact" "$root" "$main_sha" "$artifact_root" || return 1
   if current_main="$(git -C "$root" ls-remote --exit-code origin refs/heads/main)"; then
     if [[ "${current_main%%$'\t'*}" != "$main_sha" ]]; then
       merge_pr_pin_update_branch "$pr" "$head_sha" 'engine main changed during the artifact preflight' || return $?
@@ -151,5 +165,5 @@ merge_pr_pin_dry_ok() (
     return 1
   fi
   printf '%s\n' "$output" >&2
-  printf '%s\n' "$target_config_output" "$dropped_output" >&2
+  printf '%s\n' "$target_config_output" >&2
 )
