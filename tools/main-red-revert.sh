@@ -648,7 +648,6 @@ if [[ -n $holder ]]; then
   fi
   exit 0
 fi
-# Pin-triggered reverts (--pin-source) have no CI rerun to wait for: skip the gate.
 [[ -n $pin_source ]] || rerun_gate
 if ((dry)); then echo "WOULD-REVERT $culprit $subject"; exit 0; fi
 rm -f "$hold_alerted"
