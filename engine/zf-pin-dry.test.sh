@@ -57,6 +57,22 @@ grep -Fq "selected sha=$head passed" <<<"$output" || fail 'pass output omitted t
 grep -Fq "build $engine_repo $head" "$calls" || fail 'artifact builder did not receive the engine repository and full SHA'
 [[ "$(tail -1 "$calls")" == preflight\ */"$head" ]] || fail 'preflight did not receive the built candidate artifact'
 
+retained="$fixture/retained"
+mkdir -p "$retained"
+: > "$calls"
+output="$(bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" "$live_artifact" --keep-artifact-in "$retained" 2>&1)" \
+  || fail "artifact preflight refused to retain its output: $output"
+[[ -f "$retained/$head/BUILD-INFO" ]] || fail 'requested artifact output was removed after preflight'
+[[ "$(wc -l < "$calls")" == 3 ]] || fail 'retained artifact path changed build, check, or preflight calls'
+
+mkdir -p "$fixture/nonempty"
+touch "$fixture/nonempty/occupied"
+if output="$(bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" "$live_artifact" --keep-artifact-in "$fixture/nonempty" 2>&1)"; then
+  fail 'the artifact preflight reused a nonempty output directory'
+fi
+grep -Fq 'retained artifact output must be an existing empty directory' <<<"$output" \
+  || fail 'nonempty artifact output refusal omitted its reason'
+
 touch "$live_artifact/engine/refuse-preflight"
 if output="$(bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" "$live_artifact" 2>&1)"; then
   fail 'a failed artifact preflight was accepted'
@@ -73,7 +89,7 @@ else
   status=$?
 fi
 [[ "$status" == 2 ]] || fail "unexpected runner argument status $status"
-grep -Fq 'usage: zf-pin-dry.sh <engine-repository> <full-candidate-sha> <live-engine-artifact>' "$fixture/arguments.log" \
+grep -Fq 'usage: zf-pin-dry.sh <engine-repository> <full-candidate-sha> <live-engine-artifact> [--keep-artifact-in <empty-directory>]' "$fixture/arguments.log" \
   || fail 'runner usage does not expose its three engine-owned inputs'
 
 printf 'zf-pin-dry.test.sh: engine artifact preflight requires no target checkout PASS\n'

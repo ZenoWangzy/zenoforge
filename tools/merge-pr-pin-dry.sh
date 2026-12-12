@@ -7,16 +7,6 @@ merge_pr_pin_dry_tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -
 
 merge_pr_override_target() { printf '%s\n' "${ZF_OVERRIDE_TARGET:-${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}/checkout}"; }
 
-merge_pr_override_hit() {
-  local paths="$1" target="$(merge_pr_override_target)/.zenoforge/build/overrides.tsv" ov_path _rest
-  [[ -f "$target" ]] || return 1
-  while IFS=$'\t' read -r ov_path _rest; do
-    [[ -n "$ov_path" && "$ov_path" != '#'* ]] || continue
-    grep -Fxq "engine/$ov_path" <<<"$paths" && return 0
-  done < "$target"
-  return 1
-}
-
 merge_pr_override_conflict() {
   local pr="$1" root="$2" head_sha="$3" output reason
   if output="$(ZF_LOCAL_CLONE="$root" bash "$merge_pr_pin_dry_tools_dir/pin-vecta.sh" "$head_sha" "$(merge_pr_override_target)" --override-check 2>&1)"; then
@@ -32,26 +22,23 @@ merge_pr_override_conflict() {
 }
 
 merge_pr_pin_dry_ok() (
-  local pr="$1" head_sha="$2" raw paths path root ref fetched output home live_engine_link live_artifact pr_repo main_sha current_main ls_remote_status ov_hit=0
-  local -a files=()
-  pr_repo="$(gh_key_cache_repo)" && raw="$(gh_pr_files_cached "$pr_repo" "$pr" "$head_sha")" \
-    && paths="$(jq -rs 'add // [] | [.[] | (.filename, .previous_filename // empty)] | unique | join("\n")' <<<"$raw")" || {
-      merge_pr_refuse "$pr" 'could not read PR files for the engine artifact preflight'
-      return 1
-    }
-  merge_pr_override_hit "$paths" && ov_hit=1
+  local pr="$1" head_sha="$2" root ref fetched output home live_engine_link live_artifact main_sha current_main ls_remote_status artifact_root candidate_artifact target_config_output target_config_reason dropped_output dropped_reason
   root="$(merge_pr_root)" || { merge_pr_refuse "$pr" 'cannot find the engine repository for artifact preflight'; return 1; }
   land_script_dir="$root/engine"
   if [[ ! -r "$land_script_dir/land-direct-main-policy.sh" ]] || ! source "$land_script_dir/land-direct-main-policy.sh"; then
     merge_pr_refuse "$pr" 'engine artifact admission policy is missing'
     return 1
   fi
-  while IFS= read -r path; do
-    land_engine_pin_sensitive_path "$path" && files+=("$path")
-  done <<<"$paths"
-  ((${#files[@]} + ov_hit)) || return 0
   ref="refs/zf-pin-dry/$pr-$BASHPID-$RANDOM"
-  trap 'git -C "$root" update-ref -d "$ref" >/dev/null 2>&1 || :' EXIT
+  artifact_root=''
+  cleanup_merge_pr_pin_dry() {
+    git -C "$root" update-ref -d "$ref" >/dev/null 2>&1 || :
+    if [[ -n "$artifact_root" ]]; then
+      chmod -R u+w -- "$artifact_root" >/dev/null 2>&1 || :
+      rm -r -- "$artifact_root" >/dev/null 2>&1 || :
+    fi
+  }
+  trap cleanup_merge_pr_pin_dry EXIT
   if ! git -C "$root" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main "+refs/pull/$pr/head:$ref"; then
     merge_pr_refuse "$pr" 'could not fetch engine main and the PR head for artifact preflight'
     return 1
@@ -65,15 +52,39 @@ merge_pr_pin_dry_ok() (
   if ! git -C "$root" merge-base --is-ancestor "$main_sha" "$head_sha"; then
     merge_pr_pin_update_branch "$pr" "$head_sha" 'PR head is behind current engine main; its artifact preflight must include current main' || return $?
   fi
-  if ((ov_hit)); then merge_pr_override_conflict "$pr" "$root" "$head_sha" || return 1; fi
   home="${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}"
   live_engine_link="${ZF_ENGINE_LIVE:-$home/engine-live}"
   if ! live_artifact="$(land_engine_live_artifact "$live_engine_link")"; then
     merge_pr_refuse "$pr" "selected sha=$head_sha: live engine artifact is unavailable"
     return 1
   fi
-  if ! output="$(bash "$merge_pr_pin_dry_tools_dir/zf-pin-dry.sh" "$root" "$head_sha" "$live_artifact" 2>&1)"; then
-    merge_pr_refuse "$pr" "$output"
+  merge_pr_override_conflict "$pr" "$root" "$head_sha" || return 1
+  artifact_root="$(mktemp -d "${TMPDIR:-/tmp}/zf-merge-pin-dry.XXXXXXXX")" || {
+    merge_pr_refuse "$pr" 'could not create an engine artifact workspace'
+    return 1
+  }
+  if ! output="$(bash "$merge_pr_pin_dry_tools_dir/zf-pin-dry.sh" "$root" "$head_sha" "$live_artifact" --keep-artifact-in "$artifact_root" 2>&1)"; then
+    local pin_refusal
+    pin_refusal="$(grep -m1 '^zf-pin-dry: selected sha=.* refused:' <<<"$output" || tail -n 1 <<<"$output")"
+    [[ -n "$pin_refusal" ]] || pin_refusal="zf-pin-dry: selected sha=$head_sha refused: artifact preflight returned no output"
+    merge_pr_refuse "$pr" "$pin_refusal"
+    return 1
+  fi
+  candidate_artifact="$artifact_root/$head_sha"
+  if [[ ! -d "$candidate_artifact" ]]; then
+    merge_pr_refuse "$pr" "zf-pin-dry: selected sha=$head_sha refused: candidate engine artifact was not retained for compatibility checks"
+    return 1
+  fi
+  if ! target_config_output="$(env -i PATH="$PATH" ZF_CONFIG_ROOT="$(merge_pr_override_target)/.zenoforge" node "$candidate_artifact/engine/ci-target-config.mjs" --check-required "$home/engine.env" "$live_artifact/engine/deploy.env" 2>&1)"; then
+    target_config_reason="$(grep -m1 '^Missing target configuration:' <<<"$target_config_output" || tail -n 1 <<<"$target_config_output")"
+    [[ -n "$target_config_reason" ]] || target_config_reason='required target configuration check returned no output'
+    merge_pr_refuse "$pr" "pin-build: required target configuration preflight failed: $target_config_reason" 'add the missing value to the live target configuration, then push and retry'
+    return 1
+  fi
+  if ! dropped_output="$(python3 -I "$live_artifact/engine/publish-preflight/dropped-file-refs-check.py" "$live_artifact" "$candidate_artifact" 2>&1)"; then
+    dropped_reason="$(grep -m1 '^dropped-file-refs-check: ' <<<"$dropped_output" || tail -n 1 <<<"$dropped_output")"
+    [[ -n "$dropped_reason" ]] || dropped_reason='dropped-file-refs-check: check failed without a diagnostic'
+    merge_pr_refuse "$pr" "$dropped_reason" 'restore the dropped engine file or remove the remaining reference, then push and retry'
     return 1
   fi
   if current_main="$(git -C "$root" ls-remote --exit-code origin refs/heads/main)"; then
@@ -86,4 +97,5 @@ merge_pr_pin_dry_ok() (
     return 1
   fi
   printf '%s\n' "$output" >&2
+  printf '%s\n' "$target_config_output" "$dropped_output" >&2
 )
