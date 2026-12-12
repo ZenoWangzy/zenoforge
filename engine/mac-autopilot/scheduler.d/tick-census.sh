@@ -7,18 +7,18 @@ declare -gA TICK_PR_BODY=() TICK_PR_BODY_LOADED=() TICK_PR_CHECK_RUNS=() TICK_PR
 declare -gi TICK_PR_BODY_FETCHES=0 # 本进程真正走 GitHub 的正文读取次数（缓存命中不计），受 pr_body_fetch_cap 限制
 TICK_PR_BODY_CAP_SAID='' TICK_CENSUS_ERR_SAID=''
 tick_prs_rest_snapshot() {
-  local repo="${1:-}" cache_key=open-prs url='repos/{owner}/{repo}/pulls?state=open&per_page=100' pages
+  local repo="${1:-}" cache_key=open-prs url='repos/{owner}/{repo}/pulls?state=open&per_page=100' pages rc
   if [[ -n "$repo" ]]; then
     cache_key="open-prs-${repo//\//-}"
     url="repos/$repo/pulls?state=open&per_page=100"
   fi
-  pages="$(gh_tick_cache_get "$cache_key.json" gh_api_cached -p "$cache_key" "$url")" || return 1
+  pages="$(gh_tick_cache_get "$cache_key.json" gh_api_cached -p "$cache_key" "$url")" || { rc=$?; printf 'tick_prs_rest_snapshot: read pages failed rc=%s cache_key=%s\n' "$rc" "$cache_key" >&2; return 1; }
   jqf -sc 'add | map({number, headRefOid:.head.sha, headRefName:.head.ref, baseRefName:.base.ref,
     isDraft:(.draft // false), title, body, author:{login:(.user.login // "")}, labels:[.labels[]? | {name}],
     mergeable:(if has("mergeable") then (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end) else null end),
-    createdAt:.created_at, updatedAt:.updated_at})' <<<"$pages"
+    createdAt:.created_at, updatedAt:.updated_at})' <<<"$pages" || { rc=$?; printf 'tick_prs_rest_snapshot: normalize pages failed rc=%s cache_key=%s\n' "$rc" "$cache_key" >&2; return "$rc"; }
 }
-tick_prs_fetch() { tick_prs_rest_snapshot; }
+tick_prs_fetch() { local rc; tick_prs_rest_snapshot || { rc=$?; printf 'tick_prs_fetch: REST snapshot failed rc=%s\n' "$rc" >&2; return "$rc"; }; }
 tick_pr_rest_json() {
   local repo="${2:-}" cache_key="pr-$1" url
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
@@ -133,15 +133,15 @@ tick_prs_read() { # → open-PR census JSON；进程内未缓存时先看 60s �
       return 0
     fi
   fi
-  err="$(mktemp 2>/dev/null)" || err=""
-  out="$(tick_prs_fetch 2>"${err:-/dev/null}")" || {
+  if err="$(mktemp 2>/dev/null)"; then :; else rc=$?; printf 'tick_prs_read: create fetch stderr file failed rc=%s\n' "$rc" >&2; err=""; fi
+  out="$(tick_prs_fetch 2>"${err:-/dev/stderr}")" || {
     rc=$?
     printf 'tick census read failed rc=%s err=%s\n' "$rc" "$(head -n1 "$err" 2>/dev/null | cut -c1-200)" >&2
     [[ -z "$err" ]] || rm -f -- "$err"
     return 1
   }
   [[ -z "$err" ]] || rm -f -- "$err"
-  jqf -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || return 1
+  jqf -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { rc=$?; printf 'tick_prs_read: snapshot shape check failed rc=%s\n' "$rc" >&2; return 1; }
   if [[ -n "${A:-}" ]]; then # 只有成功的读取才落盘：失败的读不写文件，下一个进程自己再问
     tick_census_store "$A/.tick-prs-census.json" "$out"
     tick_pr_body_sweep "$out"
