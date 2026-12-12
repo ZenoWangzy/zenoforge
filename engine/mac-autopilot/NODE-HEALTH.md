@@ -139,7 +139,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | intake | oldest open ready-for-agent issue with no unit ever started, hours since issue creation (`intake.oldest_never_started_rfa_hours`; owner: intake) | a ready issue nobody has started is a dispatch miss; one day waiting is stalled; no eligible issue is 0 | ≤ 24 | > 24 | fresh `intake-candidates.json` (`createdAt`) plus `units.json` and `units-archive.json` start history; no new GitHub call; missing or stale input is NO-DATA |
 | supervisor | oldest unit currently in supervisor-review, stage age from its latest ledger event (`supervisor.oldest_review_hours`; owner: supervisor) | unit 5389 waited 14.5 h on 2026-11-08; a four-hour review wait is stalled; an empty queue is 0 | ≤ 4 | > 4 | `units.json` latest history event; same clock as `flow.wip_age_stage_p90_hours`; unreadable input is NO-DATA |
 | delivery | fully linked units accepted in the last 30 d that have since been reverted % (`delivery.revert_rate_30d_pct`) | elite change failure rate < 5 % [4]; 10 % is twice that bound | ≤ 5 | ≥ 10 | first scorecard sample |
-| delivery | merged / landed units whose merge SHA main later reverted, rolling 30 d % (`delivery.merge_revert_rate_30d_pct`); the acceptance-based rate above stays | DORA change failure rate counts reverts of all deployments [4]; 10 % is twice the 5 % bound | ≤ 5 | ≥ 10 | new; not live until the pin |
+| delivery | merged / landed units whose merge SHA main later reverted, rolling 30 d % (`delivery.merge_revert_rate_30d_pct`); the scheduler alert reads this first and uses the acceptance-based rate above only when this key is absent | DORA change failure rate counts reverts of all deployments [4]; 10 % is twice the 5 % bound | ≤ 5 | ≥ 10 | not live on the deployed pin; numeric once this engine revision is pinned |
 | delivery | merged / landed units stamped `verified_by=none` among units with `verified_by`, rolling 30 d % (`delivery.unverified_merge_30d_pct`) | provisional initial bounds; no historical stamped baseline | ≤ 5 | ≥ 20 | tentative |
 | delivery | release-accepted issue IDs in the last 30 d named by a production incident, per 100 accepted IDs % (`delivery.incident_rate_30d_pct`) | change-failure proxy [4]; no frozen incident-per-unit baseline yet, so 5 / 10 % are the same initial bands as reverts | ≤ 5 | ≥ 10 | first scorecard sample; unlinked incident records remain separately visible |
 | delivery | review rounds through the first approval per merged unit (`delivery.cycles_to_pass_30d`) | Anthropic reported 1.32 reviews-to-pass after its change; the product's pre-pause 112 delivered units averaged 2.28 approvals [alignment §9] | ≤ 1.32 | ≥ 2.28 | first scorecard sample |
@@ -422,8 +422,9 @@ the metric recovers, so the next crossing emits again). Regular flow samples onl
 in the state machine counts to now unless idle over 6 h (`MAIN_RED_OPEN_IDLE_HOURS`), and flaky/recovered/reverted/unattributed end at their last transition. `recovered` is written by the sweep when a later main run of the same workflow goes green on a descendant of the red SHA.
 Rework rounds were already covered by `loop.rounds_p90` and `delivery.cycles_to_pass_30d`.
 
-Reliability alert (#425): when `delivery.revert_rate_30d_pct` or `flow.main_red_hours` goes UNHEALTHY on a scorecard
-under 2 h old, the scheduler logs a `reliability breach` line. It changes no limit. A metric clears only when back to OK, so
+Reliability alert (#425): the scheduler reads `delivery.merge_revert_rate_30d_pct` for the revert half, using
+`delivery.revert_rate_30d_pct` only when the merge-based metric is absent; it also reads `flow.main_red_hours`. When either
+goes UNHEALTHY on a scorecard under 2 h old, the scheduler logs a `reliability breach` line. It changes no limit. A metric clears only when back to OK, so
 the WARN band holds it and the line does not flap; a missing, stale or unreadable scorecard logs nothing. The breached set
 and its breach-start epoch (`since`) live in `reliability-breach.json`; each change logs once, and the line that clears the
 set carries `secs=` (recovery minus `since`), the breach-to-recovery time.

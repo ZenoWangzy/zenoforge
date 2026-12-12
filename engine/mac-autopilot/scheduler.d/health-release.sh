@@ -25,7 +25,7 @@ run_node_health() {
     echo $! > "$A/.ci-spend.pid"
   fi
 }
-# Reliability alert (#425): logs when delivery.revert_rate_30d_pct or flow.main_red_hours goes UNHEALTHY on a fresh scorecard.
+# Reliability alert (#425): checks merge-based reverts, falling back to acceptance-based only when absent, plus flow.main_red_hours.
 # Alert only: it never changes a limit (zenoforge-no-defensive-limits-2026-11-05). A metric leaves the set only when back to OK;
 # WARN, between the two NODE-HEALTH bounds, holds it, so the line does not flap. A missing, stale or unreadable scorecard logs
 # nothing. State is the breached set plus the breach-start epoch (since) in reliability-breach.json; each change logs once, and
@@ -36,7 +36,10 @@ log_reliability_breach() {
   cur="$(jqf_optional_file "$sc" -c --argjson prev "$prev" --argjson now "$NOW_EPOCH" \
     '(try (.generated_at | fromdateiso8601) catch 0) as $at
      | if $at < $now - 7200 then empty else . as $d |
-       [ "delivery.revert_rate_30d_pct", "flow.main_red_hours" | . as $id
+       ([ $d.metrics[]? | select(.id == "delivery.merge_revert_rate_30d_pct") ][0].id //
+        [ $d.metrics[]? | select(.id == "delivery.revert_rate_30d_pct") ][0].id //
+        "delivery.merge_revert_rate_30d_pct") as $revert_id
+       | [ $revert_id, "flow.main_red_hours" | . as $id
          | ([$d.metrics[]? | select(.id == $id)][0].status // "NO-DATA") as $s
          | select($s == "UNHEALTHY" or ($s == "WARN" and ($prev | index($id)))) | $id ] end' 2>/dev/null)" || cur=""
   [[ -n "$cur" && "$cur" != "$prev" ]] || return 0
