@@ -212,6 +212,7 @@ export PIN_DROPPED_REFERENCE=1
 if try_change README.md; then fail 'a dropped but referenced engine file passed the dry run'; fi
 grep -Fq 'dropped-file-refs-check: DROPPED but still referenced: skills/solve/SKILL.md (referenced at bin/luna-ticket:10)' "$fixture/result.log" \
   || fail 'regression #1507 did not quote the dropped-file reference refusal line'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a dropped-file reference was found only after the artifact build'
 unset PIN_DROPPED_REFERENCE
 
 export PIN_OVERRIDE_REFUSE=1
