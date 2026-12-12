@@ -24,7 +24,7 @@ Sync commit: 54b1cf8bea844d0ccce95d38233e18565b1ad6f3 (the model and replay matc
 
 1. If the diff touches no covered file, stop: not affected.
 2. Run `engine/formal/dispatch-lease/verify.test.sh` for the CI-safe real-code replay, then `engine/formal/dispatch-lease/verify-model.sh` for TLC plus replay. CI runs `verify-model.test.sh` on the pinned v1.7.4 jar; local TLC setup is in the README.
-3. Exit 0: the result equals the recorded expectations (this includes the open finding F1: `batch-keep-dropped-member` and `batch-keep-after-release` are `UNIT-CONTINUES`). If the diff changed what the model describes (a new claim step, a new exit path, a new renewal) but results still match, update `DispatchLease.tla` and `replay.sh` first, then re-run.
+3. Exit 0: the result equals the recorded expectations (F1 fixed in #3503: `batch-keep-dropped-member` and `batch-keep-after-release` are `UNIT-STOPPED`). If the diff changed what the model describes (a new claim step, a new exit path, a new renewal) but results still match, update `DispatchLease.tla` and `replay.sh` first, then re-run.
 4. Exit 1: read the printed line.
    - A `REPLAY ... CHANGED` line where a guard result went to a bad value (`REVIVED`, `OWNED-TWICE`, `LEFT-RUNNING`, `STILL-OWNED`, `HELD rc=3`, `UNIT-KEPT`, `KEEP-DID-NOT-RUN`): the code now breaks the property. That is a bug: report it with the replay output as the reproduction. Do not edit the expectations to make it pass.
    - `batch-keep-dropped-member` and `batch-keep-after-release` went to `UNIT-STOPPED`: F1 was fixed. Confirm with `VERIFY_TRACE=1`, set `code-today` to PASS in `verify-model.sh` and `verify-model.test.sh`, update `EXPECTED_REPLAY` in `verify-model.sh` and `verify.test.sh`, and the README, in the same change.
