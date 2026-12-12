@@ -48,5 +48,5 @@ if [[ "${ZF_PIPELINE_ISSUE_UPSERT_HELPER:-}" != 1 ]] && pipeline_system_issue_cr
   exit 2
 fi
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/gh-auto-merge-guard.sh"
-reject_native_auto_merge gh "$@" || exit $?
+ZF_GUARD_REQUIRE_LAND_CONTEXT=1 reject_native_auto_merge gh "$@" || exit $?
 exec "${ZF_GH_REAL_CLI:-/usr/bin/gh}" "$@"
