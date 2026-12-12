@@ -27,7 +27,7 @@ set -e
 if [[ "$rc" == 0 ]]; then
   printf '%s\n' "$full"
   [[ "$full" == *'TLC fixed: PASS (expected PASS; 64816 distinct states)'* ]]
-  [[ "$full" == *'TLC code-today: Invariant OneLiveOwner is violated (expected OneLiveOwner)'* ]]
+  [[ "$full" == *'TLC code-today: PASS (expected PASS; 64816 distinct states)'* ]]
   [[ "$full" == *'TLC renew-revives: Invariant ExpiredStaysDead is violated (expected ExpiredStaysDead)'* ]]
   [[ "$full" == *'TLC expiry-keeps-worker: Invariant OneLiveOwner is violated (expected OneLiveOwner)'* ]]
   [[ "$full" == *'TLC no-rollback: Invariant BatchRollsBackWhole is violated (expected BatchRollsBackWhole)'* ]]
