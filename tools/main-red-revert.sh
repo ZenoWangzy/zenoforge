@@ -47,7 +47,7 @@ ZF_REPO_DIR="$(git rev-parse --show-toplevel)"
 ZF_ENGINE_DIR="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" && pwd -P)}"
 ZF_REPO="$REPO"
 export ZF_REPO_DIR ZF_ENGINE_DIR ZF_REPO
-source "$ZF_ENGINE_DIR/lib.sh"
+if [[ -z "$pin_culprit" ]]; then source "$ZF_ENGINE_DIR/lib.sh"; fi
 
 alert() { # <NAME> <details>: echoed always, appended to the alerts file unless dry run
   local name=$1 details=$2 line
