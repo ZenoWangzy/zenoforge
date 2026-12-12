@@ -59,6 +59,11 @@ case "${1:-}" in
     mkdir -p "$artifact"
     git -C "$2" archive "$3" engine | tar -x -C "$artifact"
     printf 'engine_sha=%s\n' "$3" > "$artifact/BUILD-INFO"
+    if [[ -f "$runner_dir/inject-artifact" ]]; then
+      mkdir -p "$artifact/bin"
+      printf '#!/usr/bin/env bash\nsource skills/solve/SKILL.md\n' > "$artifact/bin/luna-ticket"
+      rm -f "$artifact/engine/skills/solve/SKILL.md"
+    fi
     ;;
   --artifact-check)
     [[ $# == 2 && -f "$2/BUILD-INFO" && ! -e "$2/PACK-FILES" && ! -e "$2/.zenoforge" ]] || exit 3
@@ -214,6 +219,11 @@ grep -Fq 'dropped-file-refs-check: DROPPED but still referenced: skills/solve/SK
   || fail 'regression #1507 did not quote the dropped-file reference refusal line'
 [[ ! -s "$PIN_GATE_CALLS" ]] || fail 'a dropped-file reference was found only after the artifact build'
 unset PIN_DROPPED_REFERENCE
+: > "$live_artifact/engine/inject-artifact"
+if try_change README.md; then fail 'a consumer script injected into the artifact that references a dropped file passed the dry run'; fi
+grep -Fq 'DROPPED but still referenced: skills/solve/SKILL.md' "$fixture/result.log" || fail 'an artifact-level dropped reference was not refused after the build'
+[[ -s "$PIN_GATE_CALLS" ]] || fail 'the artifact-level dropped reference case never reached the build'
+rm -f "$live_artifact/engine/inject-artifact"
 
 export PIN_OVERRIDE_REFUSE=1
 if try_change README.md; then fail 'an override three-way conflict passed the dry run'; fi
