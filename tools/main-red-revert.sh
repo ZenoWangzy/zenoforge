@@ -12,6 +12,8 @@ state=$home/main-red-revert.last
 hold_alerted=$home/main-red-revert.hold-alerted
 rerun_state=$home/main-red-revert.reruns
 newer_rerun_state=$home/main-red-revert.newer-reruns
+failed_rerun_state=$home/main-red-revert.failed-reruns
+flaky_state=$home/main-red-revert.flaky
 verdict_dispatch_state=$home/main-red-revert.verdict-dispatches
 run_log_state=$home/main-red-revert.run.last
 wait_newer_alert_state=$home/main-red-revert.wait-newer.last
@@ -115,8 +117,78 @@ open_teammate_issue() (
 )
 failed_files() {
   local log
-  log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
+  log=$(gh run view "$1" --repo "$repo" ${2:+--attempt "$2"} --log-failed 2>/dev/null) || return 1
   printf '%s\n' "$log" | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u
+}
+failed_identity() {
+  local files
+  files=$(failed_files "$@" 2>/dev/null) || files=
+  printf '%s\n' "${files:-<no named test>}"
+}
+record_flaky() {
+  local id=$1 requested=$2 attempt=$3 cc=$4 test
+  shift 4
+  ((dry)) && return 0
+  mkdir -p "$home"
+  for test in "$@"; do
+    printf '%s %s flaky %s run %s attempt %s failed, run %s attempt %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$test" \
+      "$id" "$requested" "$id" "$attempt" "$cc" >>"$flaky_state"
+  done
+}
+resolve_failed_reruns() {
+  local id requested run_json st cc attempt
+  local -a keep=() orig=()
+  [[ -f $failed_rerun_state ]] || return 0
+  ((dry)) && return 0
+  while read -r id requested; do
+    [[ $id =~ ^[1-9][0-9]*$ && $requested =~ ^[1-9][0-9]*$ ]] || continue
+    run_json=$(gh run view "$id" --repo "$repo" --json status,conclusion,attempt 2>/dev/null) || { keep+=("$id $requested"); continue; }
+    st=$(jq -r '.status // ""' <<<"$run_json")
+    cc=$(jq -r '.conclusion // ""' <<<"$run_json")
+    attempt=$(jq -r '.attempt // 1' <<<"$run_json")
+    if [[ $st == completed && $cc == success ]] && ((attempt > requested)); then
+      mapfile -t orig < <(cat "$home/main-red-revert.rerun-$id.tests" 2>/dev/null)
+      record_flaky "$id" "$requested" "$attempt" success "${orig[@]}"
+    else
+      keep+=("$id $requested")
+    fi
+  done <"$failed_rerun_state"
+  : >"$failed_rerun_state"
+  ((${#keep[@]})) && printf '%s\n' "${keep[@]}" | tail -n 30 >>"$failed_rerun_state"
+  return 0
+}
+rerun_gate() {
+  local run_json st cc attempt requested orig new common
+  local -a gone=()
+  local tests=$home/main-red-revert.rerun-$id.tests
+  run_json=$(gh run view "$id" --repo "$repo" --json status,conclusion,attempt 2>/dev/null) \
+    || { echo "main-red-revert: run $id unavailable before any revert; no revert"; exit 0; }
+  st=$(jq -r '.status // ""' <<<"$run_json")
+  cc=$(jq -r '.conclusion // ""' <<<"$run_json")
+  attempt=$(jq -r '.attempt // 1' <<<"$run_json")
+  requested=$(awk -v run_id="$id" '$1 == run_id { a = $2 } END { print a }' "$failed_rerun_state" 2>/dev/null || true)
+  if [[ -z $requested ]] && ((attempt == 1)); then
+    if ((dry)); then echo "WOULD-RERUN-FAILED $id ${culprit:0:7}"; exit 0; fi
+    mkdir -p "$home"
+    failed_identity "$id" >"$tests"
+    gh run rerun "$id" --repo "$repo" --failed >/dev/null || { echo "main-red-revert: rerun request failed for run $id; retrying next tick"; exit 0; }
+    printf '%s %s\n' "$id" "$attempt" >>"$failed_rerun_state"
+    echo "rerunning the failed jobs of run $id before any revert of ${culprit:0:7}"
+    exit 0
+  fi
+  if [[ $st != completed ]] || { [[ -n $requested ]] && ((attempt <= requested)); }; then
+    echo "waiting for the rerun of run $id ($st, attempt $attempt)"; exit 0
+  fi
+  if [[ -n $requested ]]; then orig=$(cat "$tests" 2>/dev/null || true); else requested=$((attempt - 1)); orig=$(failed_identity "$id" "$requested"); fi
+  new=$(failed_identity "$id")
+  common=$(comm -12 <(sort -u <<<"$orig") <(sort -u <<<"$new"))
+  if [[ $cc == failure && -n $common ]]; then return 0; fi
+  if [[ $cc != success && $cc != failure ]]; then
+    alert MAIN-RED-NO-CULPRIT "rerun of run $id ended $cc; culprit ${culprit:0:7} not reverted"; decided; exit 0
+  fi
+  if [[ $cc == failure ]]; then mapfile -t gone < <(comm -23 <(sort -u <<<"$orig") <(sort -u <<<"$new")); else mapfile -t gone < <(sort -u <<<"$orig"); fi
+  record_flaky "$id" "$requested" "$attempt" "$cc" "${gone[@]}"
+  decided; exit 0
 }
 load_failure_context() {
   local run_id=$1 expected_sha=${failure_head_sha:-${decision_sha:-$failed_head}} run_json suites job_names
@@ -314,6 +386,7 @@ if ((dry)) || [[ ! -f $run_log_state ]] || [[ $(<"$run_log_state") != "$run_verd
     printf '%s\n' "$run_verdict" >"$run_log_state"
   fi
 fi
+resolve_failed_reruns
 read_run "" completed ignore-cancelled
 [[ $st == completed ]] || { echo "no completed main run, nothing to do"; exit 0; }
 decision_sha=$run_sha
@@ -575,6 +648,7 @@ if [[ -n $holder ]]; then
   fi
   exit 0
 fi
+[[ -n $pin_source ]] || rerun_gate
 if ((dry)); then echo "WOULD-REVERT $culprit $subject"; exit 0; fi
 rm -f "$hold_alerted"
 if [[ -n $pin_culprit ]]; then failure_head_sha=$failed_head; else failure_head_sha=$culprit; fi
