@@ -401,6 +401,13 @@ if ! FASTLANE_OUTPUT="$(AGENT_HOME="$FASTLANE_HOME" FASTLANE_LOG="$FASTLANE_LOG"
     eval "$(declare -f supervisor_hold_owner_state | sed '1s/supervisor_hold_owner_state/supervisor_hold_owner_state_real/')"
     eval "$2"
     NIGHT="$AGENT_HOME/night"
+    systemctl() {
+      case "${1:-} ${2:-}" in
+        "--user is-active") return 3 ;;
+        "--user list-units") return 0 ;;
+        *) printf "unexpected systemctl call: %s\n" "$*" >&2; return 97 ;;
+      esac
+    }
     REPO_DIR="$FASTLANE_REPO"
     mkdir -p "$NIGHT" "$AGENT_HOME/state"
     node() {
