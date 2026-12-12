@@ -14,6 +14,7 @@ concurrency:
 jobs:
   unitgen-load-macos:
     if: github.event_name != 'pull_request'
+    # pr-skip: macOS unit-gen load runs on main pushes, the nightly schedule and manual dispatch only; pull requests do not run macOS.
     runs-on: macos-15-intel
     # 43 successful runs: max 71s; 1.5x rounded up = 2m.
     timeout-minutes: 2

@@ -300,6 +300,7 @@ no_conflict_alert() { ! alert_has MAIN-RED-REVERT-CONFLICT; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
 subject_is() { local ref; ref="$(revert_ref)"; [[ -n "$ref" && $(git -C "$bare" log -1 --format=%s "$ref") == "$1" ]]; }
 pr_created_for_main() { jq -e --arg head "$(revert_ref)" --arg body_marker '## prior-art' '.base == "main" and .head == $head and (.body | contains($body_marker))' "$PR_CREATED" >/dev/null 2>&1; }
+pr_body_has_failure_context() { jq -e '.body | contains("Failed run: #2") and contains("Failed job or suite: engine/mac-autopilot/main-red-bisect.test.sh") and contains("Failing log line: FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1")' "$PR_CREATED" >/dev/null 2>&1; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
 rerun_count_is() { [[ $(grep -Fxc "run rerun $1" "$RERUN_LOG" || true) -eq $2 ]]; }
 not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! grep -Fxq "$1" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"; }
@@ -331,6 +332,7 @@ check "(a) revert commit has the Revert subject" subject_is 'Revert "break the b
 check "(a) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
 check "(a) main remains red until the PR is merged" head_is "$b"
 check "(a) PR uses main and includes prior art" pr_created_for_main
+check "(a) PR body names the failed run, job and log line" pr_body_has_failure_context
 
 case_dir cli
 RUN_WORKFLOW=cli-tests
