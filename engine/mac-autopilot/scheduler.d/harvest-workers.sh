@@ -202,9 +202,11 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
     fi
     if [[ "$claude_impl" == true ]]; then usage_end="$(jqf -c '.usage' <<<"$stream")"; else usage_end="$(harvest_blob_field "$hcollected" usage_raw)"; fi
     usage_start="$(jqf -c '.token_usage_start // null' <<<"$w")"
-    accounting="$(jqf -cn --argjson start "$usage_start" --argjson end "$usage_end" \
+    accounting="$(jqf -cn --arg start_json "$usage_start" --arg end_json "$usage_end" \
       --arg mode "$(jqf -r '.mode // "fresh"' <<<"$w")" --arg before "$(jqf -r '.session_id // empty' <<<"$w")" --arg after "$session_id" '
+      def parsed($value): try ($value | fromjson) catch null;
       def valid: type=="object" and all(.input_tokens,.cached_input_tokens,.output_tokens; type=="number" and .>=0);
+      (parsed($start_json)) as $start | (parsed($end_json)) as $end |
       (if ($start|valid|not) then "missing-baseline"
        elif $mode=="resume" and $before!=$after then "session-changed"
        elif ($end|valid|not) then "missing-end"
@@ -212,9 +214,9 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
        else "measured" end) as $status |
       {token_accounting:$status,token_usage_end:$end,dispatch_tokens:
         (if $status=="measured" then ($end.input_tokens - $start.input_tokens + $end.output_tokens - $start.output_tokens) else null end)}
-    ')"
+    ')" || return 1
     accounting="$(jqf --arg sid "$session_id" --arg mode "$(jqf -r '.mode // "fresh"' <<<"$w")" \
-      --arg reason "$(jqf -r '.reason // empty' <<<"$execution")" '. + {session_id:$sid,mode:$mode,execution_reason:$reason}' <<<"$accounting")"
+      --arg reason "$(jqf -r '.reason // empty' <<<"$execution")" '. + {session_id:$sid,mode:$mode,execution_reason:$reason}' <<<"$accounting")" || return 1
     if [[ "$(jqf -r '.reason // empty' <<<"$execution")" == resume-startup-failed ]]; then
       accounting="$(jqf --arg sid "$(jqf -r '.resume_session_id // empty' <<<"$execution")" '.resume_session_id=$sid' <<<"$accounting")"
     fi
