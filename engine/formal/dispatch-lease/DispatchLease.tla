@@ -9,7 +9,7 @@ CONSTANTS
   ExpiryFrees,          \* coord_reap_expired and coord_acquire free an expired claim
   RollbackOnAbort,      \* an aborted claimant releases every member it took (coord_release_many)
   ReleaseOnExit,        \* launch failure and worker exit release the claim (pipeline_claim_drop, harvest)
-  BatchStopsOnDrop,     \* pipeline_batch_claim_keep stops the unit when a member renewal fails (code today: it continues)
+  BatchStopsOnDrop,     \* pipeline_batch_claim_keep stops the unit when a member renewal fails (code today: it stops, since #3503)
   CrashBeforeKeep,      \* the claiming process may die after its worker started and before the renewal that confirms the claim
   PreLaunchReconcile    \* coord_reconcile_systemd_workers frees a systemd-worker claim whose unit has not started (renewed 120 s ago or more)
 
