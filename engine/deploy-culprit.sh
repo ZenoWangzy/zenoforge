@@ -217,6 +217,9 @@ EOF
       result=1
     fi
   fi
+  if [ "$result" -eq 0 ] && [ "$reused_branch" -eq 0 ] && [ "$kind" = main ] && declare -F main_red_learn_escape_into >/dev/null; then
+    main_red_learn_escape_into "$wt" "$culprit" "$red_run_id" || true
+  fi
   if [ "$result" -eq 0 ]; then
     guarded_write git -C "$wt" push origin "HEAD:refs/heads/$branch" || result=1
   fi
