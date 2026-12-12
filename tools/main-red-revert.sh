@@ -7,7 +7,6 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
-# main_red_reopen_ticket needs these; engine/lib.sh (which defines them) is not loaded here, and this script already writes with raw gh.
 LOG_DIR=${LOG_DIR:-${AGENT_HOME:-$home}/logs}
 declare -F guarded_write >/dev/null || guarded_write() { "$@"; }
 declare -F guarded_issue_comment >/dev/null || guarded_issue_comment() { printf '%s\n' "$2" | gh issue comment "$1" --repo "$REPO" --body-file -; }
