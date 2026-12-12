@@ -30,6 +30,7 @@ if [[ "$1 ${2:-}" == 'api rate_limit' ]]; then
   exit 0
 fi
 if [[ "$GH_MODE" == gh-err ]]; then printf '%s\n' "$GH_STUB_ERR" >&2; exit 1; fi
+if [[ "$GH_MODE" == not-modified && "$1" == api ]]; then printf 'HTTP/2.0 304 Not Modified\nEtag: "e1"\n\n'; echo 'gh: HTTP 304' >&2; exit 1; fi
 if [[ "$GH_MODE" == search-resource && "$1" == api && "$*" == *search/issues* ]]; then
   printf 'HTTP/2 403 Forbidden\nX-RateLimit-Resource: search\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: %s\n\n{"message":"API rate limit exceeded"}\n' "$GH_SEARCH_RESET_EPOCH"
   exit 1
@@ -602,3 +603,10 @@ fi
 gh pr list --repo "$REPO" > /dev/null
 [[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 2 ]] || { echo 'not ok - GraphQL caller did not reach GitHub after search exhaustion' >&2; exit 1; }
 echo 'ok - search-resource exhaustion holds search without holding GraphQL'
+
+export GH_MODE=not-modified
+nm_rc=0
+nm_out="$(gh_timeout 10 api -i -H 'If-None-Match: "e1"' repos/fixture/repo/pulls 2> "$AGENT_HOME/not-modified.err")" || nm_rc=$?
+[[ "$nm_rc" == 1 ]] || { echo "not ok - gh_timeout 304 returned rc=$nm_rc, expected 1" >&2; exit 1; }
+[[ "$(head -n1 <<< "$nm_out")" == 'HTTP/2.0 304 Not Modified' ]] || { echo "not ok - gh_timeout dropped the 304 status line: [$nm_out]" >&2; exit 1; }
+echo 'ok - gh_timeout keeps the status line and headers of a failed -i call'
