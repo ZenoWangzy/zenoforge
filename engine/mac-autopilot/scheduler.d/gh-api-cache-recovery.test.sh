@@ -88,8 +88,27 @@ rc=0
 census="$(tick_prs 2>/dev/null)" || rc=$?
 [[ "$rc" == 1 && -z "$census" && -z "$TICK_PRS" ]] \
   || fail 'a failed unconditional retry was treated as a census'
+grep -Fq 'gh_api_cached: request failed rc=1 http=HTTP/2 503 Service Unavailable' "$LOG" \
+  || fail 'a failed census did not report the HTTP status that ended its retry'
 jqf -e -n --argjson census "${TICK_PRS:-[]}" '$census | type == "array"' >/dev/null \
   || fail 'an unavailable census did not have a valid JSON fallback'
 [[ "$(wc -l < "$GH_CALLS" | tr -d ' ')" == 2 ]] \
   || fail 'failed recovery did not stop after its one unconditional retry'
+
+prepare_case failed-cache-lock absent
+flock() { return 23; }
+rc=0
+tick_prs_fetch >/dev/null 2>"$fixture/lock.err" || rc=$?
+unset -f flock
+[[ "$rc" == 1 ]] || fail 'a failed tick cache lock changed the census refusal'
+grep -Fq 'gh_tick_cache_get: acquire lock failed rc=23 key=open-prs.json' "$fixture/lock.err" \
+  || fail 'a failed tick cache lock did not report its cause'
+
+prepare_case failed-without-tick-cache absent
+GH_TICK_CACHE_DIR=''
+rc=0
+tick_prs_fetch >/dev/null 2>"$fixture/no-cache.err" || rc=$?
+[[ "$rc" == 1 ]] || fail 'a failed uncached census changed its refusal'
+grep -Fq 'gh_tick_cache_get: fetch failed without tick cache rc=1 fetch=gh_api_cached key=open-prs.json' "$fixture/no-cache.err" \
+  || fail 'a failed uncached census did not report its cause'
 printf 'ok - 304 cache recovery and census failure handling\n'
