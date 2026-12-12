@@ -37,8 +37,14 @@ fi
 task_state_home="${AGENT_HOME:-${ZF_HOME:-${HOME:-$root}/.zenoforge}}"
 task_resume="$root/tmp/$key/task-resume.md"
 resumed_prompt="$root/tmp/$key/prompt-with-task-resume.md"
-node "$engine_dir/task-state.mjs" resume "$task_state_home/task-state" >"$task_resume" || exit 1
-{ printf '## Task state at session start\n\n' && cat "$task_resume" && printf '\n## Requested task\n\n' && cat "$prompt"; } >"$resumed_prompt" || exit 1
+issue_number="$(awk '/^[[:space:]]*Issue:[[:space:]]*#?[0-9]+([[:space:]]|$)/ { sub(/^[[:space:]]*Issue:[[:space:]]*#?/, ""); sub(/[^0-9].*$/, ""); print; exit }' "$prompt")"
+issue_task_id="${issue_number:+issue-$issue_number}"
+node "$engine_dir/task-state.mjs" resume "$task_state_home/task-state" "$key" "$issue_task_id" >"$task_resume" || exit 1
+if [[ -s "$task_resume" ]]; then
+  { printf '## Task state at session start\n\n' && cat "$task_resume" && printf '\n## Requested task\n\n' && cat "$prompt"; } >"$resumed_prompt" || exit 1
+else
+  cp -- "$prompt" "$resumed_prompt" || exit 1
+fi
 prompt="$resumed_prompt"
 # Shared with bin/zc (lib.d/worker-remote-handoff.sh): a remote run exits there; a refusal falls back to the local gate below.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/worker-remote-handoff.sh"

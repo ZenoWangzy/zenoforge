@@ -71,32 +71,43 @@ test('a fresh luna session recovers task state after the previous session is kil
   const nextStep = 'run parser acceptance from the saved worktree';
   writeTransitionRecords(join(agentHome, 'task-state'), {
     task: {
-      record_type: 'task', id: 'task-596', goal: 'recover parser', done_when: 'parser acceptance passes',
+      record_type: 'task', id: 'issue-596', goal: 'recover parser', done_when: 'parser acceptance passes',
       owner: 'worker-2', stage: 'implement', blocker: 'none', next_step: nextStep,
     },
     events: [
-      { record_type: 'handoff', id: 'task-596', from: 'worker-1', to: 'worker-2', reason: 'session restart', next_step: nextStep },
-      { record_type: 'decision', id: 'task-596', decision: 'continue', by: 'supervisor', why: 'session died during implementation' },
+      { record_type: 'handoff', id: 'issue-596', from: 'worker-1', to: 'worker-2', reason: 'session restart', next_step: nextStep },
+      { record_type: 'decision', id: 'issue-596', decision: 'continue', by: 'supervisor', why: 'session died during implementation' },
     ],
   });
+  writeTransitionRecords(join(agentHome, 'task-state'), {
+    task: {
+      record_type: 'task', id: 'issue-597', goal: 'unrelated task', done_when: 'unrelated work is done',
+      owner: 'other-worker', stage: 'implement', blocker: 'none', next_step: 'continue unrelated work',
+    },
+  });
   const startingPrompt = readFileSync(prompt, 'utf8');
-  for (const value of ['task-596', 'recover parser', 'implement', 'worker-2', 'none', nextStep, 'session restart', 'continue']) {
+  for (const value of ['issue-596', 'recover parser', 'implement', 'worker-2', 'none', nextStep, 'session restart', 'continue']) {
     assert.equal(startingPrompt.includes(value), false, `initial prompt contains stored value ${value}`);
   }
 
-  const first = spawnSync('bash', [join(engine, 'bin/luna'), 'dead-session', worktree, prompt], {
+  const first = spawnSync('bash', [join(engine, 'bin/luna'), 'issue-596', worktree, prompt], {
     encoding: 'utf8', env: { ...env, LUNA_INVOCATION: 'killed' }, timeout: 10000,
   });
   assert.equal(first.status, 137, first.stderr);
   assert.ok(existsSync(join(capture, 'killed')));
+  const keyMatched = readFileSync(join(capture, 'killed'), 'utf8');
+  assert.match(keyMatched, /Active task: issue-596/);
+  assert.doesNotMatch(keyMatched, /issue-597|unrelated task|continue unrelated work/);
   assert.equal(readFileSync(prompt, 'utf8').includes(nextStep), false);
 
+  writeFileSync(prompt, 'Issue: #596\nContinue the stored task.\n');
   const second = spawnSync('bash', [join(engine, 'bin/luna'), 'fresh-session', worktree, prompt], {
     encoding: 'utf8', env: { ...env, LUNA_INVOCATION: 'fresh' }, timeout: 10000,
   });
   assert.equal(second.status, 0, second.stderr);
   const output = readFileSync(join(capture, 'fresh'), 'utf8');
-  assert.match(output, /Active task: task-596/);
+  assert.match(output, /Active task: issue-596/);
+  assert.doesNotMatch(output, /issue-597|unrelated task|continue unrelated work/);
   assert.match(output, /  goal: recover parser/);
   assert.match(output, /  done-when: parser acceptance passes/);
   assert.match(output, /  owner: worker-2/);
@@ -105,4 +116,14 @@ test('a fresh luna session recovers task state after the previous session is kil
   assert.match(output, new RegExp(`  next step: ${nextStep}`));
   assert.match(output, /latest handoff: from=worker-1; to=worker-2; reason=session restart/);
   assert.match(output, /latest decision: decision=continue; by=supervisor; why=session died during implementation/);
+
+  writeFileSync(prompt, 'Issue: #598\nWork on the current brief.\n');
+  const unmatched = spawnSync('bash', [join(engine, 'bin/luna'), 'unmatched-session', worktree, prompt], {
+    encoding: 'utf8', env: { ...env, LUNA_INVOCATION: 'unmatched' }, timeout: 10000,
+  });
+  assert.equal(unmatched.status, 0, unmatched.stderr);
+  const unmatchedPrompt = readFileSync(join(capture, 'unmatched'), 'utf8');
+  assert.doesNotMatch(unmatchedPrompt, /## Task state at session start/);
+  assert.doesNotMatch(unmatchedPrompt, /Active task:/);
+  assert.match(unmatchedPrompt, /^Issue: #598\nWork on the current brief\.\n/);
 });
