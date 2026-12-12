@@ -901,4 +901,22 @@ multi_slow_tick 'jqf error (rc=5) in f: invalid regular expression'
   || { echo 'FAIL: alpha rollback changed beta engine-live' >&2; exit 1; }
 [[ -e "$alpha_state/engine-versions/.failed-$alpha_new" && ! -e "$beta_state/engine-versions/.failed-$alpha_new" ]] \
   || { echo 'FAIL: alpha rollback state was not isolated from beta' >&2; exit 1; }
+mkdir -p "$beta_target/.zenoforge" "$beta_target/bin"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$alpha_new" > "$beta_target/.zenoforge/build.json"
+cat > "$beta_target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s|%s|%s\n' "$ZF_BUILD_ENGINE" "${ZF_ENGINE_SELECTION:-}" "$*" >> "$AGENT_HOME/runtime-pin-build.calls"
+HOOK
+chmod +x "$beta_target/bin/build"
+if ! runtime_pin_build_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one \
+  ZF_FACTORY_NAME=beta ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_ENGINE_SYNC_ACTIVE_PIN=1 \
+  ZF_BUILD_ENGINE="$beta_old" "$here/engine-sync.sh" --build "$beta_old" "$beta_old" \
+  --out "$test_env_root/runtime-pin-build" 2>&1)"; then
+  printf 'FAIL: runtime build refused the active pin under a factory alias: %s\n' "$runtime_pin_build_output" >&2
+  exit 1
+fi
+grep -Fqx "$beta_old|$beta_old|--build $beta_old $beta_old --out $test_env_root/runtime-pin-build" \
+  "$beta_state/runtime-pin-build.calls" \
+  || { echo 'FAIL: factory alias runtime build did not use the active engine pin' >&2; exit 1; }
 echo 'engine-sync.test.sh: canary, rollback, factory isolation and eval-on-pin PASS'
