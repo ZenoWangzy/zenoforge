@@ -166,6 +166,11 @@ jobs:
         env:
           UPDATE_BRANCH_REUSE: ${{ steps.select.outputs.update_branch_reuse }}
         run: test "$UPDATE_BRANCH_REUSE" = true
+      - if: steps.select.outputs.suites == '[]' && steps.select.outputs.full_suite != 'true' && github.event_name == 'pull_request'
+        name: Confirm empty selection marker
+        env:
+          SUITES: ${{ steps.select.outputs.suites }}
+        run: test "$SUITES" = '[]'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
