@@ -400,12 +400,29 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
           if [[ "$(unit_field "$unit" '.self_fix_active // false')" == true ]]; then
             set_unit "$unit" "$(hist self-fix-delivered) | .self_fix_active=false | .self_fix_pending=false | .self_check_sha=null | .self_check_status=null | .stage=.self_check_return_stage"
           else
-            local current_unit disposition_update head_class head_base delivered_head repair_workdir repair_pr repair_state repair_branch repair_pr_head repair_result
+            local current_unit disposition_update disposition_updated missing_open_ids disposition_ids disposition_note disposition_note_json repair_update repair_hint_clear_filter head_class head_base delivered_head repair_workdir repair_pr repair_state repair_branch repair_pr_head repair_result
             if [[ "$(unit_field "$unit" '.author_dispositions_pending // false')" == true ]]; then
               current_unit="$(harvest_unit_snapshot "$unit")"
               disposition_update="$(review_dispositions_update "$rep" "$current_unit")"
+              disposition_updated="$(jqf ".$disposition_update" <<<"$current_unit")" || return 1
+              missing_open_ids="$(jqf -c '
+                .review_findings[-1] as $latest
+                | ($latest.all_findings // $latest.findings) as $findings
+                | if ($findings | type) != "array" or ($latest.dispositions | type) != "array" then
+                    error("latest review record is missing findings or dispositions")
+                  else
+                    [$findings[]
+                     | select(.status == "open")
+                     | .id as $id
+                     | select(any($latest.dispositions[]; .id == $id) | not)
+                     | $id]
+                    | unique
+                    | sort
+                  end
+              ' <<<"$disposition_updated")" || return 1
             else
               disposition_update=""
+              missing_open_ids='[]'
             fi
             if [[ -z "${HARVEST_REPAIR_CLS[$hkey]+x}" ]]; then
               harvest_slow_yield harvest_repair_run_collect "$unit" "$(jqf -r '.workdir // empty' <<<"$w")" || return 1
@@ -417,7 +434,22 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
             if [[ "$head_class" == changed && "$repair_pr" =~ ^[1-9][0-9]*$ ]] && [[ "$repair_state" != OPEN || "$repair_branch" != "$(unit_field "$unit" '.branch // empty')" || "$repair_pr_head" != "$delivered_head" ]]; then
               set_unit "$unit" "$(repair_pr_delivery_rejected_filter "$unit" "$repair_pr" "$repair_state" "$(unit_field "$unit" '.branch // empty')" "$repair_pr_head" "$delivered_head") $disposition_update"
             else
-              set_unit "$unit" "$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update | .author_dispositions_pending=false"
+              repair_update="$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update"
+              repair_hint_clear_filter='if (.repair_hint | type) == "string" then ((.repair_hint | split("\n") | map(select(startswith("缺少 author disposition 的 open finding ID：") | not)) | join("\n")) as $cleaned_hint | .repair_hint=(if $cleaned_hint=="" then null else $cleaned_hint end)) else . end'
+              if [[ "$missing_open_ids" != '[]' ]]; then
+                disposition_ids="$(jqf -r 'join("、")' <<<"$missing_open_ids")" || return 1
+                disposition_note="缺少 author disposition 的 open finding ID：$disposition_ids。请为每个 ID 记录一条处置和一行理由后再交回复审。"
+                disposition_note_json="$(js "$disposition_note")"
+                set_unit "$unit" "$repair_update
+                  | $repair_hint_clear_filter
+                  | .stage=\"repair-pending\"
+                  | .repair_hint=(if (.repair_hint | type)==\"string\" and .repair_hint!=\"\" then .repair_hint + \"\\n\" + $disposition_note_json else $disposition_note_json end)
+                  | .author_dispositions_pending=true"
+              else
+                set_unit "$unit" "$repair_update
+                  | $repair_hint_clear_filter
+                  | .author_dispositions_pending=false"
+              fi
             fi
           fi
           # f6 复查（#4482）：repair/self-fix 推的新 head 重新过尺寸准入；超线同样转 supervisor 拆分

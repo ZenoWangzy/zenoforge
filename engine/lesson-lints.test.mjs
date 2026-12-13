@@ -234,6 +234,34 @@ const lessonLintFixtures = [
       'engine/worktree-lifecycle.sh': 'main_patch_index_write_state\npatches_in_main\nmerged_pr_content_is_reachable\n',
     },
   },
+  {
+    classTag: 'repair-missing-open-disposition-reroute',
+    sources: {
+      'engine/mac-autopilot/scheduler.d/harvest-workers.sh': [
+        'disposition_updated=',
+        'missing_open_ids="$(jqf -c \'',
+        '  .review_findings[-1] as $latest',
+        '  | ($latest.all_findings // $latest.findings) as $findings',
+        '  | if ($findings | type) != "array" or ($latest.dispositions | type) != "array" then',
+        '      error("latest review record is missing findings or dispositions")',
+        '    else',
+        '      [$findings[]',
+        '       | select(.status == "open")',
+        '       | .id as $id',
+        '       | select(any($latest.dispositions[]; .id == $id) | not)',
+        '       | $id]',
+        '      | unique',
+        '      | sort',
+        '    end',
+        '\' <<<"$disposition_updated")"',
+        'if [[ "$missing_open_ids" != \'[]\' ]]; then',
+        '.stage=\\"repair-pending\\"',
+        '.repair_hint=',
+        '.author_dispositions_pending=true',
+        '缺少 author disposition 的 open finding ID',
+      ].join('\n'),
+    },
+  },
 ];
 
 function runLintClassFixture(lint, sources, touchRanking = false) {
@@ -266,10 +294,18 @@ test('each registered lesson lint refuses a bad fixture and passes a good fixtur
     const fixture = lessonLintFixtures.find(({ classTag }) => classTag === lint.classTag);
     const badSources = Object.fromEntries(Object.keys(fixture.sources).map((file) => [file, 'bad fixture\n']));
     await t.test(lint.classTag, () => {
-      assert.match(runLintClassFixture(lint, badSources, fixture.touchRanking), /verdict=fail\b/);
+      const expectedRefusal = lint.mode === 'observe' ? /verdict=would-fail\b/ : /verdict=fail\b/;
+      assert.match(runLintClassFixture(lint, badSources, fixture.touchRanking), expectedRefusal);
       assert.match(runLintClassFixture(lint, fixture.sources, fixture.touchRanking), /verdict=pass\b/);
     });
   }
+});
+
+test('V7986 lesson lint identifies the VectA source', () => {
+  const lint = lessonLints.find(({ classTag }) => classTag === 'repair-missing-open-disposition-reroute');
+  assert.equal(lint.lesson, 'V7986');
+  assert.equal(lint.source, 'vecta#7986');
+  assert.equal(lint.mode, 'observe');
 });
 
 test('V915 accepts a target-configured runner pool and rejects a missing pool source or unsafe config ownership', () => {
