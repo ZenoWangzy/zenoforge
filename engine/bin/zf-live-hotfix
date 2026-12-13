@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-link="${ZF_ENGINE_LIVE_LINK:-$HOME/.vecta-agent/engine-live}"
+link="${ZF_ENGINE_LIVE_LINK:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/engine-live}"
 state="${ZF_HOTFIX_STATE:-$HOME/.zenoforge/state/hotfix-live}"
 ledger="$state/ledger.tsv"
 
