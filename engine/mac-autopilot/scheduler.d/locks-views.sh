@@ -568,6 +568,10 @@ rule_entry_decide() {
       fi
       ;;
     requeue)
+      if result="$(supervisor_requeue_hard_tokens "$snapshot")"; then
+        RULE_ENTRY_REFUSAL_TEXT="rule: $id has $result lifetime fresh tokens against hard token line $TOKEN_PARK_HARD_TOKENS; requeue refused; use hold.sh --rule $id --recut --comment <id>"
+        return 1
+      fi
       case "$stage" in
         parked|supervisor-review) ;;
         closed)
