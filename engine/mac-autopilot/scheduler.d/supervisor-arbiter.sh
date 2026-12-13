@@ -281,7 +281,7 @@ supervisor_requeue_rereview() { # unit-json → true when the latest unchanged r
   jqf -e '
     (.history // []) as $history
     | (.review_findings // []) as $records
-    | ([$history | to_entries[] | select(.value.stage | startswith("review-"))] | last // null) as $review
+    | ([$history | to_entries[] | select((.value.stage // "") | if type == "string" then startswith("review-") else false end)] | last // null) as $review
     | if $review == null or $review.value.stage != "review-request-changes" then false
       else
         ([$history | to_entries[]
@@ -373,7 +373,7 @@ supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute
       *) supervisor_requeue_retry "$id" "PR #$pr state is unreadable for requeue"; return $? ;;
     esac
   fi
-  if [[ -z "$target" ]] && jqf -e 'any((.history // [])[]?; (.stage | test("^review")) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
+  if [[ -z "$target" ]] && jqf -e 'any((.history // [])[]?; ((.stage // "") | if type == "string" then test("^review") else false end) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
      && { [[ "$(jqf -r '.pr // empty' <<<"$u")" =~ ^[0-9]+$ ]] \
        || { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] && [[ -n "$(jqf -r '.branch // empty' <<<"$u")" ]]; } }; then
     if supervisor_requeue_rereview "$u"; then
