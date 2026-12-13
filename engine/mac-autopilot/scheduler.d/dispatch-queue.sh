@@ -343,7 +343,7 @@ dispatch_pending_pass() {
       self_check_output="$(jqf -r '.self_check_output // empty' <<<"$u")"
       self_check_route_rc=0
       self_check_before_review_recover_red "$id" "$self_check_output" || self_check_route_rc=$?
-      if (( self_check_route_rc == 2 || self_check_route_rc == 3 )); then continue; fi
+      if (( self_check_route_rc == 2 || self_check_route_rc == 3 || self_check_route_rc == 4 )); then continue; fi
       say "dispatch held unit=$id reason=self-check-before-review-route-failed"
       continue
     fi

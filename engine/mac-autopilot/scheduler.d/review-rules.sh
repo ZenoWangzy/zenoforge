@@ -175,7 +175,7 @@ self_check_report_fingerprint() {
 acceptance_criteria_coverage_repair_prompt() {
   local report
   report="$(jqf -r '.implementation_report // .report // empty' <<<"$1")"
-  printf '\nAcceptance-criteria coverage failed: update ## acceptance-criteria coverage in the original report %s, quote each issue criterion, and cite an existing production call site as file:line; keep the repair note in %s.' \
+  printf '\nAcceptance-criteria coverage failed: return a complete replacement of the original report %s with ## acceptance-criteria coverage updated, quote each issue criterion, and cite an existing production call site as file:line. The scheduler saves your final response to %s.' \
     "$SUP/${report:-$2}" "$SUP/$2"
 }
 incident_report_merge_adopted() { # unit-report fix-note fix-note-path → atomically writes the fix note and original unit report section beside the unit report; prints its name
