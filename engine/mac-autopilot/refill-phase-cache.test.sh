@@ -164,7 +164,15 @@ if [[ "$intake_calls" != 2 || "$dep_calls" != 1 ]]; then
   printf 'phase-cache-counts intake=%s dep=%s details=%s\n' "$intake_calls" "$dep_calls" "$(tr '\n' '|' <<<"$cached_details")" >&2
   phase_cache_state register_new_issues
   phase_cache_state dep_snapshot
-  cat "$cached/autopi/.refill-phase-dep_snapshot.result.json" 2>/dev/null >&2 || :
+  trace="$A/.refill-phase-cache-intake.trace"
+  ( set -x; refill_phase_cache_intake_inputs ) >/dev/null 2>"$trace" || :
+  tail -n 80 "$trace" >&2
+  if [[ -r "$A/.refill-phase-dep_snapshot.result.json" ]]; then
+    stat -c 'dep-result size=%s inode=%i mtime=%y ctime=%z' "$A/.refill-phase-dep_snapshot.result.json" >&2
+    cat "$A/.refill-phase-dep_snapshot.result.json" >&2
+  else
+    printf 'dep-result missing\n' >&2
+  fi
   fail "unchanged refill phases ran again (intake=$intake_calls dep=$dep_calls)"
 fi
 [[ "$census_reads" == 0 ]] || fail 'phase fingerprinting called tick_prs'
