@@ -3,7 +3,7 @@
 # budget once (a supervisor-requeue history entry resets the round count), and mark it so a second stop-loss stays closed.
 intake_reopen_refused_recut() { # issue state-file → 0 when the issue's single closed unit was reopened
   local n="$1" state_file="$2" refused u id
-  refused="$(jqf_optional_file "$state_file" -r 'select(.state == "ready-for-agent") | .recut_refused_at // empty' 2>/dev/null)" || return 1
+  refused="$(jqf_optional_file "$state_file" -r 'select(.state == "ready-for-agent" and .hold == null) | .recut_refused_at // empty' 2>/dev/null)" || return 1
   [[ -n "$refused" ]] || return 1
   u="$(jqf -c --argjson n "$n" --arg refused "$refused" '
     [.units[] | select(.issue == $n or .branch == ("agent/issue-" + ($n | tostring)))] as $us

@@ -15,6 +15,7 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Quick-land**: the one-command path that lands an ordinary change on main with no PR, `tools/quick-land.sh`; code changes need prior art and at least one test. Used in: `AGENTS.md`.
 - **Ratchet**: a count that may fall but never rise, enforced by a check, such as file size above the cap or the number of code comments. Used in: `tools/size-ratchet.sh`, `docs/adr/0007-file-size-only-shrinks-above-cap.md`.
 - **Receipt**: proof that tests passed for one exact PR head SHA; PR CI supplies merge receipts, while `tools/test-receipt.sh` records manual runs. Used in: `AGENTS.md`.
+- **Revert incident class**: the failure signature and source paths attached to a confirmed revert; same-path PRs must add a tested guard before the class closes. Used in: `engine/lib.d/main-red.sh`, `engine/reland-lint.mjs`.
 - **Release channel**: a named selection such as `stable` or `candidate` that resolves to the engine revision currently offered on that release path. Used in: `engine/release/channel.sh`.
 - **Release train**: the scheduled step that builds and ships what has merged since the last release. Used in: `docs/design/DISTRIBUTED.md`.
 - **Station (工位)**: a scheduler pass with its own lock and its own timer, such as CI admission, merge or harvest. Used in: `docs/architecture.md`.

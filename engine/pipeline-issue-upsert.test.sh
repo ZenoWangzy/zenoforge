@@ -305,3 +305,6 @@ run_upsert --class legacy-marker-fixture --title 'Legacy incident repeats' --bod
 grep -Fq 'issue comment 4998 --repo test/repo' "$FAKE_GH_LOG"
 jq -se 'any(.[]; .number == 4998 and (.body | contains("legacy class follow-up")))' "$FAKE_COMMENTS" >/dev/null
 echo 'ok - a legacy incident-class marker deduplicates into the existing issue'
+if refused="$("$SCRIPT_DIR/gh-shim/gh" pr merge 7 --squash 2>&1)"; then false; else [[ $? == 65 && "$refused" == *tools/merge-pr.sh* ]]; fi
+ZF_LAND_MERGE_CONTEXT=1 "$SCRIPT_DIR/gh-shim/gh" pr merge 7 --squash >/dev/null 2>&1 && false || [[ $? == 90 ]]
+echo 'ok - the gh shim refuses a bare pr merge and passes one from the land context'

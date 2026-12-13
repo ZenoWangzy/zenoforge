@@ -945,6 +945,7 @@ try:sys.exit"""))
         (self.home / 'config.sh').write_text((ROOT / 'config.sh').read_text())
         # worktree-lifecycle.sh sources proc.sh from its own directory (line 14).
         (self.home / 'proc.sh').write_text((ROOT / 'proc.sh').read_text())
+        (self.home / 'worktree-lifecycle-patch-index.sh').write_text((ROOT / 'worktree-lifecycle-patch-index.sh').read_text())
         resource_proc = self.home / 'resource-proc'
         resource_proc.mkdir()
         (resource_proc / 'meminfo').write_text('MemAvailable: 99999999 kB\n')

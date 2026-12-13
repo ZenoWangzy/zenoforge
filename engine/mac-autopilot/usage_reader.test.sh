@@ -212,4 +212,10 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"'"$claude_sid"'"}
 python3 "$USAGE_READER" claude-stream "$fixture/claude-cut.worker.log" | jq -e '.complete==false and .usage==null and .fresh==null and .limit==""' >/dev/null \
   || fail 'claude-stream treated a killed run as complete or measured'
 
+saved_reader="$USAGE_READER"
+USAGE_READER="$fixture/broken-reader.py"
+printf 'raise SystemExit(3)\n' > "$USAGE_READER"
+[[ "$(session_usage_for_id aaaaaaaa-0000-0000-0000-000000000001 2>/dev/null)" == null ]] || fail 'a failed usage reader must answer null, not an empty string'
+USAGE_READER="$saved_reader"
+
 echo 'usage_reader.test.sh: PASS'
