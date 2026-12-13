@@ -74,7 +74,7 @@ recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare 
   return 1
 }
 implement_report_sections() {
-  local unit="${1:-${u:-}}" criteria row
+  local unit="${1:-${u:-}}" criteria row unit_key rc
   cat <<'EOF'
 报告必须包含以下章节（标题行只写章节名，例如单独一行 `## how`，说明写在标题下一行）：
 ## how
@@ -85,7 +85,24 @@ implement_report_sections() {
 非空，记录本次实现采取的决定。
 EOF
   [[ -n "$unit" ]] || return 0
-  criteria="$(jqf -r '.task // empty' <<<"$unit" | python3 "$(dirname -- "${BASH_SOURCE[0]}")/acceptance-criteria-coverage.py" --criteria-markdown 2>/dev/null)" || return 0
+  if incident_labels_match_json "$unit" "${INCIDENT_LABELS:-$INCIDENT_DEFAULT_LABELS_JSON}"; then
+    cat <<'EOF'
+## root-cause
+指出系统首次出错的位置，并引用原始日志行和仓库 file:line。
+## recurrence-guard
+kind: <architecture|state|script|lint|test>
+escape-test: <package>/<test>（kind=test 时填写并注册；其他 kind 可删除此行）
+写明 guard file:line；测试类型的 guard 要注册对应的 escape test。
+## prior-art
+研究成熟方案，说明采用的方案并给出直接 http(s) 来源；提到升级时附上 Escalation reference。
+EOF
+  fi
+  unit_key="$(jqf -r '.id // .issue // empty' <<<"$unit")"
+  criteria="$(jqf -r '.task // empty' <<<"$unit" | python3 "$(dirname -- "${BASH_SOURCE[0]}")/acceptance-criteria-coverage.py" --criteria-markdown 2>/dev/null)" || {
+    rc=$?
+    say "implement_report_sections unit=$unit_key rc=$rc acceptance-criteria-coverage.py"
+    return 0
+  }
   [[ "$criteria" == *'- [ ] '* ]] || return 0
   printf '%s\n' '## acceptance-criteria coverage' \
     '本 issue 有验收标准，self-check 会逐条核对这一节：保留下面的表头，每条标准一行，第一列逐字照抄，第二列写实现它的生产代码 file:line（不能是测试文件）。' \
