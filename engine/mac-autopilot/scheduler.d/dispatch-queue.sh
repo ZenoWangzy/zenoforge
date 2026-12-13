@@ -409,12 +409,19 @@ dispatch_pending_pass() {
     if [[ ( "$stage" == review-pending || "$stage" == rereview-pending ) \
       && "$(jqf -r '.self_check_status // empty' <<<"$u")" == red \
       && "$(jqf -r '.self_check_return_stage // empty' <<<"$u")" =~ ^(review-pending|rereview-pending)$ ]]; then
-      self_check_output="$(jqf -r '.self_check_output // empty' <<<"$u")"
+      [[ "$pr_num" =~ ^[1-9][0-9]*$ ]] || { dispatch_skip review-target; continue; }
+      dcapture target review_target unit_review_target "$id" "$pr_num" "$lane" "$branch" || { dispatch_skip review-target; continue; }
+      read -r pr_head sha <<<"$target"
+      [[ "$sha" =~ $SHA_RE ]] || { dispatch_skip review-target; continue; }
+      dcapture wt clone ensure_clone "$id" || { say "self-check-before-review unit=$id: clone unavailable"; continue; }
+      dstep checkout checkout_pr_head "$wt" "$pr_num" "$sha" "$pr_head" "$branch" \
+        || { recover_local_ahead_head "$id" "$wt" "$pr_head" "$branch" || say "self-check-before-review unit=$id: PR head $sha unavailable"; continue; }
       self_check_route_rc=0
-      self_check_before_review_recover_red "$id" "$self_check_output" || self_check_route_rc=$?
-      if (( self_check_route_rc == 2 || self_check_route_rc == 3 || self_check_route_rc == 4 )); then continue; fi
-      say "dispatch held unit=$id reason=self-check-before-review-route-failed"
-      continue
+      self_check_before_review "$id" "$sha" "$wt" "$u" || self_check_route_rc=$?
+      case "$self_check_route_rc" in
+        1|2|3|4) continue ;;
+        *) say "dispatch held unit=$id reason=self-check-before-review-route-failed"; continue ;;
+      esac
     fi
     if [[ "$stage" == implement-pending || "$stage" == repair-pending || "$self_fix" == true ]]; then
       # Lifetime fresh tokens: parks at the soft line (one arbiter decision, one refill) and for good at the hard line; no ruling lifts the hard line.
