@@ -1,9 +1,10 @@
 dispatch_candidate_runnable() {
-  local unit="$1" id="$2"
+  local unit="$1" id="$2" cached=false cached_value=""
+  if (($# > 3)); then cached=true; cached_value="$4"; fi
   case "$3" in
-    handoff) [[ "$(jqf -r '.hold_handoff_waiting // false' <<<"$unit")" == false ]] || handoff_wait_stale "$id" ;;
-    supervisor) [[ "$(jqf -r '.supervisor_owned // false' <<<"$unit")" != true ]] ;;
-    advisor) [[ -z "$(jqf -r '.advisor_pid // empty' <<<"$unit")" ]] ;;
+    handoff) if [[ "$cached" == true ]]; then [[ "$cached_value" == false ]] || handoff_wait_stale "$id"; else [[ "$(jqf -r '.hold_handoff_waiting // false' <<<"$unit")" == false ]] || handoff_wait_stale "$id"; fi ;;
+    supervisor) if [[ "$cached" == true ]]; then [[ "$cached_value" != true ]]; else [[ "$(jqf -r '.supervisor_owned // false' <<<"$unit")" != true ]]; fi ;;
+    advisor) if [[ "$cached" == true ]]; then [[ -z "$cached_value" ]]; else [[ -z "$(jqf -r '.advisor_pid // empty' <<<"$unit")" ]]; fi ;;
     *) return 2 ;;
   esac
 }

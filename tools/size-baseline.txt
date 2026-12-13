@@ -1,5 +1,4 @@
 102377	engine/land-queue.sh
-119255	engine/mac-autopilot/node_health.py
 100969	engine/notify.sh
 90798	engine/run-advisor-batch.sh
 141852	engine/worktree-lifecycle.sh
