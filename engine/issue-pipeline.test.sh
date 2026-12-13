@@ -6,6 +6,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_SRC="$SCRIPT_DIR/issue-pipeline.sh"
+ADVISOR_PIPELINE_SRC="$SCRIPT_DIR/issue-pipeline-advisor.sh"
 ISSUE_PIPELINE_TEST_AGENT_HOME="$(mktemp -d)"
 export AGENT_HOME="$ISSUE_PIPELINE_TEST_AGENT_HOME"
 trap 'rm -rf -- "$ISSUE_PIPELINE_TEST_AGENT_HOME" "$test_env_root"' EXIT
@@ -189,7 +190,7 @@ for dispatch_gate in \
   'ensure_issue_roadmap_parent_for_dispatch "$next_verdict" needs-advisor' \
   'ensure_issue_roadmap_parent_for_dispatch "$n" awaiting-release'; do
   assert_eq "pipeline dispatch route has roadmap gate: $dispatch_gate" true \
-    "$(grep -Fq -- "$dispatch_gate" "$PIPELINE_SRC" && echo true || echo false)"
+    "$(grep -Fq -- "$dispatch_gate" "$PIPELINE_SRC" "$ADVISOR_PIPELINE_SRC" && echo true || echo false)"
 done
 
 assert_contains() {
@@ -3110,7 +3111,7 @@ assert_eq "the three inline issue-pipeline systemd-run sites carry NO_PROXY and 
   "$(grep -c -- '-E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY' "$PIPELINE_SRC")"
 assert_eq 'the stage and triage-batch systemd-run sites import TYPESAFE_ENV_FILE' 2 \
   "$(grep -c -- '-E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE' "$PIPELINE_SRC")"
-assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$PIPELINE_SRC")"
+assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$ADVISOR_PIPELINE_SRC")"
 assert_eq 'the shared unit environment carries the proxies and the provider job directory' yes \
   "$(source "$SCRIPT_DIR/config.sh"; grep -q -- '-E NO_PROXY -E NODE_USE_ENV_PROXY .*-E ZF_WEB_ADVISOR_PROVIDER_JOB_DIR' <<< "${ZF_ADVISOR_BATCH_UNIT_ENV[*]}" && echo yes || echo no)"
 assert_eq 'the single-ticket advisor dispatch passes the provider job directory' 1 \
