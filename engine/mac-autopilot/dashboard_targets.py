@@ -1,3 +1,4 @@
+import glob
 import json
 import os
 import re
@@ -8,6 +9,12 @@ import dashboard_factory_live
 import dashboard_source_freshness
 import ledger_history
 import repo_identity
+
+
+def target_repositories(root, factory_checkout, current_fallback, factory_fallback):
+    current_repo = repo_identity.origin_repo(root) or current_fallback
+    factory_repo = repo_identity.origin_repo(factory_checkout) or factory_fallback
+    return current_repo, factory_repo
 
 
 def _read_dict(path):
@@ -49,7 +56,7 @@ def _pause(path):
     return {"paused": True, "since": marker.get("since"), "reason": marker.get("reason")}
 
 
-def _target(name, repo, runtime_dir, pause_file, now, luna_workers):
+def _target(name, repo, runtime_dir, pause_file, now, luna_workers, current_units):
     pause = _pause(pause_file)
     units_path = os.path.join(runtime_dir, "units.json")
     workers_path = os.path.join(runtime_dir, "workers.json")
@@ -60,7 +67,11 @@ def _target(name, repo, runtime_dir, pause_file, now, luna_workers):
     freshness = dashboard_source_freshness.read_sources(
         runtime_dir, now, config.get("tick_seconds"), pause.get("since"), pause.get("paused")
     )
-    units = ledger_history.load_unit_summaries(runtime_dir) if os.path.isfile(units_path) else None
+    units = (
+        ledger_history.unit_summaries(current_units)
+        if current_units is not None
+        else ledger_history.load_unit_summaries(runtime_dir) if os.path.isfile(units_path) else None
+    )
     if units is not None:
         units = [dict(row, repo=row.get("repo") or repo) for row in units if isinstance(row, dict)]
     workers = _rows(workers_path, "workers")
@@ -176,10 +187,8 @@ def _add_source(targets, name, repo, state_root, runtime_dir, pause_file):
     })
 
 
-def load_target_sections(config_path, host_id, primary_repo, current_name, current_repo,
-                         current_runtime, current_pause_file, now=None, factory_home=None,
-                         factory_repo=None):
-    now = time.time() if now is None else float(now)
+def _section_targets(config_path, host_id, current_name, current_repo, current_runtime,
+                     current_pause_file, factory_home, factory_repo):
     targets = _configured_targets(config_path, host_id)
     current_root = os.path.dirname(os.path.dirname(os.path.realpath(current_runtime))) if current_runtime else ""
     if current_pause_file:
@@ -196,6 +205,129 @@ def load_target_sections(config_path, host_id, primary_repo, current_name, curre
             _runtime_dir(factory_home, host_id),
             os.path.join(factory_home, "PAUSE"),
         )
+    return targets
+
+
+def luna_input_paths(luna_root):
+    paths = [luna_root]
+    run_files = (
+        "rc", "wrapper.pid", "codex.pid", "cwd", "gate-wait", "backend",
+        "events.jsonl", "stderr.log", "stdout.log",
+    )
+    for run_dir in glob.glob(os.path.join(luna_root, "*")):
+        key = os.path.basename(run_dir)
+        paths.extend(os.path.join(run_dir, name) for name in run_files)
+        paths.extend((
+            os.path.join(run_dir, "brief.md"),
+            os.path.join(luna_root, "briefs", f"{key}.md"),
+            os.path.join(luna_root, key, key, "brief.md"),
+        ))
+        try:
+            with open(os.path.join(run_dir, "cwd"), encoding="utf-8") as source:
+                workdir = source.readline(4096).strip()
+        except OSError:
+            workdir = ""
+        paths.extend(repo_identity.origin_config_paths(workdir))
+    return paths
+
+
+def _input_signature(path):
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    signature = [stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino]
+    if os.path.basename(path) in ("wrapper.pid", "codex.pid"):
+        try:
+            with open(path, encoding="utf-8") as source:
+                pid = source.readline(32).strip()
+        except OSError:
+            pid = ""
+        signature.append(dashboard_factory_live._pid_alive(pid))
+    return signature
+
+
+def _workdir_config_entry(workdir, cached):
+    if isinstance(cached, dict):
+        config_paths = cached.get("config_paths")
+        signatures = cached.get("signatures")
+        if (isinstance(config_paths, list) and all(isinstance(path, str) for path in config_paths)
+                and isinstance(signatures, dict)
+                and {path: _input_signature(path) for path in config_paths} == signatures):
+            return {"config_paths": config_paths, "signatures": signatures}
+    config_paths = sorted(repo_identity.origin_config_paths(workdir))
+    return {
+        "config_paths": config_paths,
+        "signatures": {path: _input_signature(path) for path in config_paths},
+    }
+
+
+def _archive_workdir_inputs(archive_path, signature, cached):
+    if (isinstance(cached, dict) and cached.get("signature") == signature
+            and isinstance(cached.get("workdirs"), dict)):
+        workdirs = {
+            workdir: _workdir_config_entry(workdir, entry)
+            for workdir, entry in cached["workdirs"].items()
+            if isinstance(workdir, str) and os.path.isabs(workdir)
+        }
+    else:
+        workdirs = {}
+        for row in _rows(archive_path, "units") or []:
+            workdir = row.get("workdir") or row.get("cwd")
+            if isinstance(workdir, str) and os.path.isabs(workdir):
+                workdirs.setdefault(workdir, _workdir_config_entry(workdir, None))
+    config_paths = sorted({path for entry in workdirs.values() for path in entry["config_paths"]})
+    return {"signature": signature, "workdirs": workdirs}, config_paths
+
+
+def dashboard_target_input_paths(config_path, host_id, current_name, current_repo,
+                                 current_runtime, current_pause_file, factory_home, factory_repo,
+                                 archive_inputs):
+    targets = _section_targets(
+        config_path, host_id, current_name, current_repo, current_runtime,
+        current_pause_file, factory_home, factory_repo,
+    )
+    paths = []
+    luna_roots = set()
+    archive_inputs = archive_inputs if isinstance(archive_inputs, dict) else {}
+    current_archive_inputs = {}
+    runtime_files = (
+        "units.json", "units-archive.json", "workers.json", "node-health.json", "release.json",
+        "release-train.json", "config.json", "pr-run-snapshot.json", "station-health.json",
+        "merge-wait-last-good.json", "delivery-rows-last-good.json",
+    )
+    for target in targets:
+        runtime_dir = target["runtime_dir"]
+        state_root = target["state_root"]
+        paths.extend(os.path.join(runtime_dir, name) for name in runtime_files)
+        paths.extend((target["pause_file"], state_root))
+        for filename, source_type in (("units.json", "units"), ("workers.json", "workers")):
+            for row in _rows(os.path.join(runtime_dir, filename), source_type) or []:
+                workdir = row.get("workdir") or row.get("cwd")
+                if isinstance(workdir, str) and workdir:
+                    paths.extend(repo_identity.origin_config_paths(workdir))
+        archive_path = os.path.join(runtime_dir, "units-archive.json")
+        signature = _input_signature(archive_path)
+        archive_entry, config_paths = _archive_workdir_inputs(
+            archive_path, signature, archive_inputs.get(archive_path),
+        )
+        current_archive_inputs[archive_path] = archive_entry
+        paths.extend(config_paths)
+        luna_root = os.path.join(state_root, "scratch", "luna")
+        if state_root not in luna_roots:
+            paths.extend(luna_input_paths(luna_root))
+            luna_roots.add(state_root)
+    return paths, current_archive_inputs
+
+
+def load_target_sections(config_path, host_id, primary_repo, current_name, current_repo,
+                         current_runtime, current_pause_file, now=None, factory_home=None,
+                         factory_repo=None, *, current_units):
+    now = time.time() if now is None else float(now)
+    targets = _section_targets(
+        config_path, host_id, current_name, current_repo, current_runtime,
+        current_pause_file, factory_home, factory_repo,
+    )
     first_repo = factory_repo or primary_repo or ""
     targets.sort(key=lambda target: target["repo"].casefold() != first_repo.casefold())
     luna_by_repo = {}
@@ -224,11 +356,14 @@ def load_target_sections(config_path, host_id, primary_repo, current_name, curre
             worker = dict(row, repo=target["repo"], cwd_repo=cwd_repo)
             luna_by_repo[_normal_repo(target["repo"])].append(worker)
     sections = []
+    current_runtime_path = os.path.realpath(current_runtime) if current_runtime else None
     for target in targets:
         luna_workers = luna_by_repo.get(_normal_repo(target["repo"]))
+        shared_units = current_units if current_units is not None and _normal_repo(target["repo"]) == _normal_repo(current_repo) \
+            and os.path.realpath(target["runtime_dir"]) == current_runtime_path else None
         sections.append(_target(
             target["name"], target["repo"], target["runtime_dir"],
-            target["pause_file"], now, luna_workers,
+            target["pause_file"], now, luna_workers, shared_units,
         ))
     sources = [{"name": target["name"], "repo": target["repo"], "state_root": target["state_root"]}
                for target in targets]
