@@ -418,6 +418,18 @@ AUTOPI_TICK_DISPATCH_SECONDS=0 dispatch_pending false
   grep -Fq 'dispatch walk stopped at cap 2 footprint errors: units from issue-4901 wait for the next refill' "$LOG" || fail "the separate footprint-error cap did not stop the walk: $(cat "$LOG")"
 )
 
+(
+  declare -A TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_PREFLIGHT_CONFLICT=() TICK_FOOTPRINT_CAP_TRIED=()
+  TICK_FOOTPRINT_CAP=1; TICK_FOOTPRINT_CAP_SEEN=0; TICK_FOOTPRINT_CAP_ERRORS=0; TICK_FOOTPRINT_CAP_LAST=''; TICK_FOOTPRINT_CAP_HIT=false
+  TICK_FOOTPRINT_DEFER=true; TICK_FOOTPRINT_WAIT_CACHE_VALID=true; TICK_FOOTPRINT_PREFLIGHT_STATUS=ready
+  TICK_FOOTPRINT_CONFLICT_VALID=true; TICK_FOOTPRINT_CACHE[issue-4900]='[]'; TICK_FOOTPRINT_PREFLIGHT_SECS=0
+  TICK_FOOTPRINT_ROOM_USEC=0; TICK_FOOTPRINT_ROOM_CALLS=0
+  _footprint_room() { fail 'cached footprint pass unexpectedly rechecked the candidate'; }
+  unit='{"id":"issue-4900","stage":"repair-pending"}'
+  footprint_room issue-4900 "$unit" false || fail 'cached footprint pass refused the candidate'
+  [[ "$TICK_FOOTPRINT_CAP_SEEN" == 1 ]] || fail 'cached footprint pass did not consume its candidate slot'
+)
+
 # Failed implement starts rotate behind never-tried candidates on the next refill.
 (
   jq -n '{units:[range(0;6) | {id:("issue-490" + tostring),stage:"implement-pending",task:"fixture task text",branch:("agent/issue-490" + tostring),lane:"pr",title:"fixture implement",history:[]}]}' > "$UNITS"

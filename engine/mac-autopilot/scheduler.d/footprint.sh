@@ -705,6 +705,7 @@ footprint_room() { # unit type; report checks that materially delay dispatch
     TICK_FOOTPRINT_ROOM_CALLS=$((${TICK_FOOTPRINT_ROOM_CALLS:-0} + 1))
     say "dispatch detail footprint_check unit=$1 secs=${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}s cache=hit"
     say "dispatch detail room_footprint unit=$1 secs=${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}s"
+    if [[ "$cap_candidate" == true ]]; then (( TICK_FOOTPRINT_CAP_SEEN += 1 )); fi
     return 0
   fi
   _footprint_room "$@" || rc=$?
