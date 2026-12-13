@@ -11,15 +11,31 @@ mkdir -p -- "$NIGHT" || exit 1
 
 write_result() {
   local path="$1" verdict="$2" result_detail="${3:0:240}" sampled_at tmp
+  local result_extra="$4"
   mkdir -p -- "$(dirname -- "$path")" || return 1
   sampled_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   tmp="$(mktemp "${path}.XXXXXX")" || return 1
-  if ! jq -n --arg at "$sampled_at" --arg verdict "$verdict" --arg result_detail "$result_detail" \
-    '{sampled_at:$at,verdict:$verdict,detail:$result_detail}' > "$tmp" \
+  if ! jq -n --arg at "$sampled_at" --arg verdict "$verdict" --arg result_detail "$result_detail" --argjson extra "$result_extra" \
+    '{sampled_at:$at,verdict:$verdict,detail:$result_detail} + $extra' > "$tmp" \
     || ! mv -f -- "$tmp" "$path"; then
     rm -f -- "$tmp"
     return 1
   fi
+}
+
+write_production_monitor_result() {
+  local path="$1" verdict="$2" result_detail="$3" previous_streak=0 broken_streak
+  if [[ -r "$path" ]]; then
+    previous_streak="$(jq -er 'if (.broken_streak | type) == "number" and (.broken_streak | floor) == .broken_streak and .broken_streak >= 0 then .broken_streak else 0 end' "$path" 2>/dev/null)" \
+      || previous_streak=0
+  fi
+  [[ "$previous_streak" =~ ^[0-9]{1,9}$ ]] || previous_streak=0
+  case "$verdict" in
+    BROKEN) broken_streak=$((10#$previous_streak + 1)) ;;
+    OK) broken_streak=0 ;;
+    *) return 2 ;;
+  esac
+  write_result "$path" "$verdict" "$result_detail" "{\"broken_streak\":$broken_streak}"
 }
 
 retain_output() {
@@ -36,7 +52,7 @@ run_worktrees() {
   local reaper_timeout_seconds="${ZF_WORKTREE_REAP_TIMEOUT_SECONDS:-180}"
   local cursor_number total_number
   output="$(mktemp "$NIGHT/.worktree-reap-output.XXXXXX")" || {
-    write_result "$NIGHT/worktree-reap-last-result.json" BROKEN 'could not create reaper output file'
+    write_result "$NIGHT/worktree-reap-last-result.json" BROKEN 'could not create reaper output file' '{}'
     return $?
   }
   if WORKTREE_REAP_BUDGET_SECONDS=8 WORKTREE_REAP_MAX_PER_RUN=3 \
@@ -118,25 +134,25 @@ run_worktrees() {
     [ -z "$phase_line" ] || detail="${detail:+$detail; }$phase_line"
     detail="worktree reap failed (exit $status)${detail:+: $detail}"
   fi
-  write_result "$NIGHT/worktree-reap-last-result.json" "$verdict" "$detail" || failed=1
+  write_result "$NIGHT/worktree-reap-last-result.json" "$verdict" "$detail" '{}' || failed=1
   rm -f -- "$output"
 
   output="$(mktemp "$NIGHT/.worktree-stats-output.XXXXXX")" || {
-    write_result "$NIGHT/worktree-inventory-last-result.json" BROKEN 'could not create inventory output file'
+    write_result "$NIGHT/worktree-inventory-last-result.json" BROKEN 'could not create inventory output file' '{}'
     return $?
   }
   if timeout -k 5 "${ZF_WORKTREE_STATS_TIMEOUT_SECONDS:-45}" \
     bash "$ENGINE_DIR/worktree-lifecycle.sh" stats "$REPO_DIR" >"$output" 2>&1; then
     stats="$(sed -n '1p' "$output")"
     if [[ "$stats" =~ ^worktrees=[0-9]+[[:space:]]local_branches=[0-9]+[[:space:]]remote_branches=[0-9]+[[:space:]]stale_over_24h=[0-9]+$ ]]; then
-      write_result "$NIGHT/worktree-inventory-last-result.json" OK "$stats" || failed=1
+      write_result "$NIGHT/worktree-inventory-last-result.json" OK "$stats" '{}' || failed=1
     else
-      write_result "$NIGHT/worktree-inventory-last-result.json" BROKEN 'worktree inventory output invalid' || failed=1
+      write_result "$NIGHT/worktree-inventory-last-result.json" BROKEN 'worktree inventory output invalid' '{}' || failed=1
     fi
   else
     status=$?
     detail="$(last_output_line "$output")"
-    write_result "$NIGHT/worktree-inventory-last-result.json" BROKEN "worktree inventory failed (exit $status)${detail:+: $detail}" || failed=1
+    write_result "$NIGHT/worktree-inventory-last-result.json" BROKEN "worktree inventory failed (exit $status)${detail:+: $detail}" '{}' || failed=1
   fi
   retain_output worktree-inventory "$output" || failed=1
   rm -f -- "$output"
@@ -158,12 +174,12 @@ run_maintainer_mail() {
   rm -f -- "$output"
   if [ "$status" -eq 0 ]; then
     if [ -n "$partial_detail" ]; then
-      write_result "$NIGHT/founder-health-mail-last-result.json" SLOW "$partial_detail"
+      write_result "$NIGHT/founder-health-mail-last-result.json" SLOW "$partial_detail" '{}'
     else
-      write_result "$NIGHT/founder-health-mail-last-result.json" OK 'maintainer health mail tick completed'
+      write_result "$NIGHT/founder-health-mail-last-result.json" OK 'maintainer health mail tick completed' '{}'
     fi
   else
-    write_result "$NIGHT/founder-health-mail-last-result.json" BROKEN "maintainer health mail tick failed (exit $status)${detail:+: $detail}"
+    write_result "$NIGHT/founder-health-mail-last-result.json" BROKEN "maintainer health mail tick failed (exit $status)${detail:+: $detail}" '{}'
   fi
 }
 
@@ -192,7 +208,7 @@ run_production_monitor() {
   local output status detail verdict
   [[ -r "$ENGINE_DIR/night/node-health.sh" ]] || return 0
   output="$(mktemp "$NIGHT/.production-monitor-output.XXXXXX")" || {
-    write_result "$NIGHT/production-monitor-last-result.json" BROKEN 'could not create monitor output file'
+    write_production_monitor_result "$NIGHT/production-monitor-last-result.json" BROKEN 'could not create monitor output file'
     return $?
   }
   if timeout -k 5 "${ZF_PRODUCTION_MONITOR_TIMEOUT_SECONDS:-150}" \
@@ -210,7 +226,7 @@ run_production_monitor() {
   else
     detail="production monitor failed (exit $status)${detail:+: $detail}"
   fi
-  write_result "$NIGHT/production-monitor-last-result.json" "$verdict" "$detail" || status=1
+  write_production_monitor_result "$NIGHT/production-monitor-last-result.json" "$verdict" "$detail" || status=1
   rm -f -- "$output"
   [[ "$status" == 0 ]]
 }

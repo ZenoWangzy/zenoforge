@@ -204,6 +204,55 @@ run_bell
 assert_eq 'isolated advisor failure followed by success files nothing' "$(wc -l < "$CASE/issues.log" | tr -d ' ')" 0
 printf 'ok - isolated advisor failure followed by success stays quiet\n'
 
+new_case scanner-helper-failure
+cat > "$tmp/bin/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == *advisor-batch-scan.py ]]; then
+  printf '%s\n' 'scanner failure detail' 'scanner failure follow-up' >&2
+  exit 1
+fi
+exec /usr/bin/python3 "$@"
+SH
+chmod +x "$tmp/bin/python3"
+run_bell
+grep -Fxq 'advisor-scan-failed' "$CASE/issues.log" || fail 'failed advisor scanner did not file an incident'
+grep -Fq 'advisor scan failed exit_code=1' "$CASE_AUTOPI/bell.log" || fail 'advisor scanner failure exit code was not logged'
+grep -Fq 'scanner failure detail' "$CASE_AUTOPI/bell.log" || fail 'advisor scanner stderr was not logged'
+printf 'ok - failed advisor scanner logs its failure and files an incident\n'
+
+new_case scanner-malformed-output
+cat > "$tmp/bin/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == *advisor-batch-scan.py ]]; then
+  printf '%s\n' 'unexpected scanner output'
+  exit 0
+fi
+exec /usr/bin/python3 "$@"
+SH
+chmod +x "$tmp/bin/python3"
+run_bell
+grep -Fxq 'advisor-scan-failed' "$CASE/issues.log" || fail 'malformed advisor scanner output did not file an incident'
+grep -Fq 'advisor scan failed exit_code=0 reason=invalid-output' "$CASE_AUTOPI/bell.log" \
+  || fail 'malformed advisor scanner output was not logged'
+printf 'ok - malformed advisor scanner output files an incident\n'
+
+new_case scanner-blank-output
+cat > "$tmp/bin/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == *advisor-batch-scan.py ]]; then
+  printf '\n'
+  exit 0
+fi
+exec /usr/bin/python3 "$@"
+SH
+chmod +x "$tmp/bin/python3"
+run_bell
+grep -Fxq 'advisor-scan-failed' "$CASE/issues.log" || fail 'blank advisor scanner output did not file an incident'
+grep -Fq 'advisor scan failed exit_code=0 reason=invalid-output' "$CASE_AUTOPI/bell.log" \
+  || fail 'blank advisor scanner output was not logged'
+printf 'ok - blank advisor scanner output files an incident\n'
+rm -f "$tmp/bin/python3"
+
 # The batch-result producer writes one safe fallback signal line that this scan consumes.
 new_case fallback
 mkdir -p "$AGENT_HOME/logs"
