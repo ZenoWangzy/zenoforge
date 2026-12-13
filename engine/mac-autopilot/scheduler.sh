@@ -606,7 +606,7 @@ run_refill_intake_dispatch_phases() {
   dispatch_station_fresh || phase dispatch_pending true
   paused_midrun "refill merge" || { phase refill_merge_pass; tick_prs_changed; } # a merge changes the PRs intake reads next
   INTAKE_ADDED=0
-  refill_phase_run register_new_issues phase register_new_issues 0 true || say "refill intake failed; continuing to dispatch"
+  refill_phase_run register_new_issues phase 0 true || say "refill intake failed; continuing to dispatch"
   # A pass started this late meets the 300s kill, and the next refill dispatches what intake added.
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }

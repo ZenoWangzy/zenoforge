@@ -72,7 +72,7 @@ refill_phase_cache_intake_footprints() {
 }
 
 refill_phase_cache_intake_ready() {
-  local cache="$A/intake-candidates.json" created now row issue lane title labels encoded extra state_file
+  local cache="$A/intake-candidates.json" created now row issue lane title labels encoded extra issue_state_path
   [[ -r "$cache" ]] || return 1
   jqf_optional_file "$cache" -e '(.schema == 4 or .schema == 5) and (.created_at | type) == "number" and (.rows | type) == "string"' >/dev/null 2>&1 || return 1
   created="$(jqf_optional_file "$cache" -r '.created_at')" || return 1
@@ -87,8 +87,8 @@ refill_phase_cache_intake_ready() {
       and ((.blockedBy.nodes // []) | length == 0)
       and (((.body // "") | test("#[0-9]+")) | not)' <<<"$row" >/dev/null 2>&1 || return 1
     jqf -e --argjson labels "${labels:-[]}" 'index("ready-for-agent") != null' <<<"$labels" >/dev/null 2>&1 || return 1
-    state_file="$ZF_ISSUE_STATE_DIR/$issue.json"
-    if [[ -f "$state_file" ]] && jqf -e '(.state == "ready-for-agent") or ((.scheduler_handoff | type) == "object")' "$state_file" >/dev/null 2>&1; then
+    issue_state_path="$ZF_ISSUE_STATE_DIR/$issue.json"
+    if [[ -f "$issue_state_path" ]] && jqf -e '(.state == "ready-for-agent") or ((.scheduler_handoff | type) == "object")' "$issue_state_path" >/dev/null 2>&1; then
       return 1
     fi
   done < <(jqf -r '.rows | split("\n")[] | select(length > 0)' "$cache")
