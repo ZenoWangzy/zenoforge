@@ -775,7 +775,7 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 case "${1:-}" in
-  --rule-check|--views|--size-waiver-check) ;;
+  --rule-check) ;;
   *) if ! scheduler_checkout_identity_reconcile "$ZF_AGENT_GIT_USER_NAME" "$ZF_AGENT_GIT_USER_EMAIL"; then exit 1; fi ;;
 esac
 case "${1:-}" in
