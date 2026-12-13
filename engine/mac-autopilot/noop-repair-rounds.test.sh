@@ -18,7 +18,7 @@ export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 SCHED_LOCK_HELD=true
-tick_pr_state() { printf 'OPEN\n'; } # supervisor_requeue_unit reads the PR state (#3626); these fixture PRs are open
+tick_pr_state() { printf 'OPEN\n'; }
 
 fail() { printf 'noop-repair-rounds.test.sh: %s\n' "$*" >&2; exit 1; }
 units() { printf '%s\n' "$1" > "$UNITS"; printf '%s\n' '{"workers":[]}' > "$WORKERS"; }
