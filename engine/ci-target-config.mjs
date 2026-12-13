@@ -1,5 +1,6 @@
 import { zfEnv } from './pack-dir.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { writeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const CI_CONFIG_KEYS = Object.freeze({
@@ -58,6 +59,14 @@ function unitEnvironment(environmentFiles, environment) {
   return values;
 }
 
+const HOLD_TARGET_CONFIG_KEYS = Object.freeze({ repo: 'REPO', suitesLane: 'CI_SUITES_LANE' });
+
+function holdTargetConfigValue(key, environment) {
+  const name = HOLD_TARGET_CONFIG_KEYS[key];
+  if (!name) throw new Error(`Unknown hold target configuration: ${key}`);
+  return requiredTargetValue(name, environment);
+}
+
 export function ciTargetConfigValue(key, environment = process.env) {
   if (!Object.hasOwn(CI_CONFIG_KEYS, key)) throw new Error(`Unknown target configuration: ${key}`);
   return requiredTargetValue(CI_CONFIG_KEYS[key], environment);
@@ -69,6 +78,18 @@ export function ciTargetConfig(environment = process.env) {
     runnerUser: ciTargetConfigValue('runnerUser', environment),
     suitesLane: ciTargetConfigValue('suitesLane', environment),
   };
+}
+
+if (process.argv[2] === '--get-from-env-file') {
+  const [, key, ...environmentFiles] = process.argv.slice(2);
+  try {
+    if (!environmentFiles.length) throw new Error('Usage: ci-target-config.mjs --get-from-env-file repo|suitesLane <environment-file>...');
+    writeSync(1, `${holdTargetConfigValue(key, unitEnvironment(environmentFiles, process.env))}\n`);
+    process.exit(0);
+  } catch (error) {
+    writeSync(2, `${error.message}\n`);
+    process.exit(1);
+  }
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
