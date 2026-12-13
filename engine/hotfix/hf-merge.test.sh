@@ -25,7 +25,7 @@ case "$1 $2" in
        --arg acc "${ACC_HEAD:-0123456789abcdef0123456789abcdef01234567}" \
        --argjson required "$(jq -c '.required' "$REQ")" '
        def row(name; concl): {name:name,status:"COMPLETED",conclusion:concl,startedAt:"2026-10-30T00:00:00Z",detailsUrl:"https://github.com/example-maintainer/example-repo/actions/runs/100/job/101"};
-       {title:"Fix",state:"OPEN",labels:[{name:$label}],headRefOid:$head,
+       {title:"Fix",url:"https://github.com/example-maintainer/example-repo/pull/12",state:"OPEN",labels:[{name:$label}],headRefOid:$head,
         body:("<!-- vecta-hotfix-acceptance:start -->" + ({schema:"example.hotfix-acceptance/v1",status:"passed",accepted_by:$accepted_by,accepted_head_sha:$acc,evidence:"fixture verified the fix"}|tojson) + "<!-- vecta-hotfix-acceptance:end -->"),
         statusCheckRollup:($required|map(row(.;$gate)))}'
    fi ;;
@@ -38,6 +38,7 @@ export -f gh
 LABEL=other "$p/hf-merge.sh" 12 && exit 1
 LABEL=hotfix GATE=FAILURE "$p/hf-merge.sh" 12 && exit 1
 LABEL=hotfix "$p/hf-merge.sh" 12
+grep -qxF 'example-maintainer/example-repo' "$LOG" || { echo 'hf-merge did not pass the PR repo to the merge' >&2; exit 1; }
 grep -Fxq 'Fix [hotfix] (#12)' "$LOG"
 mapfile -t merge_args < "$LOG"
 matched_head=0
