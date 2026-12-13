@@ -186,6 +186,23 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     && mv -f -- "$A/.dispatch-why.tmp" "$A/.dispatch-why" || :
   DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
 }
+dispatch_order_row_stream() {
+  jqf -rsj '
+    map([
+      (.id | tostring),
+      (.stage | tostring),
+      (if .issue == null or .issue == false then "" else (.issue | tostring) end),
+      (if .branch == null or .branch == false then "" else (.branch | tostring) end),
+      (if .pr == null or .pr == false then "" else (.pr | tostring) end),
+      (if .dep_wait_delivery == null or .dep_wait_delivery == false then "" else (.dep_wait_delivery | tostring) end),
+      ((.hold_handoff_waiting // false) | tostring),
+      ((.supervisor_owned // false) | tostring),
+      (if .advisor_pid == null or .advisor_pid == false or .advisor_pid == "" then "" else (.advisor_pid | tostring) end),
+      ((.self_fix_pending // false) | tostring),
+      tojson
+    ]) | .[] | .[] | . + "\u0000"
+  ' <<<"$1"
+}
 dispatch_pending_pass() {
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
     scheduler_scope_lib gh-key-cache || return 1
@@ -263,17 +280,29 @@ dispatch_pending_pass() {
   dmark order
   loop_started=$SECONDS
   # Footprint only orders: pass 1 starts what no live owner overlaps and defers the rest; pass 2 starts the deferred while a slot is free.
-  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids
+  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
-  while read -r u; do
+  dispatch_order_metadata_file="$A/.dispatch-order-metadata"
+  : > "$dispatch_order_metadata_file"
+  if [[ -n "$ordered" ]]; then dispatch_order_row_stream "$ordered" > "$dispatch_order_metadata_file" || { rm -f -- "$dispatch_order_metadata_file"; return 1; }; fi
+  while IFS= read -r -d '' id \
+    && IFS= read -r -d '' stage \
+    && IFS= read -r -d '' issue \
+    && IFS= read -r -d '' branch \
+    && IFS= read -r -d '' dispatch_pr \
+    && IFS= read -r -d '' dep_wait_delivery \
+    && IFS= read -r -d '' handoff_waiting \
+    && IFS= read -r -d '' supervisor_owned \
+    && IFS= read -r -d '' advisor_pid \
+    && IFS= read -r -d '' self_fix \
+    && IFS= read -r -d '' u; do
     [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     dmark "after_$dispatch_step_last" # the previous row's skip, park or escalate path after its last step
     dmark live_workers
     paused_midrun dispatch && break
     [[ "$TICK_FOOTPRINT_CAP_HIT" != true ]] || break # footprint_room said why
-    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; if [[ "$dispatch_pass" == 1 ]]; then if [[ -n "${TICK_DISPATCH_URGENT[$id]:-}" ]]; then TICK_FOOTPRINT_DEFER=false; else TICK_FOOTPRINT_DEFER=true; fi; fi; issue="$(jqf -r '.issue // empty' <<<"$u")"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$issue"; then dispatch_skip aged-pr-reserved; continue; fi
-    branch="$(jqf -r '.branch // empty' <<<"$u")"
+    why_unit="$id"; if [[ "$dispatch_pass" == 1 ]]; then if [[ -n "${TICK_DISPATCH_URGENT[$id]:-}" ]]; then TICK_FOOTPRINT_DEFER=false; else TICK_FOOTPRINT_DEFER=true; fi; fi; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$dispatch_pr" "$issue"; then dispatch_skip aged-pr-reserved; continue; fi
     # The kill counts from the refill's start, and one start can take a minute under load. 90 matches the merge pass stop.
     if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then
       refill_elapsed=$((SECONDS - dispatch_refill_started))
@@ -297,7 +326,7 @@ dispatch_pending_pass() {
       || "$stage" == review-pending || "$stage" == rereview-pending ]] || { dispatch_skip refill-stage; continue; }
     dmark row_head
     # Every path that frees a marked unit ends here, so the marker is enforced once, ahead of anything that can change the stage.
-    if [[ "$stage" == *-pending && -n "$(jqf -r '.dep_wait_delivery // empty' <<<"$u")" ]]; then
+    if [[ "$stage" == *-pending && -n "$dep_wait_delivery" ]]; then
       if marked_dep="$(dep_marker_open "$u")"; then
         if [[ "$local_refill" != true ]]; then
           park_blocked "$id" "$marked_dep" dep-marker
@@ -308,7 +337,7 @@ dispatch_pending_pass() {
       set_unit "$id" 'del(.dep_wait_delivery, .unpark_condition)' # satisfied: a later cache read must not park on it again
     fi
     dmark dep_marker
-    dispatch_candidate_runnable "$u" "$id" handoff || { dispatch_why "$id" hold-handoff; continue; }
+    dispatch_candidate_runnable "$u" "$id" handoff "$handoff_waiting" || { dispatch_why "$id" hold-handoff; continue; }
     # A run that ended blocked-on with no commit starts again only once its blocker clears: a hold handoff or requeue that frees it earlier
     # sends it back to blocked-external, where release_dependency_blocks frees it on delivery or routes a dead blocker (dead_blocker_resolve, dep_dead_sweep).
     if [[ "$stage" == implement-pending || "$stage" == repair-pending ]] && blocked_dep="$(unit_blocked_run_dep "$u")" \
@@ -321,8 +350,8 @@ dispatch_pending_pass() {
       dispatch_skip blocked-run; continue
     fi
     # supervisor-owned 热修单元只计数：评审/修复/复审都由热修 supervisor 会话自己派，这里不派任何 worker。
-    dispatch_candidate_runnable "$u" "$id" supervisor || { dispatch_skip supervisor-owned; continue; }
-    dispatch_candidate_runnable "$u" "$id" advisor || { dispatch_skip advisor-running; continue; }
+    dispatch_candidate_runnable "$u" "$id" supervisor "$supervisor_owned" || { dispatch_skip supervisor-owned; continue; }
+    dispatch_candidate_runnable "$u" "$id" advisor "$advisor_pid" || { dispatch_skip advisor-running; continue; }
     dmark row_gates
     # 慢拍：容量空出（如拍内有 worker 退出）时逐单元补一次 census；满载时不取。
     # refill 不在这里取 census：PR 车道候选先过 room_for（容量、足迹、优先级），
@@ -334,7 +363,6 @@ dispatch_pending_pass() {
     # 止损预算（#4363）：第 4 轮（implement 加 repair）或超 4h 墙钟不再派发——
     # 原票经 hold.sh（on-hold 的唯一写入口，带 24h 过期的 durable hold 记录）自动搁置并评论附原因，
     # 单元转 supervisor（#4369 terra 裁决）；裁决后重新给满额度。
-    self_fix="$(jqf -r '.self_fix_pending // false' <<<"$u")"
     if [[ "$stage" == implement-pending || "$stage" == repair-pending || "$self_fix" == true ]]; then
       # Lifetime fresh tokens: parks at the soft line (one arbiter decision, one refill) and for good at the hard line; no ruling lifts the hard line.
       if [[ "$local_refill" == true ]]; then
@@ -756,7 +784,8 @@ $deliver"
         dmark dispatch
         if (( dispatch_rc == 0 )); then unset "TICK_FOOTPRINT_CAP_TRIED[$id]" "DISPATCH_CAP_TRIED[$id]"; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
-  done <<<"$ordered"
+  done < "$dispatch_order_metadata_file"
+  rm -f -- "$dispatch_order_metadata_file"
   (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
   defer_ids="$(printf '%s\n' "${!TICK_FOOTPRINT_DEFERRED[@]}" | jqf -R . | jqf -sc .)" || break
   ordered="$(jqf -c --argjson ids "$defer_ids" 'select(.id as $i | $ids | index($i))' <<<"$ordered")" || true
