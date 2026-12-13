@@ -8,12 +8,17 @@ cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$fixture/sup/autopi/config.
 printf '%s\n' '{"workers":[]}' > "$fixture/sup/autopi/workers.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/sup" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/sup/autopi"
 source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
+SCHED_LOCK_HELD=true
 UNITS="$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
 STAMP=2026-12-13T03:09:00Z
 state_reads="$fixture/pr-state-reads"
 tick_prs() { printf '[]\n'; }
 declare -A pr_states=([900]=CLOSED [901]=OPEN [903]=CLOSED [904]=MERGED [905]=CLOSED [906]=CLOSED)
 pr_view() { [[ "${2:-}" == state ]] || return 1; printf '%s\n' "$1" >> "$state_reads"; [[ -n "${pr_states[$1]:-}" ]] || return 1; printf '%s\n' "${pr_states[$1]}"; }
+gh_calls="$fixture/gh-calls"; recut_calls="$fixture/recut-calls"; : > "$gh_calls"; : > "$recut_calls"
+gh() { printf '%s\n' "$*" >> "$gh_calls"; return 0; }
+cancel_unit_runs() { :; }
+scheduler_route_to_recut() { printf '%s\n' "$1" >> "$recut_calls"; }
 closed_unit_route() { return 3; }
 scheduler_issue_state() { printf '%s\n' '{"state":"ready-for-agent"}'; }
 jq -cn --argjson tokens "$((TOKEN_PARK_HARD_TOKENS + 1))" '{units:[
@@ -23,7 +28,7 @@ jq -cn --argjson tokens "$((TOKEN_PARK_HARD_TOKENS + 1))" '{units:[
   {id:"issue-902",pr:902,lane:"pr",branch:"agent/issue-902",stage:"supervisor-review",task:"retry task",history:[{stage:"review-request-changes"}]},
   {id:"issue-903",pr:903,lane:"pr",branch:"agent/issue-903",stage:"supervisor-review",task:"arbiter task",history:[{stage:"review-request-changes"}]},
   {id:"issue-905",issue:905,pr:905,lane:"pr",branch:"agent/issue-905",stage:"closed",task:"past hard line",spend_runs:[{fresh_tokens:$tokens}],history:[{stage:"token-park",result:"hard: previous park"},{stage:"pr-closed"}]},
-  {id:"issue-906",issue:906,pr:906,lane:"pr",branch:"agent/issue-906",stage:"closed",task:"arbiter past hard line",spend_runs:[{fresh_tokens:$tokens}],parked_reason:"token-hard-park",unpark_condition:"never: no ruling refills a unit past the hard token line",history:[{stage:"token-park",result:"hard: previous park"},{stage:"pr-closed"}]}
+  {id:"issue-906",issue:906,pr:906,lane:"pr",branch:"agent/issue-906",stage:"closed",task:"arbiter past hard line",spend_runs:[{fresh_tokens:$tokens}],parked_reason:"token-hard-park",unpark_condition:"never: no ruling refills a unit past the hard token line",history:[{stage:"pr-closed"}]}
 ]}' > "$UNITS"
 rule_entry issue-900 requeue "redo closed PR" ""
 jq -e '
@@ -58,14 +63,10 @@ set_unit issue-903 "$(hist supervisor-arbiter 'dispatched to profile terra') | .
 started="$(jqf -r --arg id issue-903 '[.units[] | select(.id==$id)][0].history[-1].at' "$UNITS")"
 harvest_supervisor_arbiter "$(jqf -cn --arg unit issue-903 --arg report "$report" --arg started "$started" '{pid:99999999,unit:$unit,type:"supervise",log:"supervise-issue-903.worker.log",report:$report,started:$started,model:"profile:terra"}')"
 jq -e '.units[] | select(.id == "issue-903") | .stage == "implement-pending" and .pr == null and (.branch | startswith("agent/issue-903-fresh-")) and any(.history[]; .stage == "supervisor-redo-from-main")' "$UNITS" >/dev/null || { echo 'FAIL: the arbiter consumer did not redo a closed PR from main' >&2; exit 1; }
-stop_loss_calls="$fixture/stop-loss-calls"
-saved_token_spend_park="$(declare -f token_spend_park)"
-token_spend_park() { printf '%s:%s\n' "$1" "$3" >> "$stop_loss_calls"; }
-: > "$stop_loss_calls"
+: > "$recut_calls"; : > "$gh_calls"
 supervisor_requeue_unit issue-906 requeue "resume the closed PR" null || { echo 'FAIL: an over-limit arbiter requeue did not complete its stop-loss disposition' >&2; exit 1; }
-eval "$saved_token_spend_park"
-[[ "$(cat "$stop_loss_calls")" == 'issue-906:hard' ]] || { echo 'FAIL: an over-limit arbiter redo did not enter the hard stop-loss path' >&2; exit 1; }
-jq -e '.units[] | select(.id == "issue-906") | .stage == "closed" and .branch == "agent/issue-906" and .task == "arbiter past hard line" and all(.history[]; .stage != "supervisor-redo-from-main")' "$UNITS" >/dev/null || { echo 'FAIL: an over-limit arbiter requeue redid the unit' >&2; exit 1; }
+[[ "$(cat "$recut_calls")" == 906 ]] || { echo 'FAIL: an over-limit arbiter requeue did not take the hard stop-loss recut path' >&2; exit 1; }
+jq -e '.units[] | select(.id == "issue-906") | .stage == "closed" and .branch == "agent/issue-906" and .task == "arbiter past hard line" and .history[-1].stage == "supervisor-budget-recut" and any(.history[]; .stage == "token-park" and (.result | startswith("hard"))) and all(.history[]; .stage != "supervisor-redo-from-main") and (has("parked_reason") | not) and (has("unpark_condition") | not)' "$UNITS" >/dev/null || { echo 'FAIL: hard stop-loss did not recut without redoing or retaining park fields' >&2; exit 1; }
 rc=0; rule_entry issue-902 requeue "retry unreadable PR" "" >/dev/null 2>&1 || rc=$?
 [[ "$rc" != 0 ]] && jq -e '.units[] | select(.id == "issue-902") | .stage == "supervisor-review" and .pr == 902' "$UNITS" >/dev/null || { echo 'FAIL: an unreadable PR state was guessed during requeue' >&2; exit 1; }
 : > "$state_reads"
