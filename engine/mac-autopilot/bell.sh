@@ -258,58 +258,26 @@ record_slow_phase_tick() {
   done < <(jq -r '.fired[]' <<<"$update" 2>/dev/null)
 }
 advisor_incident_scan() {
-  local result_file result recorded cutoff job_id answer_err outcome exit_code code fallback_signature
-  local fail_streak=0 saw_consecutive_failure=0
+  local result kind value
   local advisor_job_dir="${ZF_WEB_ADVISOR_PROVIDER_JOB_DIR:-$AGENT_HOME/web-advisor-provider-jobs}"
-  cutoff="$(python3 - "$((now - 86400))" <<'PY'
-from datetime import datetime, timezone
-import sys
-print(datetime.fromtimestamp(int(sys.argv[1]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-PY
-)"
-  for result_file in "$AGENT_HOME"/logs/advisor-batch-*.result.json; do
-    [[ -r "$result_file" ]] || continue
-    result="$(jq -ce 'select(type == "object")' "$result_file" 2>/dev/null || true)"
-    [[ -n "$result" ]] || continue
-    recorded="$(jq -r '.recorded_at // empty' <<<"$result")"
-    [[ "$recorded" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ \
-      && "$recorded" > "$cutoff" && ( "$recorded" < "$stamp" || "$recorded" == "$stamp" ) ]] || continue
-    job_id="$(jq -r '.job_id // empty' <<<"$result")"
-    [[ "$job_id" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || job_id=""
-    answer_err=""
-    [[ -z "$job_id" ]] || answer_err="$advisor_job_dir/$job_id/answer.err"
-    for code in ADVISOR_MODEL_UNVERIFIED ADVISOR_ANSWER_TIMEOUT ADVISOR_SEND_NOT_CONFIRMED ADVISOR_SESSION_SIGNED_OUT ADVISOR_SESSION_UNREADABLE ADVISOR_WRONG_ACCOUNT; do
-      if jq -e --arg code "$code" '(.advisor_error_codes // []) | index($code) != null' \
-        <<<"$result" >/dev/null 2>&1 || { [[ -n "$answer_err" && -r "$answer_err" ]] \
-          && grep -Fq -- "$code" "$answer_err"; }; then
-        add_event high "advisor-error:$code" "advisor batch error signature $code" \
-          "redacted advisor diagnostic marker: $code"
-      fi
-    done
-    fallback_signature="$(jq -r '.model_fallback_signature // empty' <<<"$result")"
-    if [[ "$fallback_signature" == picker-not-found ]] \
-      || [[ "$(jq -r '.advisor_signal // empty' <<<"$result")" == 'ADVISOR_MODEL_FALLBACK picker-not-found' ]]; then
-      add_event high "advisor-model-fallback:picker-not-found" \
-        'advisor model picker was not found; the batch used its configured fallback' \
-        'ADVISOR_MODEL_FALLBACK picker-not-found'
-    fi
-
-    outcome="$(jq -r '.outcome // empty' <<<"$result")"
-    exit_code="$(jq -r '.exit_code // 0' <<<"$result")"
-    [[ "$exit_code" =~ ^-?[0-9]+$ ]] || exit_code=1
-    if [[ -n "$job_id" && ( "$outcome" == job-failed || "$outcome" == job-timeout \
-        || ( "$exit_code" != 0 && "$outcome" != pending && "$outcome" != dispatched ) ) ]]; then
-      if (( fail_streak > 0 )); then saw_consecutive_failure=1; fi
-      fail_streak=$((fail_streak + 1))
-    elif [[ -n "$job_id" && "$outcome" == completed && "$exit_code" == 0 ]]; then
-      fail_streak=0
-    fi
-  done
-  if (( saw_consecutive_failure == 1 )); then
-    add_event high advisor-batch-consecutive-failures \
-      'two consecutive advisor batch jobs failed' \
-      'two consecutive terminal advisor-batch result records failed within 24 hours'
-  fi
+  result="$(python3 "$HERE/advisor-batch-scan.py" "$AGENT_HOME/logs" "$advisor_job_dir" "$now" "$stamp" "$((1 - CHECK_ONLY))")" || return 0
+  while IFS=$'\t' read -r kind value; do
+    case "$kind" in
+      ADVISOR_ERROR)
+        add_event high "advisor-error:$value" "advisor batch error signature $value" "redacted advisor diagnostic marker: $value"
+        ;;
+      ADVISOR_FALLBACK)
+        add_event high "advisor-model-fallback:picker-not-found" \
+          'advisor model picker was not found; the batch used its configured fallback' \
+          'ADVISOR_MODEL_FALLBACK picker-not-found'
+        ;;
+      ADVISOR_CONSECUTIVE_FAILURES)
+        add_event high advisor-batch-consecutive-failures \
+          'two consecutive advisor batch jobs failed' \
+          'two consecutive terminal advisor-batch result records failed within 24 hours'
+        ;;
+    esac
+  done <<<"$result"
 }
 
 main_ci_incident_scan() {
