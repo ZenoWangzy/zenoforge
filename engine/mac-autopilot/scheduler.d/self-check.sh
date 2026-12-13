@@ -463,7 +463,7 @@ self_check_harvest() {
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
-  local u="$1" id dir branch out rep impl_report prompt model effort provider session_provider session_model session_file session_tier pr head report_path report_body report_context pending_stage report_only_fix check_footprint dispatch_stage
+  local u="$1" id dir branch out rep impl_report prompt model dispatch_model effort provider session_provider session_model session_file session_tier pr head report_path report_body pending_stage report_only_fix check_footprint dispatch_stage report_context=""
   id="$(jqf -r .id <<<"$u")"
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   out="$(jqf -r '.self_check_output // empty' <<<"$u")"
@@ -535,6 +535,8 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
     return 0
   fi
   model="$DISPATCH_MODEL"
+  dispatch_model="$PICK_MODEL"
+  [[ "$report_only_fix" != true ]] || dispatch_model="$model"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
   if [[ "$report_only_fix" == true ]]; then
     hard_escalation=false; route_reason=report-self-check-session; route_provider="$provider"
@@ -586,7 +588,7 @@ $report_body
   fi
   dispatch_stage=repair
   [[ "$report_only_fix" != true ]] || dispatch_stage="$pending_stage"
-  if { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] || { pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[1-9][0-9]*$ ]] && head="$(tick_pr_head "$pr")" && pr_branch_writer_gate "$id" "$pr" "$head"; }; } && dispatch_if_room "$id" "$dispatch_stage" repair "${rep%.md}.worker.log" "$rep" "$model" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" "$check_footprint" "$provider" "$hard_escalation" "$route_reason" "$route_provider" "$report_context"; then
+  if { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] || { pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[1-9][0-9]*$ ]] && head="$(tick_pr_head "$pr")" && pr_branch_writer_gate "$id" "$pr" "$head"; }; } && dispatch_if_room "$id" "$dispatch_stage" repair "${rep%.md}.worker.log" "$rep" "$dispatch_model" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" "$check_footprint" "$provider" "$hard_escalation" "$route_reason" "$route_provider" "$report_context"; then
     set_unit "$id" "$(hist self-fix-dispatched) | .self_fix_pending=false | .self_check_fixes=((.self_check_fixes // 0)+1)"
   else
     set_unit "$id" '.self_fix_active=false'
