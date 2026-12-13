@@ -41,26 +41,55 @@ advisor_priority_label() {
   advisor_config_value '.advisor.labels.priority' 'priority:top'
 }
 
+advisor_role_disabled_by_engine_default() {
+  local engine_default="${MODEL_POLICY_ENGINE_DEFAULT:-$_ADVISOR_CONFIG_DIR/model-policy.default.json}"
+  local target_default="${MODEL_POLICY_DEFAULT:-}" default_json
+  [[ -r "$engine_default" ]] || return 1
+  jq -e '.roles.advisor.disabled == true' "$engine_default" >/dev/null 2>&1 || return 1
+  if [[ -n "$target_default" && -r "$target_default" ]] && [[ ! "$target_default" -ef "$engine_default" ]] \
+    && jq -e '.roles.advisor.disabled == true' "$target_default" >/dev/null 2>&1; then
+    return 1
+  fi
+  declare -F model_policy_default_json >/dev/null || return 1
+  default_json="$(model_policy_default_json 2>/dev/null)" || return 1
+  jq -e '.roles.advisor.disabled == true' <<< "$default_json" >/dev/null 2>&1
+}
+
 advisor_provider_ready() {
   local config provider identity
   config="$(zf_config_file night.json || true)"
   if [[ -n "$config" ]] && ! jq -e 'type == "object" and (.advisor? == null or (.advisor | type == "object"))' \
     "$config" >/dev/null 2>&1; then
-    echo 'skip: advisor settings are invalid' >&2
+    echo 'skip: advisor policy is invalid (night.json advisor settings)' >&2
     return 1
   fi
   provider=''
   if [[ -n "$config" ]] && jq -e '(.advisor? // {}) | has("provider")' "$config" >/dev/null 2>&1; then
     provider="$(jq -r '.advisor.provider // empty | strings' "$config" 2>/dev/null || true)"
-  else
-    identity="$(model_policy identity advisor 2>/dev/null || true)"
-    [[ "$identity" == web:* ]] && provider=web-advisor-provider
+    if [[ "$provider" != web-advisor-provider ]]; then
+      echo 'skip: advisor provider is not configured for this engine' >&2
+      return 1
+    fi
   fi
-  if [[ "$provider" != web-advisor-provider ]]; then
-    echo 'skip: advisor provider is not configured for this engine' >&2
+  identity="$(model_policy identity advisor 2>&1)" || {
+    case "$identity" in
+      *'policy is invalid'*)
+        echo 'skip: advisor model policy is invalid' >&2
+        ;;
+      *'role disabled'*)
+        if advisor_role_disabled_by_engine_default; then
+          echo 'skip: advisor role is disabled by the engine default' >&2
+        else
+          echo 'skip: advisor role is disabled by the target model policy' >&2
+        fi
+        ;;
+      *)
+        echo 'skip: advisor provider is not configured for this engine' >&2
+        ;;
+    esac
     return 1
-  fi
-  identity="$(model_policy identity advisor 2>/dev/null || true)"
+  }
+  if [[ -z "$provider" && "$identity" == web:* ]]; then provider=web-advisor-provider; fi
   if [[ "$identity" != web:* ]]; then
     echo 'skip: advisor provider does not match the configured advisor role' >&2
     return 1
