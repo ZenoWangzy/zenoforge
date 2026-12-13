@@ -127,6 +127,15 @@ prod_errors_load_config() {
 
 prod_errors_load_config >/dev/null 2>&1 || true
 
+prod_errors_with_credentials() {
+  local name
+  local -a unset_args=()
+  while IFS= read -r name; do
+    [[ -z "${!name+x}" ]] || unset_args+=(-u "$name")
+  done < <(sed -nE 's/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$PROD_ERRORS_CREDENTIALS_ENV")
+  env "${unset_args[@]}" bash "$PROD_ERRORS_CREDENTIALS_WRAPPER" --env "$PROD_ERRORS_CREDENTIALS_ENV" -- "$@"
+}
+
 prod_errors_probe() {
   local state_file="$1" raw stderr_file started=$SECONDS read_status
   prod_errors_load_config || {
@@ -138,7 +147,7 @@ prod_errors_probe() {
     return 0
   }
   stderr_file="$(mktemp)" || return 1
-  if raw="$(bash "$PROD_ERRORS_CREDENTIALS_WRAPPER" --env "$PROD_ERRORS_CREDENTIALS_ENV" -- \
+  if raw="$(prod_errors_with_credentials \
     timeout "$PROD_ERRORS_SSH_TIMEOUT_SECONDS" ssh -o BatchMode=yes -o ConnectTimeout=4 "$PROD_ERRORS_SSH_HOST" \
     "timeout $PROD_ERRORS_REMOTE_TIMEOUT_SECONDS bash -s" \
     < <(
@@ -163,7 +172,7 @@ prod_errors_trace_diagnose() {
   [[ -n "$PROD_ERRORS_REMOTE_ROOT" && -n "$PROD_ERRORS_TRACE_SCRIPT_PATH" ]] || return 64
   local trace_script="$ZF_REPO_DIR/$PROD_ERRORS_TRACE_SCRIPT_PATH"
   [[ -r "$trace_script" ]] || return 64
-  bash "$PROD_ERRORS_CREDENTIALS_WRAPPER" --env "$PROD_ERRORS_CREDENTIALS_ENV" -- \
+  prod_errors_with_credentials \
     timeout "$PROD_ERRORS_SSH_TIMEOUT_SECONDS" ssh -o BatchMode=yes -o ConnectTimeout=4 "$PROD_ERRORS_SSH_HOST" \
     "cd '$PROD_ERRORS_REMOTE_ROOT' && TRACE_DIAGNOSE_ROOT='$PROD_ERRORS_REMOTE_ROOT' TRACE_SINCE='$PROD_ERRORS_WINDOW' timeout $PROD_ERRORS_REMOTE_TIMEOUT_SECONDS bash -s -- $trace_id" \
     < "$trace_script" 2>/dev/null

@@ -4,6 +4,8 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 engine_dir="$(cd -- "$script_dir/.." && pwd -P)"
 fail() { printf 'engine-batch-land.test.sh: %s\n' "$*" >&2; exit 1; }
+grep -Fq 'merge_timeout_seconds // 900' "$engine_dir/mac-autopilot/scheduler.d/engine-batch-land.sh" && grep -Fq 'mtimeout=900' "$engine_dir/mac-autopilot/scheduler.d/engine-batch-land.sh" \
+  || fail 'the outer merge timeout must stay above zf-pin-dry 500s inner timeout plus its later steps'
 
 fixture="$test_env_root/engine-batch-land"
 mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/clones"
