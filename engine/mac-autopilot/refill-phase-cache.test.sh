@@ -23,6 +23,7 @@ export AGENT_HOME="$fixture/agent"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+export ZF_ISSUE_STATE_DIR="$fixture/issue-state"
 
 fail() { printf 'refill-phase-cache.test.sh: %s\n' "$*" >&2; exit 1; }
 phase_cache_state() {
