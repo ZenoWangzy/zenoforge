@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 MODULE_PATH = Path(__file__).with_name("advisor-batch-scan.py")
@@ -115,11 +116,98 @@ class AdvisorBatchScanTest(unittest.TestCase):
         cache = json.loads((self.root / ".advisor-batch-scan-cache.json").read_text(encoding="utf-8"))
         self.assertEqual(cache["files"], {})
 
+    def test_cold_start_reads_result_with_old_ctime_when_recorded_at_is_recent(self):
+        self.write_result("old-ctime", advisor_error_codes=["ADVISOR_ANSWER_TIMEOUT"])
+        result_path = self.logs / "advisor-batch-old-ctime.result.json"
+        original_stat = Path.stat
+        cutoff_ns = (self.now - SCAN_MODULE.DAY_SECONDS) * 1_000_000_000
+
+        def old_ctime(path, *args, **kwargs):
+            stat = original_stat(path, *args, **kwargs)
+            if path == result_path:
+                return type("StatWithOldCtime", (), {
+                    "st_ctime_ns": cutoff_ns - 1,
+                    "st_ino": stat.st_ino,
+                    "st_mode": stat.st_mode,
+                    "st_mtime_ns": stat.st_mtime_ns,
+                    "st_size": stat.st_size,
+                })()
+            return stat
+
+        with patch.object(Path, "stat", old_ctime):
+            events, metrics = SCAN_MODULE.scan(self.logs, self.jobs, self.now, self.now_text, True)
+
+        self.assertEqual(metrics["result_files_read"], 1)
+        self.assertIn("ADVISOR_ERROR\tADVISOR_ANSWER_TIMEOUT", events)
+
+    def test_clock_rollback_rescans_previously_expired_result(self):
+        self.write_result("clock-rollback", advisor_error_codes=["ADVISOR_ANSWER_TIMEOUT"])
+        future_now = self.now + 3 * SCAN_MODULE.DAY_SECONDS
+        future_text = datetime.fromtimestamp(future_now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        future_events, future_metrics = SCAN_MODULE.scan(self.logs, self.jobs, future_now, future_text, True)
+        self.assertNotIn("ADVISOR_ERROR\tADVISOR_ANSWER_TIMEOUT", future_events)
+        self.assertEqual(future_metrics["result_files_read"], 1)
+        cache = json.loads((self.root / ".advisor-batch-scan-cache.json").read_text(encoding="utf-8"))
+        self.assertEqual(cache["files"], {})
+        last_now = json.loads((self.root / ".advisor-batch-scan-last-now.json").read_text(encoding="utf-8"))
+        self.assertEqual(last_now["last_now"], future_now)
+
+        events, metrics = SCAN_MODULE.scan(self.logs, self.jobs, self.now, self.now_text, True)
+        self.assertEqual(metrics["directory_scans"], 1)
+        self.assertEqual(metrics["result_files_read"], 1)
+        self.assertIn("ADVISOR_ERROR\tADVISOR_ANSWER_TIMEOUT", events)
+
+    def test_integer_valued_float_exit_code_is_success(self):
+        self.write_result("00-failure", outcome="job-failed", exit_code=1)
+        self.write_result("01-float-success", outcome="completed", exit_code=0.0)
+        self.write_result("02-failure", outcome="job-failed", exit_code=1)
+
+        events, _ = SCAN_MODULE.scan(self.logs, self.jobs, self.now, self.now_text, True)
+
+        self.assertNotIn("ADVISOR_CONSECUTIVE_FAILURES", events)
+
+    def test_expired_entries_are_not_reopened_when_directory_changes(self):
+        self.write_result("expired", recorded_at=self.recorded_at)
+        future_now = self.now + 3 * SCAN_MODULE.DAY_SECONDS
+        future_text = datetime.fromtimestamp(future_now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        _, first_metrics = SCAN_MODULE.scan(self.logs, self.jobs, future_now, future_text, True)
+        self.assertEqual(first_metrics["result_files_read"], 1)
+        cache_path = self.root / ".advisor-batch-scan-cache.json"
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        self.assertEqual(cache["files"], {})
+
+        next_text = datetime.fromtimestamp(future_now + 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.write_result("new", recorded_at=next_text, advisor_error_codes=["ADVISOR_ANSWER_TIMEOUT"])
+        events, metrics = SCAN_MODULE.scan(self.logs, self.jobs, future_now + 1, next_text, True)
+
+        self.assertEqual(metrics["directory_scans"], 1)
+        self.assertEqual(metrics["result_files_read"], 1)
+        self.assertIn("ADVISOR_ERROR\tADVISOR_ANSWER_TIMEOUT", events)
+
+    def test_last_now_updates_without_rewriting_result_cache(self):
+        self.write_result("last-now")
+        SCAN_MODULE.scan(self.logs, self.jobs, self.now, self.now_text, True)
+        cache_path = self.root / ".advisor-batch-scan-cache.json"
+        cache_inode = cache_path.stat().st_ino
+        later_now = self.now + 1
+        later_text = datetime.fromtimestamp(later_now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        _, metrics = SCAN_MODULE.scan(self.logs, self.jobs, later_now, later_text, True)
+
+        self.assertEqual(metrics["result_files_read"], 0)
+        self.assertEqual(cache_path.stat().st_ino, cache_inode)
+        last_now_path = self.root / ".advisor-batch-scan-last-now.json"
+        last_now = json.loads(last_now_path.read_text(encoding="utf-8"))
+        self.assertEqual(last_now["last_now"], later_now)
+
     def test_check_only_does_not_write_cache(self):
         self.write_result("check-only", advisor_error_codes=["ADVISOR_ANSWER_TIMEOUT"])
         events, _ = SCAN_MODULE.scan(self.logs, self.jobs, self.now, self.now_text, False)
         self.assertIn("ADVISOR_ERROR\tADVISOR_ANSWER_TIMEOUT", events)
         self.assertFalse((self.root / ".advisor-batch-scan-cache.json").exists())
+        self.assertFalse((self.root / ".advisor-batch-scan-last-now.json").exists())
 
     def test_unreadable_result_is_retried(self):
         (self.logs / "advisor-batch-unreadable.result.json").mkdir()

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import tempfile
 
@@ -37,7 +38,10 @@ def jq_string(value, default):
 def result_summary(value):
     if not isinstance(value, dict):
         return None
-    exit_code = jq_string(value.get("exit_code"), "0")
+    raw_exit_code = value.get("exit_code")
+    if type(raw_exit_code) is float and raw_exit_code.is_integer():
+        raw_exit_code = int(raw_exit_code)
+    exit_code = jq_string(raw_exit_code, "0")
     if not re.fullmatch(r"-?[0-9]+", exit_code):
         exit_code = "1"
     return {
@@ -105,6 +109,17 @@ def read_cache(path):
     return value, True
 
 
+def read_last_now(path):
+    try:
+        with path.open(encoding="utf-8") as stream:
+            value = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    if isinstance(value, dict) and type(value.get("last_now")) is int:
+        return value["last_now"]
+    return None
+
+
 def write_cache(path, value):
     temporary = None
     try:
@@ -119,6 +134,62 @@ def write_cache(path, value):
                 os.unlink(temporary)
             except OSError:
                 pass
+
+
+def open_expired_cache(path):
+    if not path.exists():
+        return None
+    try:
+        return sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+    except (OSError, sqlite3.Error):
+        return None
+
+
+def expired_file_metadata(connection, name):
+    if connection is None:
+        return None
+    try:
+        row = connection.execute(
+            "SELECT ctime_ns, inode, mode, mtime_ns, size FROM expired_files WHERE name = ?",
+            (name,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return None
+    return dict(zip(CACHE_FILE_FIELDS, row))
+
+
+def persist_expired_metadata(path, upserts, deletes):
+    if not upserts and (not deletes or not path.exists()):
+        return
+    connection = None
+    try:
+        connection = sqlite3.connect(path)
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS expired_files ("
+            "name TEXT PRIMARY KEY, ctime_ns INTEGER NOT NULL, inode INTEGER NOT NULL, "
+            "mode INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL)"
+        )
+        connection.executemany(
+            "INSERT INTO expired_files (name, ctime_ns, inode, mode, mtime_ns, size) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
+            "ctime_ns = excluded.ctime_ns, inode = excluded.inode, mode = excluded.mode, "
+            "mtime_ns = excluded.mtime_ns, size = excluded.size",
+            [(name, *(metadata[field] for field in CACHE_FILE_FIELDS))
+             for name, metadata in upserts.items()],
+        )
+        connection.executemany(
+            "DELETE FROM expired_files WHERE name = ?",
+            [(name,) for name in deletes],
+        )
+        connection.commit()
+    except sqlite3.Error:
+        if connection is not None:
+            connection.rollback()
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def error_code_present(value, code):
@@ -194,22 +265,24 @@ def directory_metadata(log_dir):
     return {"ctime_ns": stat.st_ctime_ns, "inode": stat.st_ino, "mtime_ns": stat.st_mtime_ns}
 
 
-def cache_entry_is_recent(entry, cutoff, cutoff_ns):
+def cache_entry_is_recent(entry, cutoff):
     result = entry.get("result")
     recorded_at = result["recorded_at"] if isinstance(result, dict) else ""
     return (
         isinstance(recorded_at, str)
         and RECORDED_AT_RE.fullmatch(recorded_at) is not None
         and recorded_at > cutoff
-    ) or entry["ctime_ns"] >= cutoff_ns
+    )
 
 
 def scan(log_dir, job_dir, now, now_text, persist_cache):
     now = int(now)
     cutoff = datetime.fromtimestamp(now - DAY_SECONDS, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    cutoff_ns = (now - DAY_SECONDS) * 1_000_000_000
     cache_path = log_dir.parent / ".advisor-batch-scan-cache.json"
+    last_now_path = log_dir.parent / ".advisor-batch-scan-last-now.json"
+    expired_cache_path = log_dir.parent / ".advisor-batch-scan-expired.sqlite"
     cache, _ = read_cache(cache_path)
+    last_now = read_last_now(last_now_path)
     previous = cache["files"]
     entries = {}
     metrics = {
@@ -225,7 +298,8 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
         directory_before = directory_metadata(log_dir)
     except OSError:
         return [], metrics
-    directory_changed = cache.get("directory") != directory_before
+    clock_went_back = last_now is None or now < last_now
+    directory_changed = clock_went_back or cache.get("directory") != directory_before
     if directory_changed:
         metrics["directory_scans"] += 1
         try:
@@ -237,6 +311,9 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
         names = sorted(name for name in previous if isinstance(name, str)
                        and name.startswith("advisor-batch-") and name.endswith(".result.json"))
     retry_directory_scan = False
+    expired_connection = open_expired_cache(expired_cache_path) if directory_changed and not clock_went_back else None
+    expired_upserts = {}
+    expired_deletes = set()
 
     for name in names:
         path = log_dir / name
@@ -251,6 +328,10 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
             isinstance(old, dict)
             and all(old.get(key) == value for key, value in metadata.items())
         )
+        if old is None and not clock_went_back:
+            expired_metadata = expired_file_metadata(expired_connection, name)
+            if expired_metadata == metadata:
+                continue
         if unchanged:
             entry = dict(old)
             if isinstance(old.get("result"), dict):
@@ -258,8 +339,6 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
             if isinstance(old.get("answer"), dict):
                 entry["answer"] = dict(old["answer"])
         else:
-            if directory_changed and old is None and stat.st_ctime_ns < cutoff_ns:
-                continue
             try:
                 result, read_stat, bytes_read = read_result(path)
             except OSError:
@@ -270,7 +349,7 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
                         entry["result"] = dict(old["result"])
                     if isinstance(old.get("answer"), dict):
                         entry["answer"] = dict(old["answer"])
-                    if cache_entry_is_recent(entry, cutoff, cutoff_ns):
+                    if cache_entry_is_recent(entry, cutoff):
                         entries[name] = entry
                 else:
                     retry_directory_scan = True
@@ -287,8 +366,14 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
                 "result": result,
                 "answer": answer,
             }
-        if cache_entry_is_recent(entry, cutoff, cutoff_ns):
+        if cache_entry_is_recent(entry, cutoff):
             entries[name] = entry
+            expired_deletes.add(name)
+        else:
+            expired_upserts[name] = metadata
+
+    if expired_connection is not None:
+        expired_connection.close()
 
     events = []
     failure_streak = 0
@@ -326,8 +411,12 @@ def scan(log_dir, job_dir, now, now_text, persist_cache):
         directory_before if directory_after != directory_before else directory_after
     )
     updated = {"schema": 1, "directory": cached_directory, "files": entries}
+    if persist_cache:
+        persist_expired_metadata(expired_cache_path, expired_upserts, expired_deletes)
     if persist_cache and updated != cache:
         write_cache(cache_path, updated)
+    if persist_cache and not retry_directory_scan:
+        write_cache(last_now_path, {"last_now": now})
     return events, metrics
 
 

@@ -258,10 +258,62 @@ record_slow_phase_tick() {
   done < <(jq -r '.fired[]' <<<"$update" 2>/dev/null)
 }
 advisor_incident_scan() {
-  local result kind value
+  local kind value scan_tmpdir stderr_file stdout_file stderr_summary scan_status line invalid_output
+  local -a validated_results=()
   local advisor_job_dir="${ZF_WEB_ADVISOR_PROVIDER_JOB_DIR:-$AGENT_HOME/web-advisor-provider-jobs}"
-  result="$(python3 "$HERE/advisor-batch-scan.py" "$AGENT_HOME/logs" "$advisor_job_dir" "$now" "$stamp" "$((1 - CHECK_ONLY))")" || return 0
-  while IFS=$'\t' read -r kind value; do
+  scan_tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/bell-advisor-scan.XXXXXX" 2>/dev/null)"
+  if [[ -z "$scan_tmpdir" ]]; then
+    printf '[%s] advisor scan failed exit_code=unknown reason=stderr-capture-failed stderr_first_lines=[unavailable]\n' "$stamp" >> "$LOG"
+    add_event high advisor-scan-failed 'advisor scan failed exit_code=unknown reason=stderr-capture-failed' \
+      'advisor-batch-scan.py could not be started because stderr capture failed'
+    return 0
+  fi
+  stderr_file="$scan_tmpdir/stderr"
+  stdout_file="$scan_tmpdir/stdout"
+  if python3 "$HERE/advisor-batch-scan.py" "$AGENT_HOME/logs" "$advisor_job_dir" "$now" "$stamp" "$((1 - CHECK_ONLY))" >"$stdout_file" 2>"$stderr_file"; then
+    scan_status=0
+  else
+    scan_status=$?
+  fi
+  stderr_summary="$(sed -n '1,5p' "$stderr_file" 2>/dev/null | cut -c1-240 | tr '\t\r\n' '   ')"
+  [[ -n "$stderr_summary" ]] || stderr_summary='[empty]'
+  if (( scan_status != 0 )); then
+    rm -rf "$scan_tmpdir"
+    printf '[%s] advisor scan failed exit_code=%s reason=helper-error stderr_first_lines=%s\n' \
+      "$stamp" "$scan_status" "$stderr_summary" >> "$LOG"
+    add_event high advisor-scan-failed "advisor scan failed exit_code=$scan_status reason=helper-error" \
+      "advisor-batch-scan.py stderr first lines: $stderr_summary"
+    return 0
+  fi
+  invalid_output=0
+  if [[ -s "$stdout_file" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      case "$line" in
+        $'ADVISOR_ERROR\t'*)
+          value="${line#*$'\t'}"
+          case "$value" in
+            ADVISOR_MODEL_UNVERIFIED|ADVISOR_ANSWER_TIMEOUT|ADVISOR_SEND_NOT_CONFIRMED|ADVISOR_SESSION_SIGNED_OUT|ADVISOR_SESSION_UNREADABLE|ADVISOR_WRONG_ACCOUNT) ;;
+            *) invalid_output=1 ;;
+          esac
+          ;;
+        $'ADVISOR_FALLBACK\tpicker-not-found'|ADVISOR_CONSECUTIVE_FAILURES) ;;
+        *) invalid_output=1 ;;
+      esac
+      (( invalid_output == 0 )) || break
+      validated_results+=("$line")
+    done < "$stdout_file"
+  fi
+  rm -rf "$scan_tmpdir"
+  if (( invalid_output != 0 )); then
+    printf '[%s] advisor scan failed exit_code=0 reason=invalid-output stderr_first_lines=%s\n' \
+      "$stamp" "$stderr_summary" >> "$LOG"
+    add_event high advisor-scan-failed 'advisor scan failed exit_code=0 reason=invalid-output' \
+      "advisor-batch-scan.py stderr first lines: $stderr_summary"
+    return 0
+  fi
+  for line in "${validated_results[@]}"; do
+    kind="${line%%$'\t'*}"
+    value="${line#*$'\t'}"
     case "$kind" in
       ADVISOR_ERROR)
         add_event high "advisor-error:$value" "advisor batch error signature $value" "redacted advisor diagnostic marker: $value"
@@ -277,7 +329,7 @@ advisor_incident_scan() {
           'two consecutive terminal advisor-batch result records failed within 24 hours'
         ;;
     esac
-  done <<<"$result"
+  done
 }
 
 main_ci_incident_scan() {
