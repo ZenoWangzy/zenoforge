@@ -1044,7 +1044,10 @@ tick_git() {
     return
   fi
   [[ "${1:-}" != -C ]] || shift 2
-  printf 'git %s\n' "$*" >> "$TF/calls"
+  case "$*" in
+    'config --bool --get extensions.worktreeConfig'|'config --get user.name'|'config --get user.email') ;;
+    *) printf 'git %s\n' "$*" >> "$TF/calls" ;;
+  esac
   case "${1:-}" in
     -c) shift 2; tick_git "$@" ;;
     ls-remote)

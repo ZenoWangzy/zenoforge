@@ -10,6 +10,7 @@ pr_factory_identity_aliases() {
 }
 scheduler_checkout_identity_reconcile() {
   local configured_name="$1" configured_email="$2" checkout_name checkout_email attempt config_scope=--local
+  [[ -e "$ROOT/.git" ]] || return 0
   if [[ "$(git -C "$ROOT" config --bool --get extensions.worktreeConfig 2>/dev/null || true)" == true ]]; then
     config_scope=--worktree
   fi
