@@ -32,6 +32,7 @@ RUNTIME_FILES = (
     "bin/worker_remote_login.py",
     "bin/worker_remote_admission.py",
     "config.sh",
+    "matt-skills.sh", "proc.sh",
     "lib.d/codex-mcp.sh",
     "lib.d/worker-remote-handoff.sh",
     "lib.d/worker-output-cap.sh",

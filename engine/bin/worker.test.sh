@@ -1078,7 +1078,7 @@ printf 'PASS worker TERM stops backend session and does not count a round\n'
 
 make_fake_remote() {
   local remote=$1
-  mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
+  mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/agent-home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
   cat > "$remote/bin/unshare" <<'EOF'
 #!/usr/bin/env bash
 exit 73
@@ -1103,7 +1103,8 @@ if [[ -n ${ZF_TEST_REMOTE_TRANSFER_DELAY:-} && $* == *'tar -xf -'* ]]; then slee
 if [[ -n ${ZF_TEST_REMOTE_PREPARE_DELAY:-} && $* == *remote-prepare* ]]; then sleep "$ZF_TEST_REMOTE_PREPARE_DELAY"; fi
 remote=${ZF_TEST_REMOTE_ROOT:?}
 cd "$remote"
-export HOME="$remote/home" PATH="$remote/bin:/usr/bin:/bin"
+unset AGENT_HOME ZF_HOME
+export HOME="$remote/home" AGENT_HOME="$remote/agent-home" PATH="$remote/bin:/usr/bin:/bin"
 export ZF_WORKER_REMOTE_PROC_ROOT="$remote/proc" ZF_TEST_REMOTE_ROOT="$remote"
 export FAKE_REMOTE_CODEX_MODE="${ZF_TEST_REMOTE_CODEX_MODE:-success}"
 unset ZCODE_BIN ZF_ZCODE_BIN   # a real ssh sends no caller env: the remote side resolves its own zcode
@@ -1248,7 +1249,14 @@ mkdir -p "$remote_scratch/tmp" "$remote_scratch/luna" "$remote_worktree" "$remot
 make_fake_remote "$remote_root"
 init_worker_repo "$remote_worktree"
 git -C "$remote_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
-printf 'remote sync brief\n' > "$remote_prompt"
+mkdir -p "$remote_agent_home/task-state/issue-3642" "$remote_agent_home/task-state/issue-9999"
+cat > "$remote_agent_home/task-state/issue-3642/task.json" <<'EOF'
+{"schema_version":1,"record_type":"task","id":"issue-3642","goal":"remote resume arrives","done_when":"remote prompt contains the transferred state","owner":"worker-3642","stage":"implement","blocker":"none","next_step":"verify remote input"}
+EOF
+cat > "$remote_agent_home/task-state/issue-9999/task.json" <<'EOF'
+{"schema_version":1,"record_type":"task","id":"issue-9999","goal":"unrelated task must stay local","done_when":"unrelated work is done","owner":"worker-9999","stage":"implement","blocker":"none","next_step":"continue unrelated work"}
+EOF
+printf 'Issue: #3642\nremote sync brief\n' > "$remote_prompt"
 remote_timeout=0
 timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env ZF_WORKER_HOST=unreachable HOME="$remote_home" AGENT_HOME="$remote_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
@@ -1263,6 +1271,18 @@ remote_dir="$remote_scratch/luna/remote-sync"
 assert_file_contains "$remote_dir/events.jsonl" 'remote.event'
 assert_file_contains "$remote_dir/last.md" 'remote last message'
 [[ $(cat "$remote_dir/rc") == 0 && -s "$remote_dir/codex.pid" ]] || fail 'remote run did not sync rc and codex.pid'
+if grep -Eq 'matt-skills\.sh: No such file or directory|proc\.sh: No such file or directory' \
+  "$remote_scratch/luna/remote-sync/backend-run.stderr.log"; then
+  fail 'remote luna runtime is missing a required engine file'
+fi
+remote_task_root="$remote_root/roots/remote-sync/.git/zf-worker-scratch/tmp/remote-sync"
+cmp -s "$remote_scratch/tmp/remote-sync/task-resume.md" "$remote_task_root/task-resume.md" \
+  || fail 'remote luna did not consume the transferred task resume'
+assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'goal: remote resume arrives'
+assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'Issue: #3642'
+assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'remote sync brief'
+! grep -Fq 'unrelated task must stay local' "$remote_task_root/prompt-with-task-resume.md" \
+  || fail 'remote luna received unrelated task state'
 assert_file_contains "$remote_root/systemctl.log" 'set-property --runtime zf-remote.slice CPUWeight=20'
 printf 'PASS remote run syncs events, last.md, rc and codex.pid\n'
 
