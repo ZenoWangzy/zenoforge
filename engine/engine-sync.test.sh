@@ -237,6 +237,11 @@ supervisor_inbox_append_once() {
   printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"
 }
 LIB
+  cat > "$CF_AGENT/engine-versions/old/engine/engine-sync.sh" <<'CHECK'
+#!/usr/bin/env bash
+[[ "$#" == 2 && "$1" == --check && -d "$2" ]]
+CHECK
+  chmod +x "$CF_AGENT/engine-versions/old/engine/engine-sync.sh"
   ln -s "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-live"
   ln -s "$CF_SUP/autopi-versions/old/engine/mac-autopilot" "$CF_SUP/autopi-live"
   : > "$CF_RUNTIME/scheduler.log"
@@ -804,6 +809,11 @@ supervisor_inbox_append_once() {
   printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"
 }
 LIB
+cat > "$alpha_state/engine-versions/$alpha_old/engine/engine-sync.sh" <<'CHECK'
+#!/usr/bin/env bash
+[[ "$#" == 2 && "$1" == --check && -d "$2" ]]
+CHECK
+chmod +x "$alpha_state/engine-versions/$alpha_old/engine/engine-sync.sh"
 printf '{"engine":{"canary_ticks":2}}\n' > "$factory_runtime/config.json"
 cat > "$alpha_target/bin/build" <<'HOOK'
 #!/usr/bin/env bash

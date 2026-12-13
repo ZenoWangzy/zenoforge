@@ -1,10 +1,12 @@
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 
@@ -157,6 +159,12 @@ class QuotaSpend(unittest.TestCase):
         self.assertIsNone(got["rows"][0]["fresh_tokens"])
 
     def test_scored_stage_is_promoted_and_failure_reason_is_said(self):
+        self._assert_scored_stage_is_promoted_after_quota_timeout()
+
+    def test_scored_stage_is_promoted_when_quota_spend_times_out(self):
+        self._assert_scored_stage_is_promoted_after_quota_timeout()
+
+    def _assert_scored_stage_is_promoted_after_quota_timeout(self):
         runtime = os.path.join(self.root, "health-runtime")
         here = os.path.join(self.root, "health-scripts")
         say_log = os.path.join(self.root, "say.log")
@@ -218,6 +226,70 @@ run_node_health
         with open(output, encoding="utf-8") as source:
             self.assertEqual(json.load(source), scored)
 
+    def test_scorer_descendants_stop_after_parent_termination(self):
+        runtime = os.path.join(self.root, "signal-runtime")
+        here = os.path.join(self.root, "signal-scripts")
+        child_pid_file = os.path.join(self.root, "scorer-child.pid")
+        os.makedirs(runtime)
+        os.makedirs(here)
+        source_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_spend.py")
+        with open(source_path, encoding="utf-8") as source:
+            with open(os.path.join(here, "quota_spend.py"), "w", encoding="utf-8") as target:
+                target.write(source.read())
+        with open(os.path.join(here, "node_health.py"), "w", encoding="utf-8") as target:
+            target.write("""import json, os, subprocess, sys, time
+args = sys.argv[1:]
+stage = args[args.index("--json") + 1]
+with open(stage, "w", encoding="utf-8") as output:
+    json.dump({"generated_at": "2026-12-12T00:00:00Z", "window_hours": 5, "metrics": []}, output)
+child = subprocess.Popen([sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+with open(os.environ["SCORER_CHILD_PID_FILE"], "w", encoding="utf-8") as output:
+    output.write(str(child.pid))
+time.sleep(60)
+""")
+        stage = os.path.join(runtime, "node-health.json.quota-stage")
+        output = os.path.join(runtime, "node-health.json")
+        env = os.environ.copy()
+        env.update({
+            "MAC_AUTOPILOT_RUNTIME_DIR": runtime,
+            "PYTHONPATH": os.path.dirname(source_path),
+            "SCORER_CHILD_PID_FILE": child_pid_file,
+            "ZF_NODE_HEALTH_STAGE": stage,
+        })
+        process = subprocess.Popen(
+            [sys.executable, os.path.join(here, "quota_spend.py"), "--runtime", runtime,
+             "--hours", "5", "--json", output],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        child_pid = None
+        try:
+            for _ in range(100):
+                if os.path.isfile(child_pid_file):
+                    with open(child_pid_file, encoding="utf-8") as source:
+                        child_pid = int(source.read())
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(child_pid, "node_health.py did not start its child")
+            process.terminate()
+            self.assertIn(process.wait(timeout=5), (143, -signal.SIGTERM))
+            self.assertTrue(os.path.isfile(stage), "the interrupted scorer stage was removed")
+            for _ in range(50):
+                try:
+                    os.kill(child_pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"scorer child {child_pid} survived quota_spend termination")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=2)
+            if child_pid is not None:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 if __name__ == "__main__":
     unittest.main()
