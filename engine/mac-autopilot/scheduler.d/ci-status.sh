@@ -602,33 +602,69 @@ hotfix_issue_numbers() {
 # session's, and a session can claim a factory unit's PR with SESSION_OWNED_LABEL: park the unit before dispatch, CI admission and merge.
 # shortcut: an old factory orphan PR with no label parks too; it stays open until aged_pr_lifecycle, upgrade if such PRs return.
 SESSION_OWNED_LABEL="session-owned"
+SESSION_RELEASE_IDS_FILTER='
+  [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
+  | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
+  | .units[]
+  | select((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not)
+      and (.hotpatch // false) != true
+      and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null)))
+  | .id'
+SESSION_RELEASE_CACHE_LINK=""
+SESSION_RELEASE_CACHE_PRS=""
+release_session_cache_cleanup() {
+  [[ -n "${SESSION_RELEASE_CACHE_LINK:-}" ]] || return 0
+  rm -f -- "$SESSION_RELEASE_CACHE_LINK" 2>/dev/null || :
+  SESSION_RELEASE_CACHE_LINK=""
+  SESSION_RELEASE_CACHE_PRS=""
+}
+release_session_candidates_refresh() {
+  local rows candidate
+  [[ -n "${SESSION_RELEASE_CACHE_LINK:-}" ]] || return 1
+  if [[ -s "$SESSION_RELEASE_CACHE_LINK" && "$UNITS" -ef "$SESSION_RELEASE_CACHE_LINK" \
+      && "$prs" == "$SESSION_RELEASE_CACHE_PRS" ]]; then
+    return 0
+  fi
+  if [[ ! -e "$SESSION_RELEASE_CACHE_LINK" ]] || ! [[ "$UNITS" -ef "$SESSION_RELEASE_CACHE_LINK" ]]; then
+    rm -f -- "$SESSION_RELEASE_CACHE_LINK" 2>/dev/null || :
+    ln -- "$UNITS" "$SESSION_RELEASE_CACHE_LINK" 2>/dev/null || return 1
+  fi
+  rows="$(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$SESSION_RELEASE_CACHE_LINK")" || return 1
+  release_current_ids=()
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] && release_current_ids[$candidate]=1
+  done <<<"$rows"
+  SESSION_RELEASE_CACHE_PRS="$prs"
+}
 release_session_pr_units() {
   [[ "$(jqf -r '.factory_prs_only // false' <<<"$CFG")" == true ]] || return 0
   local id prs rc=0; if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; release_session_pr_units || rc=$?; release_scheduler_lock; return "$rc"; fi
-  slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; SCHEDULER_LOCK_YIELDED=true
+  SESSION_RELEASE_CACHE_LINK="$A/.session-release-units.$BASHPID"
+  release_session_cache_cleanup
+  SESSION_RELEASE_CACHE_LINK="$A/.session-release-units.$BASHPID"
+  declare -F chain_exit_trap >/dev/null 2>&1 && chain_exit_trap 'release_session_cache_cleanup'
+  local -A release_current_ids=()
+  slow_call_yield release_session_pr_units session_release_census || { if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then release_session_cache_cleanup; return 1; fi; release_session_cache_cleanup; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; SCHEDULER_LOCK_YIELDED=true
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
-    scheduler_lock_yield_between_units || return 1
+    scheduler_lock_yield_between_units || { release_session_cache_cleanup; return 1; }
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; fi
-      if ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" '
-        [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
-        | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
-        | any(.units[]; .id==$id and ((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not)
-            and (.hotpatch // false) != true
-            and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null))))' "$UNITS" >/dev/null; then
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else
+        slow_call_yield release_session_pr_units session_release_census || { if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then release_session_cache_cleanup; return 1; fi; continue; }
+        prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"
+      fi
+      if release_session_candidates_refresh; then
+        [[ -n "${release_current_ids[$id]+x}" ]] || continue
+      elif ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" \
+          "$SESSION_RELEASE_IDS_FILTER | select(. == \$id) | true" "$UNITS" >/dev/null; then
         continue
       fi
     fi
     set_unit "$id" "$(hist session-owned-release "open PR is not the factory's; the session that owns it lands it") | .stage=\"parked\" | .parked_reason=\"session-owned\" | .unpark_condition=\"the owning session lands the PR\" | .approved_sha=null"
     say "session-owned release unit=$id"
-  done < <(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" '
-    [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
-    | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
-    | .units[] | select((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not) and (.hotpatch // false) != true
-        and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null)))
-    | .id' "$UNITS")
-  scheduler_lock_yield_between_units || return 1
+  done < <(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$UNITS")
+  release_session_cache_cleanup
+  scheduler_lock_yield_between_units || { release_session_cache_cleanup; return 1; }
 }
 retire_landed_pr_units() {
   local tmpdir open_file rows_file id issue pr state release_mark merge_sha n=0
