@@ -31,7 +31,7 @@ cat > "$live/scheduler.sh" <<'SCHEDULER'
 set -euo pipefail
 mode="${2:-}"
 printf '%s\t%s\n' "$mode" "$BASHPID" >> "$VIEW_EVENTS"
-chain_exit_trap() { trap "$1" EXIT; }
+chain_exit_trap() { :; }
 hand_priority_state_file() { :; }
 slow_call_yield() { :; }
 cpu_snapshot() { :; }
