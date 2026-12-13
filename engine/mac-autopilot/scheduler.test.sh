@@ -6887,8 +6887,15 @@ sched_case_glm_share_hard_after_two_failed_repairs() {
     || { echo "not ok - scheduler.test.sh: arbitration alone picked the hard identity ($PICK_MODEL)" >&2; exit 1; }
   command jq '.units[0].stage="repair-pending"' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
   u="$(command jq -c '.units[0]' "$UNITS")"
-  repair_cap_admission "$unit" "$u" \
+  local rest=''
+  { repair_cap_admission "$unit" "$u" 2>"$TF/repair-cap.err" \
     || { echo 'not ok - scheduler.test.sh: two failed repairs blocked the hard-tier attempt' >&2; exit 1; }
+    IFS= read -r rest || :; } <<<'dispatch-row {"stage": not-json}'
+  [[ "$rest" == 'dispatch-row {"stage": not-json}' ]] && ! grep -q 'parse error' "$TF/repair-cap.err" \
+    || { echo "not ok - scheduler.test.sh: repair_cap_admission read its caller's stdin ($(cat "$TF/repair-cap.err"))" >&2; exit 1; }
+  u="$(command jq -c '.units[0]' "$UNITS")"
+  repair_cap_admission "$unit" "$u" </dev/null \
+    || { echo 'not ok - scheduler.test.sh: a hard-escalated unit with no hard-tier attempt went to supervisor review' >&2; exit 1; }
   u="$(command jq -c '.units[0]' "$UNITS")"
   pick implement "$u" || { echo 'not ok - scheduler.test.sh: hard-tier identity was unavailable' >&2; exit 1; }
   selected="$(printf '%s:%s:%s:%s' "$PICK_PROVIDER" "$PICK_MODEL" "$PICK_EFFORT" "$PICK_HARD")"
