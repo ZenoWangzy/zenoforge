@@ -4,6 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/hold-rule-closed-held-redo"
 mkdir -p "$fixture/repo" "$fixture/sup/autopi/alerts" "$AGENT_HOME/state"
+git -C "$fixture/repo" init -q
 cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$fixture/sup/autopi/config.json"
 printf '%s\n' '{"workers":[]}' > "$fixture/sup/autopi/workers.json"
 export ZF_REPO=test/repo REPO=test/repo ZF_REPO_DIR="$fixture/repo" ZF_ENGINE_DIR="$SCRIPT_DIR"
@@ -17,35 +18,17 @@ case "$*" in
   'api user --jq .login') printf '%s\n' repo-owner ;;
   'api repos/test/repo --jq .owner.login') printf '%s\n' repo-owner ;;
   'api repos/test/repo/issues/comments/9901') printf '%s\n' '{"issue_url":"https://api.github.com/repos/test/repo/issues/7968","author_association":"OWNER","html_url":"https://github.com/test/repo/issues/7968#issuecomment-9901","user":{"login":"repo-owner"},"body":"Accept the 800 line rework."}' ;;
+  *'/issues/7968 --jq .state'|*'/issues/7969 --jq .state') printf '%s\n' open ;;
+  *'/issues/7968/comments?'*|*'/issues/7969/comments?'*) printf '%s\n' '[]' ;;
+  *'/issues/7968') printf '%s\n' '{"number":7968,"state":"open","created_at":"2026-12-01T00:00:00Z","labels":[],"assignees":[],"body":""}' ;;
+  *'/issues/7969') printf '%s\n' '{"number":7969,"state":"open","created_at":"2026-12-01T00:00:00Z","labels":[],"assignees":[],"body":""}' ;;
+  *'/pulls/8415') printf '%s\n' '{"number":8415,"state":"closed","merged_at":null,"draft":false,"head":{"sha":"1111111111111111111111111111111111111111","ref":"agent/issue-7968"},"base":{"ref":"main"},"labels":[]}' ;;
+  *'/pulls/8416') printf '%s\n' '{"number":8416,"state":"closed","merged_at":null,"draft":false,"head":{"sha":"2222222222222222222222222222222222222222","ref":"agent/issue-7969"},"base":{"ref":"main"},"labels":[]}' ;;
   *) exit 0 ;;
 esac
 EOT
 chmod +x "$test_env_bin/gh"
 source "$SCRIPT_DIR/lib.sh"
-cat > "$fixture/scheduler.sh" <<'EOT'
-#!/usr/bin/env bash
-set -euo pipefail
-case "${1:-}" in
-  --rule-check) [[ "${9:-false}" == true ]] || { echo 'would refuse: missing post-release state projection'; exit 1; }; printf '%s\n' 'would-apply scheduler.sh --rule issue-7968 --requeue' ;;
-  --rule) exit 0 ;;
-  *) exit 64 ;;
-esac
-EOT
-chmod +x "$fixture/scheduler.sh"
-hold_rule_scheduler_path() { printf '%s\n' "$fixture/scheduler.sh"; }
-gh() {
-  case "$*" in
-    'api user --jq .login') printf '%s\n' repo-owner ;;
-    'api repos/test/repo --jq .owner.login') printf '%s\n' repo-owner ;;
-    'api repos/test/repo/issues/comments/9901') printf '%s\n' '{"issue_url":"https://api.github.com/repos/test/repo/issues/7968","author_association":"OWNER","html_url":"https://github.com/test/repo/issues/7968#issuecomment-9901","user":{"login":"repo-owner"},"body":"Accept the 800 line rework."}' ;;
-    *) return 1 ;;
-  esac
-}
-state_requeue() {
-  local n="$1" patch="${4:-.}" file="$AGENT_HOME/state/$1.json"
-  jq "$patch | .state = \"ready-for-agent\" | .hold = null | .hold_released_at = (now | todate)" "$file" > "$file.tmp"
-  mv "$file.tmp" "$file"
-}
 jq -cn '{units:[
   {id:"issue-7968",issue:7968,pr:8415,lane:"pr",branch:"agent/issue-7968",stage:"closed",task:"redo work",history:[{stage:"review-request-changes"},{stage:"pr-closed"}]},
   {id:"issue-7969",issue:7969,pr:8416,lane:"pr",branch:"agent/issue-7969",stage:"closed",task:"leave closed",history:[{stage:"pr-closed"}]}
@@ -60,11 +43,6 @@ check_output="$(hold_rule_cli issue-7968 --requeue --size-waiver 800 --check --a
 jq -e '.state == "on-hold" and .hold.kind == "recut-loop" and .recut_rounds == 3' "$AGENT_HOME/state/7968.json" >/dev/null || { echo 'FAIL: --check changed issue state' >&2; exit 1; }
 jq -e '.units[0].stage == "closed" and .units[0].pr == 8415' "$MAC_AUTOPILOT_RUNTIME_DIR/units.json" >/dev/null || { echo 'FAIL: --check changed the closed unit' >&2; exit 1; }
 source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-scheduler_issue_state_readonly() { cat "$AGENT_HOME/state/$1.json"; }
-scheduler_issue_state() { cat "$AGENT_HOME/state/$1.json"; }
-closed_unit_rest_state_read() { printf '%s\n' open; }
-tick_prs() { printf '%s\n' '[]'; }
-pr_view() { [[ "${2:-}" == state ]] || return 1; printf '%s\n' CLOSED; }
 route_check_output=''
 rc=0
 route_check_output="$(rule_entry issue-7968 requeue u 'Accept the 800 line rework.' '' 800 repo-owner check true 2>&1)" || rc=$?
@@ -73,11 +51,7 @@ rc=0
 rule_entry issue-7969 requeue u '' '' 800 repo-owner check true > "$fixture/unlisted.out" 2>&1 || rc=$?
 [[ "$rc" != 0 ]] || { echo 'FAIL: a closed unit with a nonallowlisted hold passed the projected check' >&2; exit 1; }
 hold_rule_cli issue-7968 --requeue --size-waiver 800 --comment 9901 > "$fixture/apply.out" 2>&1 || { cat "$fixture/apply.out" "$AGENT_HOME/state/7968.json" >&2; exit 1; }
-jq -e '.state == "ready-for-agent" and .hold == null and .hold_release_rulings[0].kind == "recut-loop"' "$AGENT_HOME/state/7968.json" >/dev/null || { echo 'FAIL: apply did not release the allowlisted hold' >&2; cat "$AGENT_HOME/state/7968.json" >&2; exit 1; }
-rc=0
-rule_entry issue-7968 requeue 'https://github.com/test/repo/issues/7968#issuecomment-9901' 'Accept the 800 line rework.' '' 800 repo-owner apply > "$fixture/scheduler-apply.out" 2>&1 || rc=$?
-[[ "$rc" == 0 ]] || { cat "$fixture/scheduler-apply.out" >&2; exit 1; }
-jq -e '.state == "ready-for-agent" and .hold == null and .recut_rounds == 0 and .hold_release_rulings[0].kind == "recut-loop"' "$AGENT_HOME/state/7968.json" >/dev/null || { echo 'FAIL: size-waiver apply did not clear the recut-round count' >&2; cat "$AGENT_HOME/state/7968.json" >&2; exit 1; }
+jq -e '.state == "ready-for-agent" and .hold == null and .recut_rounds == 0 and .hold_release_rulings[0].kind == "recut-loop"' "$AGENT_HOME/state/7968.json" >/dev/null || { echo 'FAIL: apply did not release the allowlisted hold and reset its recut count' >&2; cat "$AGENT_HOME/state/7968.json" >&2; exit 1; }
 jq -e '
   .units[0] as $unit
   | $unit.stage == "implement-pending" and $unit.pr == null

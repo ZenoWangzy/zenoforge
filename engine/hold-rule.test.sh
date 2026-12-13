@@ -130,8 +130,8 @@ printf 'ok - hold --rule refuses foreign holds and non-owner comments\n'
   echo '{"units":[{"id":"issue-8","issue":8,"stage":"supervisor-review","blocked_on":3},{"id":"issue-9","issue":9,"stage":"repair-pending"}]}' > "$test_env_root/sup/autopi/units.json"
   echo '{"workers":[]}' > "$test_env_root/sup/autopi/workers.json"
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-  rule_entry issue-8 reblock u "" ""
-  rule_entry issue-9 reblock u "" 4
+  rule_entry issue-8 reblock u "" "" "" "" apply false
+  rule_entry issue-9 reblock u "" 4 "" "" apply false
   [ "$(jq -r '[.units[]|.stage+(.blocked_on|tostring)]|join(",")' "$UNITS")" = "blocked-external3,blocked-external4" ] || { echo "FAIL: reblock" >&2; exit 1; }
 )
 printf 'ok - rule_entry reblock returns units to dependency wait\n'
@@ -143,13 +143,13 @@ printf 'ok - rule_entry reblock returns units to dependency wait\n'
   echo '{"units":[{"id":"issue-10","stage":"supervisor-review","blocked_on":3,"dep_dead_proved":3,"task":"t","branch":"b","history":[{"stage":"dep-dead-proved"}]},{"id":"issue-11","stage":"supervisor-review","lane":"direct-main","branch":"agent/issue-11","history":[{"stage":"repair-delivered"}]},{"id":"issue-12","stage":"implement-pending","task":"t","branch":"b","history":[]}]}' > "$test_env_root/sup/autopi/units.json"
   echo '{"workers":[]}' > "$test_env_root/sup/autopi/workers.json"
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-  rule_entry issue-10 reroute u "dependency dead" ""
+  rule_entry issue-10 reroute u "dependency dead" "" "" "" apply false
   [ "$(jq -r '.units[]|select(.id=="issue-10")|.stage+"|"+(has("blocked_on")|tostring)+"|"+.history[-1].stage' "$UNITS")" = "implement-pending|false|supervisor-reroute" ] || { echo "FAIL: reroute" >&2; exit 1; }
   dep_dead_ruled "$(jq -c '.units[]|select(.id=="issue-10")' "$UNITS")" 3 || { echo "FAIL: a hold.sh --rule reroute did not count as a supervisor ruling for dep_dead_ruled" >&2; exit 1; }
-  rule_entry issue-11 requeue u "" ""
+  rule_entry issue-11 requeue u "" "" "" "" apply false
   [ "$(jq -r '.units[]|select(.id=="issue-11")|.stage+"|"+.history[-1].stage' "$UNITS")" = "repair-pending|supervisor-requeue" ] || { echo "FAIL: requeue did not move delivered supervisor-review work to repair" >&2; exit 1; }
   [ "$(jq -r '.units[]|select(.id=="issue-11")|.history[-1].decision.owner' "$UNITS")" = supervisor ] || { echo "FAIL: requeue history has no supervisor decision" >&2; exit 1; }
-  rc=0; rule_entry issue-12 requeue u "" "" > "$test_env_root/requeue.out" 2>&1 || rc=$?
+  rc=0; rule_entry issue-12 requeue u "" "" "" "" apply false > "$test_env_root/requeue.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--reroute' "$test_env_root/requeue.out" || { echo "FAIL: non-supervisor requeue did not name --reroute" >&2; exit 1; }
   [ "$(jq -r '.units[]|select(.id=="issue-12")|.stage+"|"+(.history|length|tostring)' "$UNITS")" = "implement-pending|0" ] || { echo "FAIL: refused requeue changed the unit" >&2; exit 1; }
 )
@@ -176,29 +176,29 @@ printf 'ok - rule_entry reroute releases a blocker; requeue moves supervisor-rev
   stop_loss_state 20; stop_loss_state 21; stop_loss_state 23; stop_loss_state 25
   printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/22.json"
   printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$AGENT_HOME/state/24.json"
-  FAKE_ISSUE_STATE=open; rule_entry issue-20 requeue u "" ""
+  FAKE_ISSUE_STATE=open; rule_entry issue-20 requeue u "" "" "" "" apply false
   [ "$(jq -r '.units[]|select(.id=="issue-20")|.stage' "$UNITS")" = implement-pending ] && jq -e '.state == "ready-for-agent" and .hold == null' "$AGENT_HOME/state/20.json" >/dev/null || { echo "FAIL: closed stop-loss unit did not requeue with its hold released" >&2; exit 1; }
-  FAKE_ISSUE_STATE=closed; rc=0; rule_entry issue-21 requeue u "" "" > "$test_env_root/closed-21.out" 2>&1 || rc=$?
+  FAKE_ISSUE_STATE=closed; rc=0; rule_entry issue-21 requeue u "" "" "" "" apply false > "$test_env_root/closed-21.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--recut' "$test_env_root/closed-21.out" && ! grep -q -- '--reroute' "$test_env_root/closed-21.out" || { echo "FAIL: closed issue requeue hint" >&2; cat "$test_env_root/closed-21.out" >&2; exit 1; }
   [ "$(jq -r '.units[]|select(.id=="issue-21")|.stage' "$UNITS")" = closed ] || { echo "FAIL: refused closed issue requeue changed the unit" >&2; exit 1; }
-  FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-22 requeue u "" "" > "$test_env_root/closed-22.out" 2>&1 || rc=$?
+  FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-22 requeue u "" "" "" "" apply false > "$test_env_root/closed-22.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--recut' "$test_env_root/closed-22.out" && ! grep -q -- '--reroute' "$test_env_root/closed-22.out" || { echo "FAIL: closed unit without a hold requeue hint" >&2; cat "$test_env_root/closed-22.out" >&2; exit 1; }
-  rc=0; rule_entry issue-24 requeue u "" "" > "$test_env_root/closed-24.out" 2>&1 || rc=$?
+  rc=0; rule_entry issue-24 requeue u "" "" "" "" apply false > "$test_env_root/closed-24.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--recut' "$test_env_root/closed-24.out" || { echo "FAIL: closed unit with a non-stop-loss hold was not refused" >&2; exit 1; }
   # An unreadable GitHub state (the read fails) refuses both ways without recut or requeue advice, and never releases the hold.
   for act in requeue reroute; do
-    FAKE_ISSUE_STATE=FAIL; rc=0; rule_entry issue-25 "$act" u "dead" "" > "$test_env_root/closed-25-$act.out" 2>&1 || rc=$?
+    FAKE_ISSUE_STATE=FAIL; rc=0; rule_entry issue-25 "$act" u "dead" "" "" "" apply false > "$test_env_root/closed-25-$act.out" 2>&1 || rc=$?
     [ "$rc" = 75 ] && grep -q -- 'could not be read' "$test_env_root/closed-25-$act.out" && ! grep -q -- '--recut' "$test_env_root/closed-25-$act.out" && ! grep -q -- '--requeue' "$test_env_root/closed-25-$act.out" || { echo "FAIL: unreadable closed state ($act) gave the wrong refusal" >&2; cat "$test_env_root/closed-25-$act.out" >&2; exit 1; }
     [ "$(jq -r '.units[]|select(.id=="issue-25")|.stage' "$UNITS")" = closed ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$AGENT_HOME/state/25.json" >/dev/null || { echo "FAIL: unreadable closed state ($act) changed the unit or released its hold" >&2; exit 1; }
   done
   # The state read works but the refresh read behind the requeue fails: refuse, keep the hold and the unit.
   jq '.units += [{"id":"issue-26","issue":26,"stage":"closed","task":"t","branch":"b","history":[]}]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"; stop_loss_state 26
-  FAKE_ISSUE_STATE=open FAKE_REFRESH_READ=FAIL; rc=0; rule_entry issue-26 requeue u "" "" > "$test_env_root/refresh-26.out" 2>&1 || rc=$?
+  FAKE_ISSUE_STATE=open FAKE_REFRESH_READ=FAIL; rc=0; rule_entry issue-26 requeue u "" "" "" "" apply false > "$test_env_root/refresh-26.out" 2>&1 || rc=$?
   FAKE_REFRESH_READ=
   [ "$rc" != 0 ] && [ "$(jq -r '.units[]|select(.id=="issue-26")|.stage' "$UNITS")" = closed ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$AGENT_HOME/state/26.json" >/dev/null || { echo "FAIL: a failed refresh read changed the unit, released the hold or reported success" >&2; cat "$test_env_root/refresh-26.out" >&2; exit 1; }
-  FAKE_ISSUE_STATE=closed; rc=0; rule_entry issue-21 reroute u "dead" "" > "$test_env_root/closed-reroute.out" 2>&1 || rc=$?
+  FAKE_ISSUE_STATE=closed; rc=0; rule_entry issue-21 reroute u "dead" "" "" "" apply false > "$test_env_root/closed-reroute.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--recut' "$test_env_root/closed-reroute.out" && ! grep -q -- '--reroute' "$test_env_root/closed-reroute.out" || { echo "FAIL: reroute hint on a closed unit names --reroute" >&2; cat "$test_env_root/closed-reroute.out" >&2; exit 1; }
-  FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-23 reroute u "dead" ""> "$test_env_root/closed-reroute-hold.out" 2>&1 || rc=$?
+  FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-23 reroute u "dead" "" "" "" apply false > "$test_env_root/closed-reroute-hold.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--requeue' "$test_env_root/closed-reroute-hold.out" && ! grep -q -- '--reroute' "$test_env_root/closed-reroute-hold.out" || { echo "FAIL: reroute on a closed stop-loss unit must name --requeue" >&2; cat "$test_env_root/closed-reroute-hold.out" >&2; exit 1; }
 )
 printf 'ok - rule_entry requeues a closed unit whose issue is on a stop-loss hold; other closed units refuse with a working hint\n'
@@ -219,7 +219,7 @@ printf 'ok - rule_entry requeues a closed unit whose issue is on a stop-loss hol
     fi
     return 1
   }
-  rc=0; rule_entry issue-50 requeue u "" "" > "$test_env_root/archived-50.out" 2>&1 || rc=$?
+  rc=0; rule_entry issue-50 requeue u "" "" "" "" apply false > "$test_env_root/archived-50.out" 2>&1 || rc=$?
   [ "$rc" != 0 ] || { echo "FAIL: a ruling whose unit was archived before its write reported success" >&2; cat "$test_env_root/archived-50.out" >&2; exit 1; }
   grep -Fq 'ledger-write-missed unit=issue-50' "$LOG" || { echo "FAIL: missed write was not logged" >&2; exit 1; }
 )
@@ -254,14 +254,14 @@ printf 'ok - rule_entry returns non-zero when the unit is archived before the re
   printf '%s\n' '{"state":"ready-for-agent","recut_children":[1]}' > "$AGENT_HOME/state/37.json"
   stage() { jq -r --arg id "$1" '.units[]|select(.id==$id)|.stage' "$UNITS"; } # live-only
   refused() { # unit issue-state text: rc 1, the message has text, the unit stays closed
-    FAKE_ISSUE_STATE="$2"; rc=0; rule_entry "$1" requeue u "" "" > "$test_env_root/recut-$1.out" 2>&1 || rc=$?
+    FAKE_ISSUE_STATE="$2"; rc=0; rule_entry "$1" requeue u "" "" "" "" apply false > "$test_env_root/recut-$1.out" 2>&1 || rc=$?
     [[ "$rc" == 1 || ( "$2" == FAIL && "$rc" == 75 ) ]] && [ "$(stage "$1")" = closed ] && grep -q -- "$3" "$test_env_root/recut-$1.out" || { echo "FAIL: $1 (issue $2) was not refused with '$3'" >&2; cat "$test_env_root/recut-$1.out" >&2; exit 1; }
   }
   # the #3405 shape: closed by cap-triage-recut, issue open, no hold -> requeued
-  FAKE_ISSUE_STATE=open; rule_entry issue-30 requeue u "" ""
+  FAKE_ISSUE_STATE=open; rule_entry issue-30 requeue u "" "" "" "" apply false
   [ "$(stage issue-30)" = implement-pending ] && [ "$(jq -r '.units[]|select(.id=="issue-30")|.history[-1].stage' "$UNITS")" = supervisor-requeue ] || { echo "FAIL: recut-closed unit did not requeue" >&2; exit 1; } # live-only
   # a refused recut (marker, no children) followed only by a handoff is the same shape (#1135, #6206)
-  FAKE_ISSUE_STATE=open; rule_entry issue-35 requeue u "" ""
+  FAKE_ISSUE_STATE=open; rule_entry issue-35 requeue u "" "" "" "" apply false
   [ "$(stage issue-35)" = implement-pending ] || { echo "FAIL: refused-recut unit did not requeue" >&2; exit 1; }
   refused issue-31 open -- '--recut'        # delivered: merged in its history
   refused issue-32 closed -- '--recut'      # issue closed
@@ -273,16 +273,16 @@ printf 'ok - rule_entry returns non-zero when the unit is archived before the re
   jq --argjson add "[$(cu 38 "$(hs supervisor-cap-default supervisor-close)"),$(cu 39 "$(hs supervisor-close)")]" '.units += $add' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS" # live-only
   printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/38.json"
   printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$AGENT_HOME/state/39.json"
-  FAKE_ISSUE_STATE=open; rule_entry issue-38 requeue u "" ""
+  FAKE_ISSUE_STATE=open; rule_entry issue-38 requeue u "" "" "" "" apply false
   [ "$(stage issue-38)" = implement-pending ] && [ "$(jq -r '.units[]|select(.id=="issue-38")|.history[-1].stage' "$UNITS")" = supervisor-requeue ] || { echo "FAIL: cap-closed unit with a released hold did not requeue" >&2; exit 1; } # live-only
   refused issue-39 open -- '--recut'        # cap-closed, but its issue is on another hold
   jq --argjson add "[$(cu 40 "$(hs hold-handoff obsolete hold-handoff obsolete)"),$(cu 41 "$(hs supervisor-requeue write-start delivered pr-closed)")]" '.units += $add' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
   for n in 40 41; do printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/$n.json"
-    FAKE_ISSUE_STATE=open; rule_entry "issue-$n" requeue u "" ""
+    FAKE_ISSUE_STATE=open; rule_entry "issue-$n" requeue u "" "" "" "" apply false
     [ "$(stage "issue-$n")" = implement-pending ] || { echo "FAIL: issue-$n (obsolete or pr-closed, issue ready) did not requeue" >&2; exit 1; }
   done
   # the reroute refusal names the route that works
-  FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-32 reroute u "dead" "" > "$test_env_root/recut-reroute.out" 2>&1 || rc=$?
+  FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-32 reroute u "dead" "" "" "" apply false > "$test_env_root/recut-reroute.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--requeue' "$test_env_root/recut-reroute.out" && ! grep -q -- '--reroute' "$test_env_root/recut-reroute.out" || { echo "FAIL: reroute hint on a recut-closed unit" >&2; cat "$test_env_root/recut-reroute.out" >&2; exit 1; }
 )
 printf 'ok - rule_entry requeues a recut-closed unit whose issue is open, ready and unheld; delivered, held, closed-issue, on-purpose, children and unreadable cases refuse\n'
@@ -302,7 +302,7 @@ printf 'ok - rule_entry requeues a recut-closed unit whose issue is open, ready 
   for n in 40 41 42 43; do printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-13T02:46:11Z"}' > "$AGENT_HOME/state/$n.json"; done
   unit() { jq -c --arg id "$1" '.units[]|select(.id==$id)' "$UNITS"; } # live-only
   # the #6273 shape: closed, recut refused with 0 children; whole ticket at 740 lines against the 640 estimate line
-  rule_entry issue-40 requeue u $'  Take it whole, 740 lines.  \nsecond line is not kept' "" 800 head-owner
+  rule_entry issue-40 requeue u $'  Take it whole, 740 lines.  \nsecond line is not kept' "" 800 head-owner apply false
   [ "$(unit issue-40 | jq -r '.stage')" = implement-pending ] \
     && unit issue-40 | jq -e '.size_waiver == {max_lines: 800, by: "head-owner", at: .size_waiver.at, reason: "Take it whole, 740 lines."} and (.size_waiver.at | length > 0)' >/dev/null \
     && [ "$(unit issue-40 | jq -r '[.history[].stage] | map(select(. == "size-waiver")) | length')" = 1 ] \
@@ -318,15 +318,15 @@ printf 'ok - rule_entry requeues a recut-closed unit whose issue is open, ready 
   [ "$rejects" = 2 ] || { echo "FAIL: a waived 801-line ticket was not cut at the 800 waiver" >&2; exit 1; }
   # out of range: refused, nothing written, the unit stays closed
   for bad in 640 641x 0 -5 1281 abc; do
-    rc=0; rule_entry issue-41 requeue u "waiver" "" "$bad" owner > "$test_env_root/waiver-bad.out" 2>&1 || rc=$?
+    rc=0; rule_entry issue-41 requeue u "waiver" "" "$bad" owner apply false > "$test_env_root/waiver-bad.out" 2>&1 || rc=$?
     [ "$rc" = 1 ] && grep -q 'must be an integer above 640 and at most 1280' "$test_env_root/waiver-bad.out" && [ "$(unit issue-41 | jq -r '.stage')" = closed ] && unit issue-41 | jq -e 'has("size_waiver") | not' >/dev/null || { echo "FAIL: size waiver '$bad' was not refused untouched" >&2; cat "$test_env_root/waiver-bad.out" >&2; exit 1; }
   done
-  rule_entry issue-42 requeue u "top of the range" "" 1280 owner && unit issue-42 | jq -e '.size_waiver.max_lines == 1280' >/dev/null || { echo "FAIL: 2x the estimate line was refused" >&2; exit 1; }
+  rule_entry issue-42 requeue u "top of the range" "" 1280 owner apply false && unit issue-42 | jq -e '.size_waiver.max_lines == 1280' >/dev/null || { echo "FAIL: 2x the estimate line was refused" >&2; exit 1; }
   # a waiver rides only a requeue
-  rc=0; rule_entry issue-43 reroute u "x" "" 800 owner >/dev/null 2>&1 || rc=$?
+  rc=0; rule_entry issue-43 reroute u "x" "" 800 owner apply false >/dev/null 2>&1 || rc=$?
   [ "$rc" = 64 ] && [ "$(unit issue-43 | jq -r '.stage')" = parked ] || { echo "FAIL: waiver with --reroute was not refused" >&2; exit 1; }
   # a parked unit takes the same route
-  rule_entry issue-43 requeue u "parked too" "" 900 owner && unit issue-43 | jq -e '.size_waiver.max_lines == 900 and .stage != "parked"' >/dev/null || { echo "FAIL: waiver on a parked unit" >&2; exit 1; }
+  rule_entry issue-43 requeue u "parked too" "" 900 owner apply false && unit issue-43 | jq -e '.size_waiver.max_lines == 900 and .stage != "parked"' >/dev/null || { echo "FAIL: waiver on a parked unit" >&2; exit 1; }
 )
 # hold_rule hands the waiver and the comment author to scheduler.sh after checking the range; a bad range releases nothing.
 (
@@ -377,13 +377,13 @@ printf 'ok - hold.sh --rule usage names report-only requeue wording\n'
   echo '{"units":[{"id":"issue-12","stage":"supervisor-review","blocked_on":5388,"task":"t","branch":"b","body_blocked_by":[5388],"history":[]}]}' > "$test_env_root/sup/autopi/units.json"
   echo '{"workers":[]}' > "$test_env_root/sup/autopi/workers.json"
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-  rule_entry issue-12 reroute u "dead blocker" ""
+  rule_entry issue-12 reroute u "dead blocker" "" "" "" apply false
   [ "$(jq -r '.units[0] | .stage+"|"+(has("blocked_on")|tostring)+"|"+(.dropped_deps|tostring)+"|"+.history[-1].result' "$UNITS")" = "implement-pending|false|[5388]|supervisor ruling u: dead blocker (dropped blocker #5388)" ] || { echo "FAIL: reroute did not record the dropped blocker" >&2; exit 1; }
   [ "$(jq -r '.units[0].released_deps[0] | "\(.issue)|\(.kind)|\(.reason)"' "$UNITS")" = "5388|ruling|#5388 ruled resolved by supervisor (supervisor ruling u: dead blocker)" ] || { echo "FAIL: reroute did not record the ruling in released_deps" >&2; exit 1; }
   park_if_body_blocked "$(jq -c '.units[0]' "$UNITS")" || :
   [ "$(jq -r '.units[0].stage' "$UNITS")" = implement-pending ] || { echo "FAIL: body reader re-blocked a rerouted unit" >&2; exit 1; }
   [ -z "$(unit_body_blockers "$(jq -c '.units[0]' "$UNITS")")" ] || { echo "FAIL: body reader still derives #5388" >&2; exit 1; }
-  rule_entry issue-12 reblock u "" 5388
+  rule_entry issue-12 reblock u "" 5388 "" "" apply false
   [ "$(jq -r '.units[0] | .stage+"|"+(.blocked_on|tostring)+"|"+(.dropped_deps|tostring)' "$UNITS")" = "blocked-external|5388|[]" ] || { echo "FAIL: reblock did not re-block" >&2; exit 1; }
   [ "$(unit_body_blockers "$(jq -c '.units[0]' "$UNITS")")" = 5388 ] || { echo "FAIL: reblock did not restore the body blocker" >&2; exit 1; }
 )
@@ -406,7 +406,7 @@ bash "$SCRIPT_DIR/hold-rule-redo-from-main.test.sh"
   park_blocked issue-13 5388
   [ "$(jq -r '.units[]|select(.id=="issue-13")|.history|length' "$UNITS")" = 1 ] || { echo "FAIL: a repeated dropped dependency wrote a second history event" >&2; exit 1; }
   ! grep -q 'ignores dropped dependency' "$LOG" || { echo "FAIL: a repeated dropped dependency logged again" >&2; exit 1; }
-  rule_entry issue-14 reroute u "dead blocker" ""
+  rule_entry issue-14 reroute u "dead blocker" "" "" "" apply false
   jq -e '.units[]|select(.id=="issue-14")|.task|contains("Supervisor ruling: dependency #5388 is resolved") and contains("do not report blocked on it")' "$UNITS" >/dev/null || { echo "FAIL: reroute task line missing" >&2; exit 1; }
   printf 'BLOCKED-ON: #9999\n' > "$report"
   park_blocked issue-15 "$(blocked_on_of "$report")"
@@ -470,8 +470,8 @@ EOT
 #!/usr/bin/env bash
 set -euo pipefail
 source "$TEST_ENGINE/mac-autopilot/scheduler.sh"
-if [[ "${1:-}" == --rule-check ]]; then rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" check; exit $?; fi
-rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}"
+if [[ "${1:-}" == --rule-check ]]; then rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" check "${9:-false}"; exit $?; fi
+rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" apply false
 unit_field "${2:-}" .stage > "$SUPERSEDE_STAGE_AFTER_RULE"
 resume_handoff_integration "${2:-}" "$RESUME_WORKTREE"
 : > "$RESUME_RESULT"
@@ -530,8 +530,8 @@ printf 'ok - supersede-handoff clears the snapshot, records the ruling and curre
 #!/usr/bin/env bash
 set -euo pipefail
 source "$TEST_ENGINE/mac-autopilot/scheduler.sh"
-if [[ "${1:-}" == --rule-check ]]; then rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" check; exit $?; fi
-rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}"
+if [[ "${1:-}" == --rule-check ]]; then rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" check "${9:-false}"; exit $?; fi
+rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" apply false
 EOT2
   chmod +x "$fixture_engine/mac-autopilot/scheduler.sh"
   export TEST_ENGINE="$SCRIPT_DIR" AUTOPI_TEST_LIBRARY_ONLY=true MAC_AUTOPILOT_ROOT="$test_env_root/ready-repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root/ready-sup" MAC_AUTOPILOT_RUNTIME_DIR="$fixture_runtime"
@@ -903,7 +903,7 @@ parity_lines = [
     '    if [[ "$mode" == check ]]; then check_only=true; else check_only=false; fi',
     '    rc=0; output="$(hold_rule issue-1 requeue 7 "" "" "$check_only" reviewer 2>&1)" || rc=$?',
     '    [[ "$rc" == "$fixture_rc" && "$output" == "$expected" ]] || exit 1',
-    '    rc=0; output="$(rule_entry issue-1 requeue reference "" "" "" reviewer "$mode" 2>&1)" || rc=$?',
+    '    rc=0; output="$(rule_entry issue-1 requeue reference "" "" "" reviewer "$mode" false 2>&1)" || rc=$?',
     '    [[ "$rc" == "$fixture_rc" && "$output" == "$expected" ]] || exit 1',
     '  done',
     'done < "$2"',

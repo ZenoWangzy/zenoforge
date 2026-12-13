@@ -334,10 +334,10 @@ rule_supersede_handoff() { # unit ruling-comment-url：清掉已被当前 PR hea
 }
 
 closed_unit_state_read() {
-  local state
-  if [[ "${2:-apply}" == check ]]; then
+  local state mode="$2" projected_release="$3"
+  if [[ "$mode" == check ]]; then
     state="$(scheduler_issue_state_readonly "$1")" || return 1
-    if [[ "${3:-false}" == true ]]; then
+    if [[ "$projected_release" == true ]]; then
       jqf -ce 'if .state == "on-hold" and .hold.holder == "supervisor" and (.hold.kind | IN("production-access", "guarded-recut-repeat", "manual", "recut-loop")) then .state = "ready-for-agent" | .hold = null else . end' <<<"$state"
     else
       printf '%s\n' "$state"
@@ -355,7 +355,7 @@ closed_unit_rest_state_read() (
   fi
 )
 closed_unit_stop_loss_open() { # id：0 = 已关闭单元的 issue 仍开着且挂着 scheduler-stop-loss hold；1 = 不符合；2 = 读不到 GitHub 状态（GraphQL 读在 secondary rate limit 下返回空，故走 REST）
-  local issue state repo rest_state mode="${2:-apply}" projected_release="${3:-false}"
+  local issue state repo rest_state mode="$2" projected_release="$3"
   issue="$(unit_field "$1" '.issue // empty')"; [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
   state="$(closed_unit_state_read "$issue" "$mode" "$projected_release")" || return 1
   jqf -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' <<<"$state" >/dev/null || return 1
@@ -364,7 +364,7 @@ closed_unit_stop_loss_open() { # id：0 = 已关闭单元的 issue 仍开着且�
   case "$rest_state" in open) return 0 ;; closed) return 1 ;; *) return 2 ;; esac
 }
 closed_unit_recut_open() { # id：0 = recut 或 arbitration cap（supervisor-close）关掉的单元，issue 仍开着、ready-for-agent、无 hold、无 recut 子单；1 = 不符合；2 = 读不到状态（只有 issue 开着才有路：#3405/#1135/#6206）
-  local issue state repo rest_state last mode="${2:-apply}" projected_release="${3:-false}"
+  local issue state repo rest_state last mode="$2" projected_release="$3"
   issue="$(unit_field "$1" '.issue // empty')"; [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
   state="$(closed_unit_state_read "$issue" "$mode" "$projected_release")" || return 2
   jqf -e '.state == "ready-for-agent" and .hold == null and (has("recut_children") | not)' <<<"$state" >/dev/null || return 1
@@ -381,16 +381,16 @@ closed_unit_recut_open() { # id：0 = recut 或 arbitration cap（supervisor-clo
   case "$rest_state" in open) return 0 ;; closed) return 1 ;; *) return 2 ;; esac
 }
 closed_unit_route() { # id：0 = stop-loss hold 路，3 = recut 路（都用 --requeue 重开）；1 = 无路；2 = 读不到 GitHub 状态
-  local rc=0 mode="${2:-apply}" projected_release="${3:-false}"
+  local rc=0 mode="$2" projected_release="$3"
   closed_unit_stop_loss_open "$1" "$mode" "$projected_release" || rc=$?
   [[ "$rc" == 1 ]] || return "$rc"
   rc=0; closed_unit_recut_open "$1" "$mode" "$projected_release" || rc=$?
   [[ "$rc" == 0 ]] && return 3
   return "$rc"
 }
-closed_unit_refusal() { # id [rc]：已关闭单元的拒绝语只指向本环节能用的动作；调用方给了 rc 就不再查 GitHub
-  local rc="${2:-}"
-  [[ -n "$rc" ]] || { rc=0; closed_unit_route "$1" || rc=$?; }
+closed_unit_refusal() {
+  local rc="$2" mode="$3" projected_release="$4"
+  [[ -n "$rc" ]] || { rc=0; closed_unit_route "$1" "$mode" "$projected_release" || rc=$?; }
   case "$rc" in
     0) echo "rule: $1 is closed but its issue is on a stop-loss hold; use --requeue" >&2 ;;
     3) echo "rule: $1 was closed by a recut, an obsolete retirement or an outside PR close and its issue is open and ready-for-agent; use --requeue" >&2 ;;
@@ -430,7 +430,7 @@ rule_entry_apply() {
   [[ "$2" =~ ^(requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver)$ && -n "$1" ]] || { echo "usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]" >&2; return 64; }
   restore_archived_unit "$1" || :
   [[ -n "$(unit_field "$1" .id)" ]] || { echo "rule: no unit $1" >&2; return 1; }
-  local issue stage rc waiver="${6:-}" author="${7:-}" reason patch="" pr pr_state
+  local issue stage rc waiver="$6" author="$7" reason patch="" pr pr_state
   [[ "$2" != waiver || -n "$waiver" ]] || { echo "rule: waiver needs --size-waiver <max_lines>" >&2; return 64; }
   if [[ -n "$waiver" ]]; then # size waiver ($6 max_lines, $7 comment author): rides the requeue's single unit write, one size-waiver event before supervisor-requeue
     [[ "$2" == requeue || "$2" == waiver ]] || { echo "rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit" >&2; return 64; }
@@ -468,14 +468,14 @@ rule_entry_apply() {
         [[ "$pr_state" != OPEN ]] || { echo "rule: $1 has open PR #$pr; close or merge it first" >&2; return 1; }
       fi
       set_unit "$1" "$(hist supervisor-close "supervisor ruling $3: ${4:-see ruling}") | .stage=\"closed\" | .note=$(js "supervisor ruling: ${4:-see ruling}") | del(.parked_reason)" ;;
-    reroute) [[ "$(unit_field "$1" .stage)" != closed ]] || { closed_unit_refusal "$1"; return 1; }
+    reroute) if [[ "$(unit_field "$1" .stage)" == closed ]]; then rc=0; closed_unit_route "$1" apply false || rc=$?; closed_unit_refusal "$1" "$rc" apply false; return 1; fi
       supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: reroute' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;; # releases blocked_on and moves the unit back to its work stage, parked or not
     *) if [[ "$2" == requeue ]]; then
          stage="$(unit_field "$1" .stage)"
          case "$stage" in
            parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;;
-           closed) rc=0; closed_unit_route "$1" || rc=$?
-             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)"; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
+           closed) rc=0; closed_unit_route "$1" apply false || rc=$?
+             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)"; else closed_unit_refusal "$1" "$rc" apply false; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
            *) echo "rule: $1 is in $stage; use --reroute to move it" >&2; return 1 ;;
          esac
        elif [[ "$2" == approve && "$(unit_field "$1" .stage)" =~ ^(parked|supervisor-review)$ ]]; then # row 983: lands like the arbiter's APPROVE
@@ -487,7 +487,7 @@ rule_entry_apply() {
 }
 
 rule_entry_decide() {
-  local id="${1:-}" action="${2:-}" ref="${3:-}" blocker="${5:-}" waiver="${6:-}" author="${7:-}" mode="${8:-apply}" projected_release="${9:-false}" snapshot rc issue stage pr pr_state head result
+  local id="$1" action="$2" ref="$3" blocker="$5" waiver="$6" author="$7" mode="$8" projected_release="$9" snapshot rc issue stage pr pr_state head result
   RULE_ENTRY_REFUSAL_TEXT=""
   [[ "$action" =~ ^(requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver)$ && -n "$id" ]] || { RULE_ENTRY_REFUSAL_TEXT="usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]"; return 64; }
   [[ "$projected_release" == true || "$projected_release" == false ]] || { RULE_ENTRY_REFUSAL_TEXT="rule: invalid projected hold release"; return 64; }
@@ -527,8 +527,8 @@ rule_entry_decide() {
       ;;
     reroute)
       if [[ "$stage" == closed ]]; then
-        rc=0; closed_unit_route "$id" "$mode" || rc=$?
-        RULE_ENTRY_REFUSAL_TEXT="$(closed_unit_refusal "$id" "$rc" 2>&1)"
+        rc=0; closed_unit_route "$id" "$mode" false || rc=$?
+        RULE_ENTRY_REFUSAL_TEXT="$(closed_unit_refusal "$id" "$rc" "$mode" false 2>&1)"
         [[ "$rc" == 2 ]] && return 75
         return 1
       fi
@@ -539,7 +539,7 @@ rule_entry_decide() {
         closed)
           rc=0; closed_unit_route "$id" "$mode" "$projected_release" || rc=$?
           if [[ "$rc" == 0 || "$rc" == 3 ]]; then :
-          else RULE_ENTRY_REFUSAL_TEXT="$(closed_unit_refusal "$id" "$rc" 2>&1)"; [[ "$rc" == 2 ]] && return 75; return 1
+          else RULE_ENTRY_REFUSAL_TEXT="$(closed_unit_refusal "$id" "$rc" "$mode" "$projected_release" 2>&1)"; [[ "$rc" == 2 ]] && return 75; return 1
           fi
           ;;
         *) RULE_ENTRY_REFUSAL_TEXT="rule: $id is in $stage; use --reroute to move it"; return 1 ;;
@@ -560,15 +560,15 @@ rule_entry_decide() {
 }
 
 rule_entry() {
-  local id="${1:-}" action="${2:-}" mode="${8:-apply}" rc
+  local id="$1" action="$2" mode="$8" projected_release="$9" rc
   local CLOSED_UNIT_RULE_READ=true
   [[ "$mode" == apply || "$mode" == check ]] || { echo "usage: scheduler.sh --rule-check <unit> <action> <ref> [guidance]" >&2; return 64; }
-  rc=0; rule_entry_decide "$@" || rc=$?
+  rc=0; rule_entry_decide "$id" "$action" "$3" "$4" "$5" "$6" "$7" "$mode" "$projected_release" || rc=$?
   if (( rc != 0 )); then
     if [[ "$mode" == check && "$rc" == 1 ]]; then printf 'would refuse: %s\n' "$RULE_ENTRY_REFUSAL_TEXT"; return 1; fi
     echo "$RULE_ENTRY_REFUSAL_TEXT" >&2
     return "$rc"
   fi
   if [[ "$mode" == check ]]; then printf 'would-apply scheduler.sh --rule %s --%s\n' "$id" "$action"; return 0; fi
-  rule_entry_apply "$@"
+  rule_entry_apply "$id" "$action" "$3" "$4" "$5" "$6" "$7"
 }
