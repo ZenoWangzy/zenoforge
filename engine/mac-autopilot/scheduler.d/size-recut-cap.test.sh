@@ -105,6 +105,9 @@ rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit for this round" "" 10
 set_unit issue-6300 '.stage="parked"'
 rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit" "" 1000 owner >/dev/null 2>&1 || rc=$?
 [[ "$rc" != 0 && "$(field issue-6300 .stage)" == parked ]] || fail "waiver alone must refuse a parked unit and leave it parked"
+set_unit issue-6300 '.stage="blocked-external" | del(.size_waiver)'
+rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit before the blocker lands" "" 1000 owner >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 0 && "$(field issue-6300 .stage)" == blocked-external && "$(field issue-6300 .size_waiver.max_lines)" == 1000 ]] || fail "waiver alone must be accepted on a blocked-external unit and keep its stage: rc=$rc stage=$(field issue-6300 .stage)"
 ROUTED_WITH_ROUNDS=""
 scheduler_route_to_recut() { ROUTED_WITH_ROUNDS="$(jq -r '.recut_rounds // 0' "$AGENT_HOME/state/$1.json")"; }
 jq -n '{units:[{id:"issue-6301",issue:6301,branch:"agent/issue-6301",stage:"supervisor-review",history:[]}]}' > "$UNITS"
