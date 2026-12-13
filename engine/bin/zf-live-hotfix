@@ -149,6 +149,7 @@ reapply_to() {
     [[ -n "$key" && -n "$old_dir" && -n "$rel" && "$base" =~ ^[0-9a-f]{64}$ \
       && "$fix" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] \
       || { release_lock; refuse "invalid hotfix ledger row for ${key:-unknown} ${rel:-unknown}"; return 1; }
+    [[ "$(realpath -m -- "${old_dir%/engine-versions/*}")" == "$(realpath -m -- "${target%/engine-versions/*}")" ]] || continue
     [[ -z "${seen[$rel]:-}" ]] || continue
     seen["$rel"]=1
     f="$target/$rel"

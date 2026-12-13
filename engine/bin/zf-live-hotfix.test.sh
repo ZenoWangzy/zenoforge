@@ -119,4 +119,12 @@ grep -Fq 'k3 lib/a.sh' "$tmp/candidate-hardlink.err" \
   && "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
   || { echo 'FAIL: candidate hardlink refusal changed the file or ledger' >&2; exit 1; }
 
+other="$tmp/factory/engine-versions/f1/engine"
+mkdir -p "$other/lib"
+printf 'echo base\n' > "$other/lib/a.sh"
+ZF_HOTFIX_STATE="$state" bash "$here/zf-live-hotfix" reapply-to "$other" > "$tmp/other-home.out" 2> "$tmp/other-home.err" \
+  || { echo 'FAIL: reapply-to refused on rows recorded for another engine-versions tree' >&2; exit 1; }
+[[ "$(cat "$other/lib/a.sh")" == 'echo base' ]] \
+  || { echo 'FAIL: reapply-to applied a hotfix recorded for another engine-versions tree' >&2; exit 1; }
+
 printf 'zf-live-hotfix.test.sh: install, reapply, landing, conflict, missing and empty ledgers, and install/candidate hardlink refusal PASS\n'
