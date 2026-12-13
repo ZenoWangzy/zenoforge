@@ -43,6 +43,13 @@ codex_session_service_tier() {
   jqf -r 'select(.payload.type == "thread_settings_applied") | .payload.thread_settings.service_tier // empty' "$1" 2>/dev/null | tail -n 1 || true
 }
 
+codex_stored_tier_blocks_resume() {
+  local fresh="${2:-default}"
+  [[ "$1" == priority || "$1" == fast ]] || return 1
+  [[ "$fresh" != default ]] || fresh="$(sed -nE '/^\[/q; s/^service_tier[[:space:]]*=[[:space:]]*"([a-z]+)".*/\1/p' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null | tail -n 1)"
+  [[ "$fresh" != priority && "$fresh" != fast ]]
+}
+
 # Claude 实现 worker 的工具面：只写自己的工作目录，只推单元分支（direct-main 车道完全不推，与 Codex 实现提示一致）。
 # 2026-11-18：允许 git rm/mv，因为 VectA 6942 的改号 0222 没法删旧文件（只动 worker 自己 repo 的 tracked 文件，不放行裸 rm/mv）。
 # 没有 OS 沙箱：这是权限规则，不是隔离；测试运行器仍会执行 worker 写的代码（Codex 实现同样是 danger-full-access，见 SECURITY.md）。
@@ -214,7 +221,7 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
       elif [[ "$self_fix" != true ]] && ! { usage="$(session_tokens_for_id "$session_id")"; [[ "$usage" =~ ^[0-9]+$ ]] && (( usage < ${REPAIR_RESUME_MAX_RAW:-20000000} )); }; then
         # Repair cutoff on cumulative raw (cached input counts, so it is no context size). 2026-11-05..08: 93 cold repairs after the old 8M cutoff cost 208k fresh each; resumes at 8-20M cost 116k. A self-fix always continues.
         CODEX_PATH_REASON=session-too-large
-      elif [[ "$stored_service_tier" == priority || "$stored_service_tier" == fast ]]; then
+      elif codex_stored_tier_blocks_resume "$stored_service_tier" "$tier"; then
         CODEX_PATH_REASON="stored-service-tier-$stored_service_tier"
       else
         CODEX_MODE=resume
@@ -250,7 +257,7 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
       usage="$(jqf -r 'if .==null then empty else .raw end' <<<"$snapshot")"
       # 阈值比累计 raw（input+output），不比 fresh：9M raw 而 fresh 只有 0.3M 的会话仍要冷启动；按 fresh 比会让
       # 500 个可续的修复派发里 464 个改成续会话。
-      if [[ "$stored_service_tier" == priority || "$stored_service_tier" == fast ]]; then
+      if codex_stored_tier_blocks_resume "$stored_service_tier" "$tier"; then
         CODEX_PATH_REASON="stored-service-tier-$stored_service_tier"
       elif [[ "$self_fix" == true ]] || { [[ "$usage" =~ ^[0-9]+$ ]] && (( usage < 8000000 )); }; then
         CODEX_MODE=resume

@@ -35,6 +35,7 @@ source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 decision_eval_stages() { printf '\n'; }
 pr_view() { return 1; }
+tick_pr_state() { printf 'OPEN\n'; }
 gh() { printf 'unexpected gh call\n' >&2; return 1; }
 harvest() { harvest_supervisor_arbiter "$worker" || :; }
 

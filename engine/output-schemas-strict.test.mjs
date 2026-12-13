@@ -77,6 +77,9 @@ function strictSchemaErrors(schema, file) {
         errors.push(`${file} ${pointer}: additionalProperties must be false`);
       }
     }
+    if (Object.hasOwn(node, 'uniqueItems')) {
+      errors.push(`${file} ${pointer}: uniqueItems is not permitted when strict is true; check uniqueness in the consumer`);
+    }
     for (const [child, childPointer] of nestedSchemas(node, pointer)) visit(child, childPointer);
   };
   visit(schema, '#');

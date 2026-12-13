@@ -366,4 +366,14 @@ check 'the next tick does not repeat the killed step' \
 check 'the next tick reaches the suffix after skipping the killed step' \
   "$(grep -Fc 'needs-info-blocker-roots' "$AGENT_HOME/night/slice-calls" || true)" 1
 
+census_calls="$test_env_root/census-calls"
+: > "$census_calls"
+teammate_open_pr_census() { printf '%s %s\n' "${1:-}" "${GH_CALL_TIMEOUT_SEC:-}" >> "$census_calls"; printf '[]\n'; }
+run_pipeline_slices "$slice_scheduler" triage > "$slice_output" 2>&1 || true
+check 'the slice runner reads the teammate census once, before the stage deadlines' \
+  "$(wc -l < "$census_calls" | tr -d ' ')" 1
+check 'the census prefetch gets a 150 s attempt (it takes 51-64 s in vecta-agent.service)' \
+  "$(awk '{print $NF}' "$census_calls")" 150
+unset -f teammate_open_pr_census
+
 echo 'issue-pipeline-maintenance-budget.test.sh: PASS'

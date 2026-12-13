@@ -166,4 +166,27 @@ jq -e '.units[0].ci_slot_starve_alerted == true' "$UNITS" >/dev/null \
   || { echo 'not ok - large PR census starvation marker was not persisted'; exit 1; }
 echo "ok - ci_slot_starve_watch reads a ${pr_census_bytes}-byte PR census from a file and applies its guard"
 
+python3 - "$UNITS" "$WORKERS" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump({"units": [{"id": "fp-big", "stage": "implement", "pad": "p" * 70000}, {"id": "fp-idle", "stage": "implement"}]}, f)
+    f.write("\n")
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump({"workers": [{"unit": "fp-big", "type": "implement", "workdir": "/w/big"}]}, f)
+    f.write("\n")
+PY
+footprint_teammate_pr_rows() { printf '%s\n' '[{"id":"teammate"}]'; }
+coord_remote_scheduler_footprints() { printf '%s\n' '[{"id":"remote"}]'; }
+for remote in false true; do
+  coord_remote_enabled() { [[ "$remote" == true ]]; }
+  TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=false
+  rows="$(footprint_active_rows)" || { echo "not ok - footprint_active_rows failed on a 70 KiB active row (remote=$remote)"; exit 1; }
+  want='["fp-big","teammate"]'
+  [[ "$remote" == false ]] || want='["fp-big","remote","teammate"]'
+  jq -e --argjson want "$want" '[.[].id] == $want and .[0].live_workdir == "/w/big"' <<<"$rows" >/dev/null \
+    || { echo "not ok - footprint_active_rows lost rows (remote=$remote)"; exit 1; }
+done
+! grep -Fq 'in footprint_active_rows' "$LOG" || { echo 'not ok - footprint_active_rows hit the jqf argv refusal'; exit 1; }
+echo 'ok - footprint_active_rows joins a 70 KiB active row with remote and teammate rows off argv'
+
 echo 'ALL PASSED'
