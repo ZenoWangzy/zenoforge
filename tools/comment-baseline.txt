@@ -437,7 +437,7 @@
 4	engine/mac-autopilot/scheduler.d/handoff-wait-stale.test.sh
 21	engine/mac-autopilot/scheduler.d/harvest-collect.sh
 6	engine/mac-autopilot/scheduler.d/harvest-scope.sh
-69	engine/mac-autopilot/scheduler.d/harvest-workers.sh
+66	engine/mac-autopilot/scheduler.d/harvest-workers.sh
 65	engine/mac-autopilot/scheduler.d/health-release.sh
 10	engine/mac-autopilot/scheduler.d/implement-route-deferred-review.test.sh
 6	engine/mac-autopilot/scheduler.d/intake-author.sh
