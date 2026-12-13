@@ -91,6 +91,9 @@ assert_case READY 'escalation with a reference is accepted' "$incident_unit" \
   "$base_body"$'\n## prior-art\nClassic problem: incomplete incident postmortem.\nUncertain sources were escalated to advisor (CTO) and the head.\nEscalation reference: #164\nSource: https://sre.google/workbook/postmortem-culture/\n'
 # A negated mention is not a stated escalation: it must not demand a reference.
 for negated in \
+  '无需 escalation' \
+  '不需要 escalation' \
+  '没有 escalation' \
   'No escalation was needed.' \
   'Escalation was not needed.' \
   'Escalation: none' \
@@ -101,6 +104,11 @@ for negated in \
   assert_case READY "negated escalation is accepted: $negated" "$incident_unit" \
     "$base_body"$'\n## prior-art\nClassic problem: incomplete incident postmortem.\n'"$negated"$'\nSource: https://sre.google/workbook/postmortem-culture/\n'
 done
+if ! incident_escalation_stated <<< 'Escalated to head in #123.'; then
+  echo 'not ok - English positive escalation remains stated' >&2
+  exit 1
+fi
+printf 'ok - English positive escalation remains stated\n'
 # The exact text from the rejected report, as its own sentence among others.
 assert_case READY 'no escalation was needed inside a longer paragraph' "$incident_unit" \
   "$base_body"$'\n## prior-art\nThe three sources agree, so no escalation was needed.\nSource: https://sre.google/workbook/postmortem-culture/\n'
