@@ -70,14 +70,26 @@ scheduler_issue_complete_aged_release() (
   aged_pr_complete_release_live "$1" "$2"
 )
 scheduler_route_to_recut() ( # issue：lib.sh 的唯一 needs-recut 入口
-  local preserved_gh=""
+  local issue="$1" ruling="${2:-}" ruling_ref="${3:-}" preserved_gh="" state comment_id_json=null release_patch
   declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
   REPO_DIR="$ROOT"
   source "$SCHEDULER_AGENT_LIB" || return 1
   [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
+  if [[ "$ruling" == ruling ]]; then
+    state="$(state_read "$issue")" || return 1
+    if jq -e '.state == "on-hold"' <<< "$state" >/dev/null; then
+      if ! jq -e '.hold.holder == "scheduler-stop-loss" and .hold.kind == "stop-loss"' <<< "$state" >/dev/null; then
+        echo "hold_rule: #$issue is held by someone other than scheduler-stop-loss" >&2
+        return 1
+      fi
+      [[ "$ruling_ref" =~ issuecomment-([0-9]+)$ ]] && comment_id_json="${BASH_REMATCH[1]}"
+      release_patch=".hold_release_rulings = ((.hold_release_rulings // []) + [$(jq -c --argjson c "$comment_id_json" '{holder:.hold.holder,kind:.hold.kind,reason:.hold.release_condition,comment_id:$c,released_at:(now|todate)}' <<< "$state")])" || return 1
+      state_requeue "$issue" release-hold hold-requeue "$release_patch" "$(jq -c .hold <<< "$state")" || return 1
+    fi
+  fi
   # on-hold 或 pipeline-system 的 issue 不会落到 needs-recut：只有真进了 recut 队列才算成功。
-  route_to_recut "$1" || return 1
-  [[ "$(state_read "$1" | jq -r '.state // empty')" == needs-recut ]] || { echo "issue #$1 routed to $(state_read "$1" | jq -r '.state // "unknown"'), not needs-recut" >&2; return 1; }
+  route_to_recut "$issue" || return 1
+  [[ "$(state_read "$issue" | jq -r '.state // empty')" == needs-recut ]] || { echo "issue #$issue routed to $(state_read "$issue" | jq -r '.state // "unknown"'), not needs-recut" >&2; return 1; }
 )
 scheduler_issue_transition_allowed() ( # issue stage reason：先验证当前持久状态能否完成 label 转移
   local issue="$1" to="$2" reason="$3" before from
