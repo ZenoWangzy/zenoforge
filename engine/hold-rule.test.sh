@@ -800,6 +800,8 @@ rule: no unit $id
 rule: could not read unit $id
 rule: --size-waiver alone needs an implement or *-pending unit; $id is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
+rule: invalid projected hold release
+rule: projected hold release is only valid for a checked size-waiver requeue
 rule: $id has no blocker; pass --blocked-on N
 rule: $id has no issue to recut
 rule: $id is in $stage; close needs supervisor-review, parked or blocked-external
