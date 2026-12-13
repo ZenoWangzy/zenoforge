@@ -493,7 +493,7 @@ dispatch_issue_snapshot() {
     && declare -F scheduler_scope_lib >/dev/null 2>&1; then
     DISPATCH_TEAMMATE_CLAIMS="$(
       scheduler_scope_lib teammate-claims || exit 1
-      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${SCHEDULER_LIB_REPO:-${GH_REPO:-${ZF_REPO:-}}}}"
     )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
   fi
   LIVE_WORKER_CACHE_UNTIL=0
