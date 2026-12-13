@@ -8,6 +8,7 @@ NODE-HEALTH.md. A dimension a station cannot be measured on is listed in EXCEPTI
 """
 import glob, os, re
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
 import proof_browser_health
 from factory_control_action import observe_alerts
@@ -133,11 +134,16 @@ def _item(value):
     return "-" if value in (None, "") else str(value)
 
 
-def _ts(value):
+@lru_cache(maxsize=65536)
+def _parse_ts(value):
     try:
-        return datetime.strptime(str(value)[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+
+
+def _ts(value):
+    return _parse_ts(str(value)[:20])
 
 
 def _history(unit):

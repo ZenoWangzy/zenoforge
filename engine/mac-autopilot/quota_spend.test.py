@@ -1,10 +1,10 @@
 import json
 import os
 import re
-import sqlite3
-import sys
-import subprocess
 import signal
+import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -158,7 +158,13 @@ class QuotaSpend(unittest.TestCase):
         self.assertEqual(got["rows"][0]["raw_tokens"], 12)
         self.assertIsNone(got["rows"][0]["fresh_tokens"])
 
+    def test_scored_stage_is_promoted_and_failure_reason_is_said(self):
+        self._assert_scored_stage_is_promoted_after_quota_timeout()
+
     def test_scored_stage_is_promoted_when_quota_spend_times_out(self):
+        self._assert_scored_stage_is_promoted_after_quota_timeout()
+
+    def _assert_scored_stage_is_promoted_after_quota_timeout(self):
         runtime = os.path.join(self.root, "health-runtime")
         here = os.path.join(self.root, "health-scripts")
         say_log = os.path.join(self.root, "say.log")
@@ -284,7 +290,6 @@ time.sleep(60)
                     os.kill(child_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-
 
 if __name__ == "__main__":
     unittest.main()
