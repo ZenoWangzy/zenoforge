@@ -34,6 +34,10 @@ reject_native_auto_merge() {
       [ "${words[i-1]:-}" = "$expected" ] || break
     done
     if [ "$expected" = merge ] && [ "${words[i-1]:-}" = merge ]; then
+      if [ -n "${ZF_GUARD_REQUIRE_LAND_CONTEXT:-}" ] && [ -z "${ZF_LAND_MERGE_CONTEXT:-}" ]; then
+        echo "gh-shim: bare pr merge refused: it skips the merge gate; land with bash tools/merge-pr.sh <pr>" >&2
+        return 65
+      fi
       for ((; i < ${#words[@]}; i++)); do
         case "${words[i]}" in
           --auto|--auto-merge|--auto=*|--auto-merge=*)
