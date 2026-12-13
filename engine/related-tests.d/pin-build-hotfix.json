@@ -1,0 +1,9 @@
+{
+  "engine/pin-build.sh": ["engine/pin-build-hotfix.test.sh"],
+  "engine/bin/zf-live-hotfix": ["engine/bin/zf-live-hotfix.test.sh"],
+  "engine/bin/zf-live-hotfix.test.sh": ["engine/bin/zf-live-hotfix.test.sh"],
+  "engine/pin-build-hotfix.test.sh": ["engine/pin-build-hotfix.test.sh"],
+  "engine/related-tests.d/pin-build-hotfix.json": ["engine/focused-test-paths.test.mjs"],
+  "docs/agents/practices.d/issue-3625-hotfix-convergence.md": ["engine/practices-index.test.mjs"],
+  "docs/enforced-rules.md": ["engine/practices-index.test.mjs"]
+}
