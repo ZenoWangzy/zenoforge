@@ -448,6 +448,12 @@ export const utcStampLint = {
   alternative: 'Put TZ=UTC0 on the stamp\'s own line (TZ=UTC0 printf -v now \'%(%Y-%m-%dT%H:%M:%SZ)T\' -1 in a builtin-only watcher) or use date -u +%Y-%m-%dT%H:%M:%SZ. The lint reads one line at a time, so a TZ set on an earlier line does not count.',
 };
 
+export const arraySubscriptLint = {
+  classTag: 'bash-double-expanded-array-subscript',
+  mode: 'enforce',
+  alternative: 'Quote the whole array reference in single quotes, for example unset \'A[$k]\'; this lets Bash expand the subscript only once. The finding names the file and line.',
+};
+
 export const capturedErrorLint = {
   classTag: 'captured-command-error',
   mode: 'observe',
@@ -466,6 +472,285 @@ export function utcStampFailures(files, readSource) {
     source.split(/\r?\n/).forEach((line, index) => {
       if (utcStampLint.pattern.test(line) && !/\bTZ=UTC0?\b/.test(line)) failures.push(`${file}:${index + 1}`);
     });
+  }
+  return failures;
+}
+
+function backtickSubstitutionEnd(source, start) {
+  for (let index = start + 1; index < source.length; index += 1) {
+    if (source[index] === '\\') index += 1;
+    else if (source[index] === '`') return index;
+  }
+  return source.length;
+}
+
+function commandSubstitutionEnd(source, start) {
+  let depth = 1;
+  let quote = '';
+  let escaped = false;
+  let wordStart = true;
+  for (let index = start + 2; index < source.length; index += 1) {
+    const char = source[index];
+    if (escaped) { escaped = false; wordStart = false; continue; }
+    if (quote) {
+      if (char === '\\' && quote === '"') { escaped = true; continue; }
+      if (char === quote) { quote = ''; wordStart = false; continue; }
+      if (quote === '"' && char === '$' && source[index + 1] === '(') {
+        index = commandSubstitutionEnd(source, index);
+        wordStart = false;
+      } else if (quote === '"' && char === '`') {
+        index = backtickSubstitutionEnd(source, index);
+        wordStart = false;
+      }
+      continue;
+    }
+    if (char === '\\') { escaped = true; continue; }
+    if (char === "'" || char === '"') { quote = char; wordStart = false; continue; }
+    if (char === '$' && source[index + 1] === '(') {
+      index = commandSubstitutionEnd(source, index);
+      wordStart = false;
+      continue;
+    }
+    if (char === '`') {
+      index = backtickSubstitutionEnd(source, index);
+      wordStart = false;
+      continue;
+    }
+    if (char === '#' && wordStart) {
+      while (index < source.length && source[index] !== '\n') index += 1;
+      wordStart = true;
+      continue;
+    }
+    if (/\s/.test(char) || ';|&'.includes(char)) { wordStart = true; continue; }
+    if (char === '(') { depth += 1; wordStart = true; continue; }
+    if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return index;
+      wordStart = true;
+      continue;
+    }
+    wordStart = false;
+  }
+  return source.length;
+}
+
+function shellCommandSegments(source, firstLine = 1) {
+  const segments = [];
+  const substitutions = [];
+  let words = [];
+  let wordStart = -1;
+  let wordLine = 1;
+  let line = firstLine;
+  let quote = '';
+  let escaped = false;
+  const flushWord = (end) => {
+    if (wordStart < 0) return;
+    const raw = source.slice(wordStart, end);
+    const value = raw.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/gs, (_match, single, double, escapedChar) => single ?? double?.replace(/\\(["\\$`])/g, '$1') ?? escapedChar ?? '');
+    words.push({ raw, value, line: wordLine });
+    wordStart = -1;
+  };
+  const flushSegment = () => {
+    flushWord(index);
+    if (words.length) segments.push(words);
+    words = [];
+  };
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index];
+    if (escaped) {
+      escaped = false;
+      if (char === '\n') line += 1;
+      index += 1;
+      continue;
+    }
+    if (quote) {
+      if (quote === '"' && char === '$' && source[index + 1] === '(') {
+        const end = commandSubstitutionEnd(source, index);
+        substitutions.push({ source: source.slice(index + 2, end), firstLine: line });
+        line += source.slice(index, end + 1).split('\n').length - 1;
+        index = end + 1;
+        continue;
+      }
+      if (quote === '"' && char === '`') {
+        const end = backtickSubstitutionEnd(source, index);
+        substitutions.push({ source: source.slice(index + 1, end), firstLine: line });
+        line += source.slice(index, end + 1).split('\n').length - 1;
+        index = end + 1;
+        continue;
+      }
+      if (char === '\\' && quote === '"') {
+        escaped = true;
+        index += 1;
+        continue;
+      }
+      if (char === quote) quote = '';
+      if (char === '\n') line += 1;
+      index += 1;
+      continue;
+    }
+    if (char === '\\') {
+      if (wordStart < 0) { wordStart = index; wordLine = line; }
+      escaped = true;
+      index += 1;
+      continue;
+    }
+    if ((char === '$' || char === '<' || char === '>') && source[index + 1] === '(') {
+      if (wordStart < 0) { wordStart = index; wordLine = line; }
+      const end = commandSubstitutionEnd(source, index);
+      substitutions.push({ source: source.slice(index + 2, end), firstLine: line });
+      line += source.slice(index, end + 1).split('\n').length - 1;
+      index = end + 1;
+      continue;
+    }
+    if (char === '`') {
+      if (wordStart < 0) { wordStart = index; wordLine = line; }
+      const end = backtickSubstitutionEnd(source, index);
+      substitutions.push({ source: source.slice(index + 1, end), firstLine: line });
+      line += source.slice(index, end + 1).split('\n').length - 1;
+      index = end + 1;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      if (wordStart < 0) { wordStart = index; wordLine = line; }
+      quote = char;
+      index += 1;
+      continue;
+    }
+    if (char === '#' && wordStart < 0) {
+      while (index < source.length && source[index] !== '\n') index += 1;
+      continue;
+    }
+    if (char === '\n') {
+      flushSegment();
+      line += 1;
+      index += 1;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      flushWord(index);
+      index += 1;
+      continue;
+    }
+    if (';&|()<>'.includes(char)) {
+      flushSegment();
+      if ((char === '&' || char === '|') && source[index + 1] === char) index += 1;
+      index += 1;
+      continue;
+    }
+    if (wordStart < 0) { wordStart = index; wordLine = line; }
+    index += 1;
+  }
+  flushSegment();
+  return { segments, substitutions };
+}
+
+const dynamicArraySubscript = /\b[A-Za-z_][A-Za-z0-9_]*\[[^\]\r\n]*\$[^\]\r\n]*\]/;
+const wholeSingleQuotedWord = /^'[^']*'$/s;
+const readOptionsWithValues = new Set(['c', 'C', 'd', 'i', 'n', 'N', 'p', 't', 'u']);
+const readArrayOptions = new Set(['a', 'A']);
+
+function unsafeArrayArgument(word) {
+  return dynamicArraySubscript.test(word.value) && !wholeSingleQuotedWord.test(word.raw);
+}
+
+function readNameArguments(words) {
+  const names = [];
+  let options = true;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index];
+    if (!options) {
+      names.push(word);
+      continue;
+    }
+    if (word.value === '--') {
+      options = false;
+      continue;
+    }
+    if (!word.value.startsWith('-') || word.value === '-') {
+      options = false;
+      names.push(word);
+      continue;
+    }
+    const flags = word.value.slice(1);
+    for (let flagIndex = 0; flagIndex < flags.length; flagIndex += 1) {
+      const flag = flags[flagIndex];
+      if (readOptionsWithValues.has(flag) || readArrayOptions.has(flag)) {
+        const attached = flags.slice(flagIndex + 1);
+        if (attached) {
+          if (readArrayOptions.has(flag)) names.push({ raw: attached, value: attached, line: word.line });
+        } else if (index + 1 < words.length) {
+          index += 1;
+          if (readArrayOptions.has(flag)) names.push(words[index]);
+        }
+        break;
+      }
+    }
+  }
+  return names;
+}
+
+function commandArguments(segment) {
+  let index = 0;
+  while (index < segment.length) {
+    const value = segment[index].value;
+    if (['if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', 'time', 'command', 'builtin', '{'].includes(value)) {
+      index += 1;
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(value)) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  if (index >= segment.length) return [];
+  const command = segment[index].value;
+  const args = segment.slice(index + 1);
+  if (command === 'unset') return args.filter((word) => word.value !== '--' && !['-v', '-f', '-n'].includes(word.value));
+  if (command === 'test' || command === '[') {
+    let operator = 0;
+    if (args[operator]?.value === '!') operator += 1;
+    return args[operator]?.value === '-v' ? [args[operator + 1]].filter(Boolean) : [];
+  }
+  if (command === 'printf') {
+    const option = args[0];
+    if (!option) return [];
+    if (option.value === '-v') return [args[1]].filter(Boolean);
+    return option.value.startsWith('-v') && option.value.length > 2
+      ? [{ raw: option.raw.slice(2), value: option.value.slice(2), line: option.line }]
+      : [];
+  }
+  if (command === 'read') return readNameArguments(args);
+  if (['declare', 'local', 'typeset'].includes(command)
+    && args.some((word) => word.value === '-n' || /^-[A-Za-z]*n[A-Za-z]*$/.test(word.value))) {
+    return args.filter((word) => !/^-[A-Za-z]+$/.test(word.value));
+  }
+  return [];
+}
+
+export function arraySubscriptFailures(files, readSource) {
+  const failures = [];
+  for (const file of files.filter((candidate) => candidate.startsWith('engine/') && candidate.endsWith('.sh') && !candidate.endsWith('.test.sh'))) {
+    let source;
+    try {
+      source = readSource(file);
+    } catch {
+      continue;
+    }
+    const pendingSources = [{ source: stripShellHeredocBodies(source), firstLine: 1 }];
+    while (pendingSources.length) {
+      const current = pendingSources.pop();
+      const parsed = shellCommandSegments(current.source, current.firstLine);
+      pendingSources.push(...parsed.substitutions.map(({ source: body, firstLine }) => ({
+        source: stripShellHeredocBodies(body), firstLine,
+      })));
+      for (const segment of parsed.segments) {
+        for (const word of commandArguments(segment)) {
+          if (unsafeArrayArgument(word)) failures.push(`${file}:${word.line}`);
+        }
+      }
+    }
   }
   return failures;
 }
@@ -600,7 +885,7 @@ function effectiveMode(lint) {
   return mode;
 }
 
-export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint, reLandLint, openFindingLint, formalWiringLint];
+export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, arraySubscriptLint, capturedErrorLint, reLandLint, openFindingLint, formalWiringLint];
 
 function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
@@ -666,6 +951,24 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
       verdict,
       head_sha: headSha,
       utc_time: new Date().toISOString(),
+    }, log);
+  }
+  const arraySubscriptFiles = paths.includes(lintPath)
+    ? git(repo, ['ls-tree', '-r', '--name-only', head, 'engine']).split(/\r?\n/).filter((file) => file.startsWith('engine/') && file.endsWith('.sh') && !file.endsWith('.test.sh'))
+    : paths.filter((file) => file.startsWith('engine/') && file.endsWith('.sh') && !file.endsWith('.test.sh'));
+  if (arraySubscriptFiles.length) {
+    let hits = [];
+    try {
+      hits = arraySubscriptFailures(arraySubscriptFiles, readSource);
+    } catch (error) {
+      hits = [`shell scan failed: ${error.message}`];
+    }
+    const mode = effectiveMode(arraySubscriptLint);
+    const verdict = hits.length ? (mode === 'observe' ? 'would-fail' : 'fail') : 'pass';
+    for (const hit of hits) log(`lesson-lint: lesson=none incident_class=${arraySubscriptLint.classTag} verdict=${verdict} ${formatLintRefusal(arraySubscriptLint.alternative, hit)}`);
+    if (mode === 'enforce') failed += hits.length;
+    if (ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
+      lesson: 'none', classTag: arraySubscriptLint.classTag, mode, verdict, head_sha: headSha, utc_time: new Date().toISOString(),
     }, log);
   }
   if (paths.some(shellPath)) {

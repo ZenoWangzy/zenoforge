@@ -1,0 +1,1 @@
+| bash-double-expanded-array-subscript: Dynamic array references passed to Bash builtins use a whole single-quoted argument. | lint: `engine/lesson-lints.mjs`; test: `engine/lesson-lints.test.mjs` | [register row](../../enforced-rules.md#rule-bash-double-expanded-array-subscript) |
