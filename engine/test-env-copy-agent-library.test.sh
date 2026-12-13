@@ -17,6 +17,11 @@ chmod 444 -- "$readonly_engine/lib.sh" "$readonly_engine/proc.sh"
 chmod 555 -- "$readonly_engine"
 MODEL_POLICY_TEST_ENGINE="$readonly_engine"
 copy_agent_library "$dest"
+copied_mode="$(ls -ld "$dest/lib.sh")"
+[[ "${copied_mode:2:1}" == w ]] || {
+  printf 'FAIL test-env-copy-agent-library: copied lib.sh lacks owner write permission\n' >&2
+  exit 1
+}
 if ! (printf 'owner-write\n' >> "$dest/lib.sh") 2>/dev/null; then
   printf 'FAIL test-env-copy-agent-library: copied lib.sh rejected an owner write\n' >&2
   exit 1
