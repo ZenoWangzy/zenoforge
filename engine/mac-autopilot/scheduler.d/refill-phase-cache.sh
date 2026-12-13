@@ -101,13 +101,32 @@ refill_phase_cache_intake_ready() {
   return 0
 }
 
+refill_phase_cache_intake_census() {
+  local census created now prs
+  if [[ -n "${TICK_PRS:-}" ]]; then
+    prs="$TICK_PRS"
+    jqf -e 'type == "array"' <<<"$prs" >/dev/null 2>&1 || return 1
+  else
+    [[ -r "$A/.tick-prs-census.json" ]] || return 1
+    census="$(cat "$A/.tick-prs-census.json")" || return 1
+    [[ "$census" == *$'\n'* ]] || return 1
+    created="${census%%$'\n'*}"
+    [[ "$created" =~ ^[0-9]+$ ]] || return 1
+    now="$(date +%s)" || return 1
+    [[ "$now" =~ ^[0-9]+$ ]] && (( now >= created && now - created < 60 )) || return 1
+    prs="${census#*$'\n'}"
+    jqf -e 'type == "array" and all(.[]; has("author"))' <<<"$prs" >/dev/null 2>&1 || return 1
+  fi
+  printf '%s' "$prs"
+}
+
 refill_phase_cache_intake_inputs() {
   (
   set -o pipefail
   local cache="$A/intake-candidates.json" cache_skips retry_state skip_notes full_tick_fresh now last interval supply_due ready_count active fresh_seconds full_at
   local prs priority_file state_root alert_file supply_dir supply_active live footprints engine_root runner prompt schema worker engine_head root_head
   refill_phase_cache_intake_ready || return 1
-  prs="$(tick_prs)" || return 1
+  prs="$(refill_phase_cache_intake_census)" || return 1
   cache_skips="$(jqf -r --argjson now "$(date +%s)" --argjson ttl "${INTAKE_SKIP_CACHE_TTL:-3600}" '
     if .schema == 5 and (.skipped | type) == "object" then
       [.skipped | to_entries[] | select((.value.updated_at // "") != "" and (.value.at | tostring | test("^[0-9]+$"))
@@ -287,13 +306,11 @@ refill_phase_run() {
   local t0=$SECONDS
   gh_start="$(tick_gh_calls_count)"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
-  if [[ "$phase_name" == register_new_issues ]]; then tick_prs >/dev/null || :; fi
   before="$(refill_phase_cache_inputs "$phase_name" 2>/dev/null)" || before=""
   [[ "$before" =~ ^[0-9a-f]{64}$ ]] || before=""
-  if [[ -n "$before" ]] && IFS= read -r previous < "$marker" && [[ "$previous" == "$before" ]] \
+  if [[ -n "$before" && -r "$marker" ]] && IFS= read -r previous < "$marker" && [[ "$previous" == "$before" ]] \
     && { [[ "$phase_name" != dep_snapshot ]] || refill_phase_dep_result_restore "$before"; }; then
-    "$runner" "$phase_name" refill_phase_skip "$phase_name" || rc=$?
-    (( rc != 0 )) || skipped=true
+    refill_phase_skip "$phase_name" && skipped=true || :
   fi
   if [[ "$skipped" != true ]]; then
     rc=0

@@ -50,6 +50,8 @@ TICK_LOCAL_REFILL=true
 TICK_PRS='[]'
 GH_TICK_CALLS_FILE="$A/gh-calls.test"
 : > "$GH_TICK_CALLS_FILE"
+census_reads=0
+tick_prs() { census_reads=$((census_reads + 1)); return 1; }
 DECISIONS="$fixture/decisions.log"
 ALERTS="$AGENT_HOME/logs/head-watch.alerts"
 mkdir -p "${ALERTS%/*}"
@@ -78,22 +80,41 @@ dep_pass() {
   DEP_DELIVERED_PR[44]='PR #12 merged at abcdef123456'
 }
 run_pair() {
-  local mode="$1"
+  local mode="$1" index detail
+  RUN_METRICS=''
   TICK_PHASE_DETAILS=''
   if [[ "$mode" == direct ]]; then
-    phase register_new_issues 0 true
-    step_timed dep_snapshot dep_pass
-    phase register_new_issues 0 true
-    step_timed dep_snapshot dep_pass
+    for ((index = 0; index < 3; index += 1)); do
+      rm -f -- "$A/.refill-phase-register_new_issues.fingerprint"
+      refill_phase_run register_new_issues phase 0 true
+      detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^register_new_issues:' | tail -n1)"
+      RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
+      rm -f -- "$A/.refill-phase-dep_snapshot.fingerprint" "$A/.refill-phase-dep_snapshot.result.json"
+      refill_phase_run dep_snapshot step_timed dep_pass
+      detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^dep_snapshot:' | tail -n1)"
+      RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
+    done
   else
     refill_phase_run register_new_issues phase 0 true
+    detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^register_new_issues:' | tail -n1)"
+    RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
     refill_phase_run dep_snapshot step_timed dep_pass
+    detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^dep_snapshot:' | tail -n1)"
+    RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
     refill_phase_run register_new_issues phase 0 true
+    detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^register_new_issues:' | tail -n1)"
+    RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
     DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
     refill_phase_run dep_snapshot step_timed dep_pass
+    detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^dep_snapshot:' | tail -n1)"
+    RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
     refill_phase_run register_new_issues phase 0 true
+    detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^register_new_issues:' | tail -n1)"
+    RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
     DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
     refill_phase_run dep_snapshot step_timed dep_pass
+    detail="$(tr ',' '\n' <<<"$TICK_PHASE_DETAILS" | grep '^dep_snapshot:' | tail -n1)"
+    RUN_METRICS+="${RUN_METRICS:+$'\n'}$detail"
   fi
 }
 
@@ -116,8 +137,8 @@ intake_calls=0; dep_calls=0
 A="$direct/autopi" UNITS="$direct/autopi/units.json" UNITS_ARCHIVE="$direct/autopi/units-archive.json" \
   WORKERS="$direct/autopi/workers.json" LOG="$direct/autopi/scheduler.log" DECISIONS="$direct/decisions.log" \
   ALERTS="$direct/alerts/head-watch.alerts" GH_TICK_CALLS_FILE="$direct/autopi/gh-calls.test" run_pair direct
-[[ "$intake_calls" == 2 && "$dep_calls" == 2 ]] || fail 'direct execution did not run both phases twice'
-direct_details="$TICK_PHASE_DETAILS"
+[[ "$intake_calls" == 3 && "$dep_calls" == 3 ]] || fail 'direct execution did not run both phases on every refill'
+direct_details="$RUN_METRICS"
 
 intake_calls=0; dep_calls=0
 DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
@@ -125,10 +146,11 @@ A="$cached/autopi" UNITS="$cached/autopi/units.json" UNITS_ARCHIVE="$cached/auto
   WORKERS="$cached/autopi/workers.json" LOG="$cached/autopi/scheduler.log" DECISIONS="$cached/decisions.log" \
   ALERTS="$cached/alerts/head-watch.alerts" GH_TICK_CALLS_FILE="$cached/autopi/gh-calls.test" run_pair cached
 [[ "$intake_calls" == 2 && "$dep_calls" == 1 ]] || fail "unchanged refill phases ran again (intake=$intake_calls dep=$dep_calls)"
-cached_details="$TICK_PHASE_DETAILS"
+cached_details="$RUN_METRICS"
+[[ "$census_reads" == 0 ]] || fail 'phase fingerprinting called tick_prs'
 [[ "${DEP_DELIVERED_CACHE[44]:-}" == 1 ]] || fail 'skipped dependency snapshot did not restore its in-memory decision input'
 [[ "${DEP_DELIVERED_PR[44]:-}" == 'PR #12 merged at abcdef123456' ]] || fail 'skipped dependency snapshot did not restore its merge detail'
-printf 'refill-phase-cpu direct=%s cached=%s\n' "$direct_details" "$cached_details"
+printf 'refill-phase-cpu direct=%s cached=%s\n' "$(tr '\n' '|' <<<"$direct_details")" "$(tr '\n' '|' <<<"$cached_details")"
 cmp -s "$direct/autopi/units.json" "$cached/autopi/units.json" || fail 'cached refill changed the unit ledger result'
 cmp -s "$direct/alerts/head-watch.alerts" "$cached/alerts/head-watch.alerts" || fail 'cached refill changed alert output'
 cmp -s "$direct/decisions.log" "$cached/decisions.log" || fail 'cached refill changed decision output'
