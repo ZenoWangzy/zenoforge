@@ -33,10 +33,6 @@ PR_HEAD=''
 
 fail() { printf 'pr-branch-ownership.test.sh: %s\n' "$*" >&2; exit 1; }
 tick_prs_changed() { :; }
-PR_BRANCH_TEST_NOW=2026-12-13T00:00:00Z
-date() {
-  if [[ "$*" == '-u +%FT%TZ' ]]; then printf '%s\n' "$PR_BRANCH_TEST_NOW"; else command date "$@"; fi
-}
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS"
   if [[ "$*" == *'update-branch'* ]]; then
@@ -73,20 +69,6 @@ refused_update() {
   if ci_update_branch "$PR_NUMBER" "$PR_HEAD"; then fail "PR#$PR_NUMBER was update-branched under an unlisted identity"; fi
   [[ ! -s "$GH_WRITES" ]] || fail "PR#$PR_NUMBER reached the update-branch API under an unlisted identity"
 }
-factory_identity_comes_from_fixed_setting() {
-  local saved_email="$ZF_AGENT_GIT_USER_EMAIL" saved_name="${ZF_AGENT_GIT_USER_NAME-}" had_name="${ZF_AGENT_GIT_USER_NAME+x}" policy
-  git -C "$fixture/repo" config user.name 'Migration Safety Scratch'
-  git -C "$fixture/repo" config user.email migration-safety-scratch@example.test
-  unset ZF_AGENT_GIT_USER_EMAIL ZF_AGENT_GIT_USER_NAME
-  policy="$(pr_branch_ownership_policy)" || fail 'factory identity policy failed without an environment override'
-  [[ "$(jqf -r '.factory_email' <<<"$policy")" == zenoforge-agent@users.noreply.github.com ]] \
-    || fail 'factory identity fell back to the mutable checkout email'
-  [[ "$(jqf -r '.factory_login' <<<"$policy")" == zenoforge-agent ]] \
-    || fail 'factory login fell back to the mutable checkout name'
-  ZF_AGENT_GIT_USER_EMAIL="$saved_email"
-  export ZF_AGENT_GIT_USER_EMAIL
-  if [[ "$had_name" == x ]]; then ZF_AGENT_GIT_USER_NAME="$saved_name"; export ZF_AGENT_GIT_USER_NAME; else unset ZF_AGENT_GIT_USER_NAME; fi
-}
 configured_factory_email_owns_pr_while_checkout_differs() {
   git -C "$fixture/repo" config user.name 'Migration Safety Scratch'
   git -C "$fixture/repo" config user.email migration-safety-scratch@example.test
@@ -103,26 +85,29 @@ checkout_email_is_not_implicitly_factory_owned() {
   refused_update
 }
 scratch_identity_alias_is_accepted_before_deadline() {
-  PR_BRANCH_TEST_NOW=2027-01-31T23:59:59Z
+  date() { if [[ "$*" == '-u +%FT%TZ' ]]; then printf '%s\n' 2027-01-31T23:59:59Z; else command date "$@"; fi; }
   git -C "$fixture/repo" config user.email zenoforge-agent@users.noreply.github.com
   set_case 521 factory-bot 2121212121212121212121212121212121212121 \
     '[{"author":null,"commit":{"author":{"email":"migration-safety-scratch@example.test"}}}]'
   ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'the active scratch identity alias did not own its existing PR'
   [[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'the active scratch identity alias did not reach update-branch'
+  unset -f date
 }
 scratch_identity_alias_expires_at_deadline() {
-  PR_BRANCH_TEST_NOW=2027-02-01T00:00:00Z
+  date() { if [[ "$*" == '-u +%FT%TZ' ]]; then printf '%s\n' 2027-02-01T00:00:00Z; else command date "$@"; fi; }
   git -C "$fixture/repo" config user.email zenoforge-agent@users.noreply.github.com
   set_case 522 factory-bot 2222222222222222222222222222222222222222 \
     '[{"author":null,"commit":{"author":{"email":"migration-safety-scratch@example.test"}}}]'
   refused_update
+  unset -f date
 }
 unlisted_migration_safety_email_is_not_an_alias() {
-  PR_BRANCH_TEST_NOW=2027-01-31T23:59:59Z
+  date() { if [[ "$*" == '-u +%FT%TZ' ]]; then printf '%s\n' 2027-01-31T23:59:59Z; else command date "$@"; fi; }
   git -C "$fixture/repo" config user.email migration-safety-other@example.test
   set_case 523 factory-bot 2323232323232323232323232323232323232323 \
     '[{"author":null,"commit":{"author":{"email":"migration-safety-other@example.test"}}}]'
   refused_update
+  unset -f date
 }
 scheduler_checkout_identity_is_restored_and_alerted() {
   local identity_root="$fixture/identity-root" identity_supervisor="$fixture/identity-supervisor" identity_runtime="$fixture/identity-runtime"
@@ -130,6 +115,7 @@ scheduler_checkout_identity_is_restored_and_alerted() {
   command git init -q -b main "$identity_root"
   command git -C "$identity_root" config user.name 'Migration Safety Scratch'
   command git -C "$identity_root" config user.email migration-safety-scratch@example.test
+  command git -C "$identity_root" config extensions.worktreeConfig true
   jq '.auto_merge=true | .precheck=false' "$engine_dir/mac-autopilot/config.template.json" > "$identity_runtime/config.json"
   MAC_AUTOPILOT_ROOT="$identity_root" MAC_AUTOPILOT_SUPERVISOR_DIR="$identity_supervisor" \
     MAC_AUTOPILOT_RUNTIME_DIR="$identity_runtime" ZF_REPO_DIR="$identity_root" \
@@ -142,6 +128,19 @@ scheduler_checkout_identity_is_restored_and_alerted() {
     || fail 'scheduler did not restore the configured checkout email'
   grep -Fq 'CHECKOUT-GIT-IDENTITY-MISMATCH' "$identity_runtime/alerts/events.md" \
     || fail 'scheduler did not persist an identity mismatch alert'
+  command git -C "$identity_root" config --worktree user.name 'Migration Safety Scratch'
+  command git -C "$identity_root" config --worktree user.email migration-safety-scratch@example.test
+  env -u ZF_AGENT_GIT_USER_NAME -u ZF_AGENT_GIT_USER_EMAIL \
+    MAC_AUTOPILOT_ROOT="$identity_root" MAC_AUTOPILOT_SUPERVISOR_DIR="$identity_supervisor" \
+    MAC_AUTOPILOT_RUNTIME_DIR="$identity_runtime" ZF_REPO_DIR="$identity_root" \
+    ZF_CONFIG_ROOT="$identity_root/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_FACTORY_NAME=default \
+    bash "$engine_dir/mac-autopilot/scheduler.sh" --size-waiver-check invalid > "$fixture/identity-default-scheduler.out" 2>&1 || true
+  [[ "$(command git -C "$identity_root" config --get user.name)" == zenoforge-agent ]] \
+    || fail 'scheduler did not resolve the default identity at runtime configuration'
+  [[ "$(command git -C "$identity_root" config --get user.email)" == zenoforge-agent@users.noreply.github.com ]] \
+    || fail 'scheduler did not restore the default identity email'
+  [[ "$(grep -c 'CHECKOUT-GIT-IDENTITY-MISMATCH' "$identity_runtime/alerts/events.md")" == 2 ]] \
+    || fail 'scheduler did not alert on the second checkout identity mismatch'
 }
 
 set_case 501 teammate-a aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '[]'
@@ -177,14 +176,12 @@ set_case 518 fixture-org 1818181818181818181818181818181818181818 \
 blocked_update
 
 [[ -d "$fixture/repo/.git" ]] || git init -q "$fixture/repo"
-factory_identity_comes_from_fixed_setting
 configured_factory_email_owns_pr_while_checkout_differs
 checkout_email_is_not_implicitly_factory_owned
 scratch_identity_alias_is_accepted_before_deadline
 scratch_identity_alias_expires_at_deadline
 unlisted_migration_safety_email_is_not_an_alias
 scheduler_checkout_identity_is_restored_and_alerted
-PR_BRANCH_TEST_NOW="$(command date -u +%FT%TZ)"
 
 rule_repo="$fixture/rule-update"
 mkdir -p "$rule_repo/docs"
