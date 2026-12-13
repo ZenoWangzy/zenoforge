@@ -186,9 +186,9 @@ cmp -s "$direct/decisions.log" "$cached/decisions.log" || fail 'cached refill ch
 grep -F 'decision intake ' "$direct/autopi/scheduler.log" > "$direct/decision-lines"
 grep -F 'decision intake ' "$cached/autopi/scheduler.log" > "$cached/decision-lines"
 cmp -s "$direct/decision-lines" "$cached/decision-lines" || fail 'cached refill changed scheduler log decisions'
-grep -Fq 'register_new_issues:' "$TICK_PHASE_DETAILS" || fail 'intake phase entry is missing'
-grep -Fq 'dep_snapshot:' "$TICK_PHASE_DETAILS" || fail 'dependency phase entry is missing'
-grep -Fq 'skipped=unchanged' "$TICK_PHASE_DETAILS" || fail 'unchanged phase entry is missing its skip reason'
+[[ "$TICK_PHASE_DETAILS" == *'register_new_issues:'* ]] || fail 'intake phase entry is missing'
+[[ "$TICK_PHASE_DETAILS" == *'dep_snapshot:'* ]] || fail 'dependency phase entry is missing'
+[[ "$TICK_PHASE_DETAILS" == *'skipped=unchanged'* ]] || fail 'unchanged phase entry is missing its skip reason'
 
 mkdir -p "$A/.aged-pr-reservations"
 printf '%s\n' '{"action":"hold"}' > "$A/.aged-pr-reservations/pr-12.json"
