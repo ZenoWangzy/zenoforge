@@ -52,6 +52,21 @@ def _end(row):
     return end
 
 
+def _read_scorecard(path):
+    with open(path, encoding="utf-8") as source:
+        scorecard = json.load(source)
+    if not isinstance(scorecard, dict) or not isinstance(scorecard.get("metrics"), list):
+        raise ValueError("node_health.py wrote an invalid scorecard")
+    try:
+        _time(scorecard["generated_at"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("node_health.py wrote an invalid scorecard") from error
+    hours = scorecard.get("window_hours")
+    if type(hours) not in (int, float) or hours < 0:
+        raise ValueError("node_health.py wrote an invalid scorecard")
+    return scorecard
+
+
 class Table:
     def __init__(self, rows, now, hours):
         self.start = _hour(now - timedelta(hours=hours))
@@ -266,32 +281,60 @@ def main():
     scorer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node_health.py")
     if args.now:
         return subprocess.run([sys.executable, scorer, *sys.argv[1:]], check=False).returncode
-    stage = f"{args.json}.quota-{os.getpid()}"
+    stage = os.environ.get("ZF_NODE_HEALTH_STAGE") or f"{args.json}.quota-{os.getpid()}-{os.urandom(6).hex()}"
+    quota_stage = f"{stage}.final"
+    scorecard = None
+    committed = False
     scorer_args = sys.argv[1:]
     scorer_args[scorer_args.index("--json") + 1] = stage
     scorer_args.append("--defer-history")
-    result = subprocess.run([sys.executable, scorer, *scorer_args], check=False)
-    if result.returncode:
-        return result.returncode
-    with open(stage, encoding="utf-8") as source:
-        scorecard = json.load(source)
     try:
-        with open(os.path.join(args.runtime, "config.json"), encoding="utf-8") as source:
-            config = json.load(source)
-    except (OSError, ValueError):
-        config = {}
-    sup = os.path.dirname(os.path.abspath(args.runtime))
-    now = _time(scorecard["generated_at"])
-    start = _hour(now - timedelta(hours=scorecard["window_hours"]))
-    rows = [row for row in worker_cost.run_rows(sup) if row["start"] < now and _end(row) >= start]
-    worker_cost.attach_provider_usage(rows, ledger_history.load_units(args.runtime), clone_root=config.get("worktree_root"))
-    scorecard["quota_spend"] = collect(rows, now, scorecard["window_hours"],
-                                       clone_root=config.get("worktree_root"))
-    with open(stage, "w", encoding="utf-8") as output:
-        json.dump(scorecard, output, ensure_ascii=False)
-    os.replace(stage, args.json)
-    health_history.append(args.runtime, "node", now, scorecard)
-    return 0
+        result = subprocess.run([sys.executable, scorer, *scorer_args], check=False)
+        try:
+            scorecard = _read_scorecard(stage)
+        except (OSError, ValueError) as error:
+            if result.returncode:
+                print(f"node_health.py exited with status {result.returncode}: {error}", file=sys.stderr)
+                return result.returncode
+            raise
+        if result.returncode:
+            os.replace(stage, args.json)
+            committed = True
+            print(f"node_health.py exited with status {result.returncode}", file=sys.stderr)
+            return result.returncode
+        try:
+            with open(os.path.join(args.runtime, "config.json"), encoding="utf-8") as source:
+                config = json.load(source)
+        except (OSError, ValueError):
+            config = {}
+        sup = os.path.dirname(os.path.abspath(args.runtime))
+        now = _time(scorecard["generated_at"])
+        start = _hour(now - timedelta(hours=scorecard["window_hours"]))
+        rows = [row for row in worker_cost.run_rows(sup) if row["start"] < now and _end(row) >= start]
+        worker_cost.attach_provider_usage(rows, ledger_history.load_units(args.runtime), clone_root=config.get("worktree_root"))
+        scorecard["quota_spend"] = collect(rows, now, scorecard["window_hours"],
+                                           clone_root=config.get("worktree_root"))
+        with open(quota_stage, "w", encoding="utf-8") as output:
+            json.dump(scorecard, output, ensure_ascii=False)
+        os.replace(quota_stage, args.json)
+        committed = True
+        health_history.append(args.runtime, "node", now, scorecard)
+        return 0
+    except Exception as error:
+        if scorecard is not None and not committed and os.path.isfile(stage):
+            try:
+                os.replace(stage, args.json)
+                committed = True
+            except OSError as replace_error:
+                error = RuntimeError(f"{error}; scorecard replacement failed: {replace_error}")
+        print(f"quota_spend failed: {error}", file=sys.stderr)
+        return 1
+    finally:
+        for temporary in (stage, quota_stage):
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
 
 
 if __name__ == "__main__":

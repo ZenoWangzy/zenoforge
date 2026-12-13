@@ -371,26 +371,28 @@ assert_merge_rc 64 'refuse:merge:bad-head' 17 "${valid_sha^^}"
 
 reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-option' 17 "$valid_sha" --unknown
+(unset GH_REPO REPO ZF_REPO; land_engine_pr_ci_gate 17 "$valid_sha") 2>"$test_env_root/gate-stderr" && fail 'engine gate passed with no repo' || true
+[[ "$(cat "$test_env_root/gate-stderr")" == *'merge repo unknown'* ]] || fail 'engine gate did not name the missing repo'
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an unknown option'
 
 reset_gh_calls
 GH_FILES_OUTPUT='src/ordinary.ts'
-(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+(cd "$repo" && land_merge_pr 17 "$valid_sha" --repo owner/repo) >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
   || fail "merge from a target without an engine map was refused: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 2 ]] || fail 'ordinary target PR did not reach the squash merge'
 reset_gh_calls
 GH_FILES_OUTPUT='.agents/skills/setup-home-repo/SKILL.md'
-(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+(cd "$repo" && land_merge_pr 17 "$valid_sha" --repo owner/repo) >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
   || fail "non-worker setup skill was refused during PR admission: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 2 ]] || fail 'non-worker setup skill did not reach the squash merge'
 reset_gh_calls
 GH_FILES_OUTPUT='.zenoforge/prompts/retro.md'
-(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+(cd "$repo" && land_merge_pr 17 "$valid_sha" --repo owner/repo) >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
   || fail "target PR with paired retro coverage was refused: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 2 ]] || fail 'paired retro prompt did not reach the squash merge'
 reset_gh_calls
 GH_FILES_OUTPUT='.zenoforge/prompts/unmeasured.md'
-if (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+if (cd "$repo" && land_merge_pr 17 "$valid_sha" --repo owner/repo) >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
   fail 'target PR with an unmeasurable prompt reached the squash merge'
 fi
 [[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \

@@ -87,7 +87,7 @@ def remember_dashboard_inputs(marker, fingerprint):
         raise
 
 
-def main():
+def run_mode(mode, limit, scheduler):
     started = time.monotonic()
     run_id = os.getpid()
     log_lock = threading.Lock()
@@ -98,18 +98,14 @@ def main():
             print(f"[{timestamp}] views-run id={run_id} elapsed={time.monotonic() - started:.1f}s {message}", flush=True)
 
     def partial():
+        if mode != "dashboard":
+            return
         try:
             dashboard_budget.write_partial({"A": os.environ["MAC_AUTOPILOT_RUNTIME_DIR"]})
             log("event=partial")
         except (OSError, ValueError, TypeError) as error:
             log(f"event=partial-failed error={error}")
 
-    try:
-        limit = min(360, max(1, int(os.environ.get("AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS", "360"))))
-    except ValueError:
-        limit = 360
-    mode = sys.argv[1] if len(sys.argv) > 1 else "dashboard"
-    scheduler = os.path.join(os.path.dirname(os.path.realpath(__file__)), "scheduler.sh")
     try:
         with open(scheduler, "rb") as source:
             fingerprint = hashlib.sha256(source.read()).hexdigest()
@@ -119,7 +115,7 @@ def main():
         inputs = dashboard_input_fingerprint(scheduler, fingerprint) if mode == "dashboard" else None
         if mode == "dashboard" and cached_dashboard_inputs(marker, inputs, output, time.time()):
             log("event=skip reason=inputs-unchanged")
-            log("event=end rc=0")
+            log(f"event=end rc=0 mode={mode}")
             return 0
         output_before = os.stat(output) if mode == "dashboard" and os.path.isfile(output) else None
         log(f"event=start mode={mode} scheduler_sha256={fingerprint}")
@@ -171,8 +167,22 @@ def main():
                 remember_dashboard_inputs(marker, inputs)
         except OSError as error:
             log(f"event=input-cache-failed error={error}")
-    log(f"event=end rc={rc}")
+    log(f"event=end rc={rc} mode={mode}")
     return rc
+
+
+def main():
+    try:
+        limit = min(360, max(1, int(os.environ.get("AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS", "360"))))
+    except ValueError:
+        limit = 360
+    mode = sys.argv[1] if len(sys.argv) > 1 else "dashboard"
+    scheduler = os.path.join(os.path.dirname(os.path.realpath(__file__)), "scheduler.sh")
+    if mode == "full":
+        dashboard_rc = run_mode("dashboard", limit, scheduler)
+        health_rc = run_mode("health", limit, scheduler)
+        return dashboard_rc or health_rc
+    return run_mode(mode, limit, scheduler)
 
 
 if __name__ == "__main__":

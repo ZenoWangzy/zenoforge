@@ -227,6 +227,32 @@ mkdir -p "$default_root"
 skip_output="$(ZF_CONFIG_ROOT="$default_root" ZF_PACK_DIR='' bash "$script_dir/node-health.sh" --prod-anomaly-only 2>&1)"
 grep -Fq 'skip: production anomaly monitor is not configured' <<< "$skip_output"
 
+printf '#!/usr/bin/env bash\necho "ssh: connect to host target-host port 22: Connection refused" >&2\nexit 255\n' > "$tmp/unreachable-wrapper"
+chmod +x "$tmp/unreachable-wrapper"
+set +e
+blind_output="$(ZF_CONFIG_ROOT="$config_root" ZF_PACK_DIR='' ZF_REPO_DIR="$wrapper_repo" TEST_CREDENTIAL_WRAPPER="$tmp/unreachable-wrapper" \
+  bash "$script_dir/node-health.sh" --prod-anomaly-only 2>&1)"
+blind_status=$?
+set -e
+[[ "$blind_status" != 0 ]] || { printf 'not ok - a failed production read exited 0: %s\n' "$blind_output" >&2; exit 1; }
+grep -Fq 'production monitor verdict=UNKNOWN production log read failed' <<< "$blind_output" \
+  || { printf 'not ok - a failed production read did not print its verdict: %s\n' "$blind_output" >&2; exit 1; }
+printf 'ok - a failed production read reports its verdict and exits non-zero\n'
+mkdir -p "$tmp/cred-home"
+printf 'PGT=from-env-file\n' > "$tmp/cred-home/env"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'for n in $(sed -nE "s/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\\2/p" "$2"); do' \
+  '  [[ -z "${!n+x}" ]] || { echo "with-credentials: refusing to run: env file would overwrite caller-set variable(s): $n" >&2; exit 4; }' \
+  'done' 'echo "ssh: connect to host target-host port 22: Connection refused" >&2' 'exit 255' > "$tmp/refusing-wrapper"
+chmod +x "$tmp/refusing-wrapper"
+set +e
+clash_output="$(PGT=caller-value ZF_CONFIG_ROOT="$config_root" ZF_PACK_DIR='' ZF_REPO_DIR="$wrapper_repo" TEST_ENV_HOME="$tmp/cred-home" \
+  TEST_CREDENTIAL_WRAPPER="$tmp/refusing-wrapper" bash "$script_dir/node-health.sh" --prod-anomaly-only 2>&1)"
+set -e
+grep -Fq 'Connection refused' <<< "$clash_output" && ! grep -Fq 'refusing to run' <<< "$clash_output" \
+  || { printf 'not ok - a caller variable that the credentials env file also sets stopped the read: %s\n' "$clash_output" >&2; exit 1; }
+printf 'ok - caller copies of credentials env names do not stop the production read\n'
+
 python3 "$script_dir/prod-errors-assess.test.py"
 summary="$(printf '%s\n' \
   'trace_id: 0123456789abcdef0123456789abcdef' \

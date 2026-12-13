@@ -102,7 +102,7 @@ mkdir -p "$legacy_home/.zenoforge/checkout-wt/legacy-worker" "$legacy_home/.zeno
 : > "$legacy_scratch/factory/common.md"
 : > "$legacy_scratch/luna/briefs/_rules.md"
 : > "$git_args" "$gh_args" "$systemd_args"
-output="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE HOME="$legacy_home" WORKER_SCRATCH_ROOT="$legacy_scratch" \
+output="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE -u ZF_REPO -u ZF_GH_REPO HOME="$legacy_home" WORKER_SCRATCH_ROOT="$legacy_scratch" \
   PATH="$PATH" bash "$engine/factory/launch.sh" legacy-worker 2211 "$root/note.md")"
 [[ "$output" == *'factory=default'* ]] || { printf 'legacy launch did not log its default identity: %s\n' "$output" >&2; exit 1; }
 grep -Fq -- "-C $legacy_home/.zenoforge/checkout fetch -q origin main" "$git_args"

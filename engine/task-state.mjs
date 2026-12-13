@@ -243,9 +243,9 @@ function latestTaskEvents(root, id) {
 
 export function formatTaskResume(root, ids) {
   const wantedIds = ids === undefined ? null : new Set(ids.filter(Boolean));
-  const tasks = listActiveTasks(root).filter((task) => wantedIds === null || wantedIds.has(task.id));
-  if (!tasks.length) return wantedIds === null ? 'No active tasks.' : '';
-  return tasks.map((task) => {
+  const allTasks = listActiveTasks(root);
+  const tasks = allTasks.filter((task) => wantedIds === null || wantedIds.has(task.id));
+  const sections = tasks.map((task) => {
     const { handoff, decision } = latestTaskEvents(root, task.id);
     return [
       `Active task: ${task.id}`,
@@ -258,7 +258,11 @@ export function formatTaskResume(root, ids) {
       `  latest handoff: ${handoff ? `from=${handoff.from}; to=${handoff.to}; reason=${handoff.reason}; next step=${handoff.next_step}` : 'none'}`,
       `  latest decision: ${decision ? `decision=${decision.decision}; by=${decision.by}; why=${decision.why}` : 'none'}`,
     ].join('\n');
-  }).join('\n\n');
+  });
+  const unrelatedCount = allTasks.length - tasks.length;
+  if (tasks.length && unrelatedCount) sections.push(`Other active tasks: ${unrelatedCount}.`);
+  if (sections.length) return sections.join('\n\n');
+  return wantedIds === null ? 'No active tasks.' : '';
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

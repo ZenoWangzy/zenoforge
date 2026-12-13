@@ -40,8 +40,8 @@ gh_bound_query_run() { # prefix page-size -- gh-args; exactly one arg contains t
   for arg in "$@"; do
     if [[ "$arg" == *__ZF_QUERY_PAGE__* ]]; then
       placeholders=$((placeholders + 1))
-      first+=("${arg//__ZF_QUERY_PAGE__/$page_size}")
-      retry+=("${arg//__ZF_QUERY_PAGE__/$half}")
+      first+=("${arg//__ZF_QUERY_PAGE__/"$page_size"}")
+      retry+=("${arg//__ZF_QUERY_PAGE__/"$half"}")
     else
       first+=("$arg"); retry+=("$arg")
     fi
