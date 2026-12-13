@@ -57,6 +57,21 @@ test_no_pr_estimate_950_uses_estimate_path() {
   [[ "$rejects" == 1 && "$rejected_lines" == 950 && "$rejected_limit" == 512 && "$rejected_reason" == 'write-start (estimate)' ]] \
     || fail "a unit without a PR did not follow the estimate path (rejects=$rejects lines=$rejected_lines limit=$rejected_limit reason=$rejected_reason)"
 }
+test_no_pr_split_admission_keeps_small_actual_diff() {
+  printf '%s\n' 'case no_pr_split_admission_keeps_small_actual_diff'
+  printf '%s\n' '{"units":[{"id":"no-pr-split","history":[{"stage":"size-split-admitted","result":"split slice"}]}]}' > "$UNITS"
+  SIZE_ADMISSION_LINES=640; rejects=0; rejected_lines=''; rejected_limit=''
+  size_admission_write_start no-pr-split "$pr_worktree" '{"id":"no-pr-split","estimated_changed_lines":950}' || :
+  [[ "$rejects" == 0 ]] || fail "a previously admitted split with a readable small diff was refused (lines=$rejected_lines limit=$rejected_limit)"
+}
+test_pr_unreadable_diff_uses_estimate_path() {
+  printf '%s\n' 'case pr_unreadable_diff_uses_estimate_path'
+  mkdir -p "$fixture/unreadable-pr"
+  SIZE_ADMISSION_LINES=640; rejects=0; rejected_lines=''; rejected_limit=''; rejected_reason=''
+  size_admission_write_start pr-unreadable "$fixture/unreadable-pr" '{"id":"pr-unreadable","pr":79,"estimated_changed_lines":950}' || :
+  [[ "$rejects" == 1 && "$rejected_lines" == 950 && "$rejected_limit" == 512 && "$rejected_reason" == 'write-start (estimate)' ]] \
+    || fail "an unreadable PR diff did not follow the estimate path (rejects=$rejects lines=$rejected_lines limit=$rejected_limit reason=$rejected_reason)"
+}
 test_existing_pr_actual_700_over_limit_is_refused() {
   printf '%s\n' 'case existing_pr_actual_700_over_limit_is_refused'
   seq 1 700 | sed 's/^/line-/' > "$pr_worktree/src/change.ts"
@@ -69,6 +84,8 @@ test_existing_pr_actual_700_over_limit_is_refused() {
 }
 test_existing_pr_actual_237_under_limit
 test_no_pr_estimate_950_uses_estimate_path
+test_no_pr_split_admission_keeps_small_actual_diff
+test_pr_unreadable_diff_uses_estimate_path
 test_existing_pr_actual_700_over_limit_is_refused
 # Two rechecks of one unit at one head in one pass: one gh read, at most one fetch, one footprint write (units.json is the stub's state).
 calls="$fixture/recheck.calls"; : > "$calls"
