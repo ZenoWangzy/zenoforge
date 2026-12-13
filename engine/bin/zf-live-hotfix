@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+link="${ZF_ENGINE_LIVE_LINK:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/engine-live}"
+state="${ZF_HOTFIX_STATE:-$HOME/.zenoforge/state/hotfix-live}"
+ledger="$state/ledger.tsv"
+
+sha() { sha256sum < "$1" | cut -c1-64; }
+
+refuse() {
+  printf 'zf-live-hotfix: refused: %s\n' "$*" >&2
+  return 1
+}
+
+valid_rel() {
+  case "$1" in
+    ''|.|..|/*|../*|*/../*|*/..|*//*) return 1 ;;
+  esac
+}
+
+syntax() {
+  case "$1" in
+    *.py) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$2" ;;
+    *.sh) bash -n "$2" ;;
+  esac
+}
+
+acquire_lock() {
+  local lock_file="$1"
+  [[ "${ZF_HOTFIX_LOCK_HELD:-0}" == 1 ]] && return 0
+  [[ -d "$(dirname -- "$lock_file")" ]] \
+    || { refuse "hotfix lock parent for $lock_file does not exist"; return 1; }
+  exec {hotfix_lock_fd}>"$lock_file" || return 1
+  flock -x "$hotfix_lock_fd" || return 1
+}
+
+release_lock() {
+  [[ "${ZF_HOTFIX_LOCK_HELD:-0}" == 1 ]] && return 0
+  flock -u "$hotfix_lock_fd"
+  exec {hotfix_lock_fd}<&-
+}
+
+link_lock_file() {
+  printf '%s/engine-versions/.hotfix.lock' "$(dirname -- "$link")"
+}
+
+target_lock_file() {
+  local target="$1"
+  printf '%s/.hotfix.lock' "$(dirname -- "$(dirname -- "$target")")"
+}
+
+check_rel_target() {
+  local root="$1" rel="$2" root_real parent_real
+  valid_rel "$rel" || return 1
+  root_real=$(cd -- "$root" && pwd -P) || return 1
+  parent_real=$(cd -- "$(dirname -- "$root/$rel")" && pwd -P) || return 1
+  case "$parent_real/" in
+    "$root_real/"*) ;;
+    *) return 1 ;;
+  esac
+  [[ -f "$root/$rel" && ! -L "$root/$rel" ]]
+}
+
+append_row() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$@" >> "$ledger"
+}
+
+put() {
+  local root="$1" rel="$2" src="$3" key="$4"
+  local f="$root/$rel" directory mode directory_mode links tmp backup
+  check_rel_target "$root" "$rel" \
+    || { refuse "$key $rel: $f is not a regular file inside the engine directory"; return 1; }
+  directory=$(dirname -- "$f")
+  mode=$(stat -c %a "$f") || return 1
+  directory_mode=$(stat -c %a "$directory") || return 1
+  links=$(stat -c %h "$f") || return 1
+  [[ "$links" == 1 ]] || { refuse "$key $rel: $f has hardlinks; replacement would split them"; return 1; }
+  mkdir -p "$state/bak" || return 1
+  backup=$(mktemp "$state/bak/$(date -u +%Y%m%dT%H%M%SZ)-${rel//\//_}.XXXXXX") || return 1
+  if ! cp -p "$f" "$backup"; then
+    rm -f -- "$backup"
+    return 1
+  fi
+  if ! chmod u+w "$directory"; then
+    return 1
+  fi
+  tmp=$(mktemp "$directory/.$(basename -- "$f").zf-live-hotfix.XXXXXX") || {
+    chmod "$directory_mode" "$directory" || :
+    return 1
+  }
+  if cp "$src" "$tmp" && chmod "$mode" "$tmp" && mv -f -- "$tmp" "$f"; then
+    chmod "$directory_mode" "$directory"
+  else
+    rm -f -- "$tmp"
+    chmod "$directory_mode" "$directory" || :
+    return 1
+  fi
+}
+
+install_hotfix() {
+  [[ $# == 4 ]] || { printf 'usage: zf-live-hotfix install <key> <engine-rel-path> <src-file> <base-file>\n' >&2; return 2; }
+  local key="$1" rel="$2" src="$3" base="$4" live f s b cur lock_file
+  valid_rel "$rel" || { refuse "$key $rel: invalid engine-relative path"; return 1; }
+  [[ -f "$src" && -f "$base" ]] || { refuse "$key $rel: source or base file is missing"; return 1; }
+  live=$(readlink -e -- "$link") || { refuse "cannot resolve $link"; return 1; }
+  lock_file=$(link_lock_file)
+  acquire_lock "$lock_file" || return 1
+  live=$(readlink -e -- "$link") || { refuse "cannot resolve $link"; return 1; }
+  f="$live/$rel"
+  check_rel_target "$live" "$rel" || { refuse "$key $rel: $f does not exist as a regular engine file"; return 1; }
+  syntax "$rel" "$src" || return 1
+  s=$(sha "$src")
+  b=$(sha "$base")
+  cur=$(sha "$f")
+  if [[ "$cur" == "$b" ]]; then
+    put "$live" "$rel" "$src" "$key" || return 1
+  elif [[ "$cur" != "$s" ]]; then
+    refuse "$key $rel: live file matches neither the base nor the fix; merge the fix onto the live file and pass that as src"
+    return 1
+  fi
+  [[ "$(readlink -e -- "$link")" == "$live" ]] \
+    || { refuse 'engine-live moved during install; run: zf-live-hotfix reapply'; return 1; }
+  mkdir -p "$state/src" || return 1
+  if [[ "$src" != "$state/src/$s" ]]; then cp "$src" "$state/src/$s" || return 1; fi
+  mkdir -p "$state" || return 1
+  append_row "$key" "$live" "$rel" "$b" "$s" || return 1
+  printf 'installed %s %s sha256=%s in %s\n' "$key" "$rel" "$s" "$live"
+  release_lock
+}
+
+reapply_to() {
+  local command="$1" target="$2" retired="$3" live='' lock_file
+  if [[ "$command" == reapply-to ]]; then
+    target=$(cd -- "$target" && pwd -P) || { refuse "cannot resolve engine directory $target"; return 1; }
+    lock_file=$(target_lock_file "$target")
+  else
+    live=$(readlink -e -- "$link") || { refuse "cannot resolve $link"; return 1; }
+    target="$live"
+    lock_file=$(link_lock_file)
+  fi
+  [[ -f "$ledger" && -s "$ledger" ]] || return 0
+  acquire_lock "$lock_file" || return 1
+  [[ -f "$ledger" && -s "$ledger" ]] || { release_lock; return 0; }
+  local -a keys=() rels=() bases=() fixes=() actions=() sources=()
+  local -A seen=()
+  local at key old_dir rel base fix extra f cur src links i rc=0
+  while IFS=$'\t' read -r at key old_dir rel base fix extra; do
+    [[ -n "$at$key$old_dir$rel$base$fix$extra" ]] || continue
+    [[ -n "$key" && -n "$old_dir" && -n "$rel" && "$base" =~ ^[0-9a-f]{64}$ \
+      && "$fix" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] \
+      || { release_lock; refuse "invalid hotfix ledger row for ${key:-unknown} ${rel:-unknown}"; return 1; }
+    [[ "$(realpath -m -- "${old_dir%/engine-versions/*}")" == "$(realpath -m -- "${target%/engine-versions/*}")" ]] || continue
+    [[ -z "${seen[$rel]:-}" ]] || continue
+    seen["$rel"]=1
+    f="$target/$rel"
+    check_rel_target "$target" "$rel" \
+      || { release_lock; refuse "$key $rel: $f is not a regular file inside the engine directory"; return 1; }
+    cur=$(sha "$f")
+    if [[ "$cur" == "$fix" ]]; then
+      actions+=(fix)
+      sources+=('')
+    elif [[ "$cur" == "$base" ]]; then
+      src="$state/src/$fix"
+      [[ -f "$src" && "$(sha "$src")" == "$fix" ]] \
+        || { release_lock; refuse "$key $rel: source copy $src is missing or does not match the ledger"; return 1; }
+      links=$(stat -c %h "$f") || { release_lock; return 1; }
+      [[ "$links" == 1 ]] \
+        || { release_lock; refuse "$key $rel: $f has hardlinks; replacement would split them"; return 1; }
+      actions+=(base)
+      sources+=("$src")
+    else
+      release_lock
+      refuse "$key $rel: $f matches neither the recorded base nor the fix; merge the fix onto the pinned file and run install again"
+      return 1
+    fi
+    keys+=("$key")
+    rels+=("$rel")
+    bases+=("$base")
+    fixes+=("$fix")
+  done < <(tac "$ledger" | awk -F'\t' '!seen[$4]++')
+  for ((i = 0; i < ${#keys[@]}; i++)); do
+    [[ "${actions[$i]}" == base ]] || continue
+    if ! put "$target" "${rels[$i]}" "${sources[$i]}" "${keys[$i]}"; then
+      rc=1
+      break
+    fi
+  done
+  if (( rc == 0 )); then
+    mkdir -p "$state" || rc=1
+  fi
+  if (( rc == 0 )); then
+    for ((i = 0; i < ${#keys[@]}; i++)); do
+      if [[ "${actions[$i]}" == base ]]; then
+        append_row "${keys[$i]}" "$target" "${rels[$i]}" "${bases[$i]}" "${fixes[$i]}" || { rc=1; break; }
+        printf 'reapplied %s %s in %s\n' "${keys[$i]}" "${rels[$i]}" "$target"
+      elif [[ "$retired" == 1 ]]; then
+        if [[ "${bases[$i]}" != "${fixes[$i]}" ]]; then
+          append_row "${keys[$i]}" "$target" "${rels[$i]}" "${fixes[$i]}" "${fixes[$i]}" || { rc=1; break; }
+        fi
+        printf 'landed %s %s in %s\n' "${keys[$i]}" "${rels[$i]}" "$target"
+      else
+        printf 'ok %s %s\n' "${keys[$i]}" "${rels[$i]}"
+      fi
+    done
+  fi
+  release_lock
+  return "$rc"
+}
+
+case "${1:-}" in
+  install)
+    shift
+    install_hotfix "$@"
+    ;;
+  reapply)
+    [[ $# == 1 ]] || { printf 'usage: zf-live-hotfix reapply\n' >&2; exit 2; }
+    reapply_to reapply '' 0
+    ;;
+  reapply-to)
+    [[ $# == 2 ]] || { printf 'usage: zf-live-hotfix reapply-to <engine-dir>\n' >&2; exit 2; }
+    reapply_to reapply-to "$2" 1
+    ;;
+  *)
+    printf 'usage: zf-live-hotfix install <key> <engine-rel-path> <src-file> <base-file> | reapply | reapply-to <engine-dir>\n' >&2
+    exit 2
+    ;;
+esac
