@@ -48,11 +48,11 @@ fi
 issue_task_id="${issue_number:+issue-$issue_number}"
 key_issue_task_id="${key_issue_number:+issue-$key_issue_number}"
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 && -n ${ZF_LUNA_TASK_RESUME_FILE:-} ]]; then
-  cp -- "$ZF_LUNA_TASK_RESUME_FILE" "$task_resume" || exit 1
+  cp -- "$ZF_LUNA_TASK_RESUME_FILE" "$task_resume" || { printf 'luna: failed to copy transferred task resume\n' >&2; exit 1; }
 else
-  node "$engine_dir/task-state.mjs" resume "$task_state_home/task-state" "$key" "$issue_task_id" "$key_issue_task_id" >"$task_resume" || exit 1
+  node "$engine_dir/task-state.mjs" resume "$task_state_home/task-state" "$key" "$issue_task_id" "$key_issue_task_id" >"$task_resume" || { printf 'luna: failed to load task resume\n' >&2; exit 1; }
 fi
-{ printf '## Task state at session start\n\n' && cat "$task_resume" && printf '\n## Requested task\n\n' && cat "$prompt"; } >"$resumed_prompt" || exit 1
+{ printf '## Task state at session start\n\n' && cat "$task_resume" && printf '\n## Requested task\n\n' && cat "$prompt"; } >"$resumed_prompt" || { printf 'luna: failed to assemble resumed prompt\n' >&2; exit 1; }
 prompt="$resumed_prompt"
 # Shared with bin/zc (lib.d/worker-remote-handoff.sh): a remote run exits there; a refusal falls back to the local gate below.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/worker-remote-handoff.sh"
@@ -117,10 +117,10 @@ printf '%s.scope\n' "$scope" > "$LUNA_WORKER_TMPDIR/scope"
 # On 2026-11-29, host MCP processes added about 315 MB per worker; disable them to free worker capacity.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/codex-mcp.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/worker-output-cap.sh"
-source "$engine_dir/matt-skills.sh"
-matt_codex_context_prepare "$run_cwd"
+source "$engine_dir/matt-skills.sh" || { printf 'luna: failed to load prompt context helpers\n' >&2; exit 1; }
+matt_codex_context_prepare "$run_cwd" || { printf 'luna: failed to prepare prompt context\n' >&2; exit 1; }
 prompt_input="$worker_run_dir/codex-input.md"
-matt_codex_prompt_input "$prompt" "$run_cwd" "$MATT_CODEX_CONTEXT_ROOT" >"$prompt_input" || { rm -f -- "$prompt_input"; exit 1; }
+matt_codex_prompt_input "$prompt" "$run_cwd" "$MATT_CODEX_CONTEXT_ROOT" >"$prompt_input" || { rm -f -- "$prompt_input"; printf 'luna: failed to assemble Codex input\n' >&2; exit 1; }
 input_sizes="$(node --input-type=module -e '
 import { existsSync, readFileSync } from "node:fs";
 const [resumePath, requestedPath, schemaPath, fullPath, instructionsPath] = process.argv.slice(1);
