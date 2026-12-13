@@ -179,6 +179,7 @@ scheduler_route_to_recut() {
 }
 EMPTY_RECUT_UNIT=issue-6310
 jq -n --arg id "$EMPTY_RECUT_UNIT" '{units:[{id:$id,issue:6310,branch:"agent/issue-6310",stage:"supervisor-review",history:[]}]}' > "$UNITS"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
 printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/6310.json"
 supervisor_budget_recut "$EMPTY_RECUT_UNIT" 'size admission: 801 lines exceed 800'
 [[ "$(field "$EMPTY_RECUT_UNIT" .stage)" == blocked-external \
@@ -191,4 +192,13 @@ reconcile_size_recuts
 grep -Fq 'unit=issue-6310' "$EMPTY_RECUT_ALERTS" \
   && grep -Fq 'split plan produced zero child tickets' "$EMPTY_RECUT_ALERTS" \
   || fail "a zero-child recut refusal must alert with unit and reason: $(cat "$EMPTY_RECUT_ALERTS")"
+
+tracker_unit=issue-6311
+jq -n --arg id "$tracker_unit" '{units:[{id:$id,issue:6311,branch:"agent/issue-6311",stage:"blocked-external",size_recut_pending:true,history:[]}]}' > "$UNITS"
+printf '%s\n' '{"state":"tracker","recut_children":[6312]}' > "$AGENT_HOME/state/6311.json"
+scheduler_issue_transition() { :; }
+reconcile_size_recuts
+[[ "$(field "$tracker_unit" .stage)" == closed \
+    && "$(field "$tracker_unit" '.size_recut_pending // false')" == false ]] \
+  || fail "a tracker with child tickets must close the pending size recut: $(jq -c '.units[0]' "$UNITS")"
 echo "size-recut-cap.test.sh: ok"

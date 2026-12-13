@@ -501,7 +501,8 @@ supervisor_cap_default() { # id unit-json [lifetime|daily|repeat|stop-loss] [bud
     supervisor_budget_recut "$id" "$tag: $reason" "$decision" \
       "$tag could not complete the recut route" "$tag recut" \
       "$park_stage" "$recut_stage" false || return 1
-    branch=park; [[ "$(unit_field "$id" '.stage')" != closed ]] || branch=recut
+    branch=park
+    [[ "$(unit_field "$id" '.stage')" == closed || "$(unit_field "$id" '.size_recut_pending // false')" == true ]] && branch=recut
   else
     branch=park; reason="$limit_reason; recut already tried and last cap verdict (${verdict:-none}) did not converge"
     [[ ! "$size_waiver" =~ ^[0-9]+$ ]] || reason="$limit_reason; size waiver max_lines=$size_waiver; skipped default recut and parked for supervisor"
@@ -656,7 +657,18 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
   elif ! err="$(scheduler_route_to_recut "$issue" 2>&1 >/dev/null)"; then
     if [[ "$park_stage" == supervisor-cap-triage-park && ( "$err" == *'rate limit'* || "$err" == *'Resource limits'* ) ]]; then set_unit "$id" '.supervisor_cap_retry="pending"' || return 1; say "supervisor cap triage unit=$id: recut route rate-limited; stays at supervisor-review for a retry"; return 0; fi; supervisor_budget_park "$id" "$evidence (recut route failed: ${err:0:200})" "$decision" "$park_reason" "$park_stage"; return 0
   fi
-  closed_unit_issue_route "$id" || { supervisor_budget_park "$id" "$evidence (tracker label reconciliation failed)" "$decision" "$park_reason" "$park_stage"; return 0; }
+  issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" || {
+    supervisor_budget_park "$id" "$evidence (issue state unreadable after recut route)" "$decision" "$park_reason" "$park_stage"
+    return 0
+  }
+  jqf -e 'type == "object"' <<<"$issue_state" >/dev/null 2>&1 || {
+    supervisor_budget_park "$id" "$evidence (issue state invalid after recut route)" "$decision" "$park_reason" "$park_stage"
+    return 0
+  }
+  if jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
+    and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$issue_state" >/dev/null 2>&1; then
+    closed_unit_issue_route "$id" || { supervisor_budget_park "$id" "$evidence (tracker label reconciliation failed)" "$decision" "$park_reason" "$park_stage"; return 0; }
+  fi
   if [[ -n "$pr" ]]; then
     set_unit "$id" '.recut_routed=true' || return 1
     pr_comment="Cap triage is sending issue #$issue to recut: $evidence"
@@ -675,7 +687,12 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
   else
     note="$(js "$recut_reason without a PR; issue #$issue sent to recut: $evidence")"
   fi
-  cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"closed\" | .note=$note" \
+  if jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
+    and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$issue_state" >/dev/null 2>&1; then
+    cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"closed\" | .note=$note"
+  else
+    cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"blocked-external\" | .size_recut_pending=true | .note=$note | del(.parked_reason, .unpark_condition)"
+  fi \
     && say "supervisor budget-recut unit=$id issue=#$issue: $evidence"
 }
 
