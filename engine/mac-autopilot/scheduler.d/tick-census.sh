@@ -180,22 +180,29 @@ tick_prs_prime() {
     tick_prs_prime_read
   fi
 }
+tick_prs_helper_cache_invalidate() {
+  RECOVER_ORPHANS_HELPERS_UNCACHEABLE=true
+  [[ -z "${A:-}" ]] || rm -f -- "$A/.recover-orphans-helpers" 2>/dev/null || :
+}
 tick_prs_changed() { # 本拍自己改了 PR（ready/draft/标签/创建/关闭/合并）：进程内缓存与共享文件一起作废
   TICK_PRS=""; TICK_PR_STATE=(); TICK_PR_CHECK_RUNS=(); TICK_PR_BODY=(); TICK_PR_BODY_LOADED=(); TICK_PR_REVIEWS=(); TICK_PR_REVIEWS_LOADED=()
   [[ -z "${GH_TICK_CACHE_DIR:-}" ]] || rm -f -- "$GH_TICK_CACHE_DIR"/open-prs*.json "$GH_TICK_CACHE_DIR"/pr-*.json 2>/dev/null || :
   [[ -z "${A:-}" ]] || rm -f -- "$A/.tick-prs-census.json" 2>/dev/null || :
+  [[ -z "${A:-}" ]] || rm -f -- "$A/.recover-orphans-helpers" 2>/dev/null || :
 }
 tick_prs_set_draft() { # PR ready/draft writes do not change its census identity, body or checks
   [[ -n "$TICK_PRS" ]] || return 0
   local updated
   updated="$(jqf --argjson pr "$1" --argjson draft "$2" 'map(if .number==$pr then .isDraft=$draft else . end)' <<<"$TICK_PRS")" || { tick_prs_changed; return 0; }
   TICK_PRS="$updated"
+  tick_prs_helper_cache_invalidate
 }
 tick_prs_add_label() { # mirror a successful label write in the current tick's PR census
   [[ -n "$TICK_PRS" ]] || return 0
   local updated
   updated="$(jqf --argjson pr "$1" --arg label "$2" 'map(if .number==$pr then .labels=((.labels // []) + [{name:$label}] | unique_by(.name)) else . end)' <<<"$TICK_PRS")" || { tick_prs_changed; return 0; }
   TICK_PRS="$updated"
+  tick_prs_helper_cache_invalidate
 }
 tick_pr_body_file() { # PR 号 + updatedAt → 正文缓存文件名（$A/.pr-body/<n>-<updatedAt 去符号>）；没有 A 或 updatedAt 返回 1
   local key="${2//[^0-9A-Za-z]/}"
