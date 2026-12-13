@@ -149,6 +149,7 @@ for land_file in land-direct-main.sh land-direct-main-bootstrap.sh land-shared-a
   formal-wiring-lint.mjs open-finding-lint.mjs; do
   cp "$script_dir/$land_file" "$no_engine_code_repo/engine/$land_file"
 done
+cp "$script_dir/focused-test-paths.mjs" "$script_dir/repo-wide-audit-tests.json" "$no_engine_code_repo/engine/"
 cp "$script_dir/mac-autopilot/scheduler.d/escape-suite-runner.mjs" \
   "$no_engine_code_repo/engine/mac-autopilot/scheduler.d/escape-suite-runner.mjs"
 git -C "$no_engine_code_repo" add engine

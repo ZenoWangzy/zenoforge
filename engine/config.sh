@@ -473,6 +473,14 @@ zf_factory_resolve() {
       zf_factory_config_error "$name" 'invalid configuration record'
       return 1
     }
+    if [[ -n "${ZF_REPO:-}" && "${ZF_REPO,,}" != "${issue_repository,,}" ]]; then
+      zf_factory_config_error "$name" "issue repository mismatch: ZF_REPO=$ZF_REPO, registry issue repository=$issue_repository"
+      return 1
+    fi
+    if [[ -n "${ZF_GH_REPO:-}" && "${ZF_GH_REPO,,}" != "${issue_repository,,}" ]]; then
+      zf_factory_config_error "$name" "issue repository mismatch: ZF_GH_REPO=$ZF_GH_REPO, registry issue repository=$issue_repository"
+      return 1
+    fi
     ZF_FACTORY_NAME="$name"
     ZF_FACTORY_TARGET_REPOSITORY="$target_repository"
     ZF_FACTORY_ISSUE_TRACKER="$issue_provider"
@@ -505,7 +513,11 @@ zf_factory_resolve() {
   ZF_FACTORY_NAME=default
   ZF_FACTORY_TARGET_REPOSITORY="${ZF_FACTORY_REPO:-${ZF_REPO:-}}"
   ZF_FACTORY_ISSUE_TRACKER=github
-  ZF_FACTORY_ISSUE_REPOSITORY=ZenoWangzy/zenoforge
+  if [[ -n "${ZF_REPO:-}" && -n "${ZF_GH_REPO:-}" && "${ZF_REPO,,}" != "${ZF_GH_REPO,,}" ]]; then
+    zf_factory_config_error "${name:-default}" "issue repository mismatch: ZF_REPO=$ZF_REPO, ZF_GH_REPO=$ZF_GH_REPO"
+    return 1
+  fi
+  ZF_FACTORY_ISSUE_REPOSITORY="${ZF_REPO:-${ZF_GH_REPO:-ZenoWangzy/zenoforge}}"
   ZF_FACTORY_STATE_ROOT="${ZF_FACTORY_HOME:-$AGENT_HOME}"
   ZF_FACTORY_CONTROL_RECORD="${AUTOPILOT_PAUSE_FILE:-${ZF_FACTORY_CONTROL_RECORD:-$AGENT_HOME/PAUSE}}"
   ZF_FACTORY_CONFIGURED=0
@@ -513,8 +525,8 @@ zf_factory_resolve() {
   ZF_FACTORY_REPO="${ZF_FACTORY_REPO:-$ZF_FACTORY_TARGET_REPOSITORY}"
   ZF_FACTORY_HOME="${ZF_FACTORY_HOME:-$AGENT_HOME}"
   AUTOPILOT_PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$ZF_FACTORY_CONTROL_RECORD}"
-  ZF_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
-  ZF_GH_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+  [[ -n "${ZF_REPO+x}" ]] || ZF_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+  [[ -n "${ZF_GH_REPO+x}" ]] || ZF_GH_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
   unset ZF_FACTORY_CONFIG_FILE
   export ZF_FACTORY_NAME ZF_FACTORY_TARGET_REPOSITORY ZF_FACTORY_ISSUE_TRACKER ZF_FACTORY_ISSUE_REPOSITORY \
     ZF_FACTORY_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \

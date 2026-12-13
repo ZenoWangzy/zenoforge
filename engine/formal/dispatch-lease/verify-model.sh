@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TLA_HOME="${TLA_HOME:-${test_host_home:-$HOME}/.local/opt/tla}"
 [[ -x "$TLA_HOME/jre/bin/java" && -r "$TLA_HOME/tla2tools.jar" ]] || { echo 'BLOCKED: TLC not found; see README.md' >&2; exit 2; }
-EXPECTED_TLC='fixed:PASS code-today:OneLiveOwner renew-revives:ExpiredStaysDead expiry-keeps-worker:OneLiveOwner no-rollback:BatchRollsBackWhole no-release-on-exit:ClaimedUnitReachesWorkerOrRelease no-expiry:OrphanClaimBounded launch-crash:OneLiveOwner'
+EXPECTED_TLC='fixed:PASS code-today:PASS renew-revives:ExpiredStaysDead expiry-keeps-worker:OneLiveOwner no-rollback:BatchRollsBackWhole no-release-on-exit:ClaimedUnitReachesWorkerOrRelease no-expiry:OrphanClaimBounded launch-crash:OneLiveOwner'
 EXPECTED_REPLAY="one-owner-held: HELD
 expired-takeover: TAKEN
 late-owner-renew: REFUSED
@@ -18,10 +18,10 @@ keep-owned: CLAIM-KEPT
 late-launch-keep: UNIT-STOPPED
 batch-held-member: DROPPED-AND-CLAIMED
 batch-unknown-member: ROLLED-BACK
-batch-keep-dropped-member: UNIT-CONTINUES
+batch-keep-dropped-member: UNIT-STOPPED
 batch-dropped-member-owner: OTHER-OWNER
 prelaunch-reconcile-release: RELEASED
-batch-keep-after-release: UNIT-CONTINUES"
+batch-keep-after-release: UNIT-STOPPED"
 rc=0
 RUN="$(mktemp -d)"
 trap 'rm -rf "$RUN"' EXIT

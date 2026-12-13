@@ -56,6 +56,7 @@ for form in direct parent-repo timeout; do
   grep -Fq 'no required-checks list' "$tmp/gh-error"
   test ! -s "$GH_SHIM_TEST_LOG"
 done
+export ZF_LAND_MERGE_CONTEXT=merge-pr
 ZF_GH_REAL_CLI="$tmp/real-gh" "$shim" pr merge 42 --squash --match-head-commit test-head
 grep -Fxq 'pr merge 42 --squash --match-head-commit test-head' "$GH_SHIM_TEST_LOG"
 printf 'merge-lock.test.sh: PASS\n'

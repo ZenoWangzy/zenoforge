@@ -75,6 +75,8 @@ def run_worker(work, key, timeout=None):
     prompt = open(f'{HERE}/owner-report-causes.prompt.md', encoding='utf-8').read() + f"""
 ## This run
 
+ROI: skip
+
 - Material changes: `{work}/material.json`.
 - Snapshots (copies, read-only): `{work}/snapshots/`.
 - Local records you may read: the files and directories under `{runtime_dir()}` named in the allowed list, `{agent_home()}/logs/` only the files named in the allowed list, `{agent_home()}/spend/`.

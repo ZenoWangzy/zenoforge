@@ -19,14 +19,22 @@ jq -n --arg alpha_state "$factory_alpha_state" --arg beta_state "$factory_beta_s
     {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$alpha_state,control_record:($alpha_state+"/PAUSE")},
     {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$beta_state,control_record:($beta_state+"/PAUSE")}
   ]}' > "$factory_identity_file"
-factory_alpha="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+factory_alpha="$(env -u ZF_REPO -u ZF_GH_REPO AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
   bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_TARGET_REPOSITORY" "$ZF_FACTORY_ISSUE_TRACKER" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_ENGINE_CHANNEL" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_STATE_HOME" "$ZF_FACTORY_CONFIGURED"' _ "$SCRIPT_DIR")"
 check "factory identity resolves alpha from its own record" "$factory_alpha" \
   "alpha|owner/alpha-target|github|ZenoWangzy/zenoforge|candidate|$factory_alpha_state|$factory_alpha_state/PAUSE|$factory_alpha_state|1"
-factory_beta="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=beta ZF_ENGINE_DIR="$SCRIPT_DIR" \
+factory_beta="$(env -u ZF_REPO -u ZF_GH_REPO AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=beta ZF_ENGINE_DIR="$SCRIPT_DIR" \
   bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_TARGET_REPOSITORY" "$ZF_FACTORY_ISSUE_TRACKER" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_ENGINE_CHANNEL" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_STATE_HOME" "$ZF_FACTORY_CONFIGURED"' _ "$SCRIPT_DIR")"
 check "factory identity resolves beta without alpha values" "$factory_beta" \
   "beta|owner/beta-target|github|ZenoWangzy/zenoforge|stable|$factory_beta_state|$factory_beta_state/PAUSE|$factory_beta_state|1"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=alpha \
+  ZF_REPO=ZenoWangzy/vecta ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver silently replaced an explicit issue repository that conflicts with the registry'
+fi
+[[ "$factory_error" == *'ZF_REPO=ZenoWangzy/vecta'* && "$factory_error" == *'registry issue repository=ZenoWangzy/zenoforge'* ]] \
+  || fail "factory issue repository conflict did not name both values: $factory_error"
+printf '%s\n' 'ok - factory issue repository conflict names the explicit and registry values'
 if factory_error="$(env -u ZF_FACTORY_NAME AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_ENGINE_DIR="$SCRIPT_DIR" \
   bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
   fail 'factory resolver accepted an omitted identity with a registry'
@@ -65,10 +73,15 @@ fi
 printf '%s\n' 'ok - factory issue tracker stays on the Zenoforge repository'
 factory_legacy_home="$factory_identity_root/legacy-home"
 mkdir -p "$factory_legacy_home"
-factory_legacy="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE AGENT_HOME="$factory_legacy_home" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+factory_legacy="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE -u ZF_REPO -u ZF_GH_REPO AGENT_HOME="$factory_legacy_home" ZF_ENGINE_DIR="$SCRIPT_DIR" \
   bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_CONFIGURED" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_REPO" "$ZF_GH_REPO"' _ "$SCRIPT_DIR")"
-check "single-factory defaults retain their roots and use the Zenoforge issue tracker" "$factory_legacy" \
+check "single-factory defaults retain their roots and fill unset issue repositories" "$factory_legacy" \
   "default|0|$factory_legacy_home|$factory_legacy_home/PAUSE|ZenoWangzy/zenoforge|ZenoWangzy/zenoforge|ZenoWangzy/zenoforge"
+factory_legacy_explicit="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE AGENT_HOME="$factory_legacy_home" \
+  ZF_REPO=ZenoWangzy/vecta ZF_GH_REPO=ZenoWangzy/vecta ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_REPO" "$ZF_GH_REPO"' _ "$SCRIPT_DIR")"
+check "single-factory resolution preserves explicitly configured issue repositories" "$factory_legacy_explicit" \
+  'ZenoWangzy/vecta|ZenoWangzy/vecta|ZenoWangzy/vecta'
 
 channel_defaults=$(env -u ZF_ENGINE_CHANNEL -u ZF_ENGINE_CHANNEL_REMOTE AGENT_HOME="$test_env_root/channel-home" \
   ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$test_env_root/channel-target" \

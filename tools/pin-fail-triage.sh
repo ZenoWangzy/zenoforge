@@ -72,6 +72,7 @@ shorts=$(printf '%.7s ' "${candidates[@]}")
 first_parent=$(git -C "$engine" rev-parse "${candidates[0]}^1" 2>/dev/null || :)
 [[ "$first_parent" == "$pinned" ]] || no_culprit "active pin is not on first-parent history; candidates: $shorts"
 ((${#candidates[@]} <= 5)) || no_culprit "more than five candidates: $shorts"
+evidence=$log pin_source=$log
 culprit=''
 if ((${#candidates[@]} == 1)); then
   if awk '/pin-vecta: refusing pin / { for (i=1; i<=NF; i++) if ($i ~ /^(build_status|check_status)=[0-9]+$/) { split($i,a,"="); if (a[2] != 0) found=1 } } END { exit !found }' "$log" \
@@ -86,15 +87,19 @@ else
     if ((candidate_rc != 0)); then
       case $candidate_rc in 2|75|124|137) no_culprit "candidate ${candidate:0:7} unavailable rc=$candidate_rc; candidates: $shorts" ;; esac
       excluded "$scratch/candidate.log" && no_culprit "candidate ${candidate:0:7} had an excluded refusal; candidates: $shorts"
-      culprit=$candidate
+      culprit=$candidate evidence=$scratch/candidate.log pin_source="pin-vecta output of candidate ${candidate:0:7}"
       break
     fi
   done
 fi
 [[ -n "$culprit" ]] || no_culprit "no failing engine candidate; candidates: $shorts"
+refusal_hit=$(grep -n -F 'pin-vecta: refusing pin' "$evidence" | tail -n 1 || true)
+refusal_no=${refusal_hit%%:*}
+[[ $refusal_no =~ ^[1-9][0-9]*$ ]] || no_culprit "no pin refusal line; candidates: $shorts"
+pin_refusal=$(sed -n "$((refusal_no > 1 ? refusal_no - 1 : 1)),${refusal_no}p" "$evidence")
 (cd "$engine" && ZF_MAIN_RED_REVERT_HOME=${ZF_MAIN_RED_REVERT_HOME:-$home} timeout --kill-after=5 120 bash tools/main-red-revert.sh \
   --culprit "$culprit" --reason "engine pin preparation failed at $culprit" --last-pinned "$pinned" --failed-head "$head" \
-  --workflow "$failure_workflow" --run-id "$failure_run_id" --run-url "$failure_run_url") \
+  --workflow "$failure_workflow" --run-id "$failure_run_id" --run-url "$failure_run_url" --pin-source "$pin_source" --pin-refusal "$pin_refusal") \
   > "$scratch/revert.log" 2>&1 || {
     revert_rc=$?
     cat "$scratch/revert.log"

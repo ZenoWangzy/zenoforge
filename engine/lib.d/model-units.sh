@@ -339,8 +339,8 @@ model_policy_begin_unit() {
   unit_json="$(jq -nc --arg unit "$unit" '$unit')"
   patch="$(jq -nc --arg unit "$unit" --arg step "$initial" '{unit:$unit,step:$step}')"
   filter=".model_policy = (.model_policy // {}) | if (.model_policy.unit // \"\") != $unit_json then .model_policy.history = ((.model_policy.history // []) + (if (.model_policy.unit // \"\") == \"\" then [] else [{unit:.model_policy.unit,step:.model_policy.step,failure:.model_policy.failure,advisor_decision:.model_policy.advisor_decision,completed_at:(now|todate)}] end)) | .model_policy |= del(.active,.failure,.advisor_decision,.resume_stage) | .model_policy += $patch else . end"
-  filter="${filter//\$unit_json/$unit_json}"
-  filter="${filter//\$patch/$patch}"
+  filter="${filter//\$unit_json/"$unit_json"}"
+  filter="${filter//\$patch/"$patch"}"
   state_merge "$n" "$filter"
 }
 
