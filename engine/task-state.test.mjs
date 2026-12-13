@@ -200,6 +200,25 @@ test('resume prints every active task with its latest handoff and decision', () 
   ].join('\n'));
 });
 
+test('resume stops at the byte cap and counts the tasks it left out', () => {
+  const root = join(fresh(), 'task-state');
+  for (let i = 0; i < 40; i += 1) writeTaskRecord(root, task({ id: `task-${1000 + i}`, goal: 'g'.repeat(4000) }));
+  const result = spawnSync(process.execPath, [modulePath, 'resume', root], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(Buffer.byteLength(result.stdout) <= 65536 + 200, `resume printed ${Buffer.byteLength(result.stdout)} bytes`);
+  assert.match(result.stdout, /\n\d+ more active tasks not shown \(resume cap 65536 bytes\)\.\n$/);
+});
+
+test('resume with a run key prints only the tasks that key belongs to', () => {
+  const root = join(fresh(), 'task-state');
+  writeTaskRecord(root, task({ id: 'task-991' }));
+  writeTaskRecord(root, task({ id: 'task-992', goal: 'review deployment' }));
+  const result = spawnSync(process.execPath, [modulePath, 'resume', root, 'task-992-repair'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Active task: task-992\n/);
+  assert.doesNotMatch(result.stdout, /task-991/);
+});
+
 test('resume prints a clear line when the store is empty', () => {
   const root = join(fresh(), 'task-state');
   const result = spawnSync(process.execPath, [modulePath, 'resume', root], { encoding: 'utf8' });

@@ -241,29 +241,45 @@ function latestTaskEvents(root, id) {
   return latest;
 }
 
-export function formatTaskResume(root) {
+export const TASK_RESUME_MAX_BYTES = 65536;
+
+function formatTask(root, task) {
+  const { handoff, decision } = latestTaskEvents(root, task.id);
+  return [
+    `Active task: ${task.id}`,
+    `  goal: ${task.goal}`,
+    `  done-when: ${task.done_when}`,
+    `  owner: ${task.owner}`,
+    `  stage: ${task.stage}`,
+    `  blocker: ${task.blocker}`,
+    `  next step: ${task.next_step}`,
+    `  latest handoff: ${handoff ? `from=${handoff.from}; to=${handoff.to}; reason=${handoff.reason}; next step=${handoff.next_step}` : 'none'}`,
+    `  latest decision: ${decision ? `decision=${decision.decision}; by=${decision.by}; why=${decision.why}` : 'none'}`,
+  ].join('\n');
+}
+
+export function formatTaskResume(root, { key = '', maxBytes = TASK_RESUME_MAX_BYTES } = {}) {
   const tasks = listActiveTasks(root);
   if (!tasks.length) return 'No active tasks.';
-  return tasks.map((task) => {
-    const { handoff, decision } = latestTaskEvents(root, task.id);
-    return [
-      `Active task: ${task.id}`,
-      `  goal: ${task.goal}`,
-      `  done-when: ${task.done_when}`,
-      `  owner: ${task.owner}`,
-      `  stage: ${task.stage}`,
-      `  blocker: ${task.blocker}`,
-      `  next step: ${task.next_step}`,
-      `  latest handoff: ${handoff ? `from=${handoff.from}; to=${handoff.to}; reason=${handoff.reason}; next step=${handoff.next_step}` : 'none'}`,
-      `  latest decision: ${decision ? `decision=${decision.decision}; by=${decision.by}; why=${decision.why}` : 'none'}`,
-    ].join('\n');
-  }).join('\n\n');
+  const own = key ? tasks.filter((task) => key === task.id || key.startsWith(`${task.id}-`)) : [];
+  const candidates = own.length ? own : tasks;
+  const shown = [];
+  let bytes = 0;
+  for (const task of candidates) {
+    const block = formatTask(root, task);
+    const size = Buffer.byteLength(block) + 2;
+    if (bytes + size > maxBytes) break;
+    shown.push(block);
+    bytes += size;
+  }
+  if (shown.length < candidates.length) shown.push(`${candidates.length - shown.length} more active tasks not shown (resume cap ${maxBytes} bytes).`);
+  return shown.join('\n\n');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    const [operation, root] = process.argv.slice(2);
-    if (operation === 'resume') process.stdout.write(`${formatTaskResume(root)}\n`);
+    const [operation, root, key] = process.argv.slice(2);
+    if (operation === 'resume') process.stdout.write(`${formatTaskResume(root, { key })}\n`);
     else {
       const input = JSON.parse(readFileSync(0, 'utf8'));
       if (operation === 'write-transition') process.stdout.write(`${JSON.stringify(writeTransitionRecords(root, input))}\n`);
