@@ -744,7 +744,7 @@
 15	engine/worker-write-guard/node-guard.cjs
 11	engine/worktree-backlog-sweep.sh
 57	engine/worktree-lifecycle.sh
-48	engine/worktree-lifecycle.test.sh
+45	engine/worktree-lifecycle.test.sh
 6	engine/write-guard.sh
 10	engine/zcode-cli-resolver.test.sh
 1	engine/zcode-launch-set.test.sh

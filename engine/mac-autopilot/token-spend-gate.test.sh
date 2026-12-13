@@ -151,7 +151,8 @@ soft_unit() { # id fresh-a fresh-b
 }
 echo "{\"units\":[$(soft_unit issue-2 700000 550000)]}" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"
 [[ "$(token_spend_verdict "$(soft_unit issue-2 700000 499999)")" == ok ]] || fail "1199999 is under the soft line"
-token_spend_gate issue-2 "$(jq -c '.units[0]' "$UNITS")" && fail "1.25M must park" || true
+[[ "$(token_spend_verdict "$(soft_unit issue-2 700000 499999)" 1199999)" == ok ]] || fail "cached 1199999 stays under the soft line"
+token_spend_gate issue-2 "$(jq -c '.units[0]' "$UNITS")" '' 1250000 && fail "1.25M must park" || true
 [[ "$(field issue-2 .stage)" == supervisor-review ]] || fail "soft park goes to supervisor-review: $(field issue-2 .stage)"
 [[ "$(field issue-2 '[.history[] | select(.stage == "token-park")] | length')" == 1 ]] || fail "one token-park event"
 [[ "$(field issue-2 .token_park.class)" == report-gate-loop ]] || fail "class stored: $(field issue-2 .token_park.class)"
@@ -199,7 +200,7 @@ dispatch_supervisor_arbiters
 [[ "$(jq '[.workers[] | select(.unit=="issue-3")] | length' "$WORKERS")" == 0 ]] || fail "a hard-parked unit gets no arbiter run"
 # Hard line also on a unit that never soft-parked (no refill yet).
 jq -cn --argjson a "$(run a.log 2026-11-05T10:00:00Z implement 2400000)" '{units:[{id:"issue-4",stage:"repair-pending",spend_runs:[$a],history:[]}]}' > "$UNITS"
-token_spend_gate issue-4 "$(jq -c '.units[0]' "$UNITS")" && fail "exactly the hard line parks" || true
+token_spend_gate issue-4 "$(jq -c '.units[0]' "$UNITS")" '' 2400000 && fail "exactly the hard line parks" || true
 [[ "$(field issue-4 .parked_reason)" == token-hard-park ]] || fail "straight to the hard park"
 
 hard_unit() { # id issue pr → one unit past the hard line
@@ -271,7 +272,7 @@ PR_HEAD=""; ROUTE_RC=1
 
 # ---- 6. the gate sits in dispatch, ahead of the stop-loss budget ----
 grep -q 'token_spend_gate "$id" "$u" check-only' "$script_dir/scheduler.d/dispatch-queue.sh" || fail "refill must not dispatch past a token line"
-[[ "$(grep -n 'token_spend_gate "\$id" "\$u" ||' "$script_dir/scheduler.d/dispatch-queue.sh" | cut -d: -f1)" -lt "$(grep -n 'budget="$(ticket_budget_reason' "$script_dir/scheduler.d/dispatch-queue.sh" | cut -d: -f1)" ]] \
+[[ "$(grep -n 'dstep token_gate token_spend_gate "\$id" "\$u"' "$script_dir/scheduler.d/dispatch-queue.sh" | head -1 | cut -d: -f1)" -lt "$(grep -n 'budget="$(ticket_budget_reason' "$script_dir/scheduler.d/dispatch-queue.sh" | cut -d: -f1)" ]] \
   || fail "the token gate runs before the stop-loss budget"
 
 # ---- 7. the metric counts parks in 24 h ----
