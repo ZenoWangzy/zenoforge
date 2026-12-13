@@ -293,7 +293,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   fi
   [[ -n "$config_file" ]] || config_file="$( (unset ZF_CONFIG_ROOT; sched_config_file state/verification.json 2>/dev/null) || true)"
   if [[ -z "$config_file" && "$(jqf -r '.verification_skip_logged // false' <<<"$u")" != true ]]; then
-    incident_reason="$(incident_report_gate_reason "$u")"
+    incident_reason="$(incident_report_gate_reason "$u" "" "$dir" "$sha")"
     if [[ -z "$incident_reason" ]]; then
       set_unit "$id" '.verification_skip_logged=true' || return 1
       say "verification: skipped unit=$id (no state/verification.json)"
@@ -305,7 +305,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
     reason="$(decision_log_gate_reason "$u")"
     if [[ -n "$reason" ]]; then gate=decision-log; else
       reason="$(how_why_gate_reason "$u")"
-      if [[ -n "$reason" ]]; then gate='how/why'; else gate='incident report'; reason="$(incident_report_gate_reason "$u")"; fi
+      if [[ -n "$reason" ]]; then gate='how/why'; else gate='incident report'; reason="$(incident_report_gate_reason "$u" "" "$dir" "$sha")"; fi
     fi
     if [[ -n "$reason" ]]; then
       printf '%s check failed: %s\nreport: %s\n' "$gate" "$reason" "$(jqf -r '.implementation_report // .report // empty' <<<"$u")"
