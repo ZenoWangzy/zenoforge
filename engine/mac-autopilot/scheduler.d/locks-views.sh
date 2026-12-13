@@ -454,13 +454,13 @@ rule_entry_apply() {
       fi
       set_unit "$1" "$(hist supervisor-close "supervisor ruling $3: ${4:-see ruling}") | .stage=\"closed\" | .note=$(js "supervisor ruling: ${4:-see ruling}") | del(.parked_reason)" ;;
     reroute) [[ "$(unit_field "$1" .stage)" != closed ]] || { closed_unit_refusal "$1"; return 1; }
-      supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" null ;; # releases blocked_on and moves the unit back to its work stage, parked or not
+      supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: reroute' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;; # releases blocked_on and moves the unit back to its work stage, parked or not
     *) if [[ "$2" == requeue ]]; then
          stage="$(unit_field "$1" .stage)"
          case "$stage" in
-           parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" null ;;
+           parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;;
            closed) rc=0; closed_unit_route "$1" || rc=$?
-             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" null; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
+             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)"; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
            *) echo "rule: $1 is in $stage; use --reroute to move it" >&2; return 1 ;;
          esac
        elif [[ "$2" == approve && "$(unit_field "$1" .stage)" =~ ^(parked|supervisor-review)$ ]]; then # row 983: lands like the arbiter's APPROVE
