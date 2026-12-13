@@ -1745,7 +1745,7 @@ assert_cond "recovery implement gate precedes attempt bump" "$(awk '
   inside && /state_bump_attempts "\$n"/ { if (gate && gate < NR) found=1; inside=0 }
   END { print found ? 1 : 0 }
 ' "$PIPELINE_SRC")"
-assert_cond "advisor batch and release dispatches have memory gates" "$(grep -qF '{ agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0' "$PIPELINE_SRC" \
+assert_cond "advisor batch and release dispatches have memory gates" "$(grep -qF '{ agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0' "$ADVISOR_PIPELINE_SRC" \
   && grep -qF 'if ! agent_memory_floor_allows release; then' "$PIPELINE_SRC" && echo 1 || echo 0)"
 assert_cond "advisor polls gate before dispatch and slot decrement" "$(awk '
   /^advisor_dispatch_pending_job_pool\(\) \{/ { inside=1 }
