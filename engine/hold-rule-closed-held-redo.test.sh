@@ -9,7 +9,7 @@ cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$fixture/sup/autopi/config.
 printf '%s\n' '{"workers":[]}' > "$fixture/sup/autopi/workers.json"
 export ZF_REPO=test/repo REPO=test/repo ZF_REPO_DIR="$fixture/repo" ZF_ENGINE_DIR="$SCRIPT_DIR"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/sup" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/sup/autopi"
-export OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]' AUTOPI_TEST_LIBRARY_ONLY=true AGENT_DRY_RUN=0
+export OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]' AGENT_DRY_RUN=0
 export PATH="$test_env_bin:$PATH"
 cat > "$test_env_bin/gh" <<'EOT'
 #!/usr/bin/env bash
@@ -22,8 +22,8 @@ case "$*" in
   *'/issues/7968/comments?'*|*'/issues/7969/comments?'*) printf '%s\n' '[]' ;;
   *'/issues/7968') printf '%s\n' '{"number":7968,"state":"open","created_at":"2026-12-01T00:00:00Z","labels":[],"assignees":[],"body":""}' ;;
   *'/issues/7969') printf '%s\n' '{"number":7969,"state":"open","created_at":"2026-12-01T00:00:00Z","labels":[],"assignees":[],"body":""}' ;;
-  *'/pulls/8415') printf '%s\n' '{"number":8415,"state":"closed","merged_at":null,"draft":false,"head":{"sha":"1111111111111111111111111111111111111111","ref":"agent/issue-7968"},"base":{"ref":"main"},"labels":[]}' ;;
-  *'/pulls/8416') printf '%s\n' '{"number":8416,"state":"closed","merged_at":null,"draft":false,"head":{"sha":"2222222222222222222222222222222222222222","ref":"agent/issue-7969"},"base":{"ref":"main"},"labels":[]}' ;;
+  *'/pulls/8415') printf 'HTTP/1.1 200 OK\n\n%s\n' '{"number":8415,"state":"closed","merged_at":null,"draft":false,"head":{"sha":"1111111111111111111111111111111111111111","ref":"agent/issue-7968"},"base":{"ref":"main"},"labels":[]}' ;;
+  *'/pulls/8416') printf 'HTTP/1.1 200 OK\n\n%s\n' '{"number":8416,"state":"closed","merged_at":null,"draft":false,"head":{"sha":"2222222222222222222222222222222222222222","ref":"agent/issue-7969"},"base":{"ref":"main"},"labels":[]}' ;;
   *) exit 0 ;;
 esac
 EOT
@@ -42,7 +42,9 @@ check_output="$(hold_rule_cli issue-7968 --requeue --size-waiver 800 --check --a
 [[ "$check_output" == 'would-apply hold.sh --rule issue-7968 --requeue' ]] || { printf 'FAIL: --check output was <%q>\n' "$check_output" >&2; exit 1; }
 jq -e '.state == "on-hold" and .hold.kind == "recut-loop" and .recut_rounds == 3' "$AGENT_HOME/state/7968.json" >/dev/null || { echo 'FAIL: --check changed issue state' >&2; exit 1; }
 jq -e '.units[0].stage == "closed" and .units[0].pr == 8415' "$MAC_AUTOPILOT_RUNTIME_DIR/units.json" >/dev/null || { echo 'FAIL: --check changed the closed unit' >&2; exit 1; }
+export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
+unset AUTOPI_TEST_LIBRARY_ONLY
 route_check_output=''
 rc=0
 route_check_output="$(rule_entry issue-7968 requeue u 'Accept the 800 line rework.' '' 800 repo-owner check true 2>&1)" || rc=$?

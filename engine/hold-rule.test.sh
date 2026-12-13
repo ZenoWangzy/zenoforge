@@ -637,12 +637,12 @@ printf 'ok - hold --rule explains a post-ruling state read failure inside and ou
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
   close_calls="$test_env_root/close-calls"; : > "$close_calls"
   gh() { printf 'gh %s\n' "$*" >> "$close_calls"; case "$*" in *'repos/{owner}/{repo}/pulls/31'*) printf 'HTTP/1.1 200 OK\n\n{"state":"open"}\n' ;; *) return 64 ;; esac; }
-  rc=0; rule_entry issue-30 close u "closing" "" || rc=$?
+  rc=0; rule_entry issue-30 close u "closing" "" "" "" apply false || rc=$?
   [ "$rc" = 0 ] && [ "$(jq -r '.units[]|select(.id=="issue-30")|.stage+"|"+.history[-1].stage+"|"+(.history[-1].result|tostring)+"|"+(has("parked_reason")|tostring)' "$UNITS")" = "closed|supervisor-close|supervisor ruling u: closing|false" ] && [ ! -s "$close_calls" ] || { echo "FAIL: close did not close the unit with a supervisor-close event, or touched GitHub" >&2; cat "$close_calls" >&2; exit 1; }
-  rc=0; rule_entry issue-31 close u "closing" "" > "$test_env_root/close-pr.out" 2>&1 || rc=$?
+  rc=0; rule_entry issue-31 close u "closing" "" "" "" apply false > "$test_env_root/close-pr.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -Fq 'open PR #31' "$test_env_root/close-pr.out" && [ "$(jq -r '.units[]|select(.id=="issue-31")|.stage' "$UNITS")" = supervisor-review ] && [ "$(cat "$close_calls")" = 'gh api -i repos/{owner}/{repo}/pulls/31' ] || { echo "FAIL: close with an open PR was not refused by number, or changed the unit" >&2; cat "$test_env_root/close-pr.out" "$close_calls" >&2; exit 1; }
   jq '(.units[]|select(.id=="issue-31")|.stage) = "implement"' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
-  rc=0; rule_entry issue-31 close u "closing" "" > "$test_env_root/close-implement.out" 2>&1 || rc=$?
+  rc=0; rule_entry issue-31 close u "closing" "" "" "" apply false > "$test_env_root/close-implement.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -Fq 'is in implement; close needs' "$test_env_root/close-implement.out" && [ "$(jq -r '.units[]|select(.id=="issue-31")|.stage' "$UNITS")" = implement ] && [ "$(wc -l < "$close_calls")" = 1 ] || { echo "FAIL: close of an implement unit was not refused by stage, or changed the unit" >&2; cat "$test_env_root/close-implement.out" "$close_calls" >&2; exit 1; }
 )
 printf 'ok - rule_entry close sets a unit closed with a supervisor-close event and refuses an open PR by number\n'
