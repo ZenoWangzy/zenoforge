@@ -196,6 +196,21 @@ def load_unit_summaries(runtime_dir):
     return _load_unique_units(runtime_dir, _unit_summary)
 
 
+def _json_row_needs_more(error, buffer):
+    if error.msg.startswith("Unterminated string starting at"):
+        return True
+    tail = buffer[error.pos:]
+    if error.msg == "Expecting value":
+        return error.pos == len(buffer) or tail == "-" or any(value.startswith(tail) for value in ("true", "false", "null"))
+    if error.msg == "Invalid \\uXXXX escape":
+        return re.fullmatch(r"\\u[0-9a-fA-F]{0,4}", buffer[max(0, error.pos - 1):]) is not None
+    if error.pos == len(buffer):
+        return True
+    if error.msg == "Expecting ',' delimiter":
+        return re.fullmatch(r"(?:\.(?:[0-9]*)?(?:[eE][+-]?)?|[eE][+-]?)", tail) is not None
+    return False
+
+
 def _iter_ledger_units(path, drop_fields=()):
     with open(path, encoding="utf-8") as source:
         buffer = source.read(65536)
@@ -211,6 +226,7 @@ def _iter_ledger_units(path, drop_fields=()):
             return
         buffer = buffer[match.end():]
         position = 0
+        decoder = json.JSONDecoder()
         while True:
             while position < len(buffer) and buffer[position] in " \r\n\t,":
                 position += 1
@@ -226,44 +242,25 @@ def _iter_ledger_units(path, drop_fields=()):
                 return
             if buffer[position] != "{":
                 raise ValueError("invalid unit row")
-            start = position
-            scan = start
-            depth = 0
-            quoted = False
-            escaped = False
-            end = None
-            while end is None:
-                while scan < len(buffer):
-                    char = buffer[scan]
-                    scan += 1
-                    if quoted:
-                        if escaped:
-                            escaped = False
-                        elif char == "\\":
-                            escaped = True
-                        elif char == '"':
-                            quoted = False
-                        continue
-                    if char == '"':
-                        quoted = True
-                    elif char in "[{":
-                        depth += 1
-                    elif char in "]}":
-                        depth -= 1
-                        if depth == 0:
-                            end = scan
-                            break
-                if end is None:
+            while True:
+                try:
+                    unit, end = decoder.raw_decode(buffer, position)
+                    break
+                except json.JSONDecodeError as error:
+                    if not _json_row_needs_more(error, buffer):
+                        raise ValueError("invalid unit row") from error
                     chunk = source.read(65536)
                     if not chunk:
-                        raise ValueError("unterminated unit row")
-                    buffer += chunk
-            unit = json.loads(buffer[start:end])
+                        raise ValueError("unterminated unit row") from error
+                    buffer = buffer[position:] + chunk
+                    position = 0
             if isinstance(unit, dict):
                 for field in drop_fields:
                     unit.pop(field, None)
-            buffer = buffer[end:]
-            position = 0
+            position = end
+            if position >= 65536:
+                buffer = buffer[position:]
+                position = 0
             yield unit
 
 
