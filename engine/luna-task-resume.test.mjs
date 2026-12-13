@@ -144,6 +144,7 @@ test('luna resume stays bounded when many unrelated tasks are active', () => {
     record_type: 'task', id: 'issue-9999', goal: 'resume this issue', done_when: 'issue complete',
     owner: 'worker-9999', stage: 'implement', blocker: 'none', next_step: 'continue current issue',
   });
+  writeFileSync(prompt, 'Issue: #9999\nResume the current task.\n');
   const result = spawnSync('bash', [join(engine, 'bin/luna'), 'zf-issue-n9999-r1', worktree, prompt], {
     encoding: 'utf8', env: { ...env, AGENT_HOME: largeAgentHome, ZF_HOME: largeAgentHome, LUNA_INVOCATION: 'many-tasks' }, timeout: 10000,
   });
