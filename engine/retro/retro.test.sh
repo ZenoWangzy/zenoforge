@@ -17,7 +17,7 @@ jq -e '
     and $candidate.properties.check.additionalProperties == false
     and $candidate.properties.derived_from.type == "array"
     and $candidate.properties.derived_from.items.type == "string"
-    and $candidate.properties.derived_from.uniqueItems == true
+    and ($candidate.properties.derived_from | has("uniqueItems") | not)
     and ($candidate.properties | has("paired_eval") | not)
 ' "$dir/../prompts/retro.schema.json" >/dev/null \
   || { echo 'retro.test.sh: retro schema omits matcher or lineage fields' >&2; exit 1; }
