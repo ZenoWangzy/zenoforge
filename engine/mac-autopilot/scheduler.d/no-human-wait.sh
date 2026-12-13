@@ -311,8 +311,6 @@ supervisor_close_with_hold() { # id token detail decision
 supervisor_cap_second_close() { # id token detail decision
   supervisor_close_with_hold "$@" && supervisor_cap_close_pr "$1" "$2" "$3"
 }
-# Cap-exhausted parks (supervisor_cap_exhausted, reask-exhausted) leave without a human: a head ruling after the park releases it to one arbiter run (the
-# +1 rule); else six hours after the park, the recut default once; a second exhaustion with no ruling closes durably (supervisor_cap_second_close).
 supervisor_cap_exhausted_sweep() { # each tick
   local id at u issue issue_state refusal_reason
   while IFS=$'\t' read -r id at; do

@@ -92,7 +92,6 @@ reconcile_size_recuts() {
         set_unit "$id" "$(hist size-recut-refused "$reconcile_note") | .stage=\"parked\" | .size_recut_pending=true | .note=$(js "$reconcile_note") | $(park_fields state-reconcile 'the issue records at least one recut child ticket')" || continue
       fi
     elif [[ "$(jqf -r '.stage // empty' <<<"$u")" == supervisor-review ]]; then
-      # The arbiter owns a supervisor-review unit: only the completed recut above may move it here.
       continue
     elif jqf -e '.state == "on-hold" or .hold != null' <<<"$state" >/dev/null; then
       hold_note="issue #$issue recut is on hold"

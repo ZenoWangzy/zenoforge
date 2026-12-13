@@ -1575,7 +1575,6 @@ supervisor_cap_close_pr issue-6801 arbitration-cap-again "cap again, no ruling"
 [[ ! -s "$pr_calls" ]] || fail "a PR cited by an open issue (first slice) must stay open: $(cat "$pr_calls")"
 grep -q 'first slice cited by open issue #6900' "$LOG" || fail "the first-slice keep must log one line"
 
-# ---- 行 172c：cap-exhausted 停放也有机械出口：owner 裁决 +1；6 h 无裁决 recut 一次；再次触顶 durable close ----
 cx_hist() { # exhausted-at [extra-json] → arbiter history (4 runs, old) + the cap-exhausted park row + extra rows
   jq -cn --arg at "$1" --argjson extra "${2:-[]}" \
     '[range(4) | {stage:"supervisor-arbiter",result:"dispatched",at:"2026-10-26T00:00:00Z"}]
@@ -1596,7 +1595,6 @@ supervisor_cap_exhausted_sweep
 [[ "$(cx_reason issue-671)" == supervisor-arbitration-cap ]] || fail "an owner ruling after the cap-exhausted park must release it: $(jq -c '.units[0]' "$UNITS")"
 grep -q 'supervisor cap-exhausted unit=issue-671 reason=supervisor-cap-exhausted: released by a head ruling' "$LOG" || fail "the ruling release must log its unit and reason"
 
-# no ruling, six hours: recut default once (the existing recut route; the unit closes on the route)
 echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/672.json"
 : > "$route2"; units "$(cx_unit issue-672 672 "$(cx_hist 2026-10-26T00:00:00Z)")"
 supervisor_cap_exhausted_sweep
@@ -1605,7 +1603,6 @@ supervisor_cap_exhausted_sweep
   || fail "six hours without a ruling must take the recut route once: calls=$(cat "$route2") $(jq -c '.units[0]' "$UNITS")"
 grep -q 'supervisor cap-exhausted unit=issue-672 reason=supervisor-cap-exhausted: six hours without a ruling, recut default once' "$LOG" || fail "the recut exit must log its unit and reason"
 
-# no ruling, six hours, the cap came back after its recut default: durable close with the issue hold
 echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/673.json"
 : > "$hold_calls"
 units "$(cx_unit issue-673 673 "$(cx_hist 2026-10-26T00:00:00Z '[{"stage":"supervisor-cap-default","result":"branch=recut: arbitration cap (4 lifetime dispatches) reached; recut the unit once","at":"2026-10-26T00:01:00Z"}]')")"
