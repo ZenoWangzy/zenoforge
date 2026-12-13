@@ -11,6 +11,49 @@ fail() {
   exit 2
 }
 
+if [[ "${1:-}" == apply-agent-model-overrides ]]; then
+  [[ $# == 3 ]] || { printf 'Usage: %s apply-agent-model-overrides <agents-dir> <override-map>\n' "${0##*/}" >&2; exit 2; }
+  agents_dir=$2
+  override_file=$3
+  [[ -d "$agents_dir" && ! -L "$agents_dir" ]] || fail "pstack agents directory not found: $agents_dir"
+  [[ -f "$override_file" && ! -L "$override_file" ]] || fail "pstack agent model override map not found: $override_file"
+  python3 - "$agents_dir" "$override_file" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+agents_dir = Path(sys.argv[1])
+overrides = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+if not isinstance(overrides, dict):
+    raise SystemExit("pstack agent model overrides must be a JSON object")
+
+for name, model in overrides.items():
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise SystemExit("pstack agent model override names must be agent file names without .md")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", model):
+        raise SystemExit(f"invalid model for pstack agent {name}")
+    agent_file = agents_dir / f"{name}.md"
+    if not agent_file.is_file() or agent_file.is_symlink():
+        raise SystemExit(f"pstack agent model override target is missing: {name}.md")
+    original = agent_file.read_text(encoding="utf-8")
+    if not original.startswith("---\n"):
+        raise SystemExit(f"pstack agent has no frontmatter: {name}.md")
+    marker = original.find("\n---\n", 4)
+    if marker < 0:
+        raise SystemExit(f"pstack agent frontmatter has no closing delimiter: {name}.md")
+    fields = original[4:marker].splitlines()
+    for index, line in enumerate(fields):
+        if re.match(r"^model\s*:", line):
+            fields[index] = f"model: {model}"
+            break
+    else:
+        fields.append(f"model: {model}")
+    agent_file.write_text("---\n" + "\n".join(fields) + "\n---\n" + original[marker + 5:], encoding="utf-8")
+PY
+  exit 0
+fi
+
 [[ $# == 2 ]] || usage
 mode=$1
 target=$2

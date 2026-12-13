@@ -318,6 +318,22 @@ def worker_times(key):
     return round((t1 - t0) / 60, 1), round(max(time.time() - t1, 0) / 60, 1)
 
 
+def luna_hold_reason():
+    hold_home = os.environ.get('AGENT_HOME') or os.environ.get('ZF_HOME') or f'{HOME}/.zenoforge'
+    now = int(time.time())
+    for marker, reason in (
+        ('codex-exhausted-until', 'codex quota hold active'),
+        ('codex-unavailable-until', 'codex unavailable hold active'),
+    ):
+        try:
+            until = int(read(os.path.join(hold_home, marker)).strip())
+        except (OSError, ValueError):
+            continue
+        if until > now:
+            return reason
+    return None
+
+
 def main():
     missing = [name for name, present in (('MC_NEW_DIR', bool(NEW_DIR)), ('MC_REPOS', bool(REPOS))) if not present]
     if missing:
@@ -347,6 +363,12 @@ def main():
     paths = note_paths()
     if not paths:
         flush('no notes found')
+        return 0
+    hold = luna_hold_reason()
+    if hold:
+        print(f'memory-check: Luna held: {hold}; worker not started')
+        log('skipped', 'all', f'Luna held: {hold}; worker not started')
+        flush(f'Luna held: {hold}; worker not started')
         return 0
     bk = backup(sorted(glob.glob(MEM_GLOB)))
     sel = select(paths, checked)
