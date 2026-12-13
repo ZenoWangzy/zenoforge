@@ -386,6 +386,7 @@ printf 'ok - hold.sh --rule usage names report-only requeue wording\n'
   [ "$(unit_body_blockers "$(jq -c '.units[0]' "$UNITS")")" = 5388 ] || { echo "FAIL: reblock did not restore the body blocker" >&2; exit 1; }
 )
 printf 'ok - reroute keeps a dropped body blocker off the unit until reblock names it\n'
+bash "$SCRIPT_DIR/hold-rule-redo-from-main.test.sh"
 # A worker report that blocks on a dropped dependency does not park the unit; one on any other dependency still parks.
 (
   export AUTOPI_TEST_LIBRARY_ONLY=true MAC_AUTOPILOT_ROOT="$test_env_root/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root/sup" MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/sup/autopi"
