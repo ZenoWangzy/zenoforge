@@ -70,14 +70,14 @@ measure_calls() {
   : > "$GH_CALLS"
   : > "$LOG"
   rm -f -- "$A/.dispatch-why"
-  printf 'stale' > "$A/.dispatch-order-metadata"
+  printf 'stale' > "$A/.dispatch-order-metadata.$BASHPID"
   cpu_snapshot || return 1
   cpu_before="$CPU_SAMPLE_MS"
   COUNT_JQF=true dispatch_pending true
   cpu_snapshot || return 1
   cpu_after="$CPU_SAMPLE_MS"
   [[ ! -s "$GH_CALLS" ]] || { printf 'unexpected GitHub calls: %s\n' "$(cat "$GH_CALLS")" >&2; return 1; }
-  [[ ! -e "$A/.dispatch-order-metadata" ]] || { printf 'stale dispatch metadata file remained after dispatch\n' >&2; return 1; }
+  [[ ! -e "$A/.dispatch-order-metadata.$BASHPID" ]] || { printf 'stale dispatch metadata file remained after dispatch\n' >&2; return 1; }
   [[ "$(grep -c '^dispatch why unit=idle-' "$LOG" || true)" == "$n" ]] \
     || { printf 'skip diagnostics missing for %s units\n' "$n" >&2; return 1; }
   grep -Fq 'gate=supervisor-owned' "$LOG" && grep -Fq 'gate=advisor-running' "$LOG" \
@@ -95,6 +95,25 @@ grep -Fq 'dispatch detail steps refill=true' "$LOG" \
   || { printf 'dispatch step timing was not recorded\n' >&2; exit 1; }
 printf 'dispatch-idle-work.test.sh: 8 units=%s jqf calls/%sms CPU; 32 units=%s jqf calls/%sms CPU; gh calls=0\n' \
   "$small_calls" "$small_cpu_ms" "$large_calls" "$large_cpu_ms"
+
+write_units 8
+: > "$LOG"
+rm -f -- "$A/.dispatch-why"
+concurrent_pass=false
+factory_dispatch_record_gate() {
+  [[ "$concurrent_pass" == false ]] || return 0
+  concurrent_pass=true
+  write_units 3
+  ( dispatch_pending true ) > /dev/null 2>&1 || :
+  write_units 8
+}
+dispatch_pending true
+for n in 3 4 5 6 7; do
+  grep -q "^dispatch why unit=idle-$n gate=" "$LOG" || { printf 'a concurrent dispatch pass cut this pass short before idle-%s\n' "$n" >&2; exit 1; }
+done
+awk '/^dispatch why unit=/ && $3 !~ /^unit=idle-[0-9]+$/ {bad=1} END {exit bad}' "$LOG" \
+  || { printf 'a concurrent dispatch pass shifted the row fields\n' >&2; exit 1; }
+factory_dispatch_record_gate() { :; }
 
 CALLS_FILE="$fixture/pass-calls"
 FRESH_TOKEN_CALLS="$fixture/fresh-token-calls"

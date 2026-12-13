@@ -151,6 +151,14 @@ apply_overlay() {
   patch_frontmatter "$skill_file" "$overlay_file"
 }
 
+apply_agent_model_overrides() {
+  local override_file
+  [[ -n "$overlay_dir" ]] || return 0
+  override_file="$overlay_dir/pstack/agent-models.json"
+  [[ -f "$override_file" ]] || return 0
+  "$script_dir/sync-downstream-skills-files.sh" apply-agent-model-overrides "$stage_pstack/agents" "$override_file"
+}
+
 stage_matt=""
 stage_pstack=""
 cleanup() {
@@ -189,6 +197,7 @@ stage_matt=""
 
 stage_pstack="$(mktemp -d "$plugins/.pstack.$$.XXXXXX")"
 cp -RL "$release_dir/engine/vendor/pstack/." "$stage_pstack/"
+apply_agent_model_overrides
 while IFS= read -r skill_file; do
   [[ -f "$skill_file" ]] || continue
   skill="${skill_file%/SKILL.md}"
@@ -226,4 +235,20 @@ for plugin in matt-skills pstack; do
     claude plugin update "$plugin_id" >/dev/null
   fi
 done
+installed_plugins="$(claude plugin list --json)"
+jq -e 'type == "array"' <<< "$installed_plugins" >/dev/null || { echo 'sync-downstream-skills: Claude plugin list was not a JSON array after refresh' >&2; exit 1; }
+stale_pstack_plugins="$(jq -r --arg pin "$pstack_pin" '
+  .[]
+  | select((.id | type) == "string" and (.id | startswith("pstack@")))
+  | select(has("version") and ((.version | type) != "string" or .version != $pin))
+  | [.id, (if (.version | type) == "string" then .version else "(invalid)" end)]
+  | @tsv
+' <<< "$installed_plugins")"
+if [[ -n "$stale_pstack_plugins" ]]; then
+  while IFS=$'\t' read -r plugin_id installed_version; do
+    printf 'sync-downstream-skills: installed pstack plugin %s has version %s; expected pin %s\n' \
+      "$plugin_id" "$installed_version" "$pstack_pin" >&2
+  done <<< "$stale_pstack_plugins"
+  exit 1
+fi
 printf 'sync-downstream-skills: linked shared skills and refreshed Matt skills and pstack at %s\n' "$release_dir"
