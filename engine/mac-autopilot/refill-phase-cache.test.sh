@@ -25,6 +25,12 @@ source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 
 fail() { printf 'refill-phase-cache.test.sh: %s\n' "$*" >&2; exit 1; }
+phase_cache_state() {
+  local phase="$1" fingerprint marker
+  fingerprint="$(refill_phase_cache_inputs "$phase" 2>&1)" || fingerprint=unavailable
+  marker="$(cat "$A/.refill-phase-$phase.fingerprint" 2>/dev/null || printf missing)"
+  printf 'phase-cache-state phase=%s input=%s marker=%s\n' "$phase" "$fingerprint" "$marker" >&2
+}
 
 ROOT="$fixture/repo"
 git -C "$ROOT" init -q
@@ -145,8 +151,22 @@ DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
 A="$cached/autopi" UNITS="$cached/autopi/units.json" UNITS_ARCHIVE="$cached/autopi/units-archive.json" \
   WORKERS="$cached/autopi/workers.json" LOG="$cached/autopi/scheduler.log" DECISIONS="$cached/decisions.log" \
   ALERTS="$cached/alerts/head-watch.alerts" GH_TICK_CALLS_FILE="$cached/autopi/gh-calls.test" run_pair cached
-[[ "$intake_calls" == 2 && "$dep_calls" == 1 ]] || fail "unchanged refill phases ran again (intake=$intake_calls dep=$dep_calls)"
 cached_details="$RUN_METRICS"
+A="$cached/autopi"
+UNITS="$A/units.json"
+UNITS_ARCHIVE="$A/units-archive.json"
+WORKERS="$A/workers.json"
+LOG="$A/scheduler.log"
+DECISIONS="$cached/decisions.log"
+ALERTS="$cached/alerts/head-watch.alerts"
+GH_TICK_CALLS_FILE="$A/gh-calls.test"
+if [[ "$intake_calls" != 2 || "$dep_calls" != 1 ]]; then
+  printf 'phase-cache-counts intake=%s dep=%s details=%s\n' "$intake_calls" "$dep_calls" "$(tr '\n' '|' <<<"$cached_details")" >&2
+  phase_cache_state register_new_issues
+  phase_cache_state dep_snapshot
+  cat "$cached/autopi/.refill-phase-dep_snapshot.result.json" 2>/dev/null >&2 || :
+  fail "unchanged refill phases ran again (intake=$intake_calls dep=$dep_calls)"
+fi
 [[ "$census_reads" == 0 ]] || fail 'phase fingerprinting called tick_prs'
 [[ "${DEP_DELIVERED_CACHE[44]:-}" == 1 ]] || fail 'skipped dependency snapshot did not restore its in-memory decision input'
 [[ "${DEP_DELIVERED_PR[44]:-}" == 'PR #12 merged at abcdef123456' ]] || fail 'skipped dependency snapshot did not restore its merge detail'
@@ -161,14 +181,6 @@ grep -Fq 'register_new_issues:' "$TICK_PHASE_DETAILS" || fail 'intake phase entr
 grep -Fq 'dep_snapshot:' "$TICK_PHASE_DETAILS" || fail 'dependency phase entry is missing'
 grep -Fq 'skipped=unchanged' "$TICK_PHASE_DETAILS" || fail 'unchanged phase entry is missing its skip reason'
 
-A="$cached/autopi"
-UNITS="$A/units.json"
-UNITS_ARCHIVE="$A/units-archive.json"
-WORKERS="$A/workers.json"
-LOG="$A/scheduler.log"
-DECISIONS="$cached/decisions.log"
-ALERTS="$cached/alerts/head-watch.alerts"
-GH_TICK_CALLS_FILE="$A/gh-calls.test"
 mkdir -p "$A/.aged-pr-reservations"
 printf '%s\n' '{"action":"hold"}' > "$A/.aged-pr-reservations/pr-12.json"
 refill_phase_run register_new_issues phase 0 true
