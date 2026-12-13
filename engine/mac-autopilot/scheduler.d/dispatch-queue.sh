@@ -185,7 +185,7 @@ dispatch_cap_tried_save() { # persist this epoch's cap slots; clear it once ever
 }
 dispatch_why_clear() { # unit: it started, so its next skip is news again
   [[ -n "${1:-}" && -n "${DISPATCH_WHY_LAST[$1]:-}" ]] || return 0
-  unset "DISPATCH_WHY_LAST[$1]"; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
+  unset 'DISPATCH_WHY_LAST[$1]'; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
 }
 dispatch_why_load() {
   local unit gate
@@ -204,13 +204,13 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     while IFS=$'\t' read -r unit gate; do [[ -n "$unit" && -n "$gate" ]] && merged[$unit]="$gate"; done < "$A/.dispatch-why"
   fi
   for unit in "${!DISPATCH_WHY_TOUCHED[@]}"; do
-    if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset "merged[$unit]"; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
+    if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset 'merged[$unit]'; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
   done
   for unit in "${!merged[@]}"; do
-    [[ -n "${live_ids[$unit]+x}" ]] || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset 'merged[$unit]'; DISPATCH_WHY_DIRTY=true; }
   done
   for unit in "${!DISPATCH_WHY_LAST[@]}"; do
-    [[ -n "${live_ids[$unit]+x}" ]] || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset 'DISPATCH_WHY_LAST[$unit]'; DISPATCH_WHY_DIRTY=true; }
   done
   [[ "$DISPATCH_WHY_DIRTY" == true ]] || return 0
   for unit in "${!merged[@]}"; do printf '%s\t%s\n' "$unit" "${merged[$unit]}"; done > "$A/.dispatch-why.tmp" \
@@ -321,7 +321,7 @@ dispatch_pending_pass() {
   local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid dispatch_title dispatch_lane dispatch_fresh_tokens
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
-  dispatch_order_metadata_file="$A/.dispatch-order-metadata"
+  dispatch_order_metadata_file="$A/.dispatch-order-metadata.$BASHPID"
   : > "$dispatch_order_metadata_file"
   if [[ -n "$ordered" ]]; then dispatch_order_row_stream "$ordered" > "$dispatch_order_metadata_file" || { rm -f -- "$dispatch_order_metadata_file"; return 1; }; fi
   while IFS= read -r -d '' id \
@@ -841,7 +841,7 @@ $deliver"
         dispatch_if_room "$id" "implement" "implement" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt" "$sha" "$wt" "" "$prompt" "$u" false "$PICK_PROVIDER" "$PICK_HARD" "$PICK_REASON" "$PICK_ROUTE_PROVIDER" || dispatch_rc=$?
         dmark dispatch
-        if (( dispatch_rc == 0 )); then unset "TICK_FOOTPRINT_CAP_TRIED[$id]" "DISPATCH_CAP_TRIED[$id]"; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
+        if (( dispatch_rc == 0 )); then unset 'TICK_FOOTPRINT_CAP_TRIED[$id]' 'DISPATCH_CAP_TRIED[$id]'; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
   done < "$dispatch_order_metadata_file"
   rm -f -- "$dispatch_order_metadata_file"

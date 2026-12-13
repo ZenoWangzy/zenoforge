@@ -111,7 +111,7 @@ hs_candidates() {
   while read -r w; do
     if harvest_worker_alive "$w" && [[ "$1" != true ]]; then continue; fi
     printf '%s:%s\n' "$(jqf -r .pid <<<"$w")" "$(jqf -r .unit <<<"$w")"
-  done < <(jqf -c '.[]' <<<"${2:-[]}" 2>/dev/null)
+  done < <(jqf -c 'sort_by(if .type == "review" or .type == "rereview" then 0 else 1 end) | .[]' <<<"${2:-[]}" 2>/dev/null)
 }
 harvest_station_pass() {
   local key live_due=false last live_every="${AUTOPI_HARVEST_LIVE_SECONDS:-900}" workers_snapshot worker_snapshot unit harvest_this
