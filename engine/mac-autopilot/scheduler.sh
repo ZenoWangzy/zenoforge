@@ -141,6 +141,7 @@ source "$HERE/scheduler.d/park-label-sweep.sh"
 source "$HERE/scheduler.d/orphan-prs.sh"
 source "$HERE/scheduler.d/health-release.sh"
 source "$HERE/scheduler.d/locks-views.sh"
+source "$HERE/scheduler.d/refill-phase-cache.sh"
 RULE_COMMAND=false; [[ "${1:-}" == --rule || "${1:-}" == --rule-check || "${1:-}" == --size-waiver-check ]] && RULE_COMMAND=true; [[ "$RULE_COMMAND" == true ]] || mkdir -p "$A/alerts"
 
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${1:-}" != --refill && "${1:-}" != --ci-admission && "${1:-}" != --merge && "${1:-}" != --harvest-station && "${1:-}" != --dispatch-station && "${1:-}" != --existing-walk && "${1:-}" != --intake-judge && "${1:-}" != --release-deps && "${1:-}" != --tick-step && "${1:-}" != --rule && "${1:-}" != --rule-check && "${1:-}" != --size-waiver-check ]]; then
@@ -427,6 +428,7 @@ HOTPATCH_REVIEW_RULE='
 
 POLICY_SCRIPT="${AUTOPILOT_POLICY_SCRIPT:-$ROOT/scripts/branch-delivery-policy.mjs}"
 declare -A DEP_DELIVERED_CACHE=()
+declare -A DEP_DELIVERED_PR=()
 
 # ---------- 1c. 卡住任务处置（#4371）：消费 f8（#4366）的在制品年龄信号 ----------
 # 检测归 f8：flow.wip_age_stage_p90_hours 越过阈值（UNHEALTHY）时，scorecard 的
@@ -606,12 +608,12 @@ run_issue_intake_phases() {
 run_refill_intake_dispatch_phases() {
   # Dispatch first: a refill exists to fill free slots, and 8 of the 33 refill kills of 2026-11-06/07 died in the merge pass that
   # used to run in front of it, so those refills dispatched nothing. The merge pass and intake run on the time left.
-  step_timed dep_snapshot dep_delivered_snapshot # release_dependency_blocks fills this on a full tick; the body gate reads it on both
+  refill_phase_run dep_snapshot step_timed dep_delivered_snapshot
   step_timed record_run_spend record_run_spend || : # the gate in dispatch_pending reads spend_runs; a refill used to dispatch on whatever the last full tick left
   dispatch_station_fresh || phase dispatch_pending true
   paused_midrun "refill merge" || { phase refill_merge_pass; tick_prs_changed; } # a merge changes the PRs intake reads next
   INTAKE_ADDED=0
-  phase register_new_issues 0 true || say "refill intake failed; continuing to dispatch"
+  refill_phase_run register_new_issues phase 0 true || say "refill intake failed; continuing to dispatch"
   # A pass started this late meets the 300s kill, and the next refill dispatches what intake added.
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
