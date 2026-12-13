@@ -9,6 +9,7 @@ import threading
 import time
 
 import dashboard_budget
+import dashboard_payload
 
 
 def dashboard_input_fingerprint(scheduler, scheduler_fingerprint):
@@ -21,7 +22,7 @@ def dashboard_input_fingerprint(scheduler, scheduler_fingerprint):
     paths.extend(os.path.join(runtime, name) for name in (
         "units.json", "units-archive.json", "workers.json", "config.json", "release.json", "budget.json",
         "node-health.json", "release-train.json", "pr-run-snapshot.json", "ci-spend.json",
-        "station-health.json",
+        "station-health.json", "dashboard-trends.json",
     ))
     paths.extend(glob.glob(os.path.join(runtime, "alerts", "*.md")))
     paths.extend(glob.glob(os.path.join(supervisor, "*.worker.log")))
@@ -67,7 +68,7 @@ def cached_dashboard_inputs(marker, fingerprint, output, now):
         with open(marker, encoding="utf-8") as source:
             state = json.load(source)
         age = now - float(state["rendered_at"])
-        return state["fingerprint"] == fingerprint and 0 <= age < 300
+        return state["fingerprint"] == fingerprint and 0 <= age < 300 and dashboard_payload.dashboard_assets_present(output)
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
@@ -163,8 +164,10 @@ def run_mode(mode, limit, scheduler):
     if rc == 0 and mode == "dashboard" and inputs:
         try:
             output_after = os.stat(output)
-            if output_before is None or (output_before.st_mtime_ns, output_before.st_ino) != (output_after.st_mtime_ns, output_after.st_ino):
-                remember_dashboard_inputs(marker, inputs)
+            changed = output_before is None or (output_before.st_mtime_ns, output_before.st_ino) != (output_after.st_mtime_ns, output_after.st_ino)
+            if changed and dashboard_payload.dashboard_assets_present(output):
+                latest_inputs = dashboard_input_fingerprint(scheduler, fingerprint)
+                remember_dashboard_inputs(marker, latest_inputs or inputs)
         except OSError as error:
             log(f"event=input-cache-failed error={error}")
     log(f"event=end rc={rc} mode={mode}")

@@ -3,13 +3,31 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+dashboard_data() { python3 "$script_dir/dashboard-test-data.py" "$1"; }
+dashboard_manifest() { sed 's/^window.DASH=//; s/;$//' "$1"; }
 fixture="$test_env_root/dashboard-views"
 mkdir -p "$fixture/live" "$fixture/state"
-cp "$script_dir/dashboard_views.py" "$script_dir/dashboard_budget.py" "$fixture/live/"
+cp "$script_dir/dashboard_views.py" "$script_dir/dashboard_budget.py" "$script_dir/dashboard_payload.py" "$script_dir/dashboard_overview.py" "$fixture/live/"
+cat > "$fixture/live/publish.py" <<'PY'
+import os
+import sys
+import time
+
+import dashboard_overview
+import dashboard_payload
+
+now = time.time()
+generated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+data = {"generated": generated, "repo": "owner/repo", "partial": False,
+        "units": [{"id": os.environ.get("DV_UNIT_ID", "normal")}], "workers": [],
+        "overview": {"generated": generated, "status": "ok", "status_label": "正常", "signals": [], "attention": []}}
+data["overview"] = dashboard_overview.build_overview(data, {}, now)
+dashboard_payload.publish_dashboard(data, sys.argv[1])
+PY
 cat > "$fixture/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
 case "$DV_CASE" in
-  normal) printf 'scheduler %s\n' "$*"; printf 'window.DASH={};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" ;;
+  normal) printf 'scheduler %s\n' "$*"; python3 "$(dirname "$0")/publish.py" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" ;;
   failed) echo 'scheduler failed'; exit 2 ;;
   stalled) trap 'echo Terminated; exit 143' TERM; sleep 30 & wait ;;
   delayed) sleep 5; exec python3 "$(dirname "$0")/generator.py" ;;
@@ -75,7 +93,8 @@ grep -q 'scheduler --views dashboard' "$A/views.log" \
 grep -q 'scheduler --views health' "$A/views.log" \
   || { echo 'the full views launch did not run a separately bounded health step' >&2; exit 1; }
 
-printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+DV_UNIT_ID=previous python3 "$LIVE/publish.py" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+previous_details_at="$(dashboard_manifest "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -r '.details_generated_at')"
 : > "$A/views.log"
 export DV_CASE=failed
 printf '{"units":[{"id":"failed"}]}\n' > "$A/units.json"
@@ -83,11 +102,13 @@ DASH_NEXT=0
 launch_dashboard_views
 rc=0; wait "$!" || rc=$?
 [[ "$rc" == 2 ]] || { echo "failed views returned $rc" >&2; exit 1; }
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
-  '.partial == true and .units[0].id == "previous"' >/dev/null \
-  || { echo 'a failed scheduler did not publish a partial snapshot' >&2; exit 1; }
+dashboard_manifest "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.partial == true and .overview.status == "partial"' >/dev/null \
+  && dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units[0].id == "previous"' >/dev/null \
+  || { echo 'a failed scheduler did not preserve the previous detail snapshot as partial' >&2; exit 1; }
+dashboard_manifest "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg details "$previous_details_at" '.details_generated_at == $details' >/dev/null \
+  || { echo 'a failed scheduler marked the previous detail snapshot as current' >&2; exit 1; }
 
-printf 'window.DASH={"units":[{"id":"previous"}],"partial":false};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+DV_UNIT_ID=previous python3 "$LIVE/publish.py" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
 export DV_CASE=stalled AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=4
 printf '{"units":[{"id":"stalled"}]}\n' > "$A/units.json"
@@ -95,9 +116,9 @@ DASH_NEXT=0
 launch_dashboard_views
 rc=0; wait "$!" || rc=$?
 [[ "$rc" == 124 ]] || { echo "stalled views returned $rc" >&2; exit 1; }
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
-  '.partial == true and .units[0].id == "previous"' >/dev/null \
-  || { echo 'a stalled scheduler did not publish the previous snapshot as partial' >&2; exit 1; }
+dashboard_manifest "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.partial == true and .overview.status == "partial"' >/dev/null \
+  && dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units[0].id == "previous"' >/dev/null \
+  || { echo 'a stalled scheduler did not preserve the previous detail snapshot as partial' >&2; exit 1; }
 partial_line="$(grep -n 'event=partial' "$A/views.log" | head -1 | cut -d: -f1)"
 term_line="$(grep -n 'Terminated' "$A/views.log" | head -1 | cut -d: -f1)"
 [[ -n "$partial_line" && -n "$term_line" && "$partial_line" -lt "$term_line" ]] \
@@ -121,7 +142,7 @@ if (!warningChips.includes("目标繁忙，下一班"))
   throw new Error(`deferred-busy chip is not target-neutral and warning styled: ${warningChips.join(", ")}`);
 JS
 
-printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+DV_UNIT_ID=previous python3 "$LIVE/publish.py" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
 export DV_CASE=delayed AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=8
 printf '{"units":[{"id":"delayed"}]}\n' > "$A/units.json"
@@ -129,9 +150,9 @@ DASH_NEXT=0
 launch_dashboard_views
 rc=0; wait "$!" || rc=$?
 [[ "$rc" == 124 ]] || { echo "delayed generator returned $rc" >&2; exit 1; }
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
-  '.partial == true and .units[0].id == "collected"' >/dev/null \
-  || { echo 'scheduler startup was excluded from the generator budget' >&2; exit 1; }
+dashboard_manifest "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.partial == true and .overview.status == "partial"' >/dev/null \
+  && dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units[0].id == "previous"' >/dev/null \
+  || { echo 'a delayed generator replaced the last complete detail snapshot' >&2; exit 1; }
 if grep -q 'event=killed' "$A/views.log"; then
   echo 'the generator did not publish its collected sections before the outer deadline' >&2; exit 1
 fi

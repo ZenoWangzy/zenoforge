@@ -2,7 +2,31 @@
   "engine/related-tests.d/dashboard-data-size.json": ["engine/focused-test-paths.test.mjs"],
   "engine/mac-autopilot/dashboard_payload.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
   "engine/mac-autopilot/dashboard_payload.test.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard_overview.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard_overview.test.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard_trends.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard_trends.test.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
   "engine/mac-autopilot/dashboard_rollouts.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
   "engine/mac-autopilot/traffic_trend.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard-test-data.py": [
+    "engine/mac-autopilot/dashboard-front.test.sh",
+    "engine/mac-autopilot/dashboard-views.test.sh",
+    "engine/mac-autopilot/models-shape.test.sh",
+    "engine/mac-autopilot/scheduler.test.sh",
+    "engine/mac-autopilot/worker_cost.test.sh"
+  ],
+  "engine/mac-autopilot/dashboard_budget.py": ["engine/mac-autopilot/dashboard-views.test.sh", "engine/mac-autopilot/dashboard-front.test.sh"],
+  "engine/mac-autopilot/dashboard_views.py": ["engine/mac-autopilot/dashboard-views.test.sh"],
+  "engine/mac-autopilot/gen_dashboard.py": [
+    "engine/mac-autopilot/dashboard-front.test.sh",
+    "engine/mac-autopilot/models-shape.test.sh",
+    "engine/mac-autopilot/scheduler.test.sh",
+    "engine/mac-autopilot/worker_cost.test.sh"
+  ],
+  "engine/mac-autopilot/dashboard.html": [
+    "engine/mac-autopilot/dashboard-visual.test.mjs",
+    "engine/mac-autopilot/dashboard-attention.test.sh",
+    "engine/mac-autopilot/dashboard-modules.test.sh"
+  ],
   "engine/mac-autopilot/ledger_history.test.py": ["engine/mac-autopilot/ledger_history.test.sh"]
 }

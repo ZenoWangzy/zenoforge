@@ -3,7 +3,7 @@
 import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, dashboard_rollouts, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow, dashboard_targets, dashboard_payload
+import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, dashboard_rollouts, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow, dashboard_targets, dashboard_payload, dashboard_overview, dashboard_trends
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
@@ -286,7 +286,7 @@ def gh_lines(args):
         values = [json.loads(line) for line in out.splitlines() if line.strip()]
         return [value for value in values if isinstance(value, dict)]
     except Exception:
-        return []
+        return None
 
 # 在岗员工此刻在做什么：codex 日志里最后一段 "codex" 自述 + 最后一条 exec 命令。
 def activity_of(log):
@@ -401,7 +401,7 @@ prs_merged_today = gh_lines(["api", "search/issues", "-X", "GET", "-f",
                              "-f", "per_page=100", "--paginate",
                              "--jq", ".items[] | {number, mergedAt:.closed_at}"])
 merged_today = [p["number"] for p in prs_merged_today
-                if session_date_of(p.get("mergedAt")) == today_text]
+                if session_date_of(p.get("mergedAt")) == today_text] if prs_merged_today is not None else None
 needs_triage = sum(1 for i in issues_open if any(l.get("name") == "needs-triage" for l in i.get("labels", [])))
 
 # ---- suites / CI 门禁 ----
@@ -1155,6 +1155,7 @@ data = {
         "main_head": subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
                       capture_output=True, text=True, timeout=10).stdout.strip(),
     },
+    "ci_runs": {"main": snapshot_section("main_runs", "CI")},
     "funnel": funnel,
     "efficiency": {
         "review_first_pass": first_pass, "review_sent_back": rc,
@@ -1182,8 +1183,8 @@ data = {
     # One source of standards: node_health.py writes the scorecard, meanings and work-order bounds each tick.
     "standards": {**dashboard_source_freshness.annotate_standards(read_json(f"{A}/node-health.json") or {}, source_freshness), "paused": dashboard_pause, "fetched_at": source_freshness["node_health"]["fetched_at"], "freshness_window_s": source_freshness["node_health"]["window_s"], "stale": source_freshness["node_health"]["stale"]},
 }
-# Write then rename: the page re-reads this file every 30 s, and an in-place write let it catch a half-written file.
-data = dashboard_payload.compact_dashboard(data)
-with open(dashboard_output + ".tmp", "w") as out:
-    out.write("window.DASH=" + json.dumps(data, ensure_ascii=False) + ";")
-os.replace(dashboard_output + ".tmp", dashboard_output)
+dashboard_now_epoch = time.time()
+dashboard_history = dashboard_trends.record(os.path.join(A, "dashboard-trends.json"),
+    dashboard_overview.trend_samples(data), dashboard_now_epoch, 3600, 14)
+data["overview"] = dashboard_overview.build_overview(data, dashboard_history, dashboard_now_epoch)
+dashboard_payload.publish_dashboard(data, dashboard_output)
