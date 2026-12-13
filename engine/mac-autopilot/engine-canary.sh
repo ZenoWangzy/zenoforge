@@ -276,12 +276,14 @@ record_swap() {
     --arg new_engine_target "$new_engine_target" --arg old_autopi_target "$old_autopi_target" \
     --arg new_autopi_target "$new_autopi_target" --argjson canary_ticks "$ticks" \
     --argjson baseline_signatures "$baseline" --argjson baseline_ticks "$count" \
+    --argjson min_baseline_ticks "$min_baseline_ticks" \
     --argjson pack_change "$pack_change" \
     --argjson scheduler_offset "$(file_bytes "$SCHED_LOG")" --argjson loop_offset "$(file_bytes "$LOOP_LOG")" \
     '{old_id:$old_id,new_id:$new_id,swapped_at:$swapped_at,pin_live_at:$swapped_at,generation:$generation,
       old_engine_target:$old_engine_target,new_engine_target:$new_engine_target,
       old_autopi_target:$old_autopi_target,new_autopi_target:$new_autopi_target,
       canary_ticks:$canary_ticks,remaining_ticks:$canary_ticks,baseline_ticks:$baseline_ticks,
+      min_baseline_ticks:$min_baseline_ticks,
       baseline_signatures:$baseline_signatures,scheduler_offset:$scheduler_offset,loop_offset:$loop_offset,
       pack_change:$pack_change,hold_evidence:[],held_timeout_signatures:[],host_hold_logged_signatures:[],
       rollback_evidence:null,host_load:null,
@@ -320,10 +322,56 @@ hold_timeout() { # signature, host-condition JSON, host-load|data-only
   mv -f -- "$tmp" "$STATE"
 }
 
+hold_insufficient_baseline() {
+  local signature="$1" at baseline_ticks minimum_baseline_ticks log_once=0 tmp
+  at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  baseline_ticks="$(jq -r '.baseline_ticks // 0' "$STATE")"
+  minimum_baseline_ticks="$(jq -r '.min_baseline_ticks // 2' "$STATE")"
+  if ! jq -e --arg signature "$signature" \
+    'any(.hold_evidence[]?; .reason == "insufficient-baseline" and .signature == $signature)' "$STATE" >/dev/null; then
+    log_once=1
+  fi
+  if (( log_once )); then
+    scheduler_log_append "$SCHED_LOG" "[$at] CANARY-HOLD insufficient baseline old-engine ticks $baseline_ticks/$minimum_baseline_ticks on $signature"
+  fi
+  tmp="$(mktemp "$VERSIONS/.swap-record.XXXXXX")"
+  jq --arg signature "$signature" --arg at "$at" \
+    --argjson baseline_ticks "$baseline_ticks" --argjson minimum_baseline_ticks "$minimum_baseline_ticks" \
+    --argjson scheduler_offset "$(file_bytes "$SCHED_LOG")" --argjson loop_offset "$(file_bytes "$LOOP_LOG")" \
+    'if any(.hold_evidence[]?; .reason == "insufficient-baseline" and .signature == $signature) then .
+     else .hold_evidence = ((.hold_evidence // []) + [{action:"held-insufficient-baseline",signature:$signature,
+       observed_at:$at,reason:"insufficient-baseline",baseline_ticks:$baseline_ticks,
+       minimum_baseline_ticks:$minimum_baseline_ticks}]) end
+     | .status="held-insufficient-baseline" | .scheduler_offset=$scheduler_offset | .loop_offset=$loop_offset' \
+    "$STATE" > "$tmp"
+  mv -f -- "$tmp" "$STATE"
+}
+
+hold_old_engine_config() {
+  local old_id="$1" new_id="$2" signature="$3" at log_once=0 tmp
+  at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if ! jq -e --arg old_id "$old_id" \
+    'any(.hold_evidence[]?; .reason == "rollback-target-config-unreadable" and .old_id == $old_id)' "$STATE" >/dev/null; then
+    log_once=1
+  fi
+  if (( log_once )); then
+    scheduler_log_append "$SCHED_LOG" "[$at] CANARY-HOLD rollback target $old_id failed engine-sync --check; staying on $new_id"
+  fi
+  tmp="$(mktemp "$VERSIONS/.swap-record.XXXXXX")"
+  jq --arg old_id "$old_id" --arg new_id "$new_id" --arg signature "$signature" --arg at "$at" \
+    --argjson scheduler_offset "$(file_bytes "$SCHED_LOG")" --argjson loop_offset "$(file_bytes "$LOOP_LOG")" \
+    'if any(.hold_evidence[]?; .reason == "rollback-target-config-unreadable" and .old_id == $old_id) then .
+     else .hold_evidence = ((.hold_evidence // []) + [{action:"held-old-engine-config",reason:"rollback-target-config-unreadable",
+       old_id:$old_id,new_id:$new_id,signature:$signature,observed_at:$at}]) end
+     | .status="held-old-engine-config" | .scheduler_offset=$scheduler_offset | .loop_offset=$loop_offset' \
+    "$STATE" > "$tmp"
+  mv -f -- "$tmp" "$STATE"
+}
+
 tick_begin() {
   local state_generation='' engine_id='' autopi_target autopi_id
   if [[ -r "$STATE" ]]; then
-    state_generation="$(jq -r 'select(.status == "pending" or .status == "held-host-load" or .status == "held-data-only") | .generation // empty' "$STATE" 2>/dev/null || true)"
+    state_generation="$(jq -r 'select(.status == "pending" or .status == "held-host-load" or .status == "held-data-only" or .status == "held-insufficient-baseline" or .status == "held-old-engine-config") | .generation // empty' "$STATE" 2>/dev/null || true)"
   fi
   engine_id="$(live_engine_id)"
   autopi_target="$(log_target "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live")"
@@ -343,7 +391,7 @@ tick_begin() {
 rollback() { # first new signature
   local signature="$1" evidence="$2" old_id new_id old_engine_target new_engine_target old_autopi_target new_autopi_target
   local engine_link="$AGENT_HOME/engine-live" autopi_link="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
-  local log_line at old_engine_dir marker tmp
+  local log_line at old_engine_dir old_version_dir marker tmp
   old_id="$(jq -r '.old_id' "$STATE")"; new_id="$(jq -r '.new_id' "$STATE")"
   old_engine_target="$(jq -r '.old_engine_target' "$STATE")"
   new_engine_target="$(jq -r '.new_engine_target' "$STATE")"
@@ -354,6 +402,16 @@ rollback() { # first new signature
     echo "engine-canary: cannot roll back $new_id: previous live links were not recorded" >&2
     return 1
   }
+  old_engine_dir="$old_engine_target"
+  [[ "$old_engine_dir" == /* ]] || old_engine_dir="$AGENT_HOME/$old_engine_dir"
+  old_engine_dir="$(readlink -e -- "$old_engine_dir" 2>/dev/null || true)"
+  old_version_dir="$(dirname -- "$old_engine_dir")"
+  if [[ -z "$old_engine_dir" || ! -x "$old_engine_dir/engine-sync.sh" ]] || \
+    ! env ZF_ENGINE_DIR="$old_engine_dir" ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" \
+      "$old_engine_dir/engine-sync.sh" --check "$old_version_dir" >/dev/null 2>&1; then
+    hold_old_engine_config "$old_id" "$new_id" "$signature"
+    return 0
+  fi
   atomic_link_replace "$engine_link" "$old_engine_target"
   atomic_link_replace "$autopi_link" "$old_autopi_target"
   marker="$VERSIONS/.failed-$new_id"
@@ -422,7 +480,7 @@ tick_complete() {
     current_generation="$(jq -r '.generation // empty' "$STATE" 2>/dev/null || true)"
     new_id="$(jq -r '.new_id // empty' "$STATE" 2>/dev/null || true)"
     new_autopi_target="$(jq -r '.new_autopi_target // empty' "$STATE" 2>/dev/null || true)"
-    if [[ ( "$status" == pending || "$status" == held-host-load || "$status" == held-data-only ) &&
+    if [[ ( "$status" == pending || "$status" == held-host-load || "$status" == held-data-only || "$status" == held-insufficient-baseline || "$status" == held-old-engine-config ) &&
       -n "$start_generation" && "$start_generation" == "$current_generation" &&
       "$start_engine_id" == "$new_id" && "$current_id" == "$new_id" &&
       "$start_autopi_target" == "$new_autopi_target" && "$start_autopi_id" == "$new_id" ]]; then
@@ -434,7 +492,10 @@ tick_complete() {
         fi
       done < "$tmpdir/signatures"
       if [[ -n "$first_new" ]]; then
-        if [[ "$first_new" == REFILL-TIMEOUT || "$first_new" == TICK-TIMEOUT || "$first_new" == 'no tick done within tick limit' ]]; then
+        if jq -e '(.baseline_ticks // 0) < (.min_baseline_ticks // 2)' "$STATE" >/dev/null; then
+          hold_insufficient_baseline "$first_new"
+          held=1
+        elif [[ "$first_new" == REFILL-TIMEOUT || "$first_new" == TICK-TIMEOUT || "$first_new" == 'no tick done within tick limit' ]]; then
           decision_host="$(canary_host_conditions)"
           if jq -e '.overloaded' <<<"$decision_host" >/dev/null; then
             hold_timeout "$first_new" "$decision_host" host-load

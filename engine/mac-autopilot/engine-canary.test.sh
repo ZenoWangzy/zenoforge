@@ -24,6 +24,11 @@ make_swap() { # fixture name old id new id
   cat > "$CF_AGENT/engine-versions/$old_id/engine/lib.sh" <<'LIB'
 supervisor_inbox_append_once() { printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"; }
 LIB
+  cat > "$CF_AGENT/engine-versions/$old_id/engine/engine-sync.sh" <<'CHECK'
+#!/usr/bin/env bash
+[[ "$#" == 2 && "$1" == --check && -d "$2" ]]
+CHECK
+  chmod +x "$CF_AGENT/engine-versions/$old_id/engine/engine-sync.sh"
   ln -s "$CF_AGENT/engine-versions/$new_id/engine" "$CF_AGENT/engine-live"
   ln -s "$CF_AGENT/engine-versions/$new_id/engine/mac-autopilot" "$CF_SUP/autopi-live"
   printf '{"engine":{"canary_ticks":2}}\n' > "$CF_RUNTIME/config.json"
@@ -44,6 +49,13 @@ record_swap() {
   canary record-swap "$CF_OLD_ID" "$CF_NEW_ID" \
     "$CF_AGENT/engine-versions/$CF_OLD_ID/engine" "$CF_AGENT/engine-versions/$CF_NEW_ID/engine" \
     "$CF_AGENT/engine-versions/$CF_OLD_ID/engine/mac-autopilot" "$CF_AGENT/engine-versions/$CF_NEW_ID/engine/mac-autopilot"
+}
+
+seed_old_baseline() {
+  local history="$CF_AGENT/engine-versions/.canary-ticks.jsonl" stamp
+  stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '{"engine_id":"%s","completed_at":"%s","signatures":["OLD-BASELINE-A"]}\n' "$CF_OLD_ID" "$stamp" >> "$history"
+  printf '{"engine_id":"%s","completed_at":"%s","signatures":["OLD-BASELINE-B"]}\n' "$CF_OLD_ID" "$stamp" >> "$history"
 }
 
 write_load() { # load5 psi-full-avg60
@@ -80,6 +92,7 @@ IFS= read -r -t 1 retained_input <&"$canary_input" || fail 'canary consumed call
 exec {canary_input}>&-
 
 make_swap high-load old new
+seed_old_baseline
 record_swap
 write_load 30.00 0.00
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
@@ -91,6 +104,7 @@ grep -Fq 'CANARY-HOLD host load 30.00/12 on REFILL-TIMEOUT' "$CF_RUNTIME/schedul
 
 # Full memory pressure at the threshold also holds a timeout when CPU load is low.
 make_swap high-memory-pressure old new
+seed_old_baseline
 record_swap
 write_load 5.00 10.00
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
@@ -99,6 +113,7 @@ tick 'REFILL-TIMEOUT refill tick killed after 300s'
 
 # The same novel timeout at load 5 remains an immediate rollback.
 make_swap low-load old new
+seed_old_baseline
 record_swap
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
 [[ "$(live_engine)" == "$CF_AGENT/engine-versions/old/engine" ]] || fail 'low-load timeout did not roll back'
@@ -121,6 +136,7 @@ git -C "$CF_TARGET" commit -qm new-pack
 new_pack_ref="$(git -C "$CF_TARGET" rev-parse HEAD)"
 printf 'pack_sha=%s:.zenoforge/build/pack\n' "$old_pack_ref" > "$CF_AGENT/engine-versions/samebase-oldpack/BUILD-INFO"
 printf 'pack_sha=%s:.zenoforge/build/pack\n' "$new_pack_ref" > "$CF_AGENT/engine-versions/samebase-newpack/BUILD-INFO"
+seed_old_baseline
 record_swap
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
 [[ "$(live_engine)" == "$CF_AGENT/engine-versions/samebase-newpack/engine" ]] || fail 'data-only timeout rolled back the swap'
@@ -128,6 +144,7 @@ tick 'REFILL-TIMEOUT refill tick killed after 300s'
 
 # After a host hold, a repeat after load recovers is evidence against the swap and rolls it back.
 make_swap hold-then-repeat old new
+seed_old_baseline
 record_swap
 write_load 30.00 0.00
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
@@ -145,6 +162,45 @@ record_swap
   || fail 'four-hour-old timeout was not added to a thin baseline'
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
 [[ "$(live_engine)" == "$CF_AGENT/engine-versions/new/engine" ]] || fail 'chronic four-hour-old timeout rolled back the swap'
+
+make_swap insufficient-baseline old new
+record_swap
+tick 'jqf error (rc=2) in harvest_workers'
+[[ "$(live_engine)" == "$CF_AGENT/engine-versions/new/engine" ]] || fail 'new signature rolled back without enough old-engine baseline ticks'
+[[ "$(jq -r '.status' "$CF_AGENT/engine-versions/.swap-record.json")" == held-insufficient-baseline ]] \
+  || fail 'insufficient old-engine baseline did not hold the canary'
+[[ "$(jq -r '.hold_evidence[-1].baseline_ticks' "$CF_AGENT/engine-versions/.swap-record.json")" == 0 ]] \
+  || fail 'insufficient-baseline hold did not record the old-engine tick count'
+grep -Fq 'CANARY-HOLD insufficient baseline old-engine ticks 0/2' "$CF_RUNTIME/scheduler.log" \
+  || fail 'insufficient-baseline hold did not alert in the scheduler log'
+
+make_swap unreadable-rollback-target old new
+seed_old_baseline
+record_swap
+cp "$here/../ci-target-config.mjs" "$CF_AGENT/engine-versions/old/engine/ci-target-config.mjs"
+cp "$here/../pack-dir.mjs" "$CF_AGENT/engine-versions/old/engine/pack-dir.mjs"
+printf 'ZF_CI_RUNNER_PREFIX=canary-ci\nZF_CI_RUNNER_USER=canary-runner\n' > "$CF_AGENT/engine.env"
+cat > "$CF_AGENT/engine-versions/old/engine/engine-sync.sh" <<'CHECK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$AGENT_HOME/old-engine-check.args"
+printf '%s\n' "${ZF_REPO_DIR:-}" > "$AGENT_HOME/old-engine-check.repo"
+printf '%s\n' "${ZF_ENGINE_DIR:-}" > "$AGENT_HOME/old-engine-check.engine"
+env -u ZF_CI_SUITES_LANE node "$ZF_ENGINE_DIR/ci-target-config.mjs" --check-required "$AGENT_HOME/engine.env" "$ZF_ENGINE_DIR/deploy.env"
+CHECK
+chmod +x "$CF_AGENT/engine-versions/old/engine/engine-sync.sh"
+tick 'jqf error (rc=2) in harvest_workers'
+[[ -s "$CF_AGENT/old-engine-check.args" ]] || fail 'canary did not check the old engine before rollback'
+[[ "$(cat "$CF_AGENT/old-engine-check.args")" == "--check $CF_AGENT/engine-versions/old" ]] \
+  || fail 'old-engine check did not use the engine-sync check interface'
+[[ "$(cat "$CF_AGENT/old-engine-check.repo")" == "$CF_TARGET" ]] || fail 'old-engine check did not read the current target config'
+[[ "$(cat "$CF_AGENT/old-engine-check.engine")" == "$CF_AGENT/engine-versions/old/engine" ]] \
+  || fail 'old-engine check did not run with the rollback engine'
+[[ "$(live_engine)" == "$CF_AGENT/engine-versions/new/engine" ]] || fail 'unreadable rollback target replaced the live engine'
+[[ ! -e "$CF_AGENT/engine-versions/.failed-new" ]] || fail 'unreadable rollback target marked the new engine failed'
+[[ "$(jq -r '.status' "$CF_AGENT/engine-versions/.swap-record.json")" == held-old-engine-config ]] \
+  || fail 'unreadable rollback target did not hold the canary'
+grep -Fq 'CANARY-HOLD rollback target old failed engine-sync --check' "$CF_RUNTIME/scheduler.log" \
+  || fail 'unreadable rollback target did not alert in the scheduler log'
 
 make_swap bounded-history old new
 history="$CF_AGENT/engine-versions/.canary-ticks.jsonl"
