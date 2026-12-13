@@ -291,7 +291,7 @@ reset
 jq -cn '[{number:3580,title:"needs-advisor bug without priority",body:"",state:"OPEN",labels:[{name:"bug"},{name:"needs-advisor"}]}]' > "$CANDIDATE_FILE"
 dispatch_after_priority() (
   source "$engine_dir/lib.d/dispatch-gates.sh"
-  eval "$(sed -n '/^dispatch_advisor_batch() {/,/^}/p' "$engine_dir/issue-pipeline.sh")"
+  source "$engine_dir/issue-pipeline-advisor.sh"
   ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="$fixture/repo" ZF_CONFIG_ROOT="$fixture/repo"
   ADVISOR_RUNTIME_MAX_SEC=60 UNIT_PREFIX_TRANSIENT=zf
   ZF_ADVISOR_BATCH_UNIT_ENV=()

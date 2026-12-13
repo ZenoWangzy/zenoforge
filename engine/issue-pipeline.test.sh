@@ -15,6 +15,7 @@ jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRI
 source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
 export TEAMMATE_PR_CENSUS='[]'
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
+source "$SCRIPT_DIR/issue-pipeline-advisor.sh"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p' "$PIPELINE_SRC")"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$PIPELINE_SRC")"
 # Most scheduler cases exercise state transitions only; checks-blocked restores the real guard.
@@ -124,7 +125,6 @@ if [[ "${1:-}" == "--advisor-runner-only" ]]; then
   ADVISOR_RUNTIME_MAX_SEC=60
   agent_memory_floor_allows() { return 0; }
   guarded_write() { printf '<%s>\n' "$@" >> "$AGENT_HOME/advisor-runner-dispatch.args"; }
-  eval "$(sed -n '/^dispatch_advisor_batch() {/,/^}/p' "$PIPELINE_SRC")"
   dispatch_advisor_batch 1
   assert_eq 'advisor dispatch uses the configured product runner' yes \
     "$(grep -Fx "<$runner_target/scripts/ops/advisor-batch.sh>" "$AGENT_HOME/advisor-runner-dispatch.args" >/dev/null && echo yes || echo no)"
@@ -2317,7 +2317,7 @@ run_batch_admission_case() (
   ADVISOR_RUNTIME_MAX_SEC=60
   TRIAGE_RUNTIME_MAX_SEC=60
   IMPLEMENT_RUNTIME_MAX_SEC=60
-  eval "$(sed -n '/^dispatch_release_batch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p' "$PIPELINE_SRC")"
+  eval "$(sed -n '/^dispatch_release_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p' "$PIPELINE_SRC")"
   systemctl() { return 3; }
   hand_agent_issue_is_live_owned() { return 1; }
   issue_spend_budget_status() { printf 'clear\t0\t0\n'; }
@@ -3046,7 +3046,7 @@ EOF
 chmod +x "$ENV_PROXY_FAKE_BIN/systemctl"
 ENV_PROXY_CAPTURE="$AGENT_HOME/env-proxy-systemd-run.log"
 : > "$ENV_PROXY_CAPTURE"
-eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
+eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
 run_advisor_route_failure_case() (
   AGENT_HOME="$(mktemp -d)"
   trap 'rm -rf -- "$AGENT_HOME"' EXIT  # subshell trap: this ( ) body has its own EXIT, the test-env cleanup stays

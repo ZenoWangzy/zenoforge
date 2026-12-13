@@ -6,5 +6,11 @@
   "engine/issue-pipeline.sh": [
     "engine/issue-pipeline.test.sh",
     "engine/mac-autopilot/intake-judge-station.test.sh"
+  ],
+  "engine/issue-pipeline-advisor.sh": [
+    "engine/batch-ticket-return-ratchet.test.sh",
+    "engine/issue-pipeline.test.sh",
+    "engine/lib.test.sh",
+    "engine/mac-autopilot/intake-judge-station.test.sh"
   ]
 }
