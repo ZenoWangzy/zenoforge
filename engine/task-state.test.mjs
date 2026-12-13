@@ -156,7 +156,7 @@ test('an empty state snapshot still writes its transition records', () => {
   assert.equal(getTask(root, 'issue-994').stage, 'concluded');
 });
 
-test('resume prints every active task with its latest handoff and decision', () => {
+test('resume prints the selected active task and counts the remaining active tasks', () => {
   const root = join(fresh(), 'task-state');
   writeTransitionRecords(root, {
     task: task({ goal: 'recover parser', done_when: 'parser acceptance passes', stage: 'implement', next_step: 'inspect parser' }),
@@ -174,7 +174,7 @@ test('resume prints every active task with its latest handoff and decision', () 
   });
   writeTaskRecord(root, task({ id: 'task-992', goal: 'review deployment', stage: 'review', owner: 'reviewer', next_step: 'inspect the deployment diff' }));
 
-  const result = spawnSync(process.execPath, [modulePath, 'resume', root], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [modulePath, 'resume', root, 'task-991'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, [
     'Active task: task-991',
@@ -187,15 +187,7 @@ test('resume prints every active task with its latest handoff and decision', () 
     '  latest handoff: from=worker-1; to=worker-2; reason=session restart; next step=run parser acceptance',
     '  latest decision: decision=continue; by=supervisor; why=session died during implementation',
     '',
-    'Active task: task-992',
-    '  goal: review deployment',
-    '  done-when: tests green',
-    '  owner: reviewer',
-    '  stage: review',
-    '  blocker: none',
-    '  next step: inspect the deployment diff',
-    '  latest handoff: none',
-    '  latest decision: none',
+    'Other active tasks: 1.',
     '',
   ].join('\n'));
 });
@@ -217,7 +209,7 @@ test('resume refuses an unknown schema version in the event log', () => {
   const event = JSON.parse(readFileSync(file, 'utf8'));
   writeFileSync(file, JSON.stringify({ ...event, schema_version: 2 }) + '\n');
 
-  const result = spawnSync(process.execPath, [modulePath, 'resume', root], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [modulePath, 'resume', root, 'task-991'], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /unsupported schema_version 2 .* understands 1/);
 });
