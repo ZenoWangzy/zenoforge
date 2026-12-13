@@ -804,7 +804,8 @@ ROUTE_RC=1 supervisor_budget_recut pr-651 "too large" null "cap triage could not
 : > "$route_calls"
 printf '%s\n' "$(jq -cn '{units:[{id:"pr-651",issue:651,pr:651,stage:"supervisor-review",history:[]}]}')" > "$UNITS"
 ROUTE_RC=0 supervisor_budget_recut pr-651 "too large" null "cap triage could not complete the recut route" "recut" supervisor-cap-triage-park supervisor-cap-triage-recut true
-[[ "$(cat "$route_calls")" == 'route close ' && "$(field pr-651 .stage)" == closed ]] || fail "the PR closes only after the route: calls=$(cat "$route_calls") stage=$(field pr-651 .stage)"
+[[ "$(cat "$route_calls")" == 'route close ' && "$(field pr-651 .stage)" == blocked-external \
+  && "$(field pr-651 '.size_recut_pending // false')" == true ]] || fail "a successful route closes the PR but keeps the unit pending without child tickets: calls=$(cat "$route_calls") stage=$(field pr-651 .stage)"
 
 # A failed close keeps the route on record; the idempotent route helper succeeds again before the PR close retry.
 : > "$route_calls"
@@ -815,7 +816,8 @@ ROUTE_RC=0 CLOSE_RC=1 supervisor_budget_recut pr-651 "too large" null "cap triag
 [[ "$(field pr-651 .recut_routed)" == true && "$(field pr-651 .stage)" == parked ]] || fail "a failed close must keep the route on record: $(jq -c '.units[0]' "$UNITS")"
 : > "$route_calls"
 ROUTE_RC=1 supervisor_budget_recut pr-651 "too large" null "cap triage could not complete the recut route" "recut" supervisor-cap-triage-park supervisor-cap-triage-recut true
-[[ "$(cat "$route_calls")" == 'close ' && "$(field pr-651 .stage)" == closed ]] || fail "the retry must skip the route and close: calls=$(cat "$route_calls") stage=$(field pr-651 .stage)"
+[[ "$(cat "$route_calls")" == 'close ' && "$(field pr-651 .stage)" == blocked-external \
+  && "$(field pr-651 '.size_recut_pending // false')" == true ]] || fail "the retry must skip the route and keep the unit pending without child tickets: calls=$(cat "$route_calls") stage=$(field pr-651 .stage)"
 
 : > "$route_calls"
 rm -f "$route_done"
@@ -913,7 +915,8 @@ drop_unit_pr
 jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/631.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cat "$route2")" == 'route ' ]] || fail "branch b must take the existing recut route once: calls=$(cat "$route2")"
-[[ "$(cap_default_stage pr-631)" == closed ]] || fail "a routed recut closes the unit: $(jq -c '.units[0]' "$UNITS")"
+[[ "$(cap_default_stage pr-631)" == blocked-external && "$(field pr-631 '.size_recut_pending // false')" == true ]] \
+  || fail "a routed recut with no children must keep the unit pending: $(jq -c '.units[0]' "$UNITS")"
 [[ "$(cap_default_history pr-631 supervisor-cap-triage-recut)" == 1 && "$(field pr-631 '.history[-1].result')" == branch=recut:* ]] \
   || fail "branch b must record the recut route and the default decision: $(jq -c '.units[0].history[-2:]' "$UNITS")"
 
@@ -1067,7 +1070,9 @@ repeat_dispatch
 repeat_unit pr-9003 9003 '{}'; drop_unit_pr
 jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/9003.json"
 : > "$route2"; repeat_dispatch
-[[ "$(cat "$route2")" == 'route ' && "$(field pr-9003 .stage)" == closed && "$(field pr-9003 '.history[-1].stage')" == supervisor-cap-triage-recut && "$(field pr-9003 '.history[-1].result')" == 'supervisor repeat guard: '* ]] \
+[[ "$(cat "$route2")" == 'route ' && "$(field pr-9003 .stage)" == blocked-external \
+  && "$(field pr-9003 '.size_recut_pending // false')" == true \
+  && "$(field pr-9003 '.history[-1].stage')" == supervisor-cap-triage-recut && "$(field pr-9003 '.history[-1].result')" == 'supervisor repeat guard: '* ]] \
   || fail "a repeat on a unit with no PR must take the recut route once: $(jq -c '.units[0]' "$UNITS")"
 # Progress between the two runs, a different reason, or no earlier run: dispatch as before.
 for progress in repair-delivered review-approve merged pr-opened; do
@@ -1297,8 +1302,9 @@ printf '%s\n' '{"state":"tracker"}' > "$issue_states/704.json"
 printf '%s\n' '{"state":"ready-for-agent"}' > "$issue_states/705.json"
 units "$(jq -cn '{units:[704,705] | map({id:("issue-"+tostring),issue:.,stage:"supervisor-review",size_recut_pending:true,history:[]})}')"
 reconcile_size_recuts
-[[ "$(field issue-704 .stage)" == closed && "$(field issue-704 .size_recut_pending)" == null ]] \
-  || fail "a tracker issue must close its supervisor-review size recut: $(jq -c '.units' "$UNITS")"
+[[ "$(field issue-704 .stage)" == parked && "$(field issue-704 .size_recut_pending)" == true \
+  && "$(field issue-704 .note)" == *'no child tickets'* ]] \
+  || fail "a tracker without child tickets must keep its supervisor-review size recut open: $(jq -c '.units' "$UNITS")"
 [[ "$(field issue-705 .stage)" == supervisor-review && "$(field issue-705 .size_recut_pending)" == true ]] \
   || fail "a supervisor-review unit with a ready issue must stay with the arbiter: $(jq -c '.units' "$UNITS")"
 
@@ -1570,7 +1576,6 @@ supervisor_cap_close_pr issue-6801 arbitration-cap-again "cap again, no ruling"
 [[ ! -s "$pr_calls" ]] || fail "a PR cited by an open issue (first slice) must stay open: $(cat "$pr_calls")"
 grep -q 'first slice cited by open issue #6900' "$LOG" || fail "the first-slice keep must log one line"
 
-# ---- 行 172c：cap-exhausted 停放也有机械出口：owner 裁决 +1；6 h 无裁决 recut 一次；再次触顶 durable close ----
 cx_hist() { # exhausted-at [extra-json] → arbiter history (4 runs, old) + the cap-exhausted park row + extra rows
   jq -cn --arg at "$1" --argjson extra "${2:-[]}" \
     '[range(4) | {stage:"supervisor-arbiter",result:"dispatched",at:"2026-10-26T00:00:00Z"}]
@@ -1591,21 +1596,30 @@ supervisor_cap_exhausted_sweep
 [[ "$(cx_reason issue-671)" == supervisor-arbitration-cap ]] || fail "an owner ruling after the cap-exhausted park must release it: $(jq -c '.units[0]' "$UNITS")"
 grep -q 'supervisor cap-exhausted unit=issue-671 reason=supervisor-cap-exhausted: released by a head ruling' "$LOG" || fail "the ruling release must log its unit and reason"
 
-# no ruling, six hours: recut default once (the existing recut route; the unit closes on the route)
 echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/672.json"
 : > "$route2"; units "$(cx_unit issue-672 672 "$(cx_hist 2026-10-26T00:00:00Z)")"
 supervisor_cap_exhausted_sweep
-[[ "$(cat "$route2")" == 'route ' && "$(cx_stage issue-672)" == closed ]] \
+[[ "$(cat "$route2")" == 'route ' && "$(cx_stage issue-672)" == blocked-external \
+  && "$(field issue-672 '.size_recut_pending // false')" == true ]] \
   || fail "six hours without a ruling must take the recut route once: calls=$(cat "$route2") $(jq -c '.units[0]' "$UNITS")"
 grep -q 'supervisor cap-exhausted unit=issue-672 reason=supervisor-cap-exhausted: six hours without a ruling, recut default once' "$LOG" || fail "the recut exit must log its unit and reason"
 
-# no ruling, six hours, the cap came back after its recut default: durable close with the issue hold
 echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/673.json"
 : > "$hold_calls"
 units "$(cx_unit issue-673 673 "$(cx_hist 2026-10-26T00:00:00Z '[{"stage":"supervisor-cap-default","result":"branch=recut: arbitration cap (4 lifetime dispatches) reached; recut the unit once","at":"2026-10-26T00:01:00Z"}]')")"
-supervisor_cap_exhausted_sweep
-[[ "$(cx_stage issue-673)" == closed ]] || fail "a second cap with no ruling must close durably: $(jq -c '.units[0]' "$UNITS")"
-grep -q '^hold --hold 673 ' "$hold_calls" || fail "the second-cap close must hold issue 673: $(cat "$hold_calls")"
+CAP_REJECTION_ALERTS="$fixture/cap-rejection-alerts"
+CAP_REJECTION_AGENT_LIB="$fixture/cap-rejection-agent-lib.sh"
+cat > "$CAP_REJECTION_AGENT_LIB" <<'LIB'
+supervisor_inbox_append_once() {
+  printf '%s\t%s\n' "$1" "$2" >> "$CAP_REJECTION_ALERTS"
+}
+LIB
+( SCHEDULER_AGENT_LIB="$CAP_REJECTION_AGENT_LIB"; export CAP_REJECTION_ALERTS; supervisor_cap_exhausted_sweep )
+[[ "$(cx_stage issue-673)" == parked && "$(cx_reason issue-673)" == supervisor-cap-exhausted && ! -s "$hold_calls" ]] \
+  || fail "a second cap after a childless recut must leave the unit open: $(jq -c '.units[0]' "$UNITS")"
+grep -Fq 'unit=issue-673' "$CAP_REJECTION_ALERTS" \
+  && grep -Fq 'size-cap recut has no valid child tickets' "$CAP_REJECTION_ALERTS" \
+  || fail "a childless recut must alert with its unit and reason: $(cat "$CAP_REJECTION_ALERTS")"
 
 # inside the six-hour wait (no ruling): nothing moves, nothing is held
 : > "$hold_calls"; : > "$route2"
