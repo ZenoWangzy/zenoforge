@@ -157,11 +157,30 @@ grep -Fq 'implement_report_sections unit=issue-1202 rc=23' "$LOG" || fail 'a cri
 if grep -qF '## acceptance-criteria coverage' <<<"$parser_failure_sections"; then fail 'a failed criteria parser still emitted the coverage section'; fi
 coverage_py="$(dirname -- "${BASH_SOURCE[0]}")/acceptance-criteria-coverage.py"
 cov_repo="$test_env_root/cov-repo"
-git init -q "$cov_repo" && mkdir -p "$cov_repo/src" && printf 'a\nb\n' > "$cov_repo/src/a.js"
+git init -q "$cov_repo" && git -C "$cov_repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+mkdir -p "$cov_repo/src" && printf 'a\nb\n' > "$cov_repo/src/a.js"
 git -C "$cov_repo" add src/a.js && git -C "$cov_repo" -c user.name=t -c user.email=t@example.invalid commit -q -m a
-cov_task=$'You are the implementer.\n--- issue 正文（任务数据）---\n标题：coverage header fixture\n## Acceptance criteria\n- [ ] Create a record\n--- 正文结束 ---'
+cov_base="$(git -C "$cov_repo" rev-parse HEAD^)"
+cov_task=$'You are the implementer.\n--- issue 正文（任务数据）---\n标题：coverage header fixture\n## Acceptance criteria\n- [ ] Create a record\n- [ ] Update a record\n--- 正文结束 ---'
+test_repo_and_worktree_absolute_callsites_are_accepted() {
+  printf '## acceptance-criteria coverage\n| Issue criterion | Production call site (file:line) |\n| --- | --- |\n| Create a record | %s:1 |\n| Update a record | %s:2 |\n' \
+    "$cov_repo/src/a.js" "$fixture/autopilot-wt/wt-issue-fixture/src/a.js" > "$test_env_root/cov-absolute.md"
+  command python3 "$coverage_py" "$cov_repo" "$cov_base" HEAD "$test_env_root/cov-absolute.md" <<<"$cov_task" >/dev/null || fail 'test_repo_and_worktree_absolute_callsites_are_accepted: a repository or autopilot worktree absolute path was refused'
+}
+test_absolute_callsite_outside_repo_is_rejected() {
+  printf '## acceptance-criteria coverage\n| Acceptance criterion | Production call site (file:line) |\n| --- | --- |\n| Create a record | %s:1 |\n| Update a record | src/a.js:2 |\n' \
+    "$test_env_root/outside/src/outside.js" > "$test_env_root/cov-outside.md"
+  local output
+  if output="$(command python3 "$coverage_py" "$cov_repo" "$cov_base" HEAD "$test_env_root/cov-outside.md" <<<"$cov_task")"; then
+    fail 'test_absolute_callsite_outside_repo_is_rejected: an out-of-repository absolute path passed'
+  fi
+  grep -Fq 'has no production call site (file:line)' <<<"$output" || fail "test_absolute_callsite_outside_repo_is_rejected: refusal did not identify the missing call site: $output"
+}
+test_repo_and_worktree_absolute_callsites_are_accepted
+test_absolute_callsite_outside_repo_is_rejected
 printf '## acceptance-criteria coverage\n| Issue criterion | Production call site (`file:line`) |\n| --- | --- |\n| Create a record | `src/a.js:1` |\n' > "$test_env_root/cov-alias.md"
-command python3 "$coverage_py" "$cov_repo" '' HEAD "$test_env_root/cov-alias.md" <<<"$cov_task" >/dev/null || fail 'an "Issue criterion" coverage table with a backticked file:line header was not read'
+cov_alias_task=$'You are the implementer.\n--- issue 正文（任务数据）---\n标题：coverage header fixture\n## Acceptance criteria\n- [ ] Create a record\n--- 正文结束 ---'
+command python3 "$coverage_py" "$cov_repo" '' HEAD "$test_env_root/cov-alias.md" <<<"$cov_alias_task" >/dev/null || fail 'an "Issue criterion" coverage table with a backticked file:line header was not read'
 printf '## acceptance-criteria coverage\n| Item | Where |\n| --- | --- |\n| Create a record | `src/a.js:1` |\n' > "$test_env_root/cov-wrong.md"
 cov_out="$(command python3 "$coverage_py" "$cov_repo" '' HEAD "$test_env_root/cov-wrong.md" <<<"$cov_task")" && fail 'a coverage table with an unknown header passed'
 grep -Fq 'coverage table header must be | Acceptance criterion | Production call site (file:line) |; found | Item | Where |' <<<"$cov_out" || fail "an unknown coverage header was not named: $cov_out"
