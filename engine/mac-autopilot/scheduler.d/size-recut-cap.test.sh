@@ -165,4 +165,30 @@ reconcile_size_recuts
 unset size_recut_jump_unit
 eval "$(declare -f _real_set_unit | sed '1s/^_real_//')"
 unset -f _real_set_unit
+
+EMPTY_RECUT_ALERTS="$fixture/empty-recut-alerts"
+SCHEDULER_AGENT_LIB="$fixture/empty-recut-agent-lib.sh"
+: > "$EMPTY_RECUT_ALERTS"
+cat > "$SCHEDULER_AGENT_LIB" <<'EOF'
+supervisor_inbox_append_once() {
+  printf '%s\t%s\n' "$1" "$2" >> "$EMPTY_RECUT_ALERTS"
+}
+EOF
+scheduler_route_to_recut() {
+  printf '%s\n' '{"state":"needs-recut"}' > "$AGENT_HOME/state/$1.json"
+}
+EMPTY_RECUT_UNIT=issue-6310
+jq -n --arg id "$EMPTY_RECUT_UNIT" '{units:[{id:$id,issue:6310,branch:"agent/issue-6310",stage:"supervisor-review",history:[]}]}' > "$UNITS"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/6310.json"
+supervisor_budget_recut "$EMPTY_RECUT_UNIT" 'size admission: 801 lines exceed 800'
+[[ "$(field "$EMPTY_RECUT_UNIT" .stage)" == blocked-external \
+    && "$(field "$EMPTY_RECUT_UNIT" '.size_recut_pending // false')" == true ]] \
+  || fail 'a recut route with no child tickets must keep the unit open while recut runs'
+printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-12-12T00:00:00Z","recut_refused_reason":"split plan produced zero child tickets"}' > "$AGENT_HOME/state/6310.json"
+reconcile_size_recuts
+[[ "$(field "$EMPTY_RECUT_UNIT" .stage)" == implement-pending ]] \
+  || fail "a zero-child recut refusal must return the existing unit to implementation: $(field "$EMPTY_RECUT_UNIT" .stage)"
+grep -Fq 'unit=issue-6310' "$EMPTY_RECUT_ALERTS" \
+  && grep -Fq 'split plan produced zero child tickets' "$EMPTY_RECUT_ALERTS" \
+  || fail "a zero-child recut refusal must alert with unit and reason: $(cat "$EMPTY_RECUT_ALERTS")"
 echo "size-recut-cap.test.sh: ok"
