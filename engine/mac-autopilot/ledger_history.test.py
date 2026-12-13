@@ -1,5 +1,7 @@
 import json
+import os
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -95,6 +97,34 @@ class UnitSummaryTest(unittest.TestCase):
             {"id": "issue-2", "title": "Live only"},
             {"id": "issue-3", "title": "Archive only"},
         ])
+
+    def test_load_units_handles_live_sized_histories_within_budget(self):
+        unit_count = 2078
+        event_count = 56078
+        event = {"stage": "closed", "at": "2026-12-13T20:00:00Z", "result": "completed", "payload": "x" * 500}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            for name, start, stop in (("units.json", 0, 266), ("units-archive.json", 266, unit_count)):
+                with (runtime / name).open("w", encoding="utf-8") as target:
+                    target.write('{"units":[')
+                    for index in range(start, stop):
+                        if index > start:
+                            target.write(",")
+                        history = [event] * (27 if index < 2050 else 26)
+                        json.dump({"id": f"unit-{index}", "stage": "closed", "history": history}, target, separators=(",", ":"))
+                    target.write("]}")
+
+            fixture_bytes = sum(os.path.getsize(runtime / name) for name in ("units.json", "units-archive.json"))
+            started = time.monotonic()
+            units = ledger_history.load_units(runtime)
+            elapsed = time.monotonic() - started
+
+        self.assertEqual(len(units), unit_count)
+        self.assertEqual(sum(len(unit.get("history") or []) for unit in units), event_count)
+        self.assertGreater(fixture_bytes, 30_000_000)
+        self.assertLess(fixture_bytes, 40_000_000)
+        self.assertLess(elapsed, 5, f"load_units took {elapsed:.2f}s for {unit_count} units and {event_count} history events")
+        print(f"load_units parsed {unit_count} units and {event_count} history events in {elapsed:.2f}s ({fixture_bytes} bytes)")
 
 
 if __name__ == "__main__":
