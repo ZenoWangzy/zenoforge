@@ -310,4 +310,20 @@ land 0 --test "bash $test_env_root/move-main.sh unrelated.md" --prior-art "$pa" 
 [[ "$(wc -l < "$PIN_GATE_CALLS")" == 6 ]] || fail 'quick-land did not build, check, and preflight both engine candidate SHAs'
 reset_fixture
 
+push_attempts="$test_env_root/push-attempts"
+cat > "$test_env_root/quick-land-origin.git/hooks/pre-receive" <<HOOK
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' 'fixture hook rejected this push' >&2
+printf '%s\\n' attempt >> '$push_attempts'
+exit 1
+HOOK
+chmod +x "$test_env_root/quick-land-origin.git/hooks/pre-receive"
+printf 'echo hook refusal\n' > run.sh
+land 1 --test 'true' --prior-art "$pa" 'hook refusal'
+hook_output="$(cat "$quick_land_output")"
+[[ "$(wc -l < "$push_attempts")" == 1 && "$hook_output" == *'fixture hook rejected this push'* && "$hook_output" != *'main moved'* ]] \
+  || fail "quick-land did not report one hook refusal accurately: attempts=$(wc -l < "$push_attempts") output=$hook_output"
+reset_fixture
+
 echo 'quick-land.test.sh: PASS'
