@@ -204,12 +204,13 @@ def _issue_created(repo, cutoff, timeout=30):
     return created
 
 
-def _unit_final_stages(home):
+def _unit_final_stages(home, units):
     """Issue number -> work-order final stage from the scheduler ledger (read-only, retired units included)."""
     supervisor = os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR") or os.path.join(home, "checkout", ".scratch-supervisor")
     runtime = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR") or os.path.join(supervisor, "autopi")
     stages = {}
-    for unit in ledger_history.load_units(runtime):
+    source = ledger_history.load_units(runtime) if units is None else units
+    for unit in source:
         if isinstance(unit, dict) and isinstance(unit.get("issue"), int):
             stages[unit["issue"]] = unit.get("stage")
     return stages
@@ -261,7 +262,7 @@ class _Ticket:
         }
 
 
-def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, now=None):
+def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, now=None, *, units):
     """Per-ticket zero-to-landed cost plus fleet, day and per-ticket output ratios.
 
     Delivered means merged or direct-main landed (this deployment has no release gate for
@@ -286,7 +287,7 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
     landings, closures = _landings_and_closures(efficiency)
     created = _issue_created(repo, since - timedelta(days=30))
     reverted = _reverted_shas(repo_root or os.path.join(home, "checkout")) or {}
-    unit_stages = _unit_final_stages(home) if repo == os.environ.get("ZF_REPO") else {}
+    unit_stages = _unit_final_stages(home, units) if repo == os.environ.get("ZF_REPO") else {}
     issueless = sum(1 for row in efficiency
                     if row.get("event_type") == "source-landed" and not row.get("owned_issues")
                     and since <= (_parse_ts(row.get("ts")) or now) <= now)
@@ -588,7 +589,7 @@ def main():
             else:
                 _render(result)
             return 0
-        result = tickets_report(args.home, args.days, args.prices, args.repo, args.repo_root)
+        result = tickets_report(args.home, args.days, args.prices, args.repo, args.repo_root, units=None)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"roi_rollup.py: {error}", file=sys.stderr)
         return 1

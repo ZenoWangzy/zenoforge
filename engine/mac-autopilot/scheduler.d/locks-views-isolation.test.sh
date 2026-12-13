@@ -71,13 +71,18 @@ mkdir "$VIEWS_LOCK"
 printf '%s\n' "$dashboard_holder" > "$VIEWS_LOCK/pid"
 unset -f run_views
 source "$script_dir/locks-views.sh"
-run_node_health() { printf 'health\n' >> "$HEALTH_CALLS"; }
+run_node_health() { python3 -c 'sum(range(10000000))' >/dev/null; printf 'health\n' >> "$HEALTH_CALLS"; }
 feature_map_maintenance_schedule() { :; }
-views_entry full || { kill "$dashboard_holder" 2>/dev/null || :; wait "$dashboard_holder" 2>/dev/null || :; fail 'full views run failed'; }
+: > "$LOG"
+views_entry full >> "$LOG" 2>&1 || { kill "$dashboard_holder" 2>/dev/null || :; wait "$dashboard_holder" 2>/dev/null || :; fail 'full views run failed'; }
 kill "$dashboard_holder" 2>/dev/null || :
 wait "$dashboard_holder" 2>/dev/null || :
 [[ "$(cat "$HEALTH_CALLS" 2>/dev/null)" == health ]] || fail 'health did not run after the dashboard lock wait expired'
 [[ ! -e "$DASHBOARD_CALLS" ]] || fail 'dashboard ran while another pass held its lock'
 grep -q 'views step skipped: dashboard lock is held' "$LOG" || fail 'dashboard lock skip was not logged'
+grep -Eq '^views-step step=dashboard status=skipped rc=0 wall_s=[0-9]+\.[0-9]{3} cpu_s=[0-9]+\.[0-9]{3}$' "$LOG" || fail 'the skipped dashboard step lacks wall and CPU time in views.log'
+grep -Eq '^views-step step=health status=complete rc=0 wall_s=[0-9]+\.[0-9]{3} cpu_s=[0-9]+\.[0-9]{3}$' "$LOG" || fail 'the completed health step lacks wall and CPU time in views.log'
+health_cpu="$(sed -n 's/^views-step step=health status=complete rc=0 .* cpu_s=\([0-9]*\.[0-9]*\)$/\1/p' "$LOG")"
+[[ -n "$health_cpu" && "$health_cpu" != 0.000 ]] || fail 'the health step did not include child CPU usage'
 
 echo 'locks-views-isolation.test.sh: all assertions passed'

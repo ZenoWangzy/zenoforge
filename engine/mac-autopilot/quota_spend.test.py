@@ -3,7 +3,10 @@ import os
 import re
 import sqlite3
 import sys
+import subprocess
+import signal
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 
@@ -154,6 +157,133 @@ class QuotaSpend(unittest.TestCase):
         self.assertTrue(problems[("codex", "gateway", "chat")])
         self.assertEqual(got["rows"][0]["raw_tokens"], 12)
         self.assertIsNone(got["rows"][0]["fresh_tokens"])
+
+    def test_scored_stage_is_promoted_when_quota_spend_times_out(self):
+        runtime = os.path.join(self.root, "health-runtime")
+        here = os.path.join(self.root, "health-scripts")
+        say_log = os.path.join(self.root, "say.log")
+        os.makedirs(runtime)
+        os.makedirs(here)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_spend.py"), encoding="utf-8") as source:
+            with open(os.path.join(here, "quota_spend.py"), "w", encoding="utf-8") as target:
+                target.write(source.read())
+        with open(os.path.join(here, "node_health.py"), "w", encoding="utf-8") as target:
+            target.write("""import json, sys
+args = sys.argv[1:]
+path = args[args.index("--json") + 1]
+with open(path, "w", encoding="utf-8") as output:
+    json.dump({"generated_at": "2026-12-12T00:00:00Z", "window_hours": 5, "metrics": []}, output)
+""")
+        with open(os.path.join(here, "worker_cost.py"), "w", encoding="utf-8") as target:
+            source_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker_cost.py")
+            target.write(
+                "import importlib.util, time\n"
+                f"spec = importlib.util.spec_from_file_location('_worker_cost', {source_path!r})\n"
+                "worker = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(worker)\n"
+                "globals().update({key: value for key, value in vars(worker).items() if not key.startswith('__')})\n"
+                "def run_rows(sup):\n"
+                "    time.sleep(3)\n"
+                "    return []\n"
+            )
+        output = os.path.join(runtime, "node-health.json")
+        old = {"generated_at": "2026-12-11T00:00:00Z", "metrics": []}
+        scored = {"generated_at": "2026-12-12T00:00:00Z", "window_hours": 5, "metrics": []}
+        with open(output, "w", encoding="utf-8") as target:
+            json.dump(old, target)
+        script = """set -euo pipefail
+hand_priority_state_file() { :; }
+slow_call_yield() { :; }
+cpu_snapshot() { :; }
+A=$1
+HERE=$2
+PAUSE_FILE=$3
+SAY_LOG=$4
+say() { printf '%s\\n' "$*" >> "$SAY_LOG"; }
+AUTOPI_TICK_LIMIT_SECONDS=61
+SECONDS=0
+source "$5"
+run_node_health
+"""
+        result = subprocess.run(
+            ["bash", "-c", script, "health-release-test", runtime, here,
+             os.path.join(self.root, "PAUSE"), say_log,
+             os.path.join(os.path.dirname(__file__), "scheduler.d", "health-release.sh")],
+            capture_output=True, text=True,
+            env={"PATH": os.environ.get("PATH", ""),
+                 "PYTHONPATH": os.path.dirname(os.path.abspath(__file__))},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(name.startswith("node-health.json.quota-") for name in os.listdir(runtime)))
+        with open(say_log, encoding="utf-8") as source:
+            self.assertIn("timed out after 1s", source.read())
+        with open(output, encoding="utf-8") as source:
+            self.assertEqual(json.load(source), scored)
+
+    def test_scorer_descendants_stop_after_parent_termination(self):
+        runtime = os.path.join(self.root, "signal-runtime")
+        here = os.path.join(self.root, "signal-scripts")
+        child_pid_file = os.path.join(self.root, "scorer-child.pid")
+        os.makedirs(runtime)
+        os.makedirs(here)
+        source_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_spend.py")
+        with open(source_path, encoding="utf-8") as source:
+            with open(os.path.join(here, "quota_spend.py"), "w", encoding="utf-8") as target:
+                target.write(source.read())
+        with open(os.path.join(here, "node_health.py"), "w", encoding="utf-8") as target:
+            target.write("""import json, os, subprocess, sys, time
+args = sys.argv[1:]
+stage = args[args.index("--json") + 1]
+with open(stage, "w", encoding="utf-8") as output:
+    json.dump({"generated_at": "2026-12-12T00:00:00Z", "window_hours": 5, "metrics": []}, output)
+child = subprocess.Popen([sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+with open(os.environ["SCORER_CHILD_PID_FILE"], "w", encoding="utf-8") as output:
+    output.write(str(child.pid))
+time.sleep(60)
+""")
+        stage = os.path.join(runtime, "node-health.json.quota-stage")
+        output = os.path.join(runtime, "node-health.json")
+        env = os.environ.copy()
+        env.update({
+            "MAC_AUTOPILOT_RUNTIME_DIR": runtime,
+            "PYTHONPATH": os.path.dirname(source_path),
+            "SCORER_CHILD_PID_FILE": child_pid_file,
+            "ZF_NODE_HEALTH_STAGE": stage,
+        })
+        process = subprocess.Popen(
+            [sys.executable, os.path.join(here, "quota_spend.py"), "--runtime", runtime,
+             "--hours", "5", "--json", output],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        child_pid = None
+        try:
+            for _ in range(100):
+                if os.path.isfile(child_pid_file):
+                    with open(child_pid_file, encoding="utf-8") as source:
+                        child_pid = int(source.read())
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(child_pid, "node_health.py did not start its child")
+            process.terminate()
+            self.assertIn(process.wait(timeout=5), (143, -signal.SIGTERM))
+            self.assertTrue(os.path.isfile(stage), "the interrupted scorer stage was removed")
+            for _ in range(50):
+                try:
+                    os.kill(child_pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"scorer child {child_pid} survived quota_spend termination")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=2)
+            if child_pid is not None:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 if __name__ == "__main__":

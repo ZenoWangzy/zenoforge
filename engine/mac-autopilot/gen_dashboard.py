@@ -1107,7 +1107,7 @@ current_target_repo = repo_identity.origin_repo(ROOT) or os.environ.get("ZF_FACT
 target_sections, target_sources, target_worker_report = dashboard_targets.load_target_sections(
     os.environ.get("ZF_FACTORY_CONFIG_FILE") or os.path.join(AGENT_HOME, "factories.json"),
     os.environ.get("ZF_HOST_ID"), engine_repo, os.environ.get("ZF_FACTORY_NAME") or "default",
-    current_target_repo, A, line_pause_file, dashboard_now, factory_home, target_factory_repo,
+    current_target_repo, A, line_pause_file, dashboard_now, factory_home, target_factory_repo, current_units=units,
 )
 for section in target_sections:
     if dashboard_targets._normal_repo(section.get("repo")) == dashboard_targets._normal_repo(target_factory_repo):

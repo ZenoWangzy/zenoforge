@@ -4,15 +4,42 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/dashboard-views"
+export PYTHONPATH="$script_dir${PYTHONPATH:+:$PYTHONPATH}"
 mkdir -p "$fixture/live" "$fixture/state"
 cp "$script_dir/dashboard_views.py" "$script_dir/dashboard_budget.py" "$fixture/live/"
 cat > "$fixture/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
 case "$DV_CASE" in
-  normal) printf 'scheduler %s\n' "$*"; printf 'window.DASH={};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" ;;
+  normal)
+    printf 'scheduler %s\n' "$*"
+    if [[ "$*" == *dashboard* ]]; then
+      printf 'window.DASH={};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+      printf 'views-step step=dashboard status=complete rc=0 wall_s=0.001 cpu_s=0.001\n'
+    elif [[ "$*" == *health* ]]; then
+      printf 'views-step step=health status=complete rc=0 wall_s=0.001 cpu_s=0.001\n'
+    fi
+    ;;
   failed) echo 'scheduler failed'; exit 2 ;;
   stalled) trap 'echo Terminated; exit 143' TERM; sleep 30 & wait ;;
+  stubborn)
+    trap '' TERM
+    bash -c 'trap "" TERM; exec sleep 30' &
+    printf '%s\n' "$!" > "$MAC_AUTOPILOT_RUNTIME_DIR/stubborn.pid"
+    wait
+    ;;
   delayed) sleep 5; exec python3 "$(dirname "$0")/generator.py" ;;
+  full-delayed)
+    if [[ "$*" == *dashboard* ]]; then
+      printf 'views-step step=dashboard event=start\n'
+      sleep 1.2
+      printf 'window.DASH={};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+      printf 'views-step step=dashboard status=complete rc=0 wall_s=1.200 cpu_s=0.001\n'
+    elif [[ "$*" == *health* ]]; then
+      printf 'views-step step=health event=start\n'
+      sleep 1.2
+      printf 'views-step step=health status=complete rc=0 wall_s=1.200 cpu_s=0.001\n'
+    fi
+    ;;
 esac
 SH
 cat > "$fixture/live/generator.py" <<'PY'
@@ -54,12 +81,27 @@ wait "$!"
   || { echo 'unchanged dashboard inputs started another render' >&2; exit 1; }
 grep -q 'event=skip reason=inputs-unchanged' "$A/views.log" \
   || { echo 'an unchanged dashboard input set was not logged as skipped' >&2; exit 1; }
-printf '{"units":[{"id":"changed"}]}\n' > "$A/units.json"
+printf 'scheduler log input changed\n' > "$A/scheduler.log"
 DASH_NEXT=0
 launch_dashboard_views
 wait "$!"
 [[ "$(grep -c 'scheduler --views dashboard' "$A/views.log")" == "$((dashboard_runs + 1))" ]] \
+  || { echo 'a changed scheduler log did not start a render' >&2; exit 1; }
+printf '{"units":[{"id":"changed"}]}\n' > "$A/units.json"
+DASH_NEXT=0
+launch_dashboard_views
+wait "$!"
+[[ "$(grep -c 'scheduler --views dashboard' "$A/views.log")" == "$((dashboard_runs + 2))" ]] \
   || { echo 'a changed dashboard input did not start a render' >&2; exit 1; }
+: > "$A/views.log"
+python3 "$LIVE/dashboard_views.py" full >> "$A/views.log" 2>&1
+grep -q 'scheduler --views health' "$A/views.log" \
+  || { echo 'a full run recomputed a dashboard with unchanged inputs' >&2; exit 1; }
+if grep -q 'scheduler --views full' "$A/views.log"; then
+  echo 'an unchanged full run launched the dashboard generator' >&2; exit 1
+fi
+grep -q 'step=dashboard status=skipped reason=inputs-unchanged' "$A/views.log" \
+  || { echo 'a cached dashboard step was not recorded' >&2; exit 1; }
 if grep -Ev '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\] views-run id=[0-9]+ elapsed=[0-9]+\.[0-9]+s ' "$A/views.log"; then
   echo 'a views-run line lacks its timestamp or elapsed time' >&2; exit 1
 fi
@@ -67,10 +109,16 @@ fi
 : > "$A/views.log"
 source "$script_dir/scheduler.d/locks-views.sh"
 HERE="$fixture/live"
+printf '{"units":[{"id":"full"}]}\n' > "$A/units.json"
 launch_views full
 wait "$!"
-grep -q 'scheduler --views full' "$A/views.log" \
-  || { echo 'the full views launch did not use the pinned scheduler' >&2; exit 1; }
+grep -q 'scheduler --views dashboard' "$A/views.log" \
+  || { echo 'a full run did not launch an independently bounded dashboard step' >&2; exit 1; }
+grep -q 'scheduler --views health' "$A/views.log" \
+  || { echo 'a full run did not launch an independently bounded health step' >&2; exit 1; }
+if grep -q 'scheduler --views full' "$A/views.log"; then
+  echo 'a full run used one shared scheduler deadline' >&2; exit 1
+fi
 
 printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
@@ -97,12 +145,60 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   || { echo 'a stalled scheduler did not publish the previous snapshot as partial' >&2; exit 1; }
 partial_line="$(grep -n 'event=partial' "$A/views.log" | head -1 | cut -d: -f1)"
 term_line="$(grep -n 'Terminated' "$A/views.log" | head -1 | cut -d: -f1)"
-[[ -n "$partial_line" && -n "$term_line" && "$partial_line" -lt "$term_line" ]] \
-  || { echo 'termination preceded the partial write' >&2; exit 1; }
+[[ -n "$partial_line" && -n "$term_line" && "$term_line" -lt "$partial_line" ]] \
+  || { echo 'the partial write raced the scheduler shutdown' >&2; exit 1; }
 grep -q 'event=killed' "$A/views.log" || { echo 'a killed run was not logged' >&2; exit 1; }
 if grep -Ev '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\] views-run id=[0-9]+ elapsed=[0-9]+\.[0-9]+s ' "$A/views.log"; then
   echo 'a terminated views-run line lacks its timestamp or elapsed time' >&2; exit 1
 fi
+
+: > "$A/views.log"
+export DV_CASE=stubborn AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=4
+printf '{"units":[{"id":"stubborn"}]}\n' > "$A/units.json"
+DASH_NEXT=0
+launch_dashboard_views
+rc=0; wait "$!" || rc=$?
+[[ "$rc" == 124 ]] || { echo "stubborn views returned $rc" >&2; exit 1; }
+stubborn_wall="$(grep -m1 'event=end rc=124 .*mode=dashboard' "$A/views.log" | sed -E 's/.*wall_s=([0-9]+\.[0-9]+).*/\1/')"
+python3 - "$stubborn_wall" <<'PYTHON'
+import sys
+assert float(sys.argv[1]) <= 4, sys.argv[1]
+PYTHON
+stubborn_pid="$(cat "$A/stubborn.pid")"
+! kill -0 "$stubborn_pid" 2>/dev/null || { echo 'a stubborn scheduler child survived the run budget' >&2; exit 1; }
+
+cp "$fixture/live/dashboard_budget.py" "$fixture/live/dashboard_budget_real.py"
+cat > "$fixture/live/dashboard_budget.py" <<'PYTHON'
+import json
+import os
+import time
+
+import dashboard_budget_real
+
+def write_partial(state):
+    output = os.environ["MAC_AUTOPILOT_DASHBOARD_OUTPUT"]
+    with open(output, encoding="utf-8") as source:
+        text = source.read().strip()
+    data = json.loads(text[len("window.DASH="):-1])
+    time.sleep(2)
+    dashboard_budget_real.write_partial({"A": state["A"], "data": data})
+PYTHON
+: > "$A/views.log"
+export AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=1
+printf 'window.DASH={"units":[{"id":"slow-partial"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+DASH_NEXT=0
+launch_dashboard_views
+rc=0; wait "$!" || rc=$?
+[[ "$rc" == 124 ]] || { echo "slow partial returned $rc" >&2; exit 1; }
+slow_partial_wall="$(grep -m1 'event=end rc=124 .*mode=dashboard' "$A/views.log" | sed -E 's/.*wall_s=([0-9]+\.[0-9]+).*/\1/')"
+python3 - "$slow_partial_wall" <<'PYTHON'
+import sys
+assert float(sys.argv[1]) <= 1.3, sys.argv[1]
+PYTHON
+stubborn_pid="$(cat "$A/stubborn.pid")"
+! kill -0 "$stubborn_pid" 2>/dev/null || { echo 'a slow partial kept a scheduler child alive' >&2; exit 1; }
+cp "$script_dir/dashboard_budget.py" "$fixture/live/dashboard_budget.py"
+rm -f "$fixture/live/dashboard_budget_real.py"
 
 node - "$script_dir/dashboard.html" <<'JS' || { echo 'deferred-busy release label lost its neutral warning chip' >&2; exit 1; }
 const fs = require("fs"), vm = require("vm"), html = fs.readFileSync(process.argv[2], "utf8");
@@ -132,3 +228,20 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
 if grep -q 'event=killed' "$A/views.log"; then
   echo 'the generator did not publish its collected sections before the outer deadline' >&2; exit 1
 fi
+
+: > "$A/views.log"
+export DV_CASE=full-delayed AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=2 AUTOPI_HEALTH_RUN_LIMIT_SECONDS=2
+printf '{"units":[{"id":"full-delayed"}]}\n' > "$A/units.json"
+if ! python3 "$LIVE/dashboard_views.py" full >> "$A/views.log" 2>&1; then
+  echo 'a full run did not receive separate dashboard and health budgets' >&2; exit 1
+fi
+grep -q 'output views-step step=dashboard status=complete rc=0' "$A/views.log" \
+  || { echo 'the dashboard step did not finish within its budget' >&2; exit 1; }
+grep -q 'output views-step step=health status=complete rc=0' "$A/views.log" \
+  || { echo 'the health step did not finish within its budget' >&2; exit 1; }
+grep -Eq 'views-run .* step=dashboard status=complete rc=0 wall_s=[0-9]+\.[0-9]{3} cpu_s=[0-9]+\.[0-9]{3}$' "$A/views.log" \
+  || { echo 'the dashboard step views.log row lacks wall and CPU time' >&2; exit 1; }
+grep -Eq 'views-run .* step=health status=complete rc=0 wall_s=[0-9]+\.[0-9]{3} cpu_s=[0-9]+\.[0-9]{3}$' "$A/views.log" \
+  || { echo 'the health step views.log row lacks wall and CPU time' >&2; exit 1; }
+grep -Eq 'event=end rc=0 wall_s=2\.[0-9]{3} cpu_s=[0-9]+\.[0-9]{3}' "$A/views.log" \
+  || { echo 'the full run did not report total wall and CPU usage' >&2; exit 1; }
