@@ -345,16 +345,22 @@ self_check_failure_class() { # log → short class of the first failure line
   esac
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
+  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""; }
 self_check_report_red() {
   grep -aEq '^(acceptance-criteria coverage|incident report|decision-log|how/why) check failed:' "$1" 2>/dev/null
 }
 self_check_before_review_recover_red() {
-  local id="$1" out="$2" failure_class fixes fixes_type fixes_valid sid model session_provider unit_json current_stage report_source report_path active active_type
+  local id="$1" out="$2" failure_class fixes fixes_type fixes_valid sid model session_provider unit_json current_stage report_source report_path active active_type infra_retries
   failure_class="$(self_check_failure_class "$out")"
   if [[ ! -r "$out" || ! -s "$out" || "$failure_class" == timeout ]] \
-    || grep -aEiq 'could not resolve host|failed to connect|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network is unreachable|ERR_PNPM_FETCH|no space left on device|command not found|runner (unavailable|offline|lost)' "$out" 2>/dev/null; then
-    set_unit "$id" "$(hist self-check-infra-retry "$out") | .self_check_status=null | .self_fix_pending=false | .self_fix_active=false | del(.self_check_pid,.self_check_start,.self_check_sha)" \
+    || { [[ "$failure_class" == 'self-check failure' || "$failure_class" == 'command error' ]] && grep -aEiq 'could not resolve host|failed to connect|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network is unreachable|ERR_PNPM_FETCH|no space left on device|command not found|runner (unavailable|offline|lost)' "$out" 2>/dev/null; }; then
+    infra_retries="$(unit_field "$id" '.self_check_infra_retries // 0')"
+    if [[ ! "$infra_retries" =~ ^[0-9]+$ ]] || (( infra_retries >= 2 )); then
+      self_check_red_to_repair "$id" "$out" "self-check-infra-retry-limit=$infra_retries" || return 1
+      say "self-check infra red unit=$id: retry limit reached (retries=$infra_retries); routed to repair"
+      return 3
+    fi
+    set_unit "$id" "$(hist self-check-infra-retry "$out") | .self_check_infra_retries=((.self_check_infra_retries // 0)+1) | .self_check_status=null | .self_fix_pending=false | .self_fix_active=false | del(.self_check_pid,.self_check_start,.self_check_sha)" \
       || return 1
     say "self-check infra red unit=$id: retry scheduled before review"
     return 2
@@ -900,7 +906,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
       ledger_filter+=" | .implementation_report=$(js "$5") | del(.repair_note_report)"
     fi
   fi
-  if [[ "$3" == review || "$3" == rereview ]]; then ledger_filter+=' | .self_check_fixes=0'; fi
+  if [[ "$3" == review || "$3" == rereview ]]; then ledger_filter+=' | .self_check_fixes=0 | .self_check_infra_retries=0'; fi
   if [[ "$report_only" != true && ( "$3" == implement || "$3" == repair ) ]]; then
     if [[ -n "${TICK_FOOTPRINT_CACHE[$1]+cached}" ]]; then
       footprint="${TICK_FOOTPRINT_CACHE[$1]}"

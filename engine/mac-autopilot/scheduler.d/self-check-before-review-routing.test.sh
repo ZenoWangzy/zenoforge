@@ -102,6 +102,7 @@ self_check_harvest
 [[ "$(field issue-7905 '.stage')" == review-pending ]] || fail 'infra self-check result left the review stage'
 [[ "$(field issue-7905 '.self_check_status // empty')" == '' ]] || fail 'infra self-check result was retained as a verdict'
 grep -Fq 'self-check infra red unit=issue-7905: retry scheduled before review' "$LOG" || fail 'infra self-check result was not logged for retry'
+[[ "$(field issue-7905 '.self_check_infra_retries')" == 1 ]] || fail 'an infra retry was not counted'
 set_pr_census
 retry_unit="$(jqf -c '.units[0]' "$UNITS")"
 rc=0
@@ -124,6 +125,32 @@ self_check_harvest
 [[ "$(field issue-7906 '.stage')" == review-pending ]] || fail 'empty infrastructure output left the review stage'
 [[ "$(field issue-7906 '.self_check_status // empty')" == '' ]] || fail 'empty infrastructure output was retained as a verdict'
 grep -Fq 'self-check infra red unit=issue-7906: retry scheduled before review' "$LOG" || fail 'empty infrastructure output did not schedule a retry'
+
+netcode_output="$fixture/self-check-netcode.log"
+printf '%s\n' 'not ok 3 - parser keeps the header' '# fixture log: failed to connect to the mock server' > "$netcode_output"
+printf '%s\n' red > "$netcode_output.result"
+jqf -cn --arg output "$netcode_output" \
+  '{units:[{id:"issue-7907",issue:7907,pr:9124,branch:"agent/issue-7907",lane:"pr",stage:"review-pending",
+    self_check_pid:999997,self_check_start:"dead",self_check_sha:"4444444444444444444444444444444444444444",
+    self_check_return_stage:"review-pending",self_check_output:$output,self_check_workdir:"fixture",history:[]}]}' > "$UNITS"
+: > "$LOG"
+self_check_harvest
+[[ "$(field issue-7907 '.stage')" == repair-pending ]] || fail "a test failure that mentions the network stayed at $(field issue-7907 '.stage')"
+if grep -Fq 'self-check infra red unit=issue-7907' "$LOG"; then fail 'a test failure that mentions the network was retried as infra'; fi
+
+cap_output="$fixture/self-check-infra-cap.log"
+printf '%s\n' 'self-check timed out while preparing the runner' > "$cap_output"
+printf '%s\n' red > "$cap_output.result"
+jqf -cn --arg output "$cap_output" \
+  '{units:[{id:"issue-7908",issue:7908,pr:9125,branch:"agent/issue-7908",lane:"pr",stage:"review-pending",
+    self_check_pid:999996,self_check_start:"dead",self_check_sha:"5555555555555555555555555555555555555555",
+    self_check_return_stage:"review-pending",self_check_output:$output,self_check_workdir:"fixture",
+    self_check_infra_retries:2,history:[]}]}' > "$UNITS"
+: > "$LOG"
+self_check_harvest
+[[ "$(field issue-7908 '.stage')" == repair-pending ]] || fail "a third infra red on one head stayed at $(field issue-7908 '.stage')"
+[[ "$(field issue-7908 '.self_check_infra_retries')" == 0 ]] || fail 'routing to repair did not reset the infra retry count'
+grep -Fq 'self-check infra red unit=issue-7908: retry limit reached (retries=2); routed to repair' "$LOG" || fail 'the infra retry limit was not logged'
 
 code_output="$fixture/self-check-code-red.log"
 printf '%s\n' 'self-check: Judge red ticket=#7904 command=test -s implementation-output.md rc=1' > "$code_output"
