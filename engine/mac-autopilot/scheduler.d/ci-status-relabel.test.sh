@@ -87,4 +87,20 @@ jq -e '.units[0].stage == "landed" and (.units[0].history | length) == 0' "$UNIT
   || fail 'a stale retire decision was written: '"$(jq -c '.units[0]' "$UNITS")"
 grep -q 'retire skip unit=issue-804' "$LOG" || fail 'the stale retire skip did not log its one line'
 release_scheduler_lock
+RETIRE_PR_CHECK_MAX=10; AWAITING_RELEASE_RETRY_MAX=0; TICK_PR_STATE=()
+fairness_calls="$fixture/retire-fairness-pr-views"; : > "$fairness_calls"
+pr_view() {
+  printf '%s\n' "$1" >> "$fairness_calls"
+  [[ "$1" == 9999 ]] && printf 'MERGED' || printf 'CLOSED'
+}
+closed_unit_issue_route() { return 1; }
+fairness_sha=cccccccccccccccccccccccccccccccccccccccc
+gh() { [[ "$1 $2" == 'pr view' && " $* " == *' mergeCommit '* ]] && { printf '%s\n' "$fairness_sha"; return 0; }; return 0; }
+jq -cn --arg sha "$fairness_sha" '{units:( [range(9001;9012) as $n | {id:("issue-"+($n|tostring)),issue:$n,pr:$n,stage:"ready-to-merge",approved_sha:$sha,history:[]}] + [{id:"issue-9999",issue:9999,pr:9999,stage:"ready-to-merge",approved_sha:$sha,history:[]}] )}' > "$UNITS"
+retire_landed_pr_units
+[[ "$(jq -r '.units[-1].stage' "$UNITS")" == ready-to-merge ]] || fail 'the merged row must be beyond the first capped scan'
+retire_landed_pr_units
+jq -e --arg sha "$fairness_sha" '.units[-1].stage == "merged" and .units[-1].merge_sha == $sha and .units[-1].awaiting_release_pending == 9999' "$UNITS" >/dev/null \
+  || fail 'a merged row behind more than RETIRE_PR_CHECK_MAX stuck rows was not retired within two passes: '"$(jq -c '.units[-1]' "$UNITS")"
+grep -qx '9999' "$fairness_calls" || fail 'the bounded scan never checked the merged row'
 echo 'ci-status-relabel.test.sh: retire lock discipline ok'

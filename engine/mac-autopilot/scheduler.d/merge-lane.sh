@@ -146,6 +146,12 @@ merge_lane_awaiting_release() { # ready-unit-json pr
   fi
   return 0
 }
+merge_lane_leave_terminal_pr() {
+  local id="$1" pr="$2" state="$3"
+  [[ "$state" == MERGED || "$state" == CLOSED ]] || return 1
+  retire_landed_pr_unit "$id" "$pr" "$state" || return 1
+  pass_step_end left-lane "$pr"
+}
 
 # 10-29 事故：jqf 吞错后 check census 静默不可用约 2 小时，每拍只有一行不起眼的 skip。连续 2 拍
 # census 缺失经 supervisor inbox 告警一次（append_once 按 episode 递增的 key 去重），恢复前不重发。
@@ -469,12 +475,17 @@ run_merge_lane_pass() {
       pass_step_end held-worker "$pr"; continue
     fi
     checks="$(jqf -c '.pr_open_checks // null' <<<"$ready")"
-    if [[ "$checks" == null && "${TICK_PR_STATE[$pr]:-}" != MERGED && "${TICK_PR_STATE[$pr]:-}" != CLOSED ]]; then
+    if [[ "$checks" == null ]]; then
+      state="${TICK_PR_STATE[$pr]:-}"
+      if [[ -z "$state" ]]; then
+        state="$(pr_view "$pr" state)"
+        [[ -z "$state" ]] || TICK_PR_STATE["$pr"]="$state"
+      fi
+      if merge_lane_leave_terminal_pr "$id" "$pr" "$state"; then continue; fi
       say "merge skipped PR#$pr (check census unavailable)"
       MERGE_CENSUS_MISSED=1
       pass_step_end skipped-census "$pr"; continue
     fi
-    # Fair bounded scans rotate past repeatedly blocked candidates; their scan time was written as one ledger update above.
     approved="$(jqf -r '.approved_sha // empty' <<<"$ready")"
     head="$(jqf -r '.pr_open_head // empty' <<<"$ready")"
     if [[ "$head" =~ $SHA_RE ]]; then
@@ -485,12 +496,7 @@ run_merge_lane_pass() {
       state="$(pr_view "$pr" state)"
       [[ -n "$state" ]] && TICK_PR_STATE["$pr"]="$state"
     fi
-    if [[ "$state" == "MERGED" || "$state" == "CLOSED" ]]; then
-      [[ "$state" == MERGED ]] && state=merged || state=closed
-      set_unit "$id" "$(hist pr-"$state" "outside the merge lane") | .stage=\"$state\""
-      say "unit=$id PR#$pr already $state; left the merge lane"
-      pass_step_end left-lane "$pr"; continue
-    fi
+    merge_lane_leave_terminal_pr "$id" "$pr" "$state" && continue
     if ! jqf -e '(.stacked_on == null) or (.stacked_on_released == true)' <<<"$ready" >/dev/null; then
       say "merge skipped PR#$pr (stacked predecessor has not completed its release cycle)"
       pass_step_end skipped-stacked "$pr"; continue
