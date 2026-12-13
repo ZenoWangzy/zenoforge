@@ -173,6 +173,10 @@ def _unit_summary(unit):
     return summary
 
 
+def unit_summaries(units):
+    return [_unit_summary(unit) for unit in units if isinstance(unit, dict) and unit.get("id")]
+
+
 def _load_unique_units(runtime_dir, project, drop_fields=()):
     by_id = {}
     for name in LEDGER_FILES:
