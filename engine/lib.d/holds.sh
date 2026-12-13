@@ -449,6 +449,7 @@ hold_sweep_requeue_issue() {
   local n="$1" issue_json="$2" now_epoch="$3" reason="$4" context="$5" hold_id="$6" transition_reason="$7" patch="$8" old_worktree="$9" expected_hold="${10}" status=0 result refusal_reason message correction_status=0
   scheduler_requeue_issue "$n" "$reason" "$issue_json" "$context" "$hold_id" "$transition_reason" "$patch" "$old_worktree" "$expected_hold" || status=$?
   result="${SCHEDULER_REQUEUE_RESULT:-failed}"
+  [[ "$result" != hold-changed ]] || return 1
   if [[ "$status" == 0 ]]; then
     case "$result" in
       requeued|held) return 0 ;;
@@ -908,6 +909,7 @@ scheduler_requeue_issue() {
   SCHEDULER_REQUEUE_RESULT=failed
   state="$(state_read "$n")" || return 1
   if [ -n "$expected_hold" ] && ! jq -e --argjson expected "$expected_hold" '.state == "on-hold" and (.hold | del(.aging_window)) == ($expected | del(.aging_window))' <<< "$state" >/dev/null; then
+    SCHEDULER_REQUEUE_RESULT=hold-changed
     echo "scheduler_requeue_issue: hold for #$n changed before handoff; retry from the current hold" >&2
     return 1
   fi
