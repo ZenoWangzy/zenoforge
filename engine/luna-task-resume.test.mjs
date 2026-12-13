@@ -25,7 +25,7 @@ mkdirSync(capture, { recursive: true });
 mkdirSync(worktree, { recursive: true });
 writeFileSync(meminfo, 'MemAvailable: 6144000 kB\n');
 writeFileSync(pressure, 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n');
-writeFileSync(prompt, 'Continue the stored task.\n');
+writeFileSync(prompt, 'Issue: #596\nContinue the stored task.\n');
 
 const stub = (name, source) => {
   const path = join(bin, name);
@@ -95,9 +95,9 @@ test('a fresh luna session recovers task state after the previous session is kil
   });
   assert.equal(first.status, 137, first.stderr);
   assert.ok(existsSync(join(capture, 'killed')));
-  const keyMatched = readFileSync(join(capture, 'killed'), 'utf8');
-  assert.match(keyMatched, /Active task: issue-596/);
-  assert.doesNotMatch(keyMatched, /issue-597|unrelated task|continue unrelated work/);
+  const issueMatched = readFileSync(join(capture, 'killed'), 'utf8');
+  assert.match(issueMatched, /Active task: issue-596/);
+  assert.doesNotMatch(issueMatched, /issue-597|unrelated task|continue unrelated work/);
   assert.equal(readFileSync(prompt, 'utf8').includes(nextStep), false);
 
   writeFileSync(prompt, 'Issue: #596\nContinue the stored task.\n');
@@ -118,7 +118,7 @@ test('a fresh luna session recovers task state after the previous session is kil
   assert.match(output, /latest decision: decision=continue; by=supervisor; why=session died during implementation/);
 
   writeFileSync(prompt, 'Issue: #598\nWork on the current brief.\n');
-  const unmatched = spawnSync('bash', [join(engine, 'bin/luna'), 'unmatched-session', worktree, prompt], {
+  const unmatched = spawnSync('bash', [join(engine, 'bin/luna'), 'zf-issue-n596-r1', worktree, prompt], {
     encoding: 'utf8', env: { ...env, LUNA_INVOCATION: 'unmatched' }, timeout: 10000,
   });
   assert.equal(unmatched.status, 0, unmatched.stderr);

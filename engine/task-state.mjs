@@ -241,8 +241,8 @@ function latestTaskEvents(root, id) {
   return latest;
 }
 
-export function formatTaskResume(root, ids) {
-  const wantedIds = ids === undefined ? null : new Set(ids.filter(Boolean));
+export function formatTaskResume(root, taskIds) {
+  const wantedIds = taskIds === null ? null : new Set(taskIds.filter(Boolean));
   const allTasks = listActiveTasks(root);
   const tasks = allTasks.filter((task) => wantedIds === null || wantedIds.has(task.id));
   const sections = tasks.map((task) => {
@@ -269,7 +269,8 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   try {
     const [operation, root, ...ids] = process.argv.slice(2);
     if (operation === 'resume') {
-      const resume = formatTaskResume(root, ids.length ? ids : undefined);
+      const taskIds = ids.length ? ids : null;
+      const resume = formatTaskResume(root, taskIds);
       if (resume) process.stdout.write(`${resume}\n`);
     }
     else {
