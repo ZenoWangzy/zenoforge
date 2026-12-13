@@ -370,19 +370,77 @@ AUTOPI_TICK_DISPATCH_SECONDS=0 dispatch_pending false
 ! grep -Fq 'dispatch deadline' "$LOG" || fail "the default walk deadline fired at once: $(cat "$LOG")"
 
 # A refill stops once the units that reached footprint work pass the cap; cheap skips before it do not count.
+(
 jq -n '{units:[range(0;3) | {id:("issue-490" + tostring),stage:"implement-pending",task:"fixture task text",branch:("agent/issue-490" + tostring),lane:"pr",title:"fixture implement",history:[]}]}' > "$UNITS"
 write_workers 3
 ticket_budget_reason() { :; }
 footprint_calls=0
-_footprint_room() { footprint_calls=$((footprint_calls + 1)); return 1; }
-saved_cfg="$CFG"; CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 2' <<<"$CFG")"
-host_gate_saved="$(declare -f priority_admission_has_room)"; priority_admission_has_room() { return 0; } # host readings are not this case's subject
+_footprint_room() { footprint_calls=$((footprint_calls + 1)); return 0; }
+CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 2' <<<"$CFG")"
+priority_admission_has_room() { return 0; }
+room_for() { return 0; }
+dispatch_pr_snapshot() { TICK_PRS='[]'; DISPATCH_PR_CENSUS='[]'; }
+dispatch_issue_snapshot() { DISPATCH_ISSUE_STATES='{}'; }
+tick_prs_prime() { TICK_PRS='[]'; DISPATCH_PR_CENSUS='[]'; }
 : > "$LOG"; SECONDS=0
 dispatch_pending true
 [[ "$footprint_calls" == 2 ]] || fail "footprint work ran for $footprint_calls candidates, want the cap of 2"
 [[ "$(grep -c 'dispatch walk stopped at cap 2 footprint candidates:' "$LOG")" == 1 ]] || fail "no single cap line: $(cat "$LOG")"
 [[ "$(dispatch_skip_summary)" == *footprint-cap:1* ]] || fail "the cap was not counted: $(dispatch_skip_summary)"
-CFG="$saved_cfg"; eval "$host_gate_saved"
+)
+
+(
+  jq -n '{units:[range(0;3) | {id:("issue-490" + tostring),stage:"implement-pending",task:"fixture task text",branch:("agent/issue-490" + tostring),lane:"pr",title:"fixture implement",history:[]}]}' > "$UNITS"
+  write_workers 3
+  : > "$A/.dispatch-cap-tried"
+  CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 2' <<<"$CFG")"
+  priority_admission_has_room() { return 0; }
+  room_for() { return 0; }
+  dispatch_pr_snapshot() { TICK_PRS='[]'; DISPATCH_PR_CENSUS='[]'; }
+  dispatch_issue_snapshot() { DISPATCH_ISSUE_STATES='{}'; }
+  tick_prs_prime() { TICK_PRS='[]'; DISPATCH_PR_CENSUS='[]'; }
+  park_if_body_blocked() { return 1; }
+  pick() { PICK_MODEL=fixture; PICK_EFFORT=high; PICK_PROVIDER=fixture; PICK_HARD=false; PICK_REASON=fixture; PICK_ROUTE_PROVIDER=fixture; return 0; }
+  ensure_clone() { printf '%s\n' "$fixture/repo"; }
+  resume_handoff_integration() { return 0; }
+  matt_method_rule() { :; }; decision_scope() { :; }; feature_verification_prompt() { :; }
+  verification_plan_for_state() { printf '{}'; }; verification_plan_brief() { :; }
+  implement_report_sections() { printf 'fixture'; }; direct_main_worker_prompt() { printf '%s' "$1"; }
+  pr_branch_writer_gate_for_branch() { return 0; }
+  footprint_checked=()
+  dispatches=()
+  _footprint_room() {
+    footprint_checked+=("$1")
+    if [[ "$1" == issue-4900 ]]; then FOOTPRINT_ROOM_ERROR_STEP=fixture-preflight; return 1; fi
+    return 0
+  }
+  dispatch_if_room() { dispatches+=("$1"); return 1; }
+  : > "$LOG"; SECONDS=0
+  dispatch_pending true
+  [[ "${footprint_checked[*]}" == 'issue-4900 issue-4901 issue-4902' ]] || fail "an errored footprint candidate consumed a cap slot: [${footprint_checked[*]}]"
+  [[ "${dispatches[*]}" == 'issue-4901 issue-4902' ]] || fail "the dispatch walk did not reach both available units after a footprint error: [${dispatches[*]}]"
+  grep -Fq 'dispatch why unit=issue-4900 gate=footprint-error detail=step=fixture-preflight' "$LOG" || fail "the footprint error step was not logged: $(cat "$LOG")"
+)
+
+(
+  jq -n '{units:[range(0;4) | {id:("issue-490" + tostring),stage:"implement-pending",task:"fixture task text",branch:("agent/issue-490" + tostring),lane:"pr",title:"fixture implement",history:[]}]}' > "$UNITS"
+  write_workers 3
+  CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 2' <<<"$CFG")"
+  priority_admission_has_room() { return 0; }
+  room_for() { return 0; }
+  dispatch_pr_snapshot() { TICK_PRS='[]'; DISPATCH_PR_CENSUS='[]'; }
+  dispatch_issue_snapshot() { DISPATCH_ISSUE_STATES='{}'; }
+  tick_prs_prime() { TICK_PRS='[]'; DISPATCH_PR_CENSUS='[]'; }
+  park_if_body_blocked() { return 1; }
+  pick() { PICK_MODEL=fixture; PICK_EFFORT=high; PICK_PROVIDER=fixture; PICK_HARD=false; PICK_REASON=fixture; PICK_ROUTE_PROVIDER=fixture; return 0; }
+  ensure_clone() { return 1; }
+  footprint_checked=()
+  _footprint_room() { footprint_checked+=("$1"); FOOTPRINT_ROOM_ERROR_STEP=fixture-preflight; return 1; }
+  : > "$LOG"; SECONDS=0
+  dispatch_pending true
+  [[ "${footprint_checked[*]}" == 'issue-4900 issue-4901' ]] || fail "the error-check cap admitted ${#footprint_checked[@]} candidates: [${footprint_checked[*]}]"
+  grep -Fq 'dispatch walk stopped at cap 2 footprint errors: units from issue-4901 wait for the next refill' "$LOG" || fail "the separate footprint-error cap did not stop the walk: $(cat "$LOG")"
+)
 
 # Failed implement starts rotate behind never-tried candidates on the next refill.
 (
