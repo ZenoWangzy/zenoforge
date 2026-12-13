@@ -19,15 +19,23 @@ node_health_remove_dead_stages() {
 run_node_health() {
   [[ -f "$HERE/node_health.py" ]] || return 0
   local work=(--file-issues --inbox); [[ ! -e "$PAUSE_FILE" ]] || work=() # paused: score only, open no issues or inbox events
-  local tick_limit="${AUTOPI_TICK_LIMIT_SECONDS:-1800}" budget detail rc=0 reason pending cleanup_error="" stage=""
+  local tick_limit="${AUTOPI_TICK_LIMIT_SECONDS:-1800}" budget detail rc=0 reason pending cleanup_error="" stage="" deadline_budget
   node_health_remove_dead_stages || cleanup_error="stage cleanup failed"
   budget=$((tick_limit - SECONDS - 60))
+  if [[ -n "${AUTOPI_DASHBOARD_DEADLINE_MONOTONIC:-}" ]]; then
+    deadline_budget="$(python3 -c 'import sys,time
+try:
+ print(int(float(sys.argv[1]) - time.monotonic()) - 60)
+except (OverflowError, ValueError):
+ print(0)' "$AUTOPI_DASHBOARD_DEADLINE_MONOTONIC")"
+    (( deadline_budget < budget )) && budget="$deadline_budget"
+  fi
   if (( budget <= 0 )); then
-    say "node health scoring skipped: tick budget exhausted elapsed=${SECONDS}s limit=${tick_limit}s"
+    say "node health scoring skipped: budget exhausted elapsed=${SECONDS}s limit=${tick_limit}s"
   elif ! stage="$(mktemp "$A/node-health.json.quota-$BASHPID.XXXXXX" 2>>"$A/autopilot.err")"; then
     say "node health scoring failed: stage creation failed"
   else
-    detail="$(ZF_NODE_HEALTH_STAGE="$stage" timeout --signal=TERM --kill-after=30 "${budget}s" \
+    detail="$(ZF_NODE_HEALTH_STAGE="$stage" timeout --foreground --signal=TERM --kill-after=30 "${budget}s" \
       python3 "$HERE/quota_spend.py" --runtime "$A" --hours 5 --alert "${work[@]}" --json "$A/node-health.json" \
       2>&1 > "$A/node-health.txt")" || rc=$?
     [[ -z "$detail" ]] || printf '%s\n' "$detail" >> "$A/autopilot.err"
