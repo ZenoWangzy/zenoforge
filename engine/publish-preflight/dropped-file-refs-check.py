@@ -9,7 +9,7 @@ path helpers. Paths on the intended-change list (relative to engine/) are allowe
 
 usage: dropped-file-refs-check.py <live version dir> <new version dir> [intended-change list]
 """
-import importlib.util, os, sys
+import importlib.util, os, re, sys
 
 spec = importlib.util.spec_from_file_location('suite_set', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'suite-set-check.py'))
 suite_set = importlib.util.module_from_spec(spec); spec.loader.exec_module(suite_set)
@@ -77,7 +77,8 @@ def main(argv):
         lines += [(rel, i, t) for i, t in enumerate(text, 1)]
     bad = 0
     for r in dropped:
-        hit = next(((f, i) for f, i, t in lines if os.path.basename(r) in t), None)
+        pat = re.compile(r'(?<![A-Za-z0-9._-])' + re.escape(os.path.basename(r)) + r'(?![A-Za-z0-9._-])')
+        hit = next(((f, i) for f, i, t in lines if pat.search(t)), None)
         if hit and r not in intended:
             print(f'dropped-file-refs-check: DROPPED but still referenced: {r} (referenced at {hit[0]}:{hit[1]})', file=sys.stderr)
             bad = 1

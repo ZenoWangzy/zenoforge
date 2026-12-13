@@ -4,10 +4,65 @@ declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURC
 # 每拍按 NODE-HEALTH.md 的标准给各环节打分：快照写 node-health.txt，UNHEALTHY 写 alerts/node-health.md（每指标每小时一次）；
 # 持续 3 小时 UNHEALTHY 的指标自动开/续 pipeline-system issue，由流水线自己修（maintainer 2026-10-20：系统要自己发现并报告异常）。
 # flow.* 流动指标越过缺陷阈值时另发一条 supervisor inbox 事件（每越限一次只发一条，#4366）；常规采样只进 dashboard。
+node_health_remove_dead_stages() {
+  local pending name owner
+  for pending in "$A"/node-health.json.quota-*; do
+    [[ -e "$pending" ]] || continue
+    name="${pending##*/}"
+    if [[ "$name" =~ ^node-health\.json\.quota-([1-9][0-9]*)([.-]|$) ]]; then
+      owner="${BASH_REMATCH[1]}"
+      kill -0 "$owner" 2>/dev/null && continue
+    fi
+    rm -f -- "$pending" || return 1
+  done
+}
 run_node_health() {
   [[ -f "$HERE/node_health.py" ]] || return 0
   local work=(--file-issues --inbox); [[ ! -e "$PAUSE_FILE" ]] || work=() # paused: score only, open no issues or inbox events
-  python3 "$HERE/quota_spend.py" --runtime "$A" --hours 5 --alert "${work[@]}" --json "$A/node-health.json" > "$A/node-health.txt" 2>>"$A/autopilot.err" || say "node health scoring failed"
+  local tick_limit="${AUTOPI_TICK_LIMIT_SECONDS:-1800}" budget detail rc=0 reason pending cleanup_error="" stage="" deadline_budget
+  node_health_remove_dead_stages || cleanup_error="stage cleanup failed"
+  budget=$((tick_limit - SECONDS - 60))
+  if [[ -n "${AUTOPI_DASHBOARD_DEADLINE_MONOTONIC:-}" ]]; then
+    deadline_budget="$(python3 -c 'import sys,time
+try:
+ print(int(float(sys.argv[1]) - time.monotonic()) - 60)
+except (OverflowError, ValueError):
+ print(0)' "$AUTOPI_DASHBOARD_DEADLINE_MONOTONIC")"
+    (( deadline_budget < budget )) && budget="$deadline_budget"
+  fi
+  if (( budget <= 0 )); then
+    say "node health scoring skipped: budget exhausted elapsed=${SECONDS}s limit=${tick_limit}s"
+  elif ! stage="$(mktemp "$A/node-health.json.quota-$BASHPID.XXXXXX" 2>>"$A/autopilot.err")"; then
+    say "node health scoring failed: stage creation failed"
+  else
+    detail="$(ZF_NODE_HEALTH_STAGE="$stage" timeout --foreground --signal=TERM --kill-after=30 "${budget}s" \
+      python3 "$HERE/quota_spend.py" --runtime "$A" --hours 5 --alert "${work[@]}" --json "$A/node-health.json" \
+      2>&1 > "$A/node-health.txt")" || rc=$?
+    [[ -z "$detail" ]] || printf '%s\n' "$detail" >> "$A/autopilot.err"
+    if (( rc != 0 )); then
+      reason="${detail##*$'\n'}"
+      case "$rc" in
+        124) reason="timed out after ${budget}s" ;;
+        137) reason="exit status 137 (SIGKILL or equivalent; source unknown)" ;;
+        *) [[ -n "$reason" ]] || reason="exit status $rc" ;;
+      esac
+      if [[ -s "$stage" ]] && jq -e 'type == "object" and (.generated_at | type == "string") and (.metrics | type == "array")' "$stage" >/dev/null 2>&1; then
+        if ! mv -f -- "$stage" "$A/node-health.json"; then
+          reason="$reason; scored stage replacement failed"
+        fi
+      fi
+    fi
+    for pending in "$stage"*; do
+      [[ -e "$pending" ]] || continue
+      rm -f -- "$pending" || cleanup_error="stage cleanup failed"
+    done
+    if (( rc != 0 )); then
+      [[ -z "$cleanup_error" ]] || reason="$reason; $cleanup_error"
+      say "node health scoring failed rc=$rc: $reason"
+    elif [[ -n "$cleanup_error" ]]; then
+      say "node health scoring failed: $cleanup_error"
+    fi
+  fi
   # Per-station throughput, stall and admission gaps (NODE-HEALTH.md "Stations"); STALLED lines go to the same alerts/node-health.md.
   if [[ -f "$HERE/station_health.py" ]]; then
     python3 "$HERE/station_health.py" --runtime "$A" --pause-file "$PAUSE_FILE" --alert 2>>"$A/autopilot.err" || say "station health failed"

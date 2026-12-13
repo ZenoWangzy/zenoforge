@@ -718,3 +718,24 @@ main_red_bisect_sweep() {
   done < <(printf '%s\n' "$MAIN_RED_DIR"/*.json)
   return 0
 }
+
+main_red_learn_selection_escape() {
+  local repo=$1 culprit=$2 changed selected
+  shift 2
+  [[ "$culprit" =~ ^[0-9a-f]{40}$ ]] || return 1
+  changed="$(git -C "$repo" diff --name-only --no-renames "$culprit^" "$culprit")" || return 1
+  selected="$(cd "$repo" && ZF_FOCUS_DIRECT=1 node engine/focused-test-paths.mjs --range "$culprit^" "$culprit")" || return 1
+  (cd "$repo" && node engine/focused-selection-misses.mjs --learn --mapping engine/related-tests.d/main-red-learned.json \
+    --changed-paths "$changed" --selected-tests "$selected" --failing-tests "$(printf '%s\n' "$@")")
+}
+
+main_red_learn_escape_into() {
+  local wt=$1 culprit=$2 run_id=$3 failing added
+  failing="$(gh run view "$run_id" --repo "$REPO" --log-failed 2>/dev/null | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u)" || return 0
+  [[ -n "$failing" ]] || return 0
+  mapfile -t failing_tests <<< "$failing"
+  added="$(main_red_learn_selection_escape "$wt" "$culprit" "${failing_tests[@]}")" || return 0
+  [[ "$added" =~ ^[1-9][0-9]*$ ]] || return 0
+  git -C "$wt" add engine/related-tests.d/main-red-learned.json || return 0
+  git -C "$wt" -c user.name='the product Agent' -c user.email='zenoforge-agent@users.noreply.github.com' commit -q --amend --no-edit || return 0
+}

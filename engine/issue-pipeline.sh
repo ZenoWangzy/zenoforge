@@ -1870,7 +1870,7 @@ pipeline_system_hand_external_pr_conclusion() {
         *) echo "issue-pipeline: PR #$pr_number engine CI unreadable; leave open" >&2; return 2 ;;
       esac
     fi
-    gh pr merge "$pr_number" --repo "$INFRA" --squash --delete-branch \
+    ZF_LAND_MERGE_CONTEXT=1 gh pr merge "$pr_number" --repo "$INFRA" --squash --delete-branch \
       --match-head-commit "$head_sha" || merge_status=$?
     pr_json="$(gh pr view "$pr_number" --repo "$INFRA" \
       --json number,state,baseRefName,headRefName,headRefOid,mergeable,mergeStateStatus,isDraft,mergedAt,mergeCommit,body,files,changedFiles,statusCheckRollup)" || return 2
@@ -2556,7 +2556,7 @@ if [ "${#TRIAGE_BATCH_IDS[@]}" -eq 0 ]; then
   for triage_skip_reason in "${!TRIAGE_SKIPS[@]}"; do
     TRIAGE_SKIP_SUMMARY+="${TRIAGE_SKIP_SUMMARY:+,}$triage_skip_reason:${TRIAGE_SKIPS[$triage_skip_reason]}"
   done
-  triage_empty_line="triage batch empty: needs_triage=$(jq 'length' <<< "$NEEDS_TRIAGE_JSON") ordered=$TRIAGE_ORDERED_COUNT selectable=$(wc -w <<< "$NEEDS_TRIAGE_IDS") measure=$(wc -w <<< "${READY_MEASURE_IDS:-}") slots=$triage_slots batch_active=$((TRIAGE_BATCH_ACTIVE_COUNT > 0)) query_failed=$TRIAGE_CANDIDATE_QUERY_FAILED/$READY_MEASURE_QUERY_FAILED cut=$TRIAGE_SELECT_CUT skips=${TRIAGE_SKIP_SUMMARY:-none}"; echo "issue-pipeline: $triage_empty_line" >&2; maintenance_scheduler_log "$triage_empty_line"
+  triage_empty_line="triage batch empty: needs_triage=$(jq 'length' <<<"$NEEDS_TRIAGE_JSON") ordered=$TRIAGE_ORDERED_COUNT selectable=$(wc -w <<<"${NEEDS_TRIAGE_IDS-}") measure=$(wc -w <<<"${READY_MEASURE_IDS:-}") slots=$triage_slots batch_active=$((TRIAGE_BATCH_ACTIVE_COUNT > 0)) query_failed=$TRIAGE_CANDIDATE_QUERY_FAILED/$READY_MEASURE_QUERY_FAILED cut=$TRIAGE_SELECT_CUT skips=${TRIAGE_SKIP_SUMMARY:-none}"; echo "issue-pipeline: $triage_empty_line" >&2; maintenance_scheduler_log "$triage_empty_line"
 fi
 if [ "${#TRIAGE_BATCH_IDS[@]}" -gt 0 ]; then
   TRIAGE_DISPATCH_IDS=()

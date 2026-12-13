@@ -10,7 +10,8 @@
   ],
   "engine/mac-autopilot/scheduler.d/acceptance-criteria-coverage.py": [
     "engine/mac-autopilot/incident-report-self-check.test.sh",
-    "engine/mac-autopilot/escape-suite-self-check.test.sh"
+    "engine/mac-autopilot/escape-suite-self-check.test.sh",
+    "engine/mac-autopilot/scheduler.d/implement-report-sections.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/review-rules.sh": [
     "engine/mac-autopilot/incident-report-self-check.test.sh",
@@ -31,5 +32,11 @@
   ],
   "engine/mac-autopilot/scheduler.d/self-check-judges.sh": [
     "engine/mac-autopilot/escape-suite-self-check.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": [
+    "engine/mac-autopilot/scheduler.d/implement-report-sections.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/implement-report-sections.test.sh": [
+    "engine/mac-autopilot/scheduler.d/implement-report-sections.test.sh"
   ]
 }
