@@ -74,6 +74,7 @@ recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare 
   return 1
 }
 implement_report_sections() {
+  local unit="${1:-${u:-}}" criteria row
   cat <<'EOF'
 报告必须包含以下章节（标题行只写章节名，例如单独一行 `## how`，说明写在标题下一行）：
 ## how
@@ -83,6 +84,16 @@ implement_report_sections() {
 ## decision-log
 非空，记录本次实现采取的决定。
 EOF
+  [[ -n "$unit" ]] || return 0
+  criteria="$(jqf -r '.task // empty' <<<"$unit" | python3 "$(dirname -- "${BASH_SOURCE[0]}")/acceptance-criteria-coverage.py" --criteria-markdown 2>/dev/null)" || return 0
+  [[ "$criteria" == *'- [ ] '* ]] || return 0
+  printf '%s\n' '## acceptance-criteria coverage' \
+    '本 issue 有验收标准，self-check 会逐条核对这一节：保留下面的表头，每条标准一行，第一列逐字照抄，第二列写实现它的生产代码 file:line（不能是测试文件）。' \
+    '| Acceptance criterion | Production call site (file:line) |' '| --- | --- |'
+  while IFS= read -r row; do
+    [[ "$row" == '- [ ] '* ]] || continue
+    row="${row#- \[ \] }"; printf '| %s | |\n' "${row//|/\\|}"
+  done <<<"$criteria"
 }
 feature_verification_prompt() { # lane brief → product feature evidence instructions
   local verify_command proof_command=''
