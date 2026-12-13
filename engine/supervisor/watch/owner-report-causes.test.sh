@@ -79,6 +79,7 @@ grep -q 'causes.jsonl`) as your first\|Create it as your first command' "$fx/cal
 grep -q 'notes.txt' "$fx/calls.snaps" && fail 'a file that is not a snapshot is not copied'
 [[ "$(jq -r 'length' "$fx/calls.material")" == 2 ]] || fail 'the worker gets the material changes'
 grep -q 'Never open `notify.log`' "$fx/calls.prompt" || fail 'the prompt forbids the mail log and secrets'
+grep -qE '^ROI: skip[[:space:]]*$' "$fx/calls.prompt" || fail 'prompt lacks ROI: skip, so the worker refuses without a pending ROI event'
 [[ -n "$(ls "$fx"/state/*.md)" ]] || fail 'the run is logged'
 echo 'ok - normal run'
 

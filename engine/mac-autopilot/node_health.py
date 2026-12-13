@@ -16,6 +16,7 @@ unhealthy episode (triaged onto a root-cause ticket) is not re-filed until the m
 """
 import argparse, glob, json, os, re, socket, subprocess, sys, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
@@ -622,11 +623,16 @@ DISPATCH_RE = re.compile(r"^\[(\S+)\] dispatch (?:claim=\S+ )?(?:issue=\S+ )?mod
 LINE_RE = re.compile(r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\] tick done")
 
 
-def ts(value):
+@lru_cache(maxsize=65536)
+def _parse_ts(value):
     try:
-        return datetime.strptime(str(value)[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+
+
+def ts(value):
+    return _parse_ts(str(value)[:20])
 
 
 def pct(values, q):
