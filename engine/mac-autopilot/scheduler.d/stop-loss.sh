@@ -261,7 +261,7 @@ unit_fresh_tokens() { jqf -r '(.spend_runs // []) as $runs
 
 token_spend_verdict() {
   local total
-  total="$(unit_fresh_tokens "$1")"
+  if (( $# > 1 )); then total="$2"; else total="$(unit_fresh_tokens "$1")"; fi
   [[ "$total" =~ ^[0-9]+$ ]] || { echo unknown; return 0; }
   if (( total >= TOKEN_PARK_HARD_TOKENS )); then echo hard
   elif (( total >= TOKEN_PARK_SOFT_TOKENS )); then
@@ -367,7 +367,7 @@ token_hard_park_recent() { # unit-json → 0 when any unit of its issue (ledger 
 
 token_spend_gate() { # id unit-json [check-only] → 0 when the unit may dispatch, 1 when it is held (parked, or the full tick decides)
   local id="$1" u="$2" verdict ruling
-  verdict="$(token_spend_verdict "$u")"
+  if (( $# > 3 )); then verdict="$(token_spend_verdict "$u" "$4")"; else verdict="$(token_spend_verdict "$u")"; fi
   [[ "$verdict" != ok ]] || return 0
   [[ "${3:-}" != check-only ]] || return 1
   case "$verdict" in

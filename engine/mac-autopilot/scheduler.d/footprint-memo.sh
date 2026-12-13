@@ -166,17 +166,41 @@ footprint_drop_check_scope_cache() {
   TICK_OLD_SCOPE=()
   TICK_HOTSPOT_COUNTS=()
 }
+footprint_active_local_rows_read() {
+  jqf -c --slurpfile w "$WORKERS" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" '
+    [.units[] | . as $u
+      | select(.stage as $s | $live | index($s) != null)
+      | select(any($w[0].workers[]; .unit==$u.id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair"))))
+      | . + {live_workdir: ([$w[0].workers[] | select(.unit==$u.id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair"))) | .workdir] | first)}]' "$UNITS"
+}
+footprint_active_local_rows_cache_load() {
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
+  [[ "${TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS_LOADED:-false}" == true ]] && return 0
+  TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS="$(footprint_active_local_rows_read)" || return 1
+  TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS_LOADED=true
+}
+footprint_active_local_rows_add() {
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "${TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS_LOADED:-false}" == true ]] || return 0
+  local id="$1" stage="$2" unit_json="$3" footprint="$4" workdir="$5" rows
+  rows="$(printf '%s\n%s\n%s\n' "$TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS" "$unit_json" "$footprint" | jqf -cs --arg id "$id" --arg stage "$stage" --arg workdir "$workdir" '
+    .[0] as $rows | .[1] as $unit | .[2] as $footprint
+    | ($rows | map(select(.id != $id))) + [$unit + {stage:$stage,footprint:$footprint,live_workdir:$workdir}]')" || {
+    TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS_LOADED=false
+    return 1
+  }
+  TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS="$rows"
+}
 footprint_active_rows() { # ledger rows that hold a live implement/repair worker, with the worker's workdir
   local local_rows remote_rows teammate_rows
   if [[ "${TICK_FOOTPRINT_ACTIVE_ROWS_LOADED:-false}" == true ]]; then
     printf '%s\n' "$TICK_FOOTPRINT_ACTIVE_ROWS"
     return 0
   fi
-  local_rows="$(jqf -c --slurpfile w "$WORKERS" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" '
-    [.units[] | . as $u
-      | select(.stage as $s | $live | index($s) != null)
-      | select(any($w[0].workers[]; .unit==$u.id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair"))))
-      | . + {live_workdir: ([$w[0].workers[] | select(.unit==$u.id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair"))) | .workdir] | first)}]' "$UNITS")" || return 1
+  if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "${TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS_LOADED:-false}" == true ]]; then
+    local_rows="$TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS"
+  else
+    local_rows="$(footprint_active_local_rows_read)" || return 1
+  fi
   if coord_remote_enabled; then
     remote_rows="$(coord_remote_scheduler_footprints "$local_rows")" || return $?
     local_rows="$(printf '%s\n%s\n' "$local_rows" "$remote_rows" | jqf -cs 'add')" || return 1
