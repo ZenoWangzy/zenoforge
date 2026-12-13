@@ -8,9 +8,9 @@
 // Every file carries schema_version 1. A reader refuses any other version.
 // Writes go to a temp file in the same directory, fsync, rename, fsync dir: a crash before rename keeps the old file.
 // task.json is current; handoffs and decisions append to events.jsonl.
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { cpSync, closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SCHEMA_VERSION = 1;
@@ -20,7 +20,7 @@ export const RECORD_TYPES = {
   handoff: ['from', 'to', 'reason', 'next_step'],
   decision: ['decision', 'by', 'why'],
 };
-export const TERMINAL_STAGES = ['done', 'cancelled'];
+export const TERMINAL_STAGES = ['done', 'cancelled', 'closed', 'concluded', 'duplicate', 'landed', 'merged', 'released', 'wontfix'];
 
 const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 const textOr = (value, fallback) => typeof value === 'string' && value.trim() ? value
@@ -227,6 +227,85 @@ export function listActiveTasks(root) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function walkDirectory(directory, onFile, onDirectory, prefix) {
+  const entries = readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  for (const entry of entries) {
+    const file = join(directory, entry.name);
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) walkDirectory(file, onFile, onDirectory, name);
+    else if (entry.isFile()) onFile(file, name);
+    else throw new Error(`task-state: unsupported archive entry ${file}`);
+  }
+  onDirectory(directory, prefix);
+}
+
+function directoryDigest(directory) {
+  const digest = createHash('sha256');
+  walkDirectory(directory,
+    (file, name) => { digest.update(`file\0${name}\0`); digest.update(readFileSync(file)); },
+    (_directory, name) => digest.update(`directory\0${name}\0`), '');
+  return digest.digest('hex');
+}
+
+function syncPath(path) {
+  const fd = openSync(path, 'r');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function syncDirectoryTree(directory) {
+  walkDirectory(directory, syncPath, syncPath, '');
+}
+
+function writeBackupCopy(source, destination, digest) {
+  if (existsSync(destination)) {
+    if (directoryDigest(destination) !== digest) throw new Error(`task-state: backup differs for ${destination}`);
+    return;
+  }
+  mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+  const temporary = `${destination}.tmp`;
+  rmSync(temporary, { recursive: true, force: true });
+  try {
+    cpSync(source, temporary, { recursive: true, errorOnExist: true, preserveTimestamps: true });
+    if (directoryDigest(temporary) !== digest) throw new Error(`task-state: backup verification failed for ${destination}`);
+    syncDirectoryTree(temporary);
+    renameSync(temporary, destination);
+    syncPath(dirname(destination));
+  } catch (error) {
+    rmSync(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function archiveFinishedTasks(root, backupRoot) {
+  if (!existsSync(root)) return [];
+  const rootPath = resolve(root);
+  const backupPath = resolve(backupRoot);
+  const backupRelative = relative(rootPath, backupPath);
+  if (backupRelative === '' || (!backupRelative.startsWith(`..${sep}`) && backupRelative !== '..' && !isAbsolute(backupRelative))) {
+    throw new Error('task-state: backup directory must be outside the task-state root');
+  }
+  const archiveRoot = join(root, 'archive');
+  const archived = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === 'archive' || !safeId(entry.name)) continue;
+    const task = getTask(root, entry.name);
+    if (!task || !TERMINAL_STAGES.includes(task.stage)) continue;
+    const source = join(root, entry.name);
+    const digest = directoryDigest(source);
+    const archivePath = join(archiveRoot, `${entry.name}-${digest}`);
+    const backupDirectory = join(backupPath, `${entry.name}-${digest}`);
+    writeBackupCopy(source, backupDirectory, digest);
+    mkdirSync(archiveRoot, { recursive: true, mode: 0o700 });
+    if (existsSync(archivePath)) {
+      if (directoryDigest(archivePath) !== digest) throw new Error(`task-state: archive differs for ${archivePath}`);
+      rmSync(source, { recursive: true });
+    } else renameSync(source, archivePath);
+    for (const directory of new Set([root, archiveRoot])) syncPath(directory);
+    archived.push(task.id);
+  }
+  return archived.sort();
+}
+
 function latestTaskEvents(root, id) {
   const file = eventsFile(root, id);
   if (!existsSync(file)) return { handoff: null, decision: null };
@@ -266,9 +345,13 @@ export function formatTaskResume(root, taskIds) {
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    const [operation, root, ...taskIds] = process.argv.slice(2);
-    if (operation === 'resume') process.stdout.write(`${formatTaskResume(root, taskIds)}\n`);
-    else {
+    const [operation, root, ...args] = process.argv.slice(2);
+    if (operation === 'resume') process.stdout.write(`${formatTaskResume(root, args)}\n`);
+    else if (operation === 'archive-finished') {
+      const [backupRoot] = args;
+      if (!backupRoot) throw new Error('archive-finished requires a backup directory');
+      process.stdout.write(`${JSON.stringify(archiveFinishedTasks(root, backupRoot))}\n`);
+    } else {
       const input = JSON.parse(readFileSync(0, 'utf8'));
       if (operation === 'write-transition') process.stdout.write(`${JSON.stringify(writeTransitionRecords(root, input))}\n`);
       else if (operation === 'write-issue-transition') process.stdout.write(`${JSON.stringify(writeTransitionRecords(root, issueTransitionRecords(input)))}\n`);
