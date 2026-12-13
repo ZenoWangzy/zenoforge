@@ -293,6 +293,11 @@ views_step() {
 views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
   local mode="${1:-dashboard}" health_lock="${HEALTH_VIEWS_LOCK:-${VIEWS_LOCK}.health}" dashboard_rc=0 health_rc=0
   if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$mode"; return $?; fi
+  if [[ "$mode" == health ]]; then
+    views_step "$health_lock" health run_views health || health_rc=$?
+    [[ "$VIEWS_STEP_SKIPPED" == true ]] && { say 'views step skipped: health lock is held'; return 0; }
+    return "$health_rc"
+  fi
   views_step "$VIEWS_LOCK" "$mode" run_views dashboard || dashboard_rc=$?
   [[ "$VIEWS_STEP_SKIPPED" == true ]] && say 'views step skipped: dashboard lock is held'
   [[ "$mode" == full ]] || return "$dashboard_rc"
