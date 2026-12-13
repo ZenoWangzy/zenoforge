@@ -28,7 +28,7 @@ rm -f "$out/rc" "$out/codex.pid"; echo $$ >"$out/wrapper.pid"   # health-watch r
 run_cwd="$cwd"; [[ "$run_cwd" == /* ]] || run_cwd="$PWD/$run_cwd"; printf '%s\n' "$run_cwd" >"$out/cwd"
 # Shared with bin/luna (lib.d/worker-remote-handoff.sh): a remote run exits there; a refusal falls back to the local gate below.
 source "$B/../lib.d/worker-remote-handoff.sh"
-worker_remote_handoff zc "$out" "$key" "$cwd" "$prompt"
+worker_remote_handoff zc "$out" "$key" "$cwd" "$prompt" "" ""
 LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-$(source "$B/../config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_high)}"
 LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-1536M}"
 source "$B/luna-capacity.sh"

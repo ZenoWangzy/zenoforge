@@ -150,9 +150,9 @@ done
 # Approved head differs from the PR head: today's repair route.
 supervisor_requeue_unit pr-approved-head-moved requeue 'fix it' null
 [[ "$(field pr-approved-head-moved .stage)" == repair-pending ]] || fail "an approval of an older head must keep the repair route (got: $(field pr-approved-head-moved .stage))"
-# PR not open: today's repair route.
+# PR closed unmerged: redo from main (#3626).
 PR_STATE=CLOSED supervisor_requeue_unit pr-approved-closed requeue 'fix it' null
-[[ "$(field pr-approved-closed .stage)" == repair-pending ]] || fail "an approval on a PR that is not open must keep the repair route (got: $(field pr-approved-closed .stage))"
+[[ "$(field pr-approved-closed .stage)" == implement-pending ]] || fail "an approval on a closed PR must redo from main (got: $(field pr-approved-closed .stage))"
 # Approved head gone from GitHub (head lookup fails): today's repair route.
 tick_pr_head_ok="$(declare -f tick_pr_head)"; tick_pr_head() { return 1; }
 supervisor_requeue_unit pr-approved-head-gone requeue 'fix it' null
