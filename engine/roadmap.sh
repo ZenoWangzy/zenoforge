@@ -342,9 +342,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-body-check.sh" # roadmap_body_
 
 roadmap_issue_create() {
   local -a command_args=("$@")
-  local -a labels=() parsed_labels=()
-  local target_repo="${REPO:-}" engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" title="" body_file="" source="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage="" path_result="" path_list="" path_reason="" path_count=0 existing_count=0
-  local i cache_valid=0 has_stage_label=0 has_non_triage_stage=0 host_owner="" available_labels
+  local -a labels=() parsed_labels=() parentless_args=() parent_option_indexes=()
+  local target_repo="${REPO:-}" engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" title="" body_file="" source="" requested_parent="" parent_epic="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage="" path_result="" path_list="" path_reason="" path_count=0 existing_count=0
+  local i parent_option_index=0 cache_valid=0 has_stage_label=0 has_non_triage_stage=0 has_explicit_parent=0 host_owner="" available_labels
   [[ "${command_args[0]:-}" == gh && "${command_args[1]:-}" == issue && "${command_args[2]:-}" == create ]] || return 64
   if [[ "${DRY_RUN:-0}" == 1 ]]; then
     ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}"
@@ -411,12 +411,27 @@ roadmap_issue_create() {
         labels+=("${parsed_labels[@]}")
         ;;
       --parent)
-        ((i += 1)); source="${command_args[i]:-}"
+        ((i += 1)); requested_parent="${command_args[i]:-}"; has_explicit_parent=1
+        parent_option_indexes+=("$((i - 1))" "$i")
         ;;
-      --parent=*) source="${command_args[i]#*=}" ;;
+      --parent=*)
+        requested_parent="${command_args[i]#*=}"; has_explicit_parent=1
+        parent_option_indexes+=("$i")
+        ;;
       --) break ;;
     esac
   done
+  if ((has_explicit_parent)); then
+    for ((i = 0; i < ${#command_args[@]}; i++)); do
+      if ((parent_option_index < ${#parent_option_indexes[@]})) \
+        && [[ "$i" == "${parent_option_indexes[parent_option_index]}" ]]; then
+        ((parent_option_index += 1))
+      else
+        parentless_args+=("${command_args[i]}")
+      fi
+    done
+    command_args=("${parentless_args[@]}")
+  fi
   if [[ -z "$title" || -z "$body_file" || ! -r "$body_file" ]] \
     || ! grep -q '[^[:space:]]' "$body_file"; then
     echo "roadmap: refusing to create issue in $target_repo without explicit title and readable, non-empty body" >&2
@@ -507,12 +522,25 @@ roadmap_issue_create() {
     rm -rf -- "$temp_dir"
     return 1
   }
-  [[ "$source" =~ ^[1-9][0-9]*$ ]] || source="$(roadmap_source_issue "$issue_input")"
-  selected="$(roadmap_choose_epic "$tree" "$issue_input" "$source")" || {
-    echo "roadmap: refusing to create issue; could not classify its title" >&2
-    rm -rf -- "$temp_dir"
-    return 1
-  }
+  if ((has_explicit_parent)); then
+    selected="$(roadmap_explicit_parent_epic "$tree" "$requested_parent")" || {
+      echo "roadmap: refusing to create issue; --parent '$requested_parent' must name an open roadmap epic or one of its child issues in the roadmap tree. Use --parent <N> for a tree epic or epic child, or remove stage labels except needs-triage and let intake triage it." >&2
+      rm -rf -- "$temp_dir"
+      return 64
+    }
+    parent_epic="$(jq -er '.epic | select(type == "number" and . > 0)' <<< "$selected")" || {
+      echo "roadmap: refusing to create issue; --parent '$requested_parent' did not resolve to a roadmap epic" >&2
+      rm -rf -- "$temp_dir"
+      return 64
+    }
+  else
+    [[ "$source" =~ ^[1-9][0-9]*$ ]] || source="$(roadmap_source_issue "$issue_input")"
+    selected="$(roadmap_choose_epic "$tree" "$issue_input" "$source")" || {
+      echo "roadmap: refusing to create issue; could not classify its title" >&2
+      rm -rf -- "$temp_dir"
+      return 1
+    }
+  fi
   if ! jq -e '.epic | type == "number" and . > 0' <<< "$selected" >/dev/null; then
     if [[ "$stage" != needs-triage || "$has_non_triage_stage" == 1 ]]; then
       echo "roadmap: refusing to create issue; no title-topic match and issue is not in triage" >&2
@@ -521,6 +549,7 @@ roadmap_issue_create() {
     fi
     echo "roadmap: no title-topic match; creating issue for intake triage without a parent" >&2
   fi
+  if ((has_explicit_parent)); then command_args+=(--parent "$parent_epic"); fi
 
   if created_url="$(ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}")"; then
     :
@@ -545,7 +574,7 @@ roadmap_issue_create() {
     fi
     return 1
   fi
-  if ! roadmap_place_issue "$cache_file" "$issue_number" "$issue_json" "$source" "" "$stage" >/dev/null; then
+  if ! roadmap_place_issue "$cache_file" "$issue_number" "$issue_json" "$source" "$parent_epic" "$stage" >/dev/null; then
     echo "roadmap: issue #$issue_number was created at $created_url but parent placement failed" >&2
     rm -rf -- "$temp_dir"
     if [[ "${ZF_ROADMAP_ISSUE_CREATE_BEST_EFFORT_PLACEMENT:-0}" == 1 ]]; then

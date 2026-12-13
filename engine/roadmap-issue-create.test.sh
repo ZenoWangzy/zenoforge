@@ -141,8 +141,8 @@ assert_explicit_parent_route() {
   assert_eq "$name is created" "https://github.com/example-maintainer/example-repo/issues/$number" "$issue_url"
   assert_eq "$name parent route" "$expected_parent" \
     "$(sed -nE 's#^api repos/example-maintainer/example-repo/issues/([0-9]+)/sub_issues .*#\1#p' "$FAKE_GH_LOG")"
-  assert_eq "$name does not pass the original --parent to issue create" false \
-    "$(grep -Eq '^issue create .*--parent' "$FAKE_GH_LOG" && echo true || echo false)"
+  assert_eq "$name issue create uses the resolved epic as native parent" true \
+    "$(grep -Eq "^issue create .*--parent $expected_parent([[:space:]]|$)" "$FAKE_GH_LOG" && echo true || echo false)"
 }
 
 assert_explicit_parent_route 'unmatched ready ticket with an epic parent' 99107 8291 8291
