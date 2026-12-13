@@ -88,6 +88,8 @@ set_pr_census() {
     "$UNITS")"
 }
 self_check_run() { printf 'run\n' >> "$SELF_CHECK_RUNS"; return 0; }
+ensure_clone() { printf '%s' "$ROOT"; }
+checkout_pr_head() { [[ "$3" == "$FIXTURE_SHA" ]]; }
 
 infra_output="$fixture/self-check-infra.log"
 printf '%s\n' 'self-check timed out while preparing the runner' > "$infra_output"
@@ -165,7 +167,7 @@ jqf -cn --arg output "$code_output" --arg sha "$FIXTURE_SHA" \
 : > "$LOG"
 set_pr_census
 dispatch_pending true
-[[ "$(field issue-7904 '.stage')" == repair-pending ]] || fail "code-red before-review row stayed at $(field issue-7904 '.stage')"
+[[ "$(field issue-7904 '.stage')" == repair-pending ]] || fail "code-red before-review row stayed at $(field issue-7904 '.stage') unit=$(jqf -c '.units[0] | {stage,self_check_sha,self_check_lane,self_check_base,self_check_report_hash,self_check_status,self_check_pid}' "$UNITS") log=$(tail -n 8 "$LOG")"
 [[ "$(field issue-7904 '.self_fix_pending // false')" == false ]] || fail 'code-red before-review row remained queued for self-fix'
 [[ "$SELF_FIX_CALLS" == 0 ]] || fail 'code-red before-review row was sent to self-fix'
 if grep -Fq 'reason=self-check-before-review-failed' "$LOG"; then fail 'code-red before-review row emitted a hold'; fi
@@ -273,14 +275,15 @@ done
 
 : > "$LOG"
 SELF_FIX_CALLS=0
-jqf -cn --arg output "$code_output" \
+jqf -cn --arg output "$code_output" --arg sha "$FIXTURE_SHA" \
   '{units:[{id:"issue-7907",issue:7907,pr:9124,branch:"agent/issue-7907",lane:"pr",stage:"rereview-pending",
-    self_check_status:"red",self_check_sha:"4444444444444444444444444444444444444444",
-    self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"61d52fceb69324c61952262f5a2eb128a033fa103aadccfc1c60c48964aafda9",
+    self_check_status:"red",self_check_sha:$sha,
+    self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"missing",
     self_check_return_stage:"rereview-pending",self_check_output:$output,self_check_workdir:"fixture",
     self_check_fixes:0,self_fix_pending:true,self_fix_active:false,
     session_ids:{repair:"11111111-2222-3333-4444-555555555555"},
     history:[{stage:"self-check-red",at:"2026-12-13T04:37:12Z",reason:"self-check: Judge red ticket=#7904 command=test -s implementation-output.md rc=1"}]}]}' > "$UNITS"
+set_pr_census
 dispatch_pending true
 [[ "$(field issue-7907 '.stage')" == repair-pending ]] || fail 'code-red before-rereview row did not route to repair'
 [[ "$(field issue-7907 '.self_fix_pending // false')" == false ]] || fail 'code-red before-rereview row remained queued for self-fix'

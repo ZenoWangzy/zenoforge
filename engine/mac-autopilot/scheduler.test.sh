@@ -3619,6 +3619,7 @@ new_tick_fixture refill-self-check-cache-key
 ROOT="$TF/repo"; SUP="$TF/supervisor"; A="$SUP/autopi"
 UNITS="$A/units.json"; WORKERS="$A/workers.json"; LOG="$A/scheduler.log"
 WT_ROOT="$TF/clones"; LUNA_SLOTS="$TF/luna-slots"
+SCHED_LOCK="$A/.scheduler.lock"
 mkdir -p "$WT_ROOT" "$TF/luna-slots" "$A/alerts"
 touch "$LOG"
 SCHED_LOCK_HELD=true
@@ -3696,8 +3697,9 @@ supervisor_marking_deferred() { return 1; }
 tick_gh_calls_begin() { GH_TICK_CALLS_FILE="$TF/gh-calls"; : > "$GH_TICK_CALLS_FILE"; }
 tick_gh_calls_count() { echo 0; }
 PAUSE_FILE="$TF/pause"
+refill_tick_and_release_lock() { refill_tick; release_scheduler_lock; }
 
-refill_tick
+refill_tick_and_release_lock
 command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="rereview-pending" and .self_check_sha==$head
   and .self_check_pid!=null and .self_check_status==null' "$UNITS" >/dev/null \
   || { echo "scheduler.test.sh: stale red self-check did not start on the current rereview head ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
@@ -3708,7 +3710,7 @@ wait "$check_pid" || true
 
 seed_red_unit review-pending "$HEAD_B" "$report" "" "$red_output"
 dispatched=()
-refill_tick
+refill_tick_and_release_lock
 command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
   and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="a826b76497094c1d56e3d6962a423ab089a6ba34d4bfaa1656bc7e1530e17e9a"' "$UNITS" >/dev/null \
   || { echo "scheduler.test.sh: restored report fingerprint did not rerun self-check ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
@@ -3742,7 +3744,7 @@ printf 'restored report\n' > "$report"
 command jq '.units[0].stage="review-pending"' "$UNITS" > "$UNITS.next"
 mv "$UNITS.next" "$UNITS"
 dispatched=()
-refill_tick
+refill_tick_and_release_lock
 command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
   and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="a826b76497094c1d56e3d6962a423ab089a6ba34d4bfaa1656bc7e1530e17e9a"' "$UNITS" >/dev/null \
   || { echo "scheduler.test.sh: restored report after missing-report red did not rerun self-check ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }

@@ -57,6 +57,7 @@ if unmodeled_parks:
 print('REPLAY waiting reason inventory: MATCHED')
 PY
 source "$script_dir/test-scheduler-gates-fixture.sh"
+eval "$self_check_before_review_implementation"
 
 sid=11111111-2222-3333-4444-555555555555
 branch=agent/issue-2022
@@ -94,6 +95,8 @@ matt_method_rule() { :; }
 footprint_convoy_alert() { :; }
 tick_pr_head() { printf '%040d\n' 1; }
 tick_pr_base() { printf 'main\n'; }
+ensure_clone() { printf '%s' "$fixture/repo"; }
+checkout_pr_head() { return 0; }
 pr_branch_writer_gate() { return 0; }
 start_silent_breaker() { return 0; }
 coord_remote_enabled() { return 1; }
@@ -122,7 +125,7 @@ else
     && jq -e '.units[0] | .stage=="review-pending" and .self_fix_pending==true and .self_fix_active==false' "$UNITS" >/dev/null; then
     echo 'REPLAY missing self-fix session: STUCK (#2022 regression)' >&2
   else
-    echo 'REPLAY missing self-fix session changed without reaching repair' >&2
+    echo "REPLAY missing self-fix session changed without reaching repair unit=$(jq -c '.units[0] | {stage,self_check_sha,self_check_lane,self_check_base,self_check_report_hash,self_check_status,self_check_pid}' "$UNITS") log=$(tail -n 8 "$LOG")" >&2
   fi
   exit 1
 fi
