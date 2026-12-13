@@ -377,7 +377,7 @@ open_main_red_test_file_streak_sweep() {
       for file in "${!observed[@]}"; do common["$file"]=1; done
     else
       for file in "${!common[@]}"; do
-        [[ -n "${observed[$file]:-}" ]] || unset "common[$file]"
+        [[ -n "${observed[$file]:-}" ]] || unset 'common[$file]'
       done
     fi
     state_runs="$(jq -c --arg id "$run_id" --arg sha "$sha" --argjson attempt "$attempt" \
