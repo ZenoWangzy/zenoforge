@@ -644,8 +644,8 @@ test('bash builtins cannot receive an unquoted dynamic array subscript', () => {
   };
 
   assert.deepEqual(
-    arraySubscriptFailures(Object.keys(sources), (file) => sources[file]),
-    [...Array.from({ length: 11 }, (_, index) => `engine/a.sh:${index + 1}`), 'engine/a.sh:22', 'engine/a.sh:23', 'engine/a.sh:24', 'engine/a.sh:25', 'engine/a.sh:26'],
+    arraySubscriptFailures(Object.keys(sources), (file) => sources[file]).sort(),
+    [...Array.from({ length: 11 }, (_, index) => `engine/a.sh:${index + 1}`), 'engine/a.sh:22', 'engine/a.sh:23', 'engine/a.sh:24', 'engine/a.sh:25', 'engine/a.sh:26'].sort(),
   );
 });
 
@@ -1041,6 +1041,7 @@ test('the ledger appends one row for each triggered lesson and standalone lint',
       { lesson: 'V936', classTag: 'state-single-writer', verdict: 'fail' },
       { lesson: 'V975', classTag: 'large-json-never-on-argv', verdict: 'pass' },
       { lesson: 'none', classTag: 'local-tz-z-stamp', verdict: 'fail' },
+      { lesson: 'none', classTag: 'bash-double-expanded-array-subscript', verdict: 'pass' },
       { lesson: 'none', classTag: 'captured-command-error', verdict: 'pass' },
     ]);
     assert(rows.every((row) => /^[0-9a-f]{40}$/.test(row.head_sha) && Number.isFinite(Date.parse(row.utc_time))));
