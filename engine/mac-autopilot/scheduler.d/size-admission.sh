@@ -368,20 +368,32 @@ pr_open_retry() {
   return "$rc"
 }
 pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (supervisor-review, parked, or implement with an owed PR open); the census only, no GitHub API call
-  local id branch row pr draft sha labelled remote cands
+  local id branch row pr draft sha labelled remote cands census_rows census_branch census_pr census_draft census_sha census_labelled
+  local -A census_by_branch=()
+  PR_ADOPT_HELD_CENSUS_USABLE=false
   cands="$(jqf -r '.units[] | select(.lane == "pr" and (.branch // "") != "" and ((.pr // "") == "") and (.stage == "supervisor-review" or .stage == "parked" or (.stage == "implement" and .pr_open_held != null))) | "\(.id)\t\(.branch)"' "$UNITS")" || return 0
-  [[ -n "$cands" ]] || return 0
+  if [[ -z "$cands" ]]; then PR_ADOPT_HELD_CENSUS_USABLE=true; return 0; fi
+  PR_ADOPT_HELD_CENSUS_USABLE=false
   # recover_orphans runs in harvest-station and refill ticks that do not load the census; the light census (#1357) is shared through a 60 s file,
   # so this prime is usually no GitHub call and happens only while a candidate exists. A failed read adopts nothing.
   tick_prs_prime || return 1
-  [[ -n "${TICK_PRS:-}" ]] || return 0
+  jqf -e 'type == "array"' <<<"${TICK_PRS:-}" >/dev/null 2>&1 || return 0
+  census_rows="$(jqf -r --arg l "$GATED_LABEL" 'reduce .[] as $pr ({}; if ($pr | type) == "object" and ($pr.headRefName | type) == "string" and $pr.headRefName != "" and (has($pr.headRefName) | not) then .[$pr.headRefName]=$pr else . end) | to_entries[] | [.key, (.value.number|tostring), (.value.isDraft|tostring), (.value.headRefOid // "-"), (any(.value.labels[]?; .name == $l))] | @tsv' <<<"$TICK_PRS")" || return 0
+  PR_ADOPT_HELD_CENSUS_USABLE=true
+  [[ -n "$census_rows" ]] || return 0
+  if [[ "${RECOVER_ORPHANS_WORKERS_LOADED:-false}" == true ]]; then recover_orphans_workers_refresh; else recover_orphans_workers_load; fi
+  while IFS=$'\t' read -r census_branch census_pr census_draft census_sha census_labelled; do
+    [[ -n "$census_branch" ]] || continue
+    census_by_branch["$census_branch"]="$census_pr $census_draft $census_sha $census_labelled"
+  done <<<"$census_rows"
   while IFS=$'\t' read -r id branch; do
     [[ -n "$id" ]] || continue
+    row="${census_by_branch[$branch]:-}"
+    [[ -n "$row" ]] || continue
+    PR_ADOPT_HELD_EXTERNAL_INPUT=true
     pr_open_retry_active "$id" && continue
     jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
-    [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
-    row="$(jqf -r --arg b "$branch" --arg l "$GATED_LABEL" 'map(select(.headRefName == $b))[0] // empty | "\(.number) \(.isDraft) \(.headRefOid // "-") \(any(.labels[]?; .name == $l))"' <<<"$TICK_PRS" 2>/dev/null)" || continue
-    [[ -n "$row" ]] || continue
+    [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]] || continue
     read -r pr draft sha labelled <<<"$row"
     if [[ "$branch" =~ $GATED_BRANCH_RE && ( "$draft" != true || "$labelled" != true ) ]]; then
       say "pr-adopt skipped unit=$id PR#$pr: condition 1 failed (a gated branch needs a draft PR labelled $GATED_LABEL)"; continue
@@ -391,7 +403,8 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
     remote="$ADOPT_REMOTE"
     pr_open_retry_active "$id" && continue
     jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
-    [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
+    recover_orphans_workers_refresh
+    [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]] || continue
     if [[ ! "$sha" =~ $SHA_RE || "$sha" != "$remote" ]]; then
       say "pr-adopt skipped unit=$id PR#$pr: condition 2 failed (PR head ${sha:0:9} is not the branch head ${remote:0:9})"; continue
     fi
