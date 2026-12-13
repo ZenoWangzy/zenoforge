@@ -219,7 +219,7 @@ size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside di
   return "$rc"
 }
 size_admission_write_start() { # unit workdir unit-json → block before worker launch when estimate or current diff is oversized
-  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch base_branch head state limit est_limit reject_limit waived
+  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch pr base_branch head state limit est_limit reject_limit waived
   size_admission_exempt_unit "$3" && return 0
   issue="$(jqf -r '.issue // empty' <<<"$3")"
   estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$3")"
@@ -228,8 +228,9 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
     estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$state")"
   fi
   branch="$(jqf -r '.branch // empty' <<<"$3")"
+  pr="$(jqf -r '.pr // empty' <<<"$3")"
   base_branch="$(jqf -r 'if .stacked_on_released == true then "main" else .stacked_on_branch // "main" end' <<<"$3")"
-  if [[ -n "$2" && -d "$2" ]]; then
+  if [[ "$pr" =~ ^[1-9][0-9]*$ && -n "$2" && -d "$2" ]]; then
     actual_record="$(changed_lines_in_checkout "$2" "$base_branch")"
     IFS=$'\t' read -r actual actual_generated <<< "$actual_record"
     [[ "$actual_generated" =~ ^[0-9]+$ ]] || actual_generated=0
@@ -240,15 +241,14 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   est_limit="$limit"; (( limit != SIZE_ADMISSION_LINES )) || est_limit="$(size_admission_estimate_line)"
   waived="$(jqf -r '.size_waiver.max_lines | select(type == "number") // empty' <<<"$3")" # a waiver between the 80% line and the limit lifts the estimate line to itself
   [[ ! "$waived" =~ ^[0-9]+$ ]] || (( waived <= est_limit )) || est_limit="$waived"
-  if [[ "$estimate" =~ ^[0-9]+$ ]] && (( estimate > est_limit )); then
-    lines="$estimate"; source=estimate
-  fi
-  if [[ "$actual" =~ ^[0-9]+$ ]] && (( actual > limit )) && (( actual > ${lines:-0} )); then
+  if [[ "$pr" =~ ^[1-9][0-9]*$ && "$actual" =~ ^[0-9]+$ ]]; then
+    (( actual > limit )) || return 0
     lines="$actual"; source=diff
+  elif [[ "$estimate" =~ ^[0-9]+$ ]] && (( estimate > est_limit )); then
+    lines="$estimate"; source=estimate
   fi
   reject_limit="$limit"; [[ "$source" != estimate ]] || reject_limit="$est_limit"
   [[ -n "$lines" ]] || return 0
-  [[ "$source" != estimate || ! "$actual" =~ ^[0-9]+$ ]] || (( actual > limit )) || (( $(unit_history_count_since_ruling "$1" size-split-admitted) == 0 )) || return 0
   # The 30-second refill may start implement workers using local data only. It
   # defers an oversized ticket for the slow tick, which owns the existing recut
   # issue transition and records the decision once.
