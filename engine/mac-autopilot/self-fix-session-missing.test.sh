@@ -14,6 +14,9 @@ TAG=20261129T000000Z
 MAX=4 IMPLEMENT_CAP=2 REPAIR_DISPATCH_CAP=2 FOCUS_MODE=all
 LOOP_TOTAL_ROUNDS=4 LOOP_BREAKER_ROUNDS=4 ADVISOR_ROUNDS=4 STARTED_WIP_LIMIT=100
 LUNA_PROC_MEMINFO="$fixture/no-meminfo"
+CODEX_HOME="$fixture/codex-home"
+export CODEX_HOME
+mkdir -p "$CODEX_HOME"
 mkdir -p "$session_dir"
 printf 'incident report check failed: missing ## root-cause\n' > "$out"
 printf '## how\nfixture report\n' > "$sup/impl-2022.md"
@@ -72,12 +75,25 @@ jq -e --arg sid "$sid" '.units[0] | .stage=="repair-pending" and .self_fix_pendi
   || fail "legacy missing session did not reach repair with one history event: $(jq -c '.units[0]' "$UNITS")"
 [[ "$dispatch_calls" == 0 ]] || fail 'legacy missing session started a self-fix'
 
-printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":100}}}}' > "$session_file"
+printf '%s\n' \
+  '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}}' \
+  '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":100}}}}' \
+  > "$session_file"
+printf 'service_tier = "priority"\n' > "$CODEX_HOME/config.toml"
 seed
 dispatch_pending
 [[ "$dispatch_calls" == 1 && "$dispatch_mode" == resume && "$dispatch_session" == "$sid" ]] \
-  || fail "present session did not resume: calls=$dispatch_calls mode=$dispatch_mode session=$dispatch_session"
+  || fail "same-tier priority session did not resume: calls=$dispatch_calls mode=$dispatch_mode session=$dispatch_session"
 jq -e '.units[0] | .self_fix_pending==false and .self_fix_active==true and .self_check_fixes==1
   and ([.history[] | select(.stage=="self-fix-dispatched")] | length)==1' "$UNITS" >/dev/null \
   || fail 'resumed self-fix did not clear its pending flag'
-printf 'PASS missing session routes to repair; present session resumes\n'
+
+printf 'service_tier = "default"\n' > "$CODEX_HOME/config.toml"
+seed
+dispatch_pending
+jq -e --arg sid "$sid" '.units[0] | .stage=="repair-pending" and .self_fix_pending==false and .self_fix_active==false
+  and .self_check_status=="red" and (.repair_hint | contains("self-check failed"))
+  and ([.history[] | select(.stage=="self-fix-session-missing" and (.result | contains("report-self-fix-stored-service-tier=priority")))] | length)==1' "$UNITS" >/dev/null \
+  || fail "slower new thread did not route a stored priority session to repair: $(jq -c '.units[0]' "$UNITS")"
+[[ "$dispatch_calls" == 0 ]] || fail 'slower new thread started a self-fix'
+printf 'PASS missing session routes to repair; matching priority resumes; slower fresh tier routes to repair\n'
