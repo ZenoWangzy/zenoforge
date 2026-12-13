@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import resource
 import sys
+import traceback
 
 
 def parent_pid(pid):
@@ -46,6 +47,13 @@ def old_tick_running(here):
     return False
 
 
+def log_tick_exit(here, rc):
+    if os.environ.get("AUTOPI_TICK_GUARD_STATION_CPU") != "true":
+        return rc
+    os.environ["AUTOPI_FULL_TICK_GUARDED"] = "true"
+    os.execvp("bash", ["bash", str(here / "scheduler.sh"), "--tick-guard-skipped", str(rc)])
+
+
 def main():
     here = Path(sys.argv[1]).resolve()
     runtime = Path(os.environ["MAC_AUTOPILOT_RUNTIME_DIR"])
@@ -64,7 +72,7 @@ def main():
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as error:
         if error.errno in (errno.EACCES, errno.EAGAIN):
-            return 75
+            return log_tick_exit(here, 75)
         raise
     version = runtime / ".full-tick-guard-version"
     try:
@@ -73,7 +81,7 @@ def main():
         prior = ""
     if prior != str(here):
         if old_tick_running(here):
-            return 75
+            return log_tick_exit(here, 75)
         version.write_text(f"{here}\n")
     os.set_inheritable(fd, True)
     os.environ["AUTOPI_FULL_TICK_GUARDED"] = "true"
@@ -81,4 +89,10 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception:
+        traceback.print_exc()
+        if os.environ.get("AUTOPI_TICK_GUARD_STATION_CPU") == "true":
+            log_tick_exit(Path(sys.argv[1]).resolve(), 1)
+        raise
