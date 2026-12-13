@@ -1,4 +1,4 @@
 102377	engine/land-queue.sh
 100969	engine/notify.sh
 90798	engine/run-advisor-batch.sh
-141852	engine/worktree-lifecycle.sh
+133829	engine/worktree-lifecycle.sh
