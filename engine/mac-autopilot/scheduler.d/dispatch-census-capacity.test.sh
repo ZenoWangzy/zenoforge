@@ -506,10 +506,15 @@ red_history() { # first-result second-result [extra-first-event]
   jq -cn --arg a "$1" --arg b "$2" --argjson extra "${3:-[]}" '$extra + [{stage:"self-check-red",result:$a,at:"2026-11-08T10:00:00Z"},{stage:"repair-no-push",at:"2026-11-08T10:30:00Z"},{stage:"self-check-red",result:$b,at:"2026-11-08T11:00:00Z"}]'
 }
 stop_loss_case() { # id history pr-or-empty stage → runs one dispatch pass at the stop-loss
-  jq -n --arg id "$1" --argjson h "$2" --arg pr "$3" --arg stage "$4" \
-    '{units:[({id:$id,issue:($id | ltrimstr("issue-") | tonumber),stage:$stage,task:"fixture task text",branch:("agent/" + $id),lane:"pr",title:"fixture stop-loss",history:$h} + (if $pr == "" then {} else {pr:($pr | tonumber),review_report:"review-fixture.md"} end))]}' > "$UNITS"
+  jq -n --arg id "$1" --argjson h "$2" --arg pr "$3" --arg stage "$4" --argjson extra "${5:-{}}" \
+    '{units:[({id:$id,issue:($id | ltrimstr("issue-") | tonumber),stage:$stage,task:"fixture task text",branch:("agent/" + $id),lane:"pr",title:"fixture stop-loss",history:$h} + (if $pr == "" then {} else {pr:($pr | tonumber),review_report:"review-fixture.md"} end) + $extra)]}' > "$UNITS"
   stop_loss_calls=0; : > "$LOG"; SECONDS=0
   dispatch_pending false
+}
+environment_red_history() {
+  local output="$SUP/self-check-$1.log"
+  printf '%s\n' "$2" > "$output"
+  jq -cn --arg output "$output" --arg reason "${3:-self-check failure}" '[{stage:"self-check-red",result:$output,reason:$reason,at:"2026-11-08T10:00:00Z"}]'
 }
 case_stage() { jq -r --arg id "$1" '.units[] | select(.id == $id) | .stage' "$UNITS"; }
 case_events() { jq -r --arg id "$1" '[.units[] | select(.id == $id) | .history[].stage] | join(",")' "$UNITS"; }
@@ -585,6 +590,65 @@ jq -e '.units[0] | .stop_loss_park_epoch == null and .stop_loss_park_main == nul
 NOW_EPOCH=$((park_now + 10 * 86400)); MAIN_HEAD=$m3; stop_loss_unpark_sweep
 [[ "$(case_stage issue-4918)" == parked && "$rebases" == 1 ]] || fail "the second park lifted on a timer (rebases=$rebases)"
 NOW_EPOCH=$(date +%s); MAIN_HEAD=""
+
+environment_history="$(environment_red_history issue-4930 'target check failed: target missing' target)"
+target_log="$(jq -r '.[0].result' <<<"$environment_history")"
+[[ "$(self_check_failure_class "$target_log")" == 'target missing' ]] || fail 'self-check target-missing output was not classified as an environment failure'
+stop_loss_case issue-4930 "$environment_history" 530 repair-pending
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4930)" == parked ]] \
+  || fail "a target-missing self-check red started a fresh repair segment (calls=$stop_loss_calls stage=$(case_stage issue-4930))"
+jq -e '.units[0] | .parked_reason == "self-check environment failure: target missing" and .unpark_condition == "self-check environment failure: target missing" and ([.history[] | select(.stage == "supervisor-requeue")] | length == 0)' "$UNITS" >/dev/null \
+  || fail "the target-missing park lost its condition or refilled the budget: $(jq -c '.units[0]' "$UNITS")"
+
+code_history="$(jq -cn --argjson old "$environment_history" '$old + [{stage:"self-check-red",result:"Pipeline suites",reason:"test failure",at:"2026-11-08T11:00:00Z"}]')"
+stop_loss_case issue-4933 "$code_history" 533 repair-pending
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4933)" == repair-pending \
+    && "$(jq -r '.units[0].history[-1] | .stage + " " + (.result // "")' "$UNITS")" == 'supervisor-requeue scheduler fresh-signal requeue: self-check-red Pipeline suites' ]] \
+  || fail "a code-class latest red did not preserve the fresh requeue after an older environment red (calls=$stop_loss_calls stage=$(case_stage issue-4933))"
+
+environment_history="$(environment_red_history issue-4931 'proof environment unavailable: browser runner is unavailable')"
+stop_loss_case issue-4931 "$environment_history" 531 repair-pending
+[[ "$(case_stage issue-4931)" == parked ]] || fail "a proof-environment red did not park: $(case_stage issue-4931)"
+head_one=9999999999999999999999999999999999999999
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4931)" == repair-pending && "$(case_events issue-4931)" == *,supervisor-requeue ]] \
+  || fail "a changed PR head did not release the proof-environment park: $(case_stage issue-4931) $(case_events issue-4931)"
+
+environment_history="$(environment_red_history issue-4932 'incident report check failed: incident implementation report is unavailable' 'incident report')"
+park_now=$(date +%s); NOW_EPOCH=$park_now; MAIN_HEAD=$m1
+stop_loss_case issue-4932 "$environment_history" 532 repair-pending '{"implementation_report":"report-4932.md","self_check_report_hash":""}'
+[[ "$(case_stage issue-4932)" == parked ]] || fail "an unavailable implementation report did not park: $(case_stage issue-4932)"
+jq -c --argjson epoch "$park_now" --arg main "$m1" '.units[0].stop_loss_park_epoch=$epoch | .units[0].stop_loss_park_main=$main' "$UNITS" > "$UNITS.new" && mv "$UNITS.new" "$UNITS"
+NOW_EPOCH=$((park_now + 86401)); MAIN_HEAD=$m2; rebases=0
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4932)" == parked && "$rebases" == 0 ]] \
+  || fail "the 24 h main-advance retry released an environment park (stage=$(case_stage issue-4932) rebases=$rebases)"
+printf '%s\n' 'restored implementation report' > "$SUP/report-4932.md"
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4932)" == repair-pending && "$(case_events issue-4932)" == *,supervisor-requeue ]] \
+  || fail "a restored implementation report did not release its park: $(case_stage issue-4932) $(case_events issue-4932)"
+NOW_EPOCH=$(date +%s); MAIN_HEAD=""
+
+environment_history="$(environment_red_history issue-4935 'self-check failed: browser unavailable' browser)"
+jq -n --arg output "$(jq -r '.[0].result' <<<"$environment_history")" \
+  '{units:[{id:"issue-4935",pr:535,stage:"supervisor-review",task:"repair fixture",branch:"agent/issue-4935",history:[
+    {stage:"write-start",work_type:"repair",at:"2026-11-08T08:00:00Z"},
+    {stage:"self-check-red",result:$output,reason:"browser unavailable",at:"2026-11-08T10:00:00Z"},
+    {stage:"supervisor-escalated",result:"repair cap",at:"2026-11-08T11:00:00Z"}]}]}' > "$UNITS"
+supervisor_requeue_unit issue-4935 requeue 'resume the repair' '{"decision":"generic requeue"}'
+[[ "$(case_stage issue-4935)" == parked ]] \
+  || fail "a generic arbiter ruling refilled the repair cap after a browser-environment red (stage=$(case_stage issue-4935))"
+jq -e '.units[0] | .parked_reason == "self-check environment failure: browser unavailable" and ([.history[] | select(.stage == "supervisor-requeue")] | length == 0)' "$UNITS" >/dev/null \
+  || fail 'the arbiter environment park lost its condition or recorded a requeue'
+
+jq -n --arg output "$(jq -r '.[0].result' <<<"$environment_history")" \
+  '{units:[{id:"issue-4936",pr:536,stage:"supervisor-review",task:"repair fixture",branch:"agent/issue-4936",history:[
+    {stage:"write-start",work_type:"repair",at:"2026-11-08T08:00:00Z"},
+    {stage:"self-check-red",result:$output,reason:"browser unavailable",at:"2026-11-08T10:00:00Z"},
+    {stage:"supervisor-escalated",result:"repair cap",at:"2026-11-08T11:00:00Z"}]}]}' > "$UNITS"
+supervisor_requeue_unit issue-4936 requeue 'repair the missing browser in the self-check environment' '{"decision":"environment repair"}'
+jq -e '.units[0] | .stage == "implement-pending" and .history[-1].stage == "supervisor-requeue" and .history[-1].result == "repair the missing browser in the self-check environment"' "$UNITS" >/dev/null \
+  || fail 'an environment-specific arbiter repair ruling did not release the browser-environment park'
 
 # A first-time red is a fresh signal now: the scheduler requeues it once (see below). A ruling between the reds, or a cap default already given: as before.
 stop_loss_case issue-4915 "$(red_history "$same_a" "$same_b" '[]' | jq -c '.[0:2] + [{stage:"supervisor-requeue",at:"2026-11-08T10:45:00Z"}] + .[2:]')" 150 repair-pending
