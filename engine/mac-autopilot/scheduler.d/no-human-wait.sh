@@ -314,7 +314,7 @@ supervisor_cap_second_close() { # id token detail decision
 # Cap-exhausted parks (supervisor_cap_exhausted, reask-exhausted) leave without a human: a head ruling after the park releases it to one arbiter run (the
 # +1 rule); else six hours after the park, the recut default once; a second exhaustion with no ruling closes durably (supervisor_cap_second_close).
 supervisor_cap_exhausted_sweep() { # each tick
-  local id at u
+  local id at u issue issue_state refusal_reason
   while IFS=$'\t' read -r id at; do
     u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     if supervisor_arbiter_owner_ruling_pending "$u"; then
@@ -324,6 +324,20 @@ supervisor_cap_exhausted_sweep() { # each tick
     fi
     (( ${NOW_EPOCH:-$(date +%s)} - $(date -d "$at" +%s 2>/dev/null || echo 0) >= SUPERVISOR_CAP_WAIT_S )) || continue
     if jqf -e 'any((.history // [])[]?; .stage == "supervisor-cap-default" and ((.result // "") | test("arbitration cap")))' <<<"$u" >/dev/null; then
+      if jqf -e 'any((.history // [])[]?; .stage == "supervisor-cap-default" and ((.result // "") | startswith("branch=recut:")))' <<<"$u" >/dev/null; then
+        issue="$(jqf -r '.issue // empty' <<<"$u")"
+        issue_state=""
+        if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then issue_state="$(scheduler_issue_state "$issue" 2>/dev/null || true)"; fi
+        if ! size_recut_has_children "$issue_state"; then
+          refusal_reason="$(jqf -r '.recut_refused_reason // empty' <<<"$issue_state" 2>/dev/null || true)"
+          if [[ -z "$refusal_reason" ]]; then
+            if [[ -n "$issue_state" ]]; then refusal_reason="size-cap recut has no valid child tickets"
+            else refusal_reason="issue state unavailable; child tickets cannot be verified after size-cap recut"; fi
+          fi
+          size_recut_refusal_alert "$id" "$issue" "$refusal_reason" "size-recut-cap-exhausted:$id:$issue"
+          continue
+        fi
+      fi
       supervisor_cap_second_close "$id" cap-exhausted-again "exhausted again after its recut default and no head ruling" \
         "$(decision_entry 'Supervisor cap close' 'exhausted again after its default decision and no head ruling' 'supervisor-arbiter history events' '[]' scheduler)"
     else

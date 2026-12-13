@@ -75,9 +75,8 @@ reconcile_size_recuts() {
       u="$(jqf -c --arg id "$id" '.units[] | select(.id==$id)' "$UNITS")"
     fi
     state="$(scheduler_issue_state "$issue")" || continue
-    if jqf -e '(.state == "tracker" or (.state == "released" and (has("recut_children") or .tracker_parent == true)))
-      and (.recut_children | type) == "array" and (.recut_children | length) > 0
-      and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$state" >/dev/null; then
+    if jqf -e '(.state == "tracker" or (.state == "released" and (has("recut_children") or .tracker_parent == true)))' <<<"$state" >/dev/null \
+      && size_recut_has_children "$state"; then
       supervisor_close_recut_parent "$id" "issue #$issue became a tracker or a closed duplicate" \
         "unit $id recut completed; parent is a tracker or closed duplicate" || continue
     elif jqf -e '.state == "concluded" and .run.outcome == "duplicate" and .closed_by_pipeline == true' <<<"$state" >/dev/null; then
@@ -90,7 +89,7 @@ reconcile_size_recuts() {
       if [[ "$(jqf -r '.stage // empty' <<<"$u")" != parked || "$(jqf -r '.note // empty' <<<"$u")" != "$reconcile_note" \
         || "$(jqf -r '.size_recut_pending // false' <<<"$u")" != true ]]; then
         size_recut_refusal_alert "$id" "$issue" "$refusal_reason" "size-recut-empty:$id:$issue"
-        set_unit "$id" "$(hist size-recut-refused "$reconcile_note") | .stage=\"parked\" | .size_recut_pending=true | .note=$(js "$reconcile_note") | .parked_reason=\"size-recut-no-children\" | .unpark_condition=\"the issue records at least one recut child ticket\"" || continue
+        set_unit "$id" "$(hist size-recut-refused "$reconcile_note") | .stage=\"parked\" | .size_recut_pending=true | .note=$(js "$reconcile_note") | $(park_fields state-reconcile 'the issue records at least one recut child ticket')" || continue
       fi
     elif [[ "$(jqf -r '.stage // empty' <<<"$u")" == supervisor-review ]]; then
       # The arbiter owns a supervisor-review unit: only the completed recut above may move it here.
@@ -108,8 +107,7 @@ reconcile_size_recuts() {
       # shared issue state machine. Resume the existing unit, not a duplicate.
       rt="$(jqf -r '(.size_recut_roundtrips // 0) + 1' <<<"$u")"
       refused=false; jqf -e 'has("recut_refused_at")' <<<"$state" >/dev/null && refused=true
-      if [[ "$refused" == true ]] && ! jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
-        and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$state" >/dev/null; then
+      if [[ "$refused" == true ]] && ! size_recut_has_children "$state"; then
         refusal_reason="$(jqf -r '.recut_refused_reason // empty' <<<"$state")"
         [[ -n "$refusal_reason" ]] || refusal_reason="recut refused without child tickets"
         refusal_at="$(jqf -r '.recut_refused_at // "unknown"' <<<"$state")"
@@ -140,8 +138,7 @@ reconcile_size_recuts() {
       # would allow the parent to race its already-created children.
       reconcile_note="issue #$issue needs state/label reconciliation before this unit can resume"
       if ! scheduler_size_recut_active "$issue" && [[ "$(jqf -r '.note // ""' <<<"$u")" != "$reconcile_note" ]]; then
-        if ! jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
-          and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$state" >/dev/null; then
+        if ! size_recut_has_children "$state"; then
           refusal_reason="$(jqf -r '.recut_refused_reason // empty' <<<"$state")"
           [[ -n "$refusal_reason" ]] || refusal_reason="recut marker has no child tickets"
           refusal_at="$(jqf -r '.recut_refused_at // "state-reconcile"' <<<"$state")"

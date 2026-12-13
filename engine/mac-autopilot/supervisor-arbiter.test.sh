@@ -1609,9 +1609,19 @@ grep -q 'supervisor cap-exhausted unit=issue-672 reason=supervisor-cap-exhausted
 echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$ZF_ISSUE_STATE_DIR/673.json"
 : > "$hold_calls"
 units "$(cx_unit issue-673 673 "$(cx_hist 2026-10-26T00:00:00Z '[{"stage":"supervisor-cap-default","result":"branch=recut: arbitration cap (4 lifetime dispatches) reached; recut the unit once","at":"2026-10-26T00:01:00Z"}]')")"
-supervisor_cap_exhausted_sweep
-[[ "$(cx_stage issue-673)" == closed ]] || fail "a second cap with no ruling must close durably: $(jq -c '.units[0]' "$UNITS")"
-grep -q '^hold --hold 673 ' "$hold_calls" || fail "the second-cap close must hold issue 673: $(cat "$hold_calls")"
+CAP_REJECTION_ALERTS="$fixture/cap-rejection-alerts"
+CAP_REJECTION_AGENT_LIB="$fixture/cap-rejection-agent-lib.sh"
+cat > "$CAP_REJECTION_AGENT_LIB" <<'LIB'
+supervisor_inbox_append_once() {
+  printf '%s\t%s\n' "$1" "$2" >> "$CAP_REJECTION_ALERTS"
+}
+LIB
+( SCHEDULER_AGENT_LIB="$CAP_REJECTION_AGENT_LIB"; export CAP_REJECTION_ALERTS; supervisor_cap_exhausted_sweep )
+[[ "$(cx_stage issue-673)" == parked && "$(cx_reason issue-673)" == supervisor-cap-exhausted && ! -s "$hold_calls" ]] \
+  || fail "a second cap after a childless recut must leave the unit open: $(jq -c '.units[0]' "$UNITS")"
+grep -Fq 'unit=issue-673' "$CAP_REJECTION_ALERTS" \
+  && grep -Fq 'size-cap recut has no valid child tickets' "$CAP_REJECTION_ALERTS" \
+  || fail "a childless recut must alert with its unit and reason: $(cat "$CAP_REJECTION_ALERTS")"
 
 # inside the six-hour wait (no ruling): nothing moves, nothing is held
 : > "$hold_calls"; : > "$route2"

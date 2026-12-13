@@ -287,6 +287,11 @@ park_fields() { # reason unpark-condition → jq update
   printf '.parked_reason=(if (.blocked_on | type) == "number" then "waiting-predecessor" else %s end) | .unpark_condition=(if (.blocked_on | type) == "number" then "#\\(.blocked_on) delivered" else %s end)' "$(js "$1")" "$(js "$2")"
 }
 
+size_recut_has_children() {
+  jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
+    and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$1" >/dev/null 2>&1
+}
+
 to_supervisor() { # id note：升级到 supervisor；cap triage acts after the third entry
   local decision u return_stage
   u="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0]' "$UNITS")"
@@ -665,8 +670,7 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
     supervisor_budget_park "$id" "$evidence (issue state invalid after recut route)" "$decision" "$park_reason" "$park_stage"
     return 0
   }
-  if jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
-    and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$issue_state" >/dev/null 2>&1; then
+  if size_recut_has_children "$issue_state"; then
     closed_unit_issue_route "$id" || { supervisor_budget_park "$id" "$evidence (tracker label reconciliation failed)" "$decision" "$park_reason" "$park_stage"; return 0; }
   fi
   if [[ -n "$pr" ]]; then
@@ -687,8 +691,7 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
   else
     note="$(js "$recut_reason without a PR; issue #$issue sent to recut: $evidence")"
   fi
-  if jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
-    and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$issue_state" >/dev/null 2>&1; then
+  if size_recut_has_children "$issue_state"; then
     cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"closed\" | .note=$note"
   else
     cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"blocked-external\" | .size_recut_pending=true | .note=$note | del(.parked_reason, .unpark_condition)"
