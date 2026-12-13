@@ -192,7 +192,7 @@ stop_loss_environment_report_restored() {
   report_path="$report_name"; [[ -z "$report_path" || "$report_path" == /* ]] || report_path="$SUP/$report_path"
   old_report_hash="$(jqf -r '.self_check_report_hash // empty' <<<"$unit")" || return 1
   new_report_hash="$(self_check_report_fingerprint "$unit")" || return 1
-  [[ -n "$report_path" && -s "$report_path" && -n "$new_report_hash" && "$new_report_hash" != "$old_report_hash" ]]
+  [[ -n "$report_path" && -s "$report_path" && "$new_report_hash" =~ ^[a-f0-9]{64}$ && "$new_report_hash" != "$old_report_hash" ]]
 }
 
 # A fresh signal (a first-time red check, a merge conflict, a review request-changes) at the round budget: row 90 saw the arbiter requeue 30 of 31
