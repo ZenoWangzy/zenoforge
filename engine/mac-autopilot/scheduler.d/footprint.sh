@@ -553,7 +553,7 @@ footprint_admit_unordered() { # unit-id unit-json: keep the predicted scope for 
   unset 'TICK_FOOTPRINT_DEFERRED[$id]' 'TICK_FOOTPRINT_DEFER_DETAIL[$id]'
 }
 _footprint_room() {
-  local id="$1" u="${2:-}" scope active conflict check_scope refreshed=false require_fresh="${3:-true}" stage
+  local id="$1" u="${2:-}" scope active conflict check_scope refreshed=false require_fresh="${3:-true}" stage rc
   # f9 kill switch（M2 故障注入 #4498）：footprint_mutex.enabled=false 跳过互斥。
   # 关掉后不再产生 "footprint wait" 事件，mechanism.silent 会在登记的沉默上限内报出。
   [[ "$(jqf -r 'if .footprint_mutex.enabled == false then "false" else "true" end' <<<"$CFG")" == true ]] || return 0
@@ -566,21 +566,33 @@ _footprint_room() {
   [[ "$stage" != review-pending && "$stage" != rereview-pending ]] || return 0
   # Footprint orders candidates, it never refuses one (Cursor and MergeGym: a lock on predicted files costs more than the
   # conflicts it avoids). Only the dispatch walk's first pass asks for a verdict; every other caller, and the second pass, starts.
-  [[ "${TICK_FOOTPRINT_DEFER:-false}" == true ]] || { footprint_admit_unordered "$id" "$u"; return; }
+  if [[ "${TICK_FOOTPRINT_DEFER:-false}" != true ]]; then
+    FOOTPRINT_ROOM_ERROR_STEP=footprint_admit_unordered
+    footprint_admit_unordered "$id" "$u"; rc=$?
+    if (( rc != 0 )); then return "$rc"; fi
+    FOOTPRINT_ROOM_ERROR_STEP=''
+    return 0
+  fi
   # The preflight is one step of 25 to 153s with no check inside: begin it only with room left in the refill.
   [[ "$require_fresh" == true || "$TICK_FOOTPRINT_PREFLIGHT_STATUS" != not-started ]] || refill_room preflight || return 75
   if [[ "$require_fresh" != true ]] && footprint_preflight_snapshot; then
     conflict="${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[$id]:-}"
     if [[ -n "$conflict" ]]; then
-      footprint_wait_mark "$id" "$conflict" "$u"
+      FOOTPRINT_ROOM_ERROR_STEP=footprint_wait_mark
+      footprint_wait_mark "$id" "$conflict" "$u" || return 1
+      FOOTPRINT_ROOM_ERROR_STEP=''
       return 1
     fi
     if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
-      footprint_shadow_directory_rule "$id" "$TICK_ACTIVE_FOOTPRINTS"
+      FOOTPRINT_ROOM_ERROR_STEP=footprint_shadow_directory_rule
+      footprint_shadow_directory_rule "$id" "$TICK_ACTIVE_FOOTPRINTS" || return 1
+      FOOTPRINT_ROOM_ERROR_STEP=''
       return 0
     fi
   fi
+  FOOTPRINT_ROOM_ERROR_STEP=footprint_scope_for
   footprint_scope_for "$u" scope || return 1
+  FOOTPRINT_ROOM_ERROR_STEP=''
   if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
     [[ "${TICK_FOOTPRINT_CACHE[$id]}" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
   else
@@ -593,45 +605,69 @@ _footprint_room() {
     # The expansion is a pure function of its cache key (scope, unit head, origin/main, checkout HEAD, hotspot floor, UTC day), so a
     # refill pass reuses the entry an earlier pass wrote for the same key; the live writers are still re-read below. A forced
     # recompute here repeated the hotspot jq (19 s for an 800-path scope, measured) on every refill for unchanged inputs.
+    FOOTPRINT_ROOM_ERROR_STEP=footprint_expand_rows
     footprint_expand_rows "$(jq -cn --arg id "$id" --argjson scope "$scope" --arg head "$(footprint_unit_head "$u")" '[{id:$id,scope:$scope,head:$head}]')" false || return 1
+    FOOTPRINT_ROOM_ERROR_STEP=''
     check_scope="${TICK_CHECK_SCOPE[$id]}"
     TICK_CHECK_SCOPE_SOURCE["$id"]="$scope"
   fi
   if [[ "$TICK_ACTIVE_FOOTPRINTS_VALID" == true ]]; then
     active="$TICK_ACTIVE_FOOTPRINTS"
   else
+    FOOTPRINT_ROOM_ERROR_STEP=active_footprint_snapshot:initial
+    footprint_active_local_rows_cache_load || return 1
+    footprint_teammate_pr_rows_cache_load || return 1
     footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || return 1
+    FOOTPRINT_ROOM_ERROR_STEP=''
     TICK_ACTIVE_FOOTPRINTS="$active"
     TICK_ACTIVE_FOOTPRINTS_VALID=true
     refreshed=true
   fi
+  FOOTPRINT_ROOM_ERROR_STEP=active_footprint_conflict:initial
+  footprint_hot_conflict_paths_load || return 1
   conflict="$(active_footprint_conflict "$check_scope" "$active" "$id" "$scope")" || return 1
+  FOOTPRINT_ROOM_ERROR_STEP=''
   if [[ -n "$conflict" ]]; then
-    footprint_wait_mark "$id" "$conflict" "$u"
+    FOOTPRINT_ROOM_ERROR_STEP=footprint_wait_mark
+    footprint_wait_mark "$id" "$conflict" "$u" || return 1
+    FOOTPRINT_ROOM_ERROR_STEP=''
     return 1
   fi
   if [[ "$require_fresh" != true ]]; then
-    footprint_shadow_directory_rule "$id" "$active"
+    FOOTPRINT_ROOM_ERROR_STEP=footprint_shadow_directory_rule
+    footprint_shadow_directory_rule "$id" "$active" || return 1
+    FOOTPRINT_ROOM_ERROR_STEP=''
     return 0
   fi
   # A cached conflict can conservatively reject a candidate. A candidate that
   # appears clear must refresh every active worktree before it can be admitted.
   if [[ "$refreshed" != true ]]; then
+    FOOTPRINT_ROOM_ERROR_STEP=active_footprint_snapshot:fresh
+    footprint_active_local_rows_cache_load || return 1
+    footprint_teammate_pr_rows_cache_load || return 1
     footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || return 1
+    FOOTPRINT_ROOM_ERROR_STEP=''
     TICK_ACTIVE_FOOTPRINTS="$active"
+    FOOTPRINT_ROOM_ERROR_STEP=active_footprint_conflict:fresh
     conflict="$(active_footprint_conflict "$check_scope" "$active" "$id" "$scope")" || return 1
+    FOOTPRINT_ROOM_ERROR_STEP=''
     if [[ -n "$conflict" ]]; then
-      footprint_wait_mark "$id" "$conflict" "$u"
+      FOOTPRINT_ROOM_ERROR_STEP=footprint_wait_mark
+      footprint_wait_mark "$id" "$conflict" "$u" || return 1
+      FOOTPRINT_ROOM_ERROR_STEP=''
       return 1
     fi
   fi
-  footprint_shadow_directory_rule "$id" "$active"
-  footprint_shadow_old_rule "$id" "$active"
+  FOOTPRINT_ROOM_ERROR_STEP=footprint_shadow_directory_rule
+  footprint_shadow_directory_rule "$id" "$active" || return 1
+  FOOTPRINT_ROOM_ERROR_STEP=footprint_shadow_old_rule
+  footprint_shadow_old_rule "$id" "$active" || return 1
+  FOOTPRINT_ROOM_ERROR_STEP=''
 }
 footprint_room() { # unit type; report checks that materially delay dispatch
-  local started=$SECONDS rc=0 elapsed room_start="${EPOCHREALTIME:-0}" room_end wait_owner why_unit="$1" pass_secs="${TICK_FOOTPRINT_WAIT_CACHE_SECS:-0}"
+  local started=$SECONDS rc=0 elapsed room_start="${EPOCHREALTIME:-0}" room_end wait_owner why_unit="$1" pass_secs="${TICK_FOOTPRINT_WAIT_CACHE_SECS:-0}" FOOTPRINT_ROOM_ERROR_STEP=''
   if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true && "${TICK_FOOTPRINT_DEFER:-false}" == true && -n "${TICK_FOOTPRINT_WAIT_CACHE[$1]:-}" ]] \
     && { [[ -n "${TICK_FOOTPRINT_CAP:-}" ]] || { [[ "${TICK_FOOTPRINT_MUTEX_ENABLED:-}" == true && "${3:-true}" != true && "${TICK_FOOTPRINT_PREFLIGHT_STATUS:-}" == ready && "${TICK_FOOTPRINT_CONFLICT_VALID:-false}" == true ]] && [[ "${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[$1]:-}" == "${TICK_FOOTPRINT_WAIT_CACHE[$1]}" ]]; }; }; then
     if [[ -z "${TICK_FOOTPRINT_CAP:-}" ]]; then
@@ -674,7 +710,7 @@ footprint_room() { # unit type; report checks that materially delay dispatch
   # No room left in the refill: the unit keeps waiting untouched, and the walk ends here.
   if (( rc == 75 )); then dispatch_skip refill-room; TICK_FOOTPRINT_CAP_HIT=true; rc=1
   # A wait with an owner is already counted by the footprint skip; any other refusal is an error path.
-  elif (( rc != 0 )) && [[ -z "$(unit_field "$1" '.footprint_wait_owner // empty')" ]]; then dispatch_skip footprint-error
+  elif (( rc != 0 )) && [[ -z "$(unit_field "$1" '.footprint_wait_owner // empty')" ]]; then dispatch_skip footprint-error "step=${FOOTPRINT_ROOM_ERROR_STEP:-unknown}"
   elif (( rc != 0 )); then dispatch_why "$1" footprint-wait; fi
   room_end="${EPOCHREALTIME:-0}"
   TICK_FOOTPRINT_ROOM_USEC=$((${TICK_FOOTPRINT_ROOM_USEC:-0} + 10#${room_end/./} - 10#${room_start/./}))

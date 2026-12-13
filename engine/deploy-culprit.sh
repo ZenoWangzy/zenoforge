@@ -35,7 +35,7 @@ deploy_culprit() {
       done <<< "$classes"
       [ "$allowed" -eq 1 ] || return 1
       path="$(deploy_culprit_pack_value '.migration_path // "migrations/%s.sql"')" || return 1
-      path="${path//%s/${BASH_REMATCH[1]}}"
+      path="${path//%s/"${BASH_REMATCH[1]}"}"
       ;;
     service) image="$detail" ;;
     *) return 1 ;;

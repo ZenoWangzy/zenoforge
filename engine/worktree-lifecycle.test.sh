@@ -294,6 +294,7 @@ run_lifecycle() {
   ZF_GH_REPO=test/repo \
   WORKTREE_PR_ROWS_CACHE="${WORKTREE_PR_ROWS_CACHE-}" \
   WORKTREE_REAP_BUDGET_SECONDS="${WORKTREE_REAP_BUDGET_SECONDS-0}" \
+  WORKTREE_REAP_PATCH_BATCHES_PER_RUN="${WORKTREE_REAP_PATCH_BATCHES_PER_RUN-0}" \
   REAL_JQ="$REAL_JQ" \
   REAL_SED="$REAL_SED" \
   REAL_GIT="$REAL_GIT" \
@@ -1141,8 +1142,6 @@ if [ "${WORKTREE_LIFECYCLE_CASE:-all}" != all ]; then
     main-patch-progress)
       # This case tests patch indexing, not host-wide CWD owner discovery.
       git -C "$REPO" worktree remove "$DETACHED"
-      # Build a history longer than the index batch count. The fake git delay
-      # makes the timeout boundary deterministic while real Git creates IDs.
       base_head="$(git -C "$REPO" rev-parse main)"
       for n in $(seq 1 65); do
         git -C "$REPO" commit --allow-empty -qm "patch-index-history-$n"
@@ -1185,18 +1184,18 @@ if [ "${WORKTREE_LIFECYCLE_CASE:-all}" != all ]; then
       WORKTREE_REAP_GIT_TIMEOUT_SECONDS=8
       patch_batch_log="$ROOT/main-patch-batches.log"
       set +e
-      # Exceed the per-batch timeout so the checkpoint stays resumable on fast hosts too.
-      first_output="$(ZF_WORKTREE_REAP_TIMEOUT_SECONDS=80 WORKTREE_REAP_GIT_TIMEOUT_SECONDS="$WORKTREE_REAP_GIT_TIMEOUT_SECONDS" \
-        FAKE_RESCUE_PATCH_BATCH_LOG="$patch_batch_log" FAKE_PATCH_BATCH_SLEEP="$((WORKTREE_REAP_GIT_TIMEOUT_SECONDS + 2))" \
+      first_output="$(ZF_WORKTREE_REAP_TIMEOUT_SECONDS=80 WORKTREE_REAP_PATCH_BATCHES_PER_RUN=1 \
+        WORKTREE_REAP_GIT_TIMEOUT_SECONDS="$WORKTREE_REAP_GIT_TIMEOUT_SECONDS" \
+        FAKE_RESCUE_PATCH_BATCH_LOG="$patch_batch_log" \
         run_lifecycle reap "$REPO" 2>&1)"
       first_status=$?
       set -e
       unset WORKTREE_REAP_GIT_TIMEOUT_SECONDS
+      [ "$(wc -l < "$patch_batch_log")" -eq 1 ] \
+        || fail "main patch index exceeded one Git batch in a run: $(cat "$patch_batch_log" 2>/dev/null) $first_output"
       [ "$first_status" -eq 3 ] || fail "bounded patch index did not return resumable status: $first_status $first_output"
-      [ "$(cat "$patch_batch_log" 2>/dev/null)" = 64 ] \
-        || fail "main patch index did not reach the fake Git batch: $first_output"
-      [[ "$first_output" == *"patch-id batch timed out or failed at 0/"*"(status=124)"* ]] \
-        || fail "main patch index deferred without the forced batch timeout: $first_output"
+      [ "$(cat "$patch_batch_log")" = 64 ] \
+        || fail "main patch index did not complete its first Git batch: $first_output"
       progress_line="$(grep '^progress=main-patch-index ' <<< "$first_output" || true)"
       [[ "$progress_line" =~ pending=([0-9a-f]{40,64})[[:space:]]cursor=([0-9]+)[[:space:]]total=([0-9]+) ]] \
         || fail "patch index did not report a numeric resumable cursor: $first_output"
@@ -1280,7 +1279,7 @@ if [ "${WORKTREE_LIFECYCLE_CASE:-all}" != all ]; then
         || fail "rescue ref was deleted using an index from rewritten main: $rewrite_output"
       ! find "$NIGHT/cleanup-archive" -maxdepth 1 -type f -name 'rescued-squash-rewrite-cache-*.patch' -print -quit 2>/dev/null \
         | grep -q . || fail 'rescue patch was archived after index invalidation'
-      echo 'ok - patch index resumes across main advances and keeps binary squash-rescue semantics'
+      echo 'ok - patch index batches are bounded, resume across main advances, and keep binary squash-rescue semantics'
       exit 0
       ;;
     locks)
