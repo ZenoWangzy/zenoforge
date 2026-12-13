@@ -18,7 +18,7 @@ pr_branch_ownership_policy() {
   owner=""
   [[ "$repo" != */* ]] || owner="${repo%%/*}"
   jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" \
-    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase)}'
+    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase),owner_author:"commits"}'
 }
 pr_branch_ownership_status() {
   local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login pr_doc="${3:-}" author live_owner head commits current_head commit_rows commit_count status
@@ -35,8 +35,7 @@ pr_branch_ownership_status() {
   [[ -z "$expected" || "$head" == "$expected" ]] || return 1
   [[ -z "$owner" || "${owner,,}" == "${live_owner,,}" ]] || return 1
   owner="${live_owner,,}"
-  if [[ "${author,,}" == "$owner" ]] \
-    || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+  if jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
     printf 'teammate-owned\t%s\n' "$head"
     return 0
   fi
@@ -78,7 +77,7 @@ pr_branch_writer_gate() {
     && ( -z "$owner" || "${owner,,}" == "${live_owner,,}" ) ]] \
     || { say "branch ownership unavailable PR#$pr expected=${expected:-unknown} actual=${head:-unknown}; branch write refused"; return 1; }
   expected="$head"
-  if [[ "${author,,}" == "${live_owner,,}" ]] || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+  if jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
     status=teammate-owned
   elif [[ -n "$id" && "$(unit_field "$id" '.branch_writer_checked_head // empty')" == "$expected" \
       && "$(unit_field "$id" '.branch_writer_checked_policy // empty')" == "$policy_hash" ]]; then
