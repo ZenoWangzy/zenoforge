@@ -502,7 +502,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   fi
   if [[ "$report_only_fix" == true && "$session_provider" == codex && "$sid" =~ $SESSION_RE && -n "$session_file" ]]; then
     session_tier="$(codex_session_service_tier "$session_file")"
-    if [[ "$session_tier" == priority || "$session_tier" == fast ]]; then
+    if codex_stored_tier_blocks_resume "$session_tier" ""; then
       self_check_red_to_repair "$id" "$out" "report-self-fix-stored-service-tier=$session_tier" || return 1
       say "self-check report red unit=$id: original session service tier cannot be resumed read-only; routed to repair"
       return 0
