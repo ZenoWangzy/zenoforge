@@ -79,4 +79,6 @@ if [[ "$prod_roadmap_cache_owned" == 1 ]]; then
   rm -f -- "$ZF_ROADMAP_TREE_CACHE_FILE" "$ZF_ROADMAP_TREE_CACHE_FILE.placed" \
     "$ZF_ROADMAP_TREE_CACHE_FILE.linked" "$ZF_ROADMAP_TREE_CACHE_FILE.placed.lock"
 fi
+printf 'production monitor verdict=%s %s\n' "$prod_verdict" "$prod_detail"
+[[ "$prod_route_status" != 0 || "$prod_verdict" != UNKNOWN ]] || prod_route_status=3
 exit "$prod_route_status"
