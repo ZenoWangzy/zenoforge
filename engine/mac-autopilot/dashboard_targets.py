@@ -11,6 +11,12 @@ import ledger_history
 import repo_identity
 
 
+def target_repositories(root, factory_checkout, current_fallback, factory_fallback):
+    current_repo = repo_identity.origin_repo(root) or current_fallback
+    factory_repo = repo_identity.origin_repo(factory_checkout) or factory_fallback
+    return current_repo, factory_repo
+
+
 def _read_dict(path):
     try:
         with open(path, encoding="utf-8") as source:
@@ -202,34 +208,105 @@ def _section_targets(config_path, host_id, current_name, current_repo, current_r
     return targets
 
 
+def luna_input_paths(luna_root):
+    paths = [luna_root]
+    run_files = ("rc", "wrapper.pid", "codex.pid", "cwd", "gate-wait")
+    for run_dir in glob.glob(os.path.join(luna_root, "*")):
+        key = os.path.basename(run_dir)
+        paths.extend(os.path.join(run_dir, name) for name in run_files)
+        paths.extend((
+            os.path.join(run_dir, "brief.md"),
+            os.path.join(luna_root, "briefs", f"{key}.md"),
+            os.path.join(luna_root, key, key, "brief.md"),
+        ))
+        try:
+            with open(os.path.join(run_dir, "cwd"), encoding="utf-8") as source:
+                workdir = source.readline(4096).strip()
+        except OSError:
+            workdir = ""
+        paths.extend(repo_identity.origin_config_paths(workdir))
+    return paths
+
+
+def _input_signature(path):
+    try:
+        stat = os.stat(path)
+        return [stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino]
+    except OSError:
+        return None
+
+
+def _workdir_config_entry(workdir, cached):
+    if isinstance(cached, dict):
+        config_paths = cached.get("config_paths")
+        signatures = cached.get("signatures")
+        if (isinstance(config_paths, list) and all(isinstance(path, str) for path in config_paths)
+                and isinstance(signatures, dict)
+                and {path: _input_signature(path) for path in config_paths} == signatures):
+            return {"config_paths": config_paths, "signatures": signatures}
+    config_paths = sorted(repo_identity.origin_config_paths(workdir))
+    return {
+        "config_paths": config_paths,
+        "signatures": {path: _input_signature(path) for path in config_paths},
+    }
+
+
+def _archive_workdir_inputs(archive_path, signature, cached):
+    if (isinstance(cached, dict) and cached.get("signature") == signature
+            and isinstance(cached.get("workdirs"), dict)):
+        workdirs = {
+            workdir: _workdir_config_entry(workdir, entry)
+            for workdir, entry in cached["workdirs"].items()
+            if isinstance(workdir, str) and os.path.isabs(workdir)
+        }
+    else:
+        workdirs = {}
+        for row in _rows(archive_path, "units") or []:
+            workdir = row.get("workdir") or row.get("cwd")
+            if isinstance(workdir, str) and os.path.isabs(workdir):
+                workdirs.setdefault(workdir, _workdir_config_entry(workdir, None))
+    config_paths = sorted({path for entry in workdirs.values() for path in entry["config_paths"]})
+    return {"signature": signature, "workdirs": workdirs}, config_paths
+
+
 def dashboard_target_input_paths(config_path, host_id, current_name, current_repo,
-                                 current_runtime, current_pause_file, factory_home, factory_repo):
+                                 current_runtime, current_pause_file, factory_home, factory_repo,
+                                 archive_inputs):
     targets = _section_targets(
         config_path, host_id, current_name, current_repo, current_runtime,
         current_pause_file, factory_home, factory_repo,
     )
     paths = []
+    luna_roots = set()
+    archive_inputs = archive_inputs if isinstance(archive_inputs, dict) else {}
+    current_archive_inputs = {}
     runtime_files = (
         "units.json", "units-archive.json", "workers.json", "node-health.json", "release.json",
         "release-train.json", "config.json", "pr-run-snapshot.json", "station-health.json",
         "merge-wait-last-good.json", "delivery-rows-last-good.json",
     )
-    run_files = ("rc", "wrapper.pid", "codex.pid", "cwd", "gate-wait")
     for target in targets:
         runtime_dir = target["runtime_dir"]
         state_root = target["state_root"]
         paths.extend(os.path.join(runtime_dir, name) for name in runtime_files)
         paths.extend((target["pause_file"], state_root))
+        for filename, source_type in (("units.json", "units"), ("workers.json", "workers")):
+            for row in _rows(os.path.join(runtime_dir, filename), source_type) or []:
+                workdir = row.get("workdir") or row.get("cwd")
+                if isinstance(workdir, str) and workdir:
+                    paths.extend(repo_identity.origin_config_paths(workdir))
+        archive_path = os.path.join(runtime_dir, "units-archive.json")
+        signature = _input_signature(archive_path)
+        archive_entry, config_paths = _archive_workdir_inputs(
+            archive_path, signature, archive_inputs.get(archive_path),
+        )
+        current_archive_inputs[archive_path] = archive_entry
+        paths.extend(config_paths)
         luna_root = os.path.join(state_root, "scratch", "luna")
-        for run_dir in glob.glob(os.path.join(luna_root, "*")):
-            key = os.path.basename(run_dir)
-            paths.extend(os.path.join(run_dir, name) for name in run_files)
-            paths.extend((
-                os.path.join(run_dir, "brief.md"),
-                os.path.join(luna_root, "briefs", f"{key}.md"),
-                os.path.join(luna_root, key, key, "brief.md"),
-            ))
-    return paths
+        if state_root not in luna_roots:
+            paths.extend(luna_input_paths(luna_root))
+            luna_roots.add(state_root)
+    return paths, current_archive_inputs
 
 
 def load_target_sections(config_path, host_id, primary_repo, current_name, current_repo,

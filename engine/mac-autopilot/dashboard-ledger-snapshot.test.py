@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,13 @@ class DashboardLedgerSnapshotTest(unittest.TestCase):
             target_root = root / "target"
             target_runtime = target_root / "checkout" / ".scratch-supervisor" / "autopi"
             target_runtime.mkdir(parents=True)
+            current_checkout = root / "current-checkout"
+            current_checkout.mkdir()
+            subprocess.run(["git", "init", "-q", str(current_checkout)], check=True)
+            subprocess.run([
+                "git", "-C", str(current_checkout), "remote", "add", "origin",
+                "https://github.com/team/current",
+            ], check=True)
             config = root / "factories.json"
             config.write_text(json.dumps({
                 "schema_version": 1,
@@ -34,6 +42,7 @@ class DashboardLedgerSnapshotTest(unittest.TestCase):
             environment = {
                 "MAC_AUTOPILOT_RUNTIME_DIR": str(current_runtime),
                 "MAC_AUTOPILOT_SUPERVISOR_DIR": str(root / "current"),
+                "MAC_AUTOPILOT_ROOT": str(current_checkout),
                 "ZF_FACTORY_CONFIG_FILE": str(config),
                 "ZF_HOST_ID": "",
                 "ZF_REPO": "team/current",
@@ -46,11 +55,129 @@ class DashboardLedgerSnapshotTest(unittest.TestCase):
                 os.environ["ZF_FACTORY_NAME"] = "renamed"
                 renamed = dashboard_views.dashboard_input_fingerprint(str(root / "scheduler.sh"), "scheduler-sha")
                 os.environ["ZF_FACTORY_NAME"] = "current"
+                subprocess.run([
+                    "git", "-C", str(current_checkout), "remote", "set-url", "origin",
+                    "https://github.com/team/renamed",
+                ], check=True)
+                origin_changed = dashboard_views.dashboard_input_fingerprint(
+                    str(root / "scheduler.sh"), "scheduler-sha"
+                )
                 (target_runtime / "units.json").write_text('{"units":[{"id":"one"}]}')
                 after = dashboard_views.dashboard_input_fingerprint(str(root / "scheduler.sh"), "scheduler-sha")
 
         self.assertNotEqual(before, renamed)
-        self.assertNotEqual(renamed, after)
+        self.assertNotEqual(before, origin_changed)
+        self.assertNotEqual(origin_changed, after)
+
+    def test_fingerprint_tracks_origin_resolved_target_runtimes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current_runtime = root / "current" / "runtime"
+            current_runtime.mkdir(parents=True)
+            current_checkout = root / "current-checkout"
+            current_checkout.mkdir()
+            subprocess.run(["git", "init", "-q", str(current_checkout)], check=True)
+            subprocess.run([
+                "git", "-C", str(current_checkout), "remote", "add", "origin",
+                "https://github.com/team/current",
+            ], check=True)
+            factory_home = root / "factory"
+            factory_checkout = factory_home / "checkout"
+            factory_checkout.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(factory_checkout)], check=True)
+            subprocess.run([
+                "git", "-C", str(factory_checkout), "remote", "add", "origin",
+                "https://github.com/team/factory",
+            ], check=True)
+            archive_checkout = root / "archive-checkout"
+            archive_checkout.mkdir()
+            subprocess.run(["git", "init", "-q", str(archive_checkout)], check=True)
+            archive_origin = archive_checkout / "archive-origin.ini"
+            archive_origin.write_text('[remote "origin"]\n url = https://github.com/team/archive\n')
+            subprocess.run([
+                "git", "-C", str(archive_checkout), "config", "--local", "include.path",
+                "../archive-origin.ini",
+            ], check=True)
+            late_checkout = root / "late-checkout"
+            late_checkout.mkdir()
+            luna_checkout = root / "luna-checkout"
+            luna_checkout.mkdir()
+            subprocess.run(["git", "init", "-q", str(luna_checkout)], check=True)
+            subprocess.run([
+                "git", "-C", str(luna_checkout), "remote", "add", "origin",
+                "https://github.com/team/factory",
+            ], check=True)
+            luna_root = root / "custom-luna"
+            luna_run = luna_root / "run-1"
+            luna_run.mkdir(parents=True)
+            (luna_run / "cwd").write_text(f"{luna_checkout}\n")
+            (luna_run / "wrapper.pid").write_text(f"{os.getpid()}\n")
+            factory_runtime = factory_checkout / ".scratch-supervisor" / "autopi"
+            factory_runtime.mkdir(parents=True)
+            (current_runtime / "units-archive.json").write_text(json.dumps({
+                "units": [
+                    {"id": "archived", "workdir": str(archive_checkout)},
+                    {"id": "late", "workdir": str(late_checkout)},
+                ],
+            }))
+            current_input = current_runtime / "merge-wait-last-good.json"
+            factory_input = factory_runtime / "delivery-rows-last-good.json"
+            current_input.write_text("current")
+            factory_input.write_text("factory")
+            config = root / "factories.json"
+            config.write_text(json.dumps({"schema_version": 1, "factories": []}))
+            environment = {
+                "AGENT_HOME": str(root / "agent"),
+                "MAC_AUTOPILOT_RUNTIME_DIR": str(current_runtime),
+                "MAC_AUTOPILOT_SUPERVISOR_DIR": str(root / "current"),
+                "MAC_AUTOPILOT_ROOT": str(current_checkout),
+                "ZF_FACTORY_CONFIG_FILE": str(config),
+                "ZF_HOST_ID": "",
+                "ZF_FACTORY_HOME": str(factory_home),
+                "ZF_FACTORY_NAME": "current",
+                "ZF_FACTORY_TARGET_REPOSITORY": "",
+                "ZF_FACTORY_REPO": "",
+                "ZF_REPO": "",
+                "ZF_LUNA_DIR": str(luna_root),
+            }
+            marker = str(current_runtime / ".dashboard-views-inputs.json")
+            def fingerprint():
+                return dashboard_views.dashboard_input_snapshot(
+                    str(root / "scheduler.sh"), "scheduler-sha", marker
+                )
+            with patch.dict(os.environ, environment, clear=True):
+                before, archive_inputs, _ = fingerprint()
+                dashboard_views.remember_dashboard_inputs(marker, before, archive_inputs)
+                current_input.write_text("current changed")
+                after_current, _, _ = fingerprint()
+                factory_input.write_text("factory changed")
+                after_factory, _, _ = fingerprint()
+                archive_origin.write_text('[remote "origin"]\n url = https://github.com/team/renamed-archive\n')
+                after_archive, _, _ = fingerprint()
+                subprocess.run([
+                    "git", "-C", str(luna_checkout), "remote", "set-url", "origin",
+                    "https://github.com/team/current",
+                ], check=True)
+                after_luna, _, _ = fingerprint()
+                subprocess.run(["git", "init", "-q", str(late_checkout)], check=True)
+                subprocess.run([
+                    "git", "-C", str(late_checkout), "remote", "add", "origin",
+                    "https://github.com/team/late",
+                ], check=True)
+                after_late, _, _ = fingerprint()
+                new_luna_run = luna_root / "run-2"
+                new_luna_run.mkdir()
+                after_new_luna, _, _ = fingerprint()
+                new_luna_run.rmdir()
+                after_removed_luna, _, _ = fingerprint()
+
+        self.assertNotEqual(before, after_current)
+        self.assertNotEqual(after_current, after_factory)
+        self.assertNotEqual(after_factory, after_archive)
+        self.assertNotEqual(after_archive, after_luna)
+        self.assertNotEqual(after_luna, after_late)
+        self.assertNotEqual(after_late, after_new_luna)
+        self.assertNotEqual(after_new_luna, after_removed_luna)
 
     def test_final_stage_map_uses_supplied_unit_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1102,8 +1102,11 @@ front["elapsed_s"] = round(time.time() - front_started, 2); dashboard_now = time
 pause_states = dashboard_factory_live.read_pause_states(line_pause_file, os.path.join(factory_home, "PAUSE"), dashboard_now); factory_pause_state = pause_states["zenoforge_factory"]; dashboard_pause = {"since": factory_pause_state["since"], "reason": factory_pause_state["reason"]} if factory_pause_state["paused"] is True else None
 source_freshness = dashboard_source_freshness.read_sources(A, dashboard_now, cfg.get("tick_seconds"), (dashboard_pause or {}).get("since"), factory_pause_state["paused"] is True); advisor_loop = front.get("advisor_loop"); add_fetch_meta(advisor_loop, source_freshness["units"]["fetched_at"], source_freshness["units"]["window_s"]) if isinstance(advisor_loop, dict) else None
 factory_live = dashboard_factory_live.read_live(factory_home, dashboard_now, today_text, session_date_of); engine_live = {"pin": dashboard_factory_live.engine_live_pin(AGENT_HOME), "fetched_at": utc_at(dashboard_now)}; front.update(fetched_at=(front.get("github") or {}).get("fetched_at"), stale=bool((front.get("github") or {}).get("stale")), freshness_window_s=(front.get("github") or {}).get("freshness_window_s", FRONT_CACHE_SECONDS))
-target_factory_repo = repo_identity.origin_repo(os.path.join(factory_home, "checkout")) or os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or ""
-current_target_repo = repo_identity.origin_repo(ROOT) or os.environ.get("ZF_FACTORY_TARGET_REPOSITORY") or os.environ.get("ZF_FACTORY_REPO") or ""
+current_target_repo, target_factory_repo = dashboard_targets.target_repositories(
+    ROOT, os.path.join(factory_home, "checkout"),
+    os.environ.get("ZF_FACTORY_TARGET_REPOSITORY") or os.environ.get("ZF_FACTORY_REPO") or "",
+    os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or "",
+)
 target_sections, target_sources, target_worker_report = dashboard_targets.load_target_sections(
     os.environ.get("ZF_FACTORY_CONFIG_FILE") or os.path.join(AGENT_HOME, "factories.json"),
     os.environ.get("ZF_HOST_ID"), engine_repo, os.environ.get("ZF_FACTORY_NAME") or "default",
