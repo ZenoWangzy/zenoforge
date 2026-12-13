@@ -89,6 +89,15 @@ set_case 503 factory-bot cccccccccccccccccccccccccccccccccccccccc \
 ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a plain factory PR stopped updating its branch'
 [[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'a plain factory PR did not reach update-branch'
 
+set_case 517 fixture-org 1717171717171717171717171717171717171717 \
+  '[{"author":null,"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}},{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
+ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a factory PR opened under the repository owner account was treated as teammate-owned'
+[[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'an owner-account factory PR did not reach update-branch'
+
+set_case 518 fixture-org 1818181818181818181818181818181818181818 \
+  '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}},{"author":{"login":"fixture-org"},"commit":{"author":{"email":"fixture-org@users.noreply.github.com"}}}]'
+blocked_update
+
 rule_repo="$fixture/rule-update"
 mkdir -p "$rule_repo/docs"
 command git init -q -b main "$rule_repo"
@@ -135,7 +144,8 @@ PR_AUTHOR=teammate-a PR_HEAD=9999999999999999999999999999999999999999
 if ci_update_branch "$PR_NUMBER" ffffffffffffffffffffffffffffffffffffffff; then fail 'a cached factory head allowed an update after the PR moved to a teammate head'; fi
 [[ ! -s "$GH_WRITES" ]] || fail 'a stale cached factory head reached update-branch'
 
-set_case 504 fixture-org dddddddddddddddddddddddddddddddddddddddd '[]'
+set_case 504 fixture-org dddddddddddddddddddddddddddddddddddddddd \
+  '[{"author":{"login":"fixture-org"},"commit":{"author":{"email":"fixture-org@users.noreply.github.com"}}}]'
 blocked_update
 
 large_commits="$(jq -cn --arg email zenoforge-agent@users.noreply.github.com '[range(0;250) | {author:{login:"factory-bot"},commit:{author:{email:$email}}}]')"
