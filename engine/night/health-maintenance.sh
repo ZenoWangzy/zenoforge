@@ -33,12 +33,15 @@ last_output_line() {
 run_worktrees() {
   local output status detail stats failed=0 progress_line remote_progress_line verdict progress_cursor progress_total phase_line
   local remaining_seconds reserve_seconds
+  local reaper_timeout_seconds="${ZF_WORKTREE_REAP_TIMEOUT_SECONDS:-180}"
   local cursor_number total_number
   output="$(mktemp "$NIGHT/.worktree-reap-output.XXXXXX")" || {
     write_result "$NIGHT/worktree-reap-last-result.json" BROKEN 'could not create reaper output file'
     return $?
   }
-  if timeout -k 5 "${ZF_WORKTREE_REAP_TIMEOUT_SECONDS:-180}" \
+  if WORKTREE_REAP_BUDGET_SECONDS=8 WORKTREE_REAP_MAX_PER_RUN=3 \
+    WORKTREE_REAP_PATCH_BATCHES_PER_RUN=1 ZF_WORKTREE_REAP_TIMEOUT_SECONDS="$reaper_timeout_seconds" \
+    timeout -k 5 "$reaper_timeout_seconds" \
     bash "$ENGINE_DIR/worktree-lifecycle.sh" reap "$REPO_DIR" >"$output" 2>&1; then
     status=0
   else

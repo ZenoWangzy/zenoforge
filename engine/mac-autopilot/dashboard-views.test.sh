@@ -67,10 +67,13 @@ fi
 : > "$A/views.log"
 source "$script_dir/scheduler.d/locks-views.sh"
 HERE="$fixture/live"
+printf '{"units":[{"id":"full-view"}]}\n' > "$A/units.json"
 launch_views full
 wait "$!"
-grep -q 'scheduler --views full' "$A/views.log" \
-  || { echo 'the full views launch did not use the pinned scheduler' >&2; exit 1; }
+grep -q 'scheduler --views dashboard' "$A/views.log" \
+  || { echo 'the full views launch did not run a separately bounded dashboard step' >&2; exit 1; }
+grep -q 'scheduler --views health' "$A/views.log" \
+  || { echo 'the full views launch did not run a separately bounded health step' >&2; exit 1; }
 
 printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"

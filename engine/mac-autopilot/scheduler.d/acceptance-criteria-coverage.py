@@ -133,7 +133,14 @@ def table_cells(line):
     return cells
 
 
-def coverage_rows(report):
+CRITERION_HEADERS = {"acceptance criterion", "issue criterion", "criterion"}
+
+
+def header_label(cell):
+    return normalize(cell.replace("`", "").replace("*", ""))
+
+
+def coverage_rows(report, unread_headers=None):
     lines = report.splitlines()
     rows = []
     in_section = False
@@ -165,10 +172,12 @@ def coverage_rows(report):
         if len(headers) != len(separators) or not all(TABLE_SEPARATOR.fullmatch(cell) for cell in separators):
             index += 1
             continue
-        normalized = [normalize(header) for header in headers]
-        criterion_column = next((i for i, label in enumerate(normalized) if label == "acceptance criterion"), None)
+        normalized = [header_label(header) for header in headers]
+        criterion_column = next((i for i, label in enumerate(normalized) if label in CRITERION_HEADERS), None)
         callsite_column = next((i for i, label in enumerate(normalized) if label == "production call site (file:line)"), None)
         if criterion_column is None or callsite_column is None:
+            if unread_headers is not None:
+                unread_headers.append("| " + " | ".join(headers) + " |")
             index += 1
             continue
         row_index = index + 2
@@ -222,11 +231,14 @@ def check(repo, base, head, report_path, task):
     if not criteria:
         print("acceptance-criteria coverage: skipped (no parseable acceptance-criteria list in issue body)")
         return 0
+    unread_headers = []
     try:
         with open(report_path, encoding="utf-8") as report_file:
-            rows = coverage_rows(report_file.read())
+            rows = coverage_rows(report_file.read(), unread_headers)
     except (OSError, UnicodeError):
         rows = []
+    if not rows and unread_headers:
+        print(f"acceptance-criteria coverage check failed: coverage table header must be | Acceptance criterion | Production call site (file:line) |; found {unread_headers[0]}")
     normalized_rows = {}
     for criterion, callsites in rows:
         normalized_rows.setdefault(normalize(criterion), []).append((criterion, callsites))
