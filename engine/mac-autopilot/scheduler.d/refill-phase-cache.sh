@@ -123,7 +123,7 @@ refill_phase_cache_intake_census() {
 refill_phase_cache_intake_inputs() {
   (
   set -o pipefail
-  local cache="$A/intake-candidates.json" cache_skips retry_state skip_notes full_tick_fresh now last interval supply_due ready_count active fresh_seconds full_at
+  local cache="$A/intake-candidates.json" cache_skips retry_state skip_notes='' full_tick_fresh now last interval supply_due ready_count active fresh_seconds full_at
   local prs priority_file state_root alert_file supply_dir supply_active live footprints engine_root runner prompt schema worker engine_head root_head
   refill_phase_cache_intake_ready || return 1
   prs="$(refill_phase_cache_intake_census)" || return 1
@@ -219,6 +219,7 @@ refill_phase_cache_intake_inputs() {
     refill_phase_cache_value implement-cap "${IMPLEMENT_CAP:-}" || exit 1
     refill_phase_cache_value current-hour "${STAMP:0:13}" || exit 1
     refill_phase_cache_value refill-limit "${AUTOPI_REFILL_LIMIT_SECONDS:-300}" || exit 1
+    refill_phase_cache_value refill-stage-cost "$(refill_stage_cost register_new_issues)" || exit 1
     refill_phase_cache_value intake-budget "${ISSUE_INTAKE_BUDGET_SECONDS:-}" || exit 1
     refill_phase_cache_value remote-read-cap "${ISSUE_INTAKE_REMOTE_READ_CAP:-}" || exit 1
     refill_phase_cache_value skip-cache-valid "$cache_skips" || exit 1

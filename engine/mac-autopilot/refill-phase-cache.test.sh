@@ -202,6 +202,10 @@ mv "$cached/autopi/intake-candidates.next" "$cached/autopi/intake-candidates.jso
 refill_phase_run register_new_issues phase 0 true
 [[ "$intake_calls" == 4 ]] || fail 'changed intake input did not run intake again'
 
+printf '%s\n' 'register_new_issues 46' > "$A/.refill-stage-cost"
+refill_phase_run register_new_issues phase 0 true
+[[ "$intake_calls" == 5 ]] || fail 'changed effective refill cost did not run intake again'
+
 printf '%s\n' '{"epoch":1,"states":{"44":{"state":"MERGED"}}}' > "$cached/autopi/dep-check.cache.json"
 refill_phase_run dep_snapshot step_timed dep_pass
 [[ "$dep_calls" == 2 ]] || fail 'changed dependency input did not run snapshot again'
