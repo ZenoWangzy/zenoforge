@@ -33,6 +33,7 @@ printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' >
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+tick_pr_state() { printf 'OPEN\n'; } # supervisor_requeue_unit reads the PR state (#3626); fixture PRs are open unless a case says otherwise
 [[ "$SUPERVISOR_ARBITER_UNIT_CAP" == 4 ]] || { echo 'supervisor-arbiter.test.sh: config must default supervisor_arbiter.unit_cap to 4' >&2; exit 1; }
 decision_eval_stages() { printf '\n'; }
 [[ "$(review_contract_rule)" == *"$ZF_CONFIG_ROOT/prompts/review-contract.md"* ]] \
