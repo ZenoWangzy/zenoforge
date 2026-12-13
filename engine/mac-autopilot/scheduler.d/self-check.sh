@@ -482,7 +482,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   if [[ "$report_only_fix" == true && "$(jqf -r '.sessions.repair == null' <<<"$u")" == true ]]; then
     sid="$(jqf -r '.session_ids.repair // empty' <<<"$u")"
     session_model="$(jqf -r '.implement_model // empty' <<<"$u")"
-    if [[ "$sid" =~ $SESSION_RE && -n "$session_model" && "$session_model" != claude-* ]]; then
+    if [[ "$sid" =~ $SESSION_RE && -n "$session_model" && "$session_model" != claude-* && -n "$(session_file_for_id "$sid")" ]]; then
       set_unit "$id" '.sessions.repair={id:.session_ids.repair,provider:"codex",model:.implement_model}' || return 1
       u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     fi

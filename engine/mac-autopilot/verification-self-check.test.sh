@@ -111,7 +111,7 @@ run_gate issue-87007 87007 impl-87007.md
 out="$(field issue-87007 .self_check_output)"
 grep -Fq 'decision-log check failed: missing ## decision-log' "$out" || fail 'missing decision-log did not retain its gate reason'
 
-# A nonzero verification exits before self_check_run and room_for keeps review from dispatching while self-fix is pending.
+# A nonzero verification exits before self_check_run and routes the unit to repair before review.
 red="$repo/verify-red"
 cat > "$red" <<'SH'
 #!/bin/sh
@@ -124,7 +124,7 @@ commit_config_as_base
 write_unit issue-87002 87002 impl-87002.md
 run_gate issue-87002 87002 impl-87002.md
 [[ "$(field issue-87002 .self_check_status)" == red ]] || fail 'nonzero verification was not red'
-jqf -e '.units[0].self_fix_pending == true' "$UNITS" >/dev/null || fail 'nonzero verification did not queue self-fix'
+jqf -e '.units[0] | .stage == "repair-pending" and (.self_fix_pending // false) == false' "$UNITS" >/dev/null || fail 'nonzero verification was not routed to repair'
 out="$(field issue-87002 .self_check_output)"
 grep -Fq 'verification failed on /welcome' "$out" && grep -Fq 'evidence=evidence' "$out" || fail 'red verification log lacks command output or evidence path'
 rp="$(review_inputs_rule "$(jqf -c '.units[0]' "$UNITS")" "$repo" "$sha")"

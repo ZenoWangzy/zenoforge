@@ -69,7 +69,8 @@ LUNA_WORKER_SLICE_DIR="$fixture/no-worker-slice"
 host_mem_avail_mb() { printf '32768\n'; }
 host_mem_pressure_pct() { printf '0\n'; }
 mkdir -p "$fixture/sessions"
-printf 'self-check failed\n' > "$out"
+printf 'incident report check failed: missing ## root-cause\n' > "$out"
+printf '## how\nreplay report\n' > "$sup/impl-2022.md"
 git -C "$fixture/repo" branch "$branch"
 
 dispatch_order() { printf 'WIP_COUNT=0\n%s\n' "$(jqf -c '.units[]' "$UNITS")"; }
@@ -103,7 +104,7 @@ worker_scope_launch() { WORKER_SCOPE_PID=$$; WORKER_SCOPE_PID_START=1; WORKER_SC
 jq -n --arg sid "$sid" --arg branch "$branch" --arg dir "$fixture/repo" --arg out "$out" \
   '{units:[{id:"issue-2022",issue:2022,pr:1,stage:"review-pending",lane:"pr",branch:$branch,footprint:[],estimated_changed_lines:1,
     self_fix_pending:true,self_fix_active:false,self_check_status:"red",self_check_output:$out,
-    self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,
+    self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,implementation_report:"impl-2022.md",
     implement_model:"replay-model",implement_effort:"max",implement_provider:"codex",
     session_ids:{repair:$sid},sessions:{repair:{id:$sid,provider:"codex",model:"replay-model"}},history:[]}]}' > "$UNITS"
 cp "$UNITS" "$fixture/seed.json"
@@ -127,7 +128,7 @@ cp "$fixture/seed.json" "$UNITS"
 printf '%s\n' '{"workers":[]}' > "$WORKERS"
 dispatch_pending
 if jq -e --arg sid "$sid" '.workers | length == 1 and .[0].mode == "resume" and .[0].session_id == $sid' "$WORKERS" >/dev/null \
-  && jq -e '.units[0] | .stage=="repair" and .self_fix_pending==false and .self_fix_active==true and .self_check_fixes==1' "$UNITS" >/dev/null; then
+  && jq -e '.units[0] | .stage=="review-pending" and .self_fix_pending==false and .self_fix_active==true and .self_check_fixes==1' "$UNITS" >/dev/null; then
   echo 'REPLAY present self-fix session: RESUMED'
 else
   echo 'REPLAY present self-fix session did not resume' >&2

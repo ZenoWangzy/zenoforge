@@ -15,7 +15,8 @@ MAX=4 IMPLEMENT_CAP=2 REPAIR_DISPATCH_CAP=2 FOCUS_MODE=all
 LOOP_TOTAL_ROUNDS=4 LOOP_BREAKER_ROUNDS=4 ADVISOR_ROUNDS=4 STARTED_WIP_LIMIT=100
 LUNA_PROC_MEMINFO="$fixture/no-meminfo"
 mkdir -p "$session_dir"
-printf 'self-check failed\n' > "$out"
+printf 'incident report check failed: missing ## root-cause\n' > "$out"
+printf '## how\nfixture report\n' > "$sup/impl-2022.md"
 git -C "$fixture/repo" branch "$branch"
 
 dispatch_order() { printf 'WIP_COUNT=0\n%s\n' "$(jqf -c '.units[]' "$UNITS")"; }
@@ -47,7 +48,7 @@ seed() {
   jq -n --arg sid "$sid" --arg branch "$branch" --arg dir "$fixture/repo" --arg out "$out" \
     '{units:[{id:"issue-2022",issue:2022,pr:2022,stage:"review-pending",lane:"pr",branch:$branch,
       self_fix_pending:true,self_fix_active:false,self_check_status:"red",self_check_output:$out,
-      self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,
+      self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,implementation_report:"impl-2022.md",
       implement_model:"gpt-6-luna",implement_effort:"max",implement_provider:"codex",
       session_ids:{repair:$sid},sessions:{repair:{id:$sid,provider:"codex",model:"gpt-6-luna"}},history:[]}]}' > "$UNITS"
   dispatch_calls=0 dispatch_mode='' dispatch_session=''
