@@ -43,10 +43,14 @@ class DashboardLedgerSnapshotTest(unittest.TestCase):
             }
             with patch.dict(os.environ, environment):
                 before = dashboard_views.dashboard_input_fingerprint(str(root / "scheduler.sh"), "scheduler-sha")
+                os.environ["ZF_FACTORY_NAME"] = "renamed"
+                renamed = dashboard_views.dashboard_input_fingerprint(str(root / "scheduler.sh"), "scheduler-sha")
+                os.environ["ZF_FACTORY_NAME"] = "current"
                 (target_runtime / "units.json").write_text('{"units":[{"id":"one"}]}')
                 after = dashboard_views.dashboard_input_fingerprint(str(root / "scheduler.sh"), "scheduler-sha")
 
-        self.assertNotEqual(before, after)
+        self.assertNotEqual(before, renamed)
+        self.assertNotEqual(renamed, after)
 
     def test_final_stage_map_uses_supplied_unit_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:

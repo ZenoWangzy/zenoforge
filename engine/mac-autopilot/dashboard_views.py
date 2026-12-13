@@ -39,6 +39,9 @@ def dashboard_input_fingerprint(scheduler, scheduler_fingerprint):
         "roi-prices.local.json", "engine-live",
     ))
     factory_home = os.environ.get("ZF_FACTORY_HOME") or os.environ.get("ZF_HOME") or agent_home
+    config_path = os.environ.get("ZF_FACTORY_CONFIG_FILE") or os.path.join(agent_home, "factories.json")
+    host_id = os.environ.get("ZF_HOST_ID")
+    factory_name = os.environ.get("ZF_FACTORY_NAME") or "default"
     paths.extend((
         os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE"),
         os.path.join(factory_home, "PAUSE"),
@@ -49,10 +52,19 @@ def dashboard_input_fingerprint(scheduler, scheduler_fingerprint):
     ))
     current_repo = os.environ.get("ZF_FACTORY_TARGET_REPOSITORY") or os.environ.get("ZF_FACTORY_REPO") or ""
     factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or ""
+    current_pause_file = os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE")
+    target_context = {
+        "config_path": config_path,
+        "host_id": host_id,
+        "factory_name": factory_name,
+        "current_repo": current_repo,
+        "runtime": runtime,
+        "current_pause_file": current_pause_file,
+        "factory_home": factory_home,
+        "factory_repo": factory_repo,
+    }
     paths.extend(dashboard_targets.dashboard_target_input_paths(
-        os.environ.get("ZF_FACTORY_CONFIG_FILE") or os.path.join(agent_home, "factories.json"),
-        os.environ.get("ZF_HOST_ID"), os.environ.get("ZF_FACTORY_NAME") or "default",
-        current_repo, runtime, os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE"),
+        config_path, host_id, factory_name, current_repo, runtime, current_pause_file,
         factory_home, factory_repo,
     ))
     luna_root = os.path.join(agent_home, "scratch", "luna")
@@ -61,7 +73,7 @@ def dashboard_input_fingerprint(scheduler, scheduler_fingerprint):
     root = os.environ.get("MAC_AUTOPILOT_ROOT")
     if root:
         paths.extend(os.path.join(root, name) for name in (".git/HEAD", ".git/refs/heads/main", ".git/packed-refs"))
-    facts = [scheduler_fingerprint]
+    facts = [scheduler_fingerprint, json.dumps(target_context, sort_keys=True, separators=(",", ":"))]
     for path in sorted(set(paths)):
         try:
             stat = os.stat(path)
