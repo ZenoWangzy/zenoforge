@@ -175,8 +175,9 @@ merge_census_watch() { # missed=1/0：本拍 merge lane 是否出现 check censu
 run_merge_lane() { if declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run run_merge_lane_guarded "$@"; else run_merge_lane_guarded "$@"; fi; }
 
 run_merge_lane_guarded() {
-  local fd rc=0 owner="" status wait="${MERGE_LANE_WAIT:-120}"
-  exec {fd}>"${A:-${TMPDIR:-/tmp}}/.merge-lane.lock" || return 1 # the build gate sources this file without the runtime dir
+  local fd rc=0 owner="" status wait="${MERGE_LANE_WAIT:-120}" lock_dir="${A:-${STATE_DIR:-${ZF_STATE_DIR:-${AGENT_HOME:-${ZF_HOME:-${HOME:-.}/.zenoforge}}/state}}}"
+  [[ -n "${A:-}" ]] || mkdir -p "$lock_dir" || return 1
+  exec {fd}>"$lock_dir/.merge-lane.lock" || return 1
   if ! flock -w "$wait" "$fd"; then exec {fd}>&-; say "merge lane busy: pass skipped"; return 0; fi
   if [[ "${ZF_COORD:-off}" == on ]]; then
     owner="$(coord_new_owner)" || { exec {fd}>&-; return 3; }
