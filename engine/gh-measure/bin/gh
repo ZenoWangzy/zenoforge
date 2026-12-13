@@ -147,7 +147,27 @@ retry_after="$(header_value retry-after "$stdout_file" "$stderr_file")"
   else
     sub="$sub ${2:-}"
   fi
-  unit="$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)"
+  if [[ "$rc" == 143 ]]; then
+    error_class=timeout
+  elif [[ "$rc" != 0 && "$error_class" == other ]] \
+    && grep -Eqi '(^|[[:space:]])HTTP(/[0-9.]+)?[[:space:]]+[1-5][0-9]{2}([[:space:]]|$)|\(HTTP [1-5][0-9]{2}\)' "$stderr_file"; then
+    error_class=http
+  elif [[ "$rc" != 0 && "$error_class" == other && "$include_headers" == true ]] \
+    && grep -Eqi 'HTTP/[0-9.]+[[:space:]]+[1-5][0-9]{2}([[:space:]]|$)' "$stdout_file"; then
+    error_class=http
+  elif [[ "$rc" != 0 && "$error_class" == other ]] && grep -Eqi 'TLS handshake timeout' "$stderr_file"; then
+    error_class=tls
+  elif [[ "$rc" != 0 && "$error_class" == other ]] \
+    && grep -Eqi 'no such host|could not resolve|name resolution|temporary failure in name resolution' "$stderr_file"; then
+    error_class=dns
+  elif [[ "$rc" != 0 && "$error_class" == other ]] \
+    && grep -Eqi 'connection (refused|failed|reset|timed out|timeout)|failed to connect|could not connect|network is unreachable|no route to host' "$stderr_file"; then
+    error_class=connection
+  elif [[ "$rc" != 0 && "$error_class" == other ]] \
+    && grep -Eqi 'context deadline exceeded|i/o timeout|operation timed out|request timed out|deadline exceeded' "$stderr_file"; then
+    error_class=timeout
+  fi
+  unit="${ZF_GH_MEASURE_UNIT:-$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)}"
   caller="${ZF_GH_CALLER:-}" p=$PPID
   if [[ -z "$caller" ]]; then
     for _ in 1 2 3 4 5 6; do
