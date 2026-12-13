@@ -273,7 +273,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
       && "$(jqf -r '.self_check_base // empty' <<<"$u")" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
-    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return 1; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
+    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_before_review_recover_red "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return $?; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
     # No fetched main ref can establish staleness; self_check_run requires one before it runs.
     if self_check_main_fresh "$dir" "$sha" || ! git -C "$dir" rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null 2>&1; then return 0; fi
   fi
@@ -346,8 +346,22 @@ self_check_failure_class() { # log → short class of the first failure line
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
   set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
+self_check_before_review_recover_red() {
+  local id="$1" out="$2" failure_class
+  failure_class="$(self_check_failure_class "$out")"
+  if [[ ! -r "$out" || ! -s "$out" || "$failure_class" == timeout ]] \
+    || grep -aEiq 'could not resolve host|failed to connect|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network is unreachable|ERR_PNPM_FETCH|no space left on device|command not found|runner (unavailable|offline|lost)' "$out" 2>/dev/null; then
+    set_unit "$id" "$(hist self-check-infra-retry "$out") | .self_check_status=null | .self_fix_pending=false | .self_fix_active=false | del(.self_check_pid,.self_check_start,.self_check_sha)" \
+      || return 1
+    say "self-check infra red unit=$id: retry scheduled before review"
+    return 2
+  fi
+  self_check_red_to_repair "$id" "$out" || return 1
+  say "self-check red unit=$id: routed to repair before review"
+  return 3
+}
 self_check_harvest() {
-  local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
+  local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update route_rc
   while IFS=$'\t' read -r id pid out start; do
     scheduler_lock_yield_between_units || return 1
     [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true \
@@ -377,6 +391,12 @@ self_check_harvest() {
     [[ "$checked_head" =~ $SHA_RE ]] || checked_head="$(unit_field "$id" '.self_check_sha // empty')"
     set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"; [[ "$status" != red ]] || self_check_log_judge_failures "$out"
     [[ "$status" == red ]] || continue
+    if [[ "$(unit_field "$id" '.self_check_return_stage // empty')" == review-pending || "$(unit_field "$id" '.self_check_return_stage // empty')" == rereview-pending ]]; then
+      route_rc=0
+      self_check_before_review_recover_red "$id" "$out" || route_rc=$?
+      if (( route_rc != 2 && route_rc != 3 )); then say "self-check before-review red route failed unit=$id rc=$route_rc"; fi
+      continue
+    fi
     fixes="$(unit_field "$id" '.self_check_fixes // 0')"
     sid="$(unit_field "$id" '.session_ids.repair')"; model="$(unit_field "$id" .implement_model)"
     if (( fixes < 2 )) && [[ "$sid" =~ $SESSION_RE && -n "$model" && "$model" != claude-* ]]; then set_unit "$id" '.self_fix_pending=true'
@@ -678,7 +698,7 @@ pre_dispatch_skip() { # unit-json → 0 when retired (one log line), 1 to dispat
   say "pre-dispatch skip unit=$id reason=$reason evidence=$evidence"
 }
 dispatch_if_room() { # unit stage type log report model effort prompt [sha] [workdir] [pr-head] [new-failure] [unit-json] [check-footprint] [provider] [hard] [route-reason] [route-provider] [worker-context-json]
-  local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
+  local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status self_check_rc=0 footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
     check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider model_source=configured model_tier="" \
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
@@ -708,7 +728,12 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
   fi
   [[ "$3" != review && "$3" != rereview ]] || pr_body_refresh "$unit_json"
   if [[ "$3" == review || "$3" == rereview ]] && [[ "${9:-}" =~ $SHA_RE ]]; then
-    self_check_before_review "$1" "$9" "${10:-$ROOT}" "$unit_json" || { dispatch_claim_release; say "dispatch held unit=$1 reason=self-check-before-review-failed"; return 1; }
+    self_check_before_review "$1" "$9" "${10:-$ROOT}" "$unit_json" || self_check_rc=$?
+    if (( self_check_rc != 0 )); then
+      dispatch_claim_release
+      if (( self_check_rc != 2 && self_check_rc != 3 )); then say "dispatch held unit=$1 reason=self-check-before-review-failed"; fi
+      return 1
+    fi
     check_output="$(jqf -r '.self_check_output // empty' <<<"$unit_json")"
     check_status="$(jqf -r '.self_check_status // empty' <<<"$unit_json")"
     prompt+="

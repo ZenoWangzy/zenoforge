@@ -1,0 +1,4 @@
+{
+  "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/scheduler.d/self-check-before-review-routing.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/self-check-before-review-routing.test.sh"]
+}
