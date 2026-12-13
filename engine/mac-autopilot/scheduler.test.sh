@@ -2032,9 +2032,9 @@ grep -Eq 'git fetch -q --no-tags origin .*\+refs/pull/51/head:refs/autopi/merge-
   || { echo 'scheduler.test.sh: merge lane did not fetch the exact PR head for rule-lane' >&2; exit 1; }
 grep -Eq 'git fetch -q --no-tags origin .*\+refs/pull/52/head:refs/autopi/merge-candidates/' "$TF/calls" \
   || { echo 'scheduler.test.sh: merge lane did not observe the unavailable PR head' >&2; exit 1; }
-grep -Fq 'gh pr merge 54 --squash --match-head-commit' "$TF/calls" \
+grep -Eq 'gh pr merge 54 --squash --repo [^ ]+ --match-head-commit' "$TF/calls" \
   || { echo 'scheduler.test.sh: ordinary merge did not pass through gh-shim' >&2; exit 1; }
-grep -Fq 'gh pr merge 55 --squash --match-head-commit' "$TF/calls" \
+grep -Eq 'gh pr merge 55 --squash --repo [^ ]+ --match-head-commit' "$TF/calls" \
   || { echo 'scheduler.test.sh: supervisor rule merge did not pass through gh-shim' >&2; exit 1; }
 grep -Fq 'rule-lane: decision=unit-reject refused=rule-files actor=unit:agent/issue-4548 touched=1 files=engine/mac-autopilot/config.template.json' \
   "$TF/supervisor/autopi/scheduler.log" \

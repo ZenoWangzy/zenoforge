@@ -4,7 +4,7 @@
 routing_file_path() { # → the routing file from $CFG, ~ expanded; empty when unset
   local file
   file="$(jq -r '.models.routing_file // empty' <<<"${CFG:-null}" 2>/dev/null)"
-  printf '%s' "${file/#\~/$HOME}"
+  printf '%s' "${file/#\~/"$HOME"}"
 }
 
 routing_configured() { [[ -n "$(routing_file_path)" ]]; }
@@ -21,7 +21,7 @@ routing_family_order() { # → usable families (claude|codex|glm), most week quo
       reserve_until="$(jq -r '.until // empty' <<<"$reserve_json")"
       if [[ -z "$reserve_until" ]] || (( now < $(date -d "$reserve_until" +%s 2>/dev/null || echo 0) )); then continue; fi
     fi
-    qfile="$(jq -r --arg n "$name" '.families[$n].quota_file // empty' "$file")"; qfile="${qfile/#\~/$HOME}"
+    qfile="$(jq -r --arg n "$name" '.families[$n].quota_file // empty' "$file")"; qfile="${qfile/#\~/"$HOME"}"
     left="$(jq -r --argjson now "$now" --argjson stale "$stale" '
       select((.week_pct | type) == "number" and (.read_at | type) == "number" and ($now - .read_at) <= $stale)
       | [100 - .week_pct, 0] | max' "$qfile" 2>/dev/null)"
@@ -36,7 +36,7 @@ routing_implement_family_order() {
   priority="$(jq -c 'if (.pool_priority | type) == "object" then (.pool_priority.implement // ["codex","glm","claude"]) else (.implement_order // []) end' "$file" 2>/dev/null)" || return 0
   usable="$(routing_family_order | while IFS= read -r name; do
     quota="$(jq -r --arg n "$name" '.families[$n].quota_file // "/dev/null"' "$file" 2>/dev/null)"
-    jq -e --arg n "$name" --rawfile quota "${quota/#\~/$HOME}" '
+    jq -e --arg n "$name" --rawfile quota "${quota/#\~/"$HOME"}" '
       .families[$n].implement == false or
       ((.pool_priority | type) == "object" and ($n == "claude" or $n == "glm") and
         ((($quota | fromjson? | .week_pct) // 0) >= (.pool_priority.factory_stop_pct // 85)))
