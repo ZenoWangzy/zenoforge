@@ -142,6 +142,15 @@ reset_fixture
 printf 'x\n' > engine/other.sh
 git add -A
 [[ -z "$(quick_land_refusal 1 "$pa")" ]] || fail 'an engine file outside the override table was refused'
+mkdir -p .github/workflows
+: > .github/workflows/engine-tests.yml
+[[ "$(quick_land_refusal 1 "$pa")" == 'engine code engine/other.sh cannot go direct to main: open a PR and land it with bash tools/merge-pr.sh <pr>' ]] || fail 'engine code went direct to main in the engine repository'
+reset_fixture
+printf 'x\n' >> engine/prompts/fixture.md
+git add -A
+mkdir -p .github/workflows
+: > .github/workflows/engine-tests.yml
+[[ -z "$(quick_land_refusal 0)" ]] || fail 'a prompt edit was refused in the engine repository'
 reset_fixture
 
 git rm -q engine/old.test.sh

@@ -61,8 +61,9 @@ JSON
 
 gh() {
   local expected="api --paginate repos/{owner}/{repo}/pulls/505/comments"
-  [[ -z "$since" ]] || expected+=" -f since=$since"
+  [[ -z "$since" ]] || expected+="?since=$since"
   printf '%s\n' "$*" >> "$GH_CALLS"
+  [[ " $* " != *" -f "* || " $* " == *" --method GET "* ]] || fail "gh api with -f and no --method GET sends a POST: $*"
   [[ "$*" == "$expected" ]] || fail "inline comments request did not paginate with the dispatch cutoff: $*"
   [[ "$GH_FAIL_COMMENTS" == true ]] && return 1
   cat "$fixture/comments-page-1.json" "$fixture/comments-page-2.json"

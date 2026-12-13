@@ -5,7 +5,7 @@ A station is stalled when work waits in its named input buffer and nothing has l
 bound; a paused pipeline reports PAUSED and raises nothing. Intake that took nothing on purpose (target met, marker
 `intake-held-since`) reports HELD, not STALLED, until the hold is 2 x its bound old. See "Stations" in NODE-HEALTH.md.
 """
-import argparse, glob, json, os, re, subprocess
+import argparse, glob, json, os, re, subprocess, time
 from datetime import datetime, timedelta, timezone
 
 import health_history
@@ -45,8 +45,17 @@ def production_deployments():
     repo = os.environ.get("RELEASE_TRAIN_REPO") or os.environ.get("ZF_REPO", "")
     if not repo:
         return []
+    timeout = 660
+    deadline = os.environ.get("AUTOPI_DASHBOARD_DEADLINE_MONOTONIC")
+    if deadline:
+        try:
+            timeout = min(timeout, max(0, float(deadline) - time.monotonic()))
+        except ValueError:
+            return []
+    if timeout <= 0:
+        return []
     try:
-        result = subprocess.run(["bash", DEPLOYMENT_READER, repo], capture_output=True, text=True, timeout=660)
+        result = subprocess.run(["bash", DEPLOYMENT_READER, repo], capture_output=True, text=True, timeout=timeout)
         records = json.loads(result.stdout or "[]") if result.returncode == 0 else []
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []

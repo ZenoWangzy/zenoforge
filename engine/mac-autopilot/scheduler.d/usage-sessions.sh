@@ -33,7 +33,9 @@ session_file_for_id() { python3 "$USAGE_READER" codex-session-file "$SESSIONS_DI
 
 session_usage_for_id() { # cumulative counters plus raw and fresh, or null when unavailable (never zero)
   # 新会话由原生事件库回答（store 未覆盖时回退 rollout 解析，legacy 会话仍走旧路径）
-  python3 "$USAGE_READER" codex-session-usage "$SESSIONS_DIR" "$1" "$BUDGET_EVENTS"
+  local usage
+  usage="$(python3 "$USAGE_READER" codex-session-usage "$SESSIONS_DIR" "$1" "$BUDGET_EVENTS")" || usage=""
+  printf '%s\n' "${usage:-null}"
 }
 
 session_tokens_for_id() {

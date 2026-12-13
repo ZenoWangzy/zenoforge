@@ -27,6 +27,10 @@ line='This unit IS an incident unit: its label bug is in incident.labels, so eve
 declare -F implement_report_sections >/dev/null \
   || { echo 'not ok - implement report section helper is missing from the dispatch queue' >&2; exit 1; }
 report_sections="$(implement_report_sections)"
+gh() {
+  [[ "${1:-} ${2:-}" == 'run list' ]] || return 97
+  printf '[]\n'
+}
 
 flaky_method_rule='若找不到根因，则保留测试、记录失败证据并提交诊断工单；仅当已证明测试过时、不验证任何有效行为，或有具名等效测试覆盖时，才可删除。'
 obsolete_flaky_method_rule='若找不到根因，则删除该测试'

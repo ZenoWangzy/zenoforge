@@ -295,4 +295,29 @@ identity_unit_three="$(jq -c ". $identity_update" <<<"$identity_unit_two")"
   && "$(jq -r '.review_findings | length' <<<"$identity_unit_three")" == 3 ]] \
   || fail 'a changed production call site did not allocate a new identity or retain history'
 
+escape_report="$SUP/review-escape.md"
+cat >"$escape_report" <<'REPORT'
+VERDICT: NOT_READY
+
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","status":"open","summary":"grep -E 'a\\s+b' & sed drop the match.","introduced_by":"candidate","base_evidence":"The base has no grep.","rerun_command":"grep -nE 'a\\s' src/service.sh","rerun_output":"12: a  b & c"}],"dispositions":[]}
+```
+REPORT
+escape_update="$(review_findings_update "$escape_report" review-escape.md '{}')"
+escape_unit="$(jq -c ". $escape_update" <<<'{"history":[],"review_findings":[]}')" \
+  || fail 'a finding with a backslash or & broke the review_findings filter'
+[[ "$(jq -r '.review_findings[0].all_findings[0].summary' <<<"$escape_unit")" == "grep -E 'a\\s+b' & sed drop the match." ]] \
+  || fail 'review_findings_update changed a backslash or & in finding text'
+escape_repair="$SUP/repair-escape.md"
+cat >"$escape_repair" <<'REPORT'
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","status":"open","summary":"grep -E 'a\\s+b' & sed drop the match.","introduced_by":"candidate","base_evidence":"The base has no grep.","rerun_command":"grep -nE 'a\\s' src/service.sh","rerun_output":"12: a  b & c"}],"dispositions":[{"id":"F1","disposition":"fixed","reason":"Matched a\\s+b & guarded it."}]}
+```
+REPORT
+escape_disposition="$(review_dispositions_update "$escape_repair" "$escape_unit")"
+escape_unit="$(jq -c ". $escape_disposition" <<<"$escape_unit")" \
+  || fail 'a disposition with a backslash or & broke the review_dispositions filter'
+[[ "$(jq -r '.review_findings[-1].dispositions[0].reason' <<<"$escape_unit")" == 'Matched a\s+b & guarded it.' ]] \
+  || fail 'review_dispositions_update changed a backslash or & in a disposition reason'
+
 echo 'reviewer-fixes.test.sh: PASS (review gate and finding history)'

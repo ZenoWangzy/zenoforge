@@ -141,7 +141,7 @@ printf 'RESULT sweep-after-main-red-reopen: cache=%s labels=%s closed_by_pipelin
 
 line_of() { grep -nF -- "$1" "$2" | head -1 | cut -d: -f1; }
 before() { [[ "$1" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ && "$1" -lt "$2" ]] && echo "$3" || echo "$4"; }
-order_main_red="$(before "$(line_of 'guarded_write gh issue reopen "$issue" --repo "$REPO"' "$ENGINE_DIR/lib.d/main-red.sh")" "$(line_of 'state_requeue "$issue" "" "main-red-revert"' "$ENGINE_DIR/lib.d/main-red.sh")" reopen-first requeue-first)"
+order_main_red="$(before "$(line_of 'guarded_write gh issue reopen "$issue" --repo "$repo_name"' "$ENGINE_DIR/lib.d/main-red.sh")" "$(line_of 'state_requeue "$issue" "" "main-red-revert"' "$ENGINE_DIR/lib.d/main-red.sh")" reopen-first requeue-first)"
 order_blocker="$(before "$(line_of "issue_transition \"\$n\" wontfix close-not-planned" "$ENGINE_DIR/lib.d/blocker-recovery.sh")" "$(line_of 'guarded_write gh issue close "$n" --repo "$REPO" \' "$ENGINE_DIR/lib.d/blocker-recovery.sh")" state-first close-first)"
 order_conclude="$(before "$(line_of 'issue_transition "$n" concluded conclude:deployed "$transition_filter"' "$ENGINE_DIR/lib.d/conclude-run.sh")" "$(line_of 'guarded_write gh issue close "$n" --repo "$REPO" || return 1' "$ENGINE_DIR/lib.d/conclude-run.sh")" state-first close-first)"
 order_triage="$(before "$(line_of 'guarded_write gh issue close "$N" --repo "$REPO"' "$ENGINE_DIR/run-triage.sh")" "$(line_of "state_merge \"\$N\" '.closed_by_pipeline = true" "$ENGINE_DIR/run-triage.sh")" close-first state-first)"

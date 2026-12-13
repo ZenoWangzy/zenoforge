@@ -476,4 +476,29 @@ grep -q "PINNED ${c1:0:12}" "$tmp/exact-selection.out" || fail 'configured exact
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c1 converge " ]] || fail 'configured exact SHA did not converge'
 [[ $(cat "$PIN_SELECTOR_CALLS") == "$c1" ]] || fail 'configured selector was not passed to pin-vecta'
 
+reseed_shas="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+export RESEED_CALLS=$tmp/reseed-calls RESEED_RC=$tmp/reseed-rc
+mkdir -p "$tmp/clone/tools"
+cat > "$tmp/clone/tools/pin-reseed.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$RESEED_CALLS"
+[[ $1 == --check ]] && exit 0
+exit "$(cat "$RESEED_RC")"
+STUB
+g init -q "$AGENT_HOME/checkout"; mkdir -p "$AGENT_HOME/checkout/.zenoforge"; echo v1 > "$AGENT_HOME/checkout/.zenoforge/policy.txt"
+g -C "$AGENT_HOME/checkout" add -A; g -C "$AGENT_HOME/checkout" commit -qm v1
+auto_pin_active_sha() { printf '%s\n' "$RESEED_ACTIVE"; }
+for RESEED_ACTIVE in $reseed_shas; do
+  mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$RESEED_ACTIVE"
+  echo '{"seed":"0000000000000000000000000000000000000000"}' > "$ZF_STATE_HOME/engine-pin-configs/$RESEED_ACTIVE/build.json"
+  echo 0 > "$RESEED_RC"; : > "$RESEED_CALLS"
+  auto_pin_reseed_active 2>/dev/null
+  [[ $(tr '\n' ';' < "$RESEED_CALLS") == "$RESEED_ACTIVE $AGENT_HOME/checkout;" ]] \
+    || fail "a re-seed that applied still raised the drift check for ${RESEED_ACTIVE:0:12}: $(tr '\n' ';' < "$RESEED_CALLS")"
+  echo 1 > "$RESEED_RC"; : > "$RESEED_CALLS"
+  auto_pin_reseed_active 2>/dev/null
+  [[ $(tr '\n' ';' < "$RESEED_CALLS") == "$RESEED_ACTIVE $AGENT_HOME/checkout;--check $RESEED_ACTIVE $AGENT_HOME/checkout;" ]] \
+    || fail "a failed re-seed did not raise the drift check for ${RESEED_ACTIVE:0:12}: $(tr '\n' ';' < "$RESEED_CALLS")"
+done
+
 echo "auto-pin.test.sh: ok"
