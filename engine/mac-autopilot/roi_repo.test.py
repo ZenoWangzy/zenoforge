@@ -48,8 +48,8 @@ class RepositoryLedger(unittest.TestCase):
         self.assertEqual([event["repo"] for event in roi_rollup.repo_events(self.home, "team/two")], ["team/two"])
         with patch.object(roi_rollup, "_issue_created", return_value={}), \
              patch.object(roi_rollup, "_reverted_shas", return_value={}):
-            one = roi_rollup.tickets_report(self.home, repo="team/one", now=self.now)
-            two = roi_rollup.tickets_report(self.home, repo="team/two", now=self.now)
+            one = roi_rollup.tickets_report(self.home, repo="team/one", now=self.now, units=None)
+            two = roi_rollup.tickets_report(self.home, repo="team/two", now=self.now, units=None)
         for repo, report in (("team/one", one), ("team/two", two)):
             self.assertEqual(report["totals"]["unit_rows"], 1)
             self.assertEqual([(t["repo"], t["ticket"], t["units"], t["tokens"]) for t in report["tickets"]],
@@ -90,12 +90,12 @@ class RepositoryLedger(unittest.TestCase):
         ])
         with patch.object(roi_rollup, "_issue_created", return_value={}):
             with self.assertRaisesRegex(ValueError, "repo"):
-                roi_rollup.tickets_report(self.home, repo="team/one", now=self.now)
+                roi_rollup.tickets_report(self.home, repo="team/one", now=self.now, units=None)
         self.assertEqual(roi_rollup.legacy_audit(self.home)["efficiency_events"][0]["repo"], "unknown")
         with patch.dict(os.environ, {"ZF_FACTORY_REPO": "team/factory"}), \
              patch.object(roi_rollup, "_issue_created", return_value={}), \
              patch.object(roi_rollup, "_reverted_shas", return_value={}):
-            report = roi_rollup.tickets_report(self.home, repo="team/factory", now=self.now)
+            report = roi_rollup.tickets_report(self.home, repo="team/factory", now=self.now, units=None)
             self.assertEqual(report["tickets"][0]["ticket"], 42)
 
     def test_old_worker_log_without_repository_is_not_reassigned(self):
@@ -131,8 +131,8 @@ class RepositoryLedger(unittest.TestCase):
         ])
         with patch.object(roi_rollup, "_issue_created", return_value={}), \
              patch.object(roi_rollup, "_reverted_shas", return_value={}):
-            one = roi_rollup.tickets_report(self.home, repo="team/one", now=self.now)
-            two = roi_rollup.tickets_report(self.home, repo="team/two", now=self.now)
+            one = roi_rollup.tickets_report(self.home, repo="team/one", now=self.now, units=None)
+            two = roi_rollup.tickets_report(self.home, repo="team/two", now=self.now, units=None)
         self.assertEqual(one["tickets"][0]["outcome"], "landed")
         self.assertEqual(two["tickets"][0]["outcome"], "closed-unmerged")
 
@@ -142,7 +142,7 @@ class RepositoryLedger(unittest.TestCase):
         missing["models"] = [{"tokens": None}]
         roi_ledger.append_rows(self.home, [known, missing])
         with patch.object(roi_rollup, "_issue_created", return_value={}):
-            report = roi_rollup.tickets_report(self.home, repo="team/one", now=self.now)
+            report = roi_rollup.tickets_report(self.home, repo="team/one", now=self.now, units=None)
         self.assertIsNone(report["totals"]["tokens"])
         self.assertIsNone(report["by_day"][0]["tokens"])
 

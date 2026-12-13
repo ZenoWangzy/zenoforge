@@ -214,7 +214,7 @@ review_findings_reconcile_filter() {
 )
 EOF
   )"
-  filter="${filter//__REC__/$rec}"
+  filter="${filter//__REC__/"$rec"}"
   printf '%s' "$filter"
 }
 
@@ -273,6 +273,6 @@ review_dispositions_update() {
      end)
 EOF
   )"
-  filter="${filter//__REC__/$record}"
+  filter="${filter//__REC__/"$record"}"
   printf '%s' "$filter"
 }

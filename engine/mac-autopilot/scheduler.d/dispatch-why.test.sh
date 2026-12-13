@@ -76,6 +76,21 @@ dispatch_if_room_stubs() {
 }
 dispatch_if_room_stubs
 dispatch_if_room issue-100 implement implement "$fixture/w.log" "$fixture/w.md" model effort prompt "" "" "" prompt "$UNIT" false codex false configured codex >/dev/null
+dispatch_starts=0 stage_write_calls=0 unit_stage=implement-pending
+dispatch() { dispatch_starts=$((dispatch_starts + 1)); }
+set_unit() {
+  stage_write_calls=$((stage_write_calls + 1))
+  (( stage_write_calls != 1 )) || return 1
+  unit_stage=implement
+}
+if dispatch_if_room issue-100 implement implement "$fixture/w.log" "$fixture/w.md" model effort prompt "" "" "" prompt "$UNIT" false codex false configured codex >/dev/null; then
+  :
+else
+  fail 'a transient stage-write failure after worker start was not retried'
+fi
+[[ "$dispatch_starts" == 1 ]] || fail "a stage-write retry started another worker ($dispatch_starts starts)"
+[[ "$stage_write_calls" == 2 && "$unit_stage" == implement ]] || fail "the started stage was not recorded after retry (writes=$stage_write_calls stage=$unit_stage)"
+grep -Fq 'dispatch started but unit=issue-100 dispatch ledger update recovered step=set-unit stage=implement retry=1' "$SAY_LOG" || fail 'the recovered stage-write retry was not logged'
 dispatch_why_save
 grep -q 'issue-100' "$A/.dispatch-why" && fail 'a started unit must clear its entry'
 TOKEN_RESULT=pass BUDGET_RESULT=stop-loss-budget
@@ -187,5 +202,11 @@ dispatch_if_room issue-100 implement implement "$fixture/w.log" "$fixture/w.md" 
 grep -q 'dispatch why unit=issue-100 gate=size-admission-deferred$' "$SAY_LOG" || fail "a local-refill deferral must log size-admission-deferred ($(cat "$SAY_LOG"))"
 ! grep -q 'gate=size-admission-start' "$SAY_LOG" || fail 'a local-refill deferral was logged as size-admission-start'
 TICK_DISPATCH_LOCAL_REFILL=false
+
+injected="$fixture/injected"
+dispatch_why_load
+dispatch_why 'x`touch '"$injected"'`$(touch '"$injected"')' refill-stage
+dispatch_why_save
+[[ ! -e "$injected" ]] || fail 'dispatch_why_save ran shell syntax from a unit key as a command'
 
 printf 'PASS: dispatch why-log, gate change, start clear, prune and refill phase names all hold\n'

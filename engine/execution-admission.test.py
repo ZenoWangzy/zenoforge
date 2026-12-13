@@ -943,8 +943,10 @@ try:sys.exit"""))
         script.write_text(source[:start] + f'  printf "%s:%s" "${{RELEASE_TEST_JOBS:-unset}}" "${{NIGHT_TEST_JOBS:-unset}}" > "{receipt}"\n}}\n' + source[end:])
         (self.home / 'hand-completion-refill.sh').write_text((ROOT / 'hand-completion-refill.sh').read_text())
         (self.home / 'config.sh').write_text((ROOT / 'config.sh').read_text())
-        # worktree-lifecycle.sh sources proc.sh from its own directory (line 14).
         (self.home / 'proc.sh').write_text((ROOT / 'proc.sh').read_text())
+        (self.home / 'lib.d').mkdir()
+        (self.home / 'lib.d/worktree-cleanup-manifest.sh').write_text((ROOT / 'lib.d/worktree-cleanup-manifest.sh').read_text())
+        (self.home / 'worktree-lifecycle-patch-index.sh').write_text((ROOT / 'worktree-lifecycle-patch-index.sh').read_text())
         resource_proc = self.home / 'resource-proc'
         resource_proc.mkdir()
         (resource_proc / 'meminfo').write_text('MemAvailable: 99999999 kB\n')

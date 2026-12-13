@@ -35,7 +35,7 @@ deploy_culprit() {
       done <<< "$classes"
       [ "$allowed" -eq 1 ] || return 1
       path="$(deploy_culprit_pack_value '.migration_path // "migrations/%s.sql"')" || return 1
-      path="${path//%s/${BASH_REMATCH[1]}}"
+      path="${path//%s/"${BASH_REMATCH[1]}"}"
       ;;
     service) image="$detail" ;;
     *) return 1 ;;
@@ -217,6 +217,9 @@ EOF
       result=1
     fi
   fi
+  if [ "$result" -eq 0 ] && [ "$reused_branch" -eq 0 ] && [ "$kind" = main ] && declare -F main_red_learn_escape_into >/dev/null; then
+    main_red_learn_escape_into "$wt" "$culprit" "$red_run_id" || true
+  fi
   if [ "$result" -eq 0 ]; then
     guarded_write git -C "$wt" push origin "HEAD:refs/heads/$branch" || result=1
   fi
@@ -374,7 +377,7 @@ open_main_red_test_file_streak_sweep() {
       for file in "${!observed[@]}"; do common["$file"]=1; done
     else
       for file in "${!common[@]}"; do
-        [[ -n "${observed[$file]:-}" ]] || unset "common[$file]"
+        [[ -n "${observed[$file]:-}" ]] || unset 'common[$file]'
       done
     fi
     state_runs="$(jq -c --arg id "$run_id" --arg sha "$sha" --argjson attempt "$attempt" \

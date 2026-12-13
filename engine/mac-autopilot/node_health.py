@@ -16,6 +16,7 @@ unhealthy episode (triaged onto a root-cause ticket) is not re-filed until the m
 """
 import argparse, glob, json, os, re, socket, subprocess, sys, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
@@ -26,7 +27,7 @@ import release_batch
 import release_retained
 import station_standards, traffic_health
 import pr_census
-import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health, ci_queue_wait
+import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health, ci_queue_wait, production_monitor_health
 import watch_alerts
 import health_standards
 import worker_cost, explore_health
@@ -277,9 +278,9 @@ SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOUR
     "delivery.unlinked_incidents_30d": "night/founder-health-mail.json incidents (issue joined to accepted issue IDs) plus logs/head-watch.alerts PROD-DB-TIMEOUT episodes, which name no issue",
 }
 # Line-hold rows (holds.*) live in line_holds.py: node_health.py is at its size-ratchet baseline.
-CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flow_unstarted_health.CRITERIA, **station_standards.CRITERIA, **worker_cost.TOKEN_EFFICIENCY_CRITERIA, **traffic_health.CRITERIA})
-MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING, **traffic_health.MEANING})
-SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE, **traffic_health.SOURCE})
+for part in (line_holds, intake_laneless_health, flow_unstarted_health, station_standards, traffic_health, production_monitor_health):
+    CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
+CRITERIA.update(worker_cost.TOKEN_EFFICIENCY_CRITERIA); MEANING.update(worker_cost.TOKEN_EFFICIENCY_MEANING); SOURCE.update(worker_cost.TOKEN_EFFICIENCY_SOURCE)
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
 for part in (release_age, release_retained, release_batch, ci_spend_health, explore_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
@@ -622,11 +623,16 @@ DISPATCH_RE = re.compile(r"^\[(\S+)\] dispatch (?:claim=\S+ )?(?:issue=\S+ )?mod
 LINE_RE = re.compile(r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\] tick done")
 
 
-def ts(value):
+@lru_cache(maxsize=65536)
+def _parse_ts(value):
     try:
-        return datetime.strptime(str(value)[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+
+
+def ts(value):
+    return _parse_ts(str(value)[:20])
 
 
 def pct(values, q):
@@ -1405,6 +1411,7 @@ def main():
     metrics["advisor.last_answer_age_hours"] = advisor_answer_age_hours(agent_home, repo, now)
     host_missing = host_prereqs_missing(); host_missing = None if host_missing is None else host_missing + zcode_bin_missing()
     metrics["host.prereqs_missing"] = None if host_missing is None else len(host_missing)
+    metrics[production_monitor_health.METRIC_ID], production_detail = production_monitor_health.collect(agent_home)
     metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert_detail = traffic_health.collect(agent_home, criteria, standard_bases, sample_counts)
     metrics["host.stale_worktrees"] = stale_worktrees(now); _, fork_detail, metrics["host.fork_rate_root_max"] = fork_rate.sample(args.json or os.path.join(a, "node-health.json"))
     closed_open = ledger_history.closed_units_open_issues(a, agent_home, units)
@@ -1527,7 +1534,7 @@ def main():
 
     sampled_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"; scorecard_metrics = [{"id": mid, "node": node, "desc": desc, "meaning": MEANING.get(mid, ""), "value": v,
         "healthy": healthy, "unhealthy": unhealthy, "higher_is_better": higher, "status": status, "source": SOURCE.get(mid, ""),
-        "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else {"detail": ci_wall_health.detail_text(pr_wall_p90)} if mid == ci_wall_health.METRIC_ID else delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
+        "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else {"detail": ci_wall_health.detail_text(pr_wall_p90)} if mid == ci_wall_health.METRIC_ID else production_monitor_health.scorecard_detail(mid, production_detail) or delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
         for node, mid, desc, v, healthy, unhealthy, higher, status in rows]
     doc = {"generated": sampled_at, "generated_at": sampled_at,
            "source_commit": source_commit(here), "paused": ({key: pause_states["zenoforge_factory"][key] for key in ("since", "reason")} if pause_states["zenoforge_factory"]["paused"] is True else None),

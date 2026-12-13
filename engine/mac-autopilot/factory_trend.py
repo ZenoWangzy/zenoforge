@@ -294,7 +294,7 @@ def collect(home, units, live_units, versions_dir, cache_path, now=None, traffic
             if rep.get("repo") != repo: raise ValueError("cached ticket report has a different repo")
         else: raise OSError
     except (OSError, ValueError):
-        rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14, repo=repo), default=str))
+        rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14, repo=repo, units=units), default=str))
         if os.environ.get("MAC_AUTOPILOT_READ_ONLY") != "1":
             with open(cache_path + ".tmp", "w") as f: json.dump(rep, f)
             os.replace(cache_path + ".tmp", cache_path)
@@ -320,6 +320,6 @@ if __name__ == "__main__":
     import sys, roi_rollup
     _, cmd, home, day = sys.argv
     end = datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=timezone.utc)
-    rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14), default=str))
+    rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14, units=None), default=str))
     line = retro_line(trend(roi_rollup.repo_events(home, os.environ.get("ZF_REPO")), rep, [], "/nonexistent", now=end), day)
     if line: print(line)

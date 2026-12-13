@@ -119,7 +119,7 @@ fixture = pathlib.Path(tempfile.mkdtemp()); (fixture / "metrics").mkdir(parents=
 os.environ["ZF_REPO"] = "example-maintainer/example-live"
 censused = []
 R._issue_created = lambda repo, cutoff: censused.append(repo) or {7: datetime.datetime(2026, 10, 30, 6, tzinfo=datetime.timezone.utc)}
-rep = R.tickets_report(str(fixture), days=3, repo_root="/nonexistent", now=datetime.datetime(2026, 10, 31, tzinfo=datetime.timezone.utc))
+rep = R.tickets_report(str(fixture), days=3, repo_root="/nonexistent", now=datetime.datetime(2026, 10, 31, tzinfo=datetime.timezone.utc), units=None)
 assert censused == ["example-maintainer/example-live"] and rep["tickets"][0]["lead_hours"] == 4.0, (censused, rep["tickets"])
 # A fresh cache skips the rollup; collect must still reach roi_rollup (a local import once hid it and blanked the factory panel).
 import json

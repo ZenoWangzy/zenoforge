@@ -237,6 +237,11 @@ supervisor_inbox_append_once() {
   printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"
 }
 LIB
+  cat > "$CF_AGENT/engine-versions/old/engine/engine-sync.sh" <<'CHECK'
+#!/usr/bin/env bash
+[[ "$#" == 2 && "$1" == --check && -d "$2" ]]
+CHECK
+  chmod +x "$CF_AGENT/engine-versions/old/engine/engine-sync.sh"
   ln -s "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-live"
   ln -s "$CF_SUP/autopi-versions/old/engine/mac-autopilot" "$CF_SUP/autopi-live"
   : > "$CF_RUNTIME/scheduler.log"
@@ -766,6 +771,7 @@ alpha_old=$(printf 'a%.0s' {1..40})
 alpha_new=$(printf 'b%.0s' {1..40})
 beta_old=$(printf 'c%.0s' {1..40})
 factory_registry="$factory_host/factories.json"
+export ZF_REPO=ZenoWangzy/zenoforge
 factory_supervisor="$alpha_state/.scratch-supervisor"
 factory_host_state="$alpha_state/hosts/host-one"
 factory_runtime="$factory_host_state/.scratch-supervisor/autopi"
@@ -803,6 +809,11 @@ supervisor_inbox_append_once() {
   printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"
 }
 LIB
+cat > "$alpha_state/engine-versions/$alpha_old/engine/engine-sync.sh" <<'CHECK'
+#!/usr/bin/env bash
+[[ "$#" == 2 && "$1" == --check && -d "$2" ]]
+CHECK
+chmod +x "$alpha_state/engine-versions/$alpha_old/engine/engine-sync.sh"
 printf '{"engine":{"canary_ticks":2}}\n' > "$factory_runtime/config.json"
 cat > "$alpha_target/bin/build" <<'HOOK'
 #!/usr/bin/env bash

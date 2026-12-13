@@ -281,22 +281,73 @@ views_lock_acquire() {
   printf -v cleanup 'views_lock_release %q %q' "$lock" "$owner"
   chain_exit_trap "$cleanup"
 }
+views_wall_snapshot() {
+  VIEWS_WALL_MS="$(python3 -c 'import time; print(time.monotonic_ns() // 1000000)')"
+}
+views_cpu_snapshot() {
+  local own_user own_sys child_user child_sys token minutes rest seconds whole fraction timing_file
+  timing_file="${TMPDIR:-/tmp}/zf-views-times-${BASHPID}-${RANDOM}"
+  times > "$timing_file"
+  {
+    read -r own_user own_sys
+    read -r child_user child_sys
+  } < "$timing_file"
+  rm -f -- "$timing_file"
+  VIEWS_CPU_MS=0
+  for token in "$own_user" "$own_sys" "$child_user" "$child_sys"; do
+    minutes="${token%%m*}"
+    rest="${token#*m}"
+    seconds="${rest%s}"
+    whole="${seconds%%.*}"
+    fraction="${seconds#*.}"
+    [[ "$fraction" != "$seconds" ]] || fraction=0
+    fraction="${fraction}000"
+    fraction="${fraction:0:3}"
+    VIEWS_CPU_MS=$((VIEWS_CPU_MS + 10#$minutes * 60000 + 10#$whole * 1000 + 10#$fraction))
+  done
+}
 views_step() {
-  local lock="$1" mode="$2" rc=0
-  shift 2
-  views_lock_acquire "$lock" "$mode" || return $?
-  [[ "$VIEWS_STEP_SKIPPED" == true ]] && return 0
-  "$@" || rc=$?
-  views_lock_release "$lock" "$BASHPID"
+  local lock="$1" mode="$2" step="$3" rc=0 status=complete acquired=false
+  shift 3
+  views_wall_snapshot
+  local start_wall=$VIEWS_WALL_MS
+  views_cpu_snapshot
+  local start_cpu=$VIEWS_CPU_MS
+  printf 'views-step step=%s event=start\n' "$step"
+  views_lock_acquire "$lock" "$mode" || rc=$?
+  if (( rc != 0 )); then
+    status=failed
+  elif [[ "$VIEWS_STEP_SKIPPED" == true ]]; then
+    status=skipped
+  else
+    acquired=true
+    "$@" || { rc=$?; status=failed; }
+  fi
+  [[ "$acquired" == true ]] && views_lock_release "$lock" "$BASHPID"
+  views_wall_snapshot
+  local end_wall=$VIEWS_WALL_MS
+  views_cpu_snapshot
+  local end_cpu=$VIEWS_CPU_MS
+  local wall_ms=$((end_wall - start_wall))
+  local cpu_ms=$((end_cpu - start_cpu))
+  (( wall_ms < 0 )) && wall_ms=0
+  (( cpu_ms < 0 )) && cpu_ms=0
+  printf 'views-step step=%s status=%s rc=%s wall_s=%d.%03d cpu_s=%d.%03d\n' \
+    "$step" "$status" "$rc" "$((wall_ms / 1000))" "$((wall_ms % 1000))" "$((cpu_ms / 1000))" "$((cpu_ms % 1000))"
   return "$rc"
 }
 views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
   local mode="${1:-dashboard}" health_lock="${HEALTH_VIEWS_LOCK:-${VIEWS_LOCK}.health}" dashboard_rc=0 health_rc=0
   if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$mode"; return $?; fi
-  views_step "$VIEWS_LOCK" "$mode" run_views dashboard || dashboard_rc=$?
+  if [[ "$mode" == health ]]; then
+    views_step "$health_lock" health health run_views health || health_rc=$?
+    [[ "$VIEWS_STEP_SKIPPED" == true ]] && { say 'views step skipped: health lock is held'; return 0; }
+    return "$health_rc"
+  fi
+  views_step "$VIEWS_LOCK" "$mode" dashboard run_views dashboard || dashboard_rc=$?
   [[ "$VIEWS_STEP_SKIPPED" == true ]] && say 'views step skipped: dashboard lock is held'
   [[ "$mode" == full ]] || return "$dashboard_rc"
-  views_step "$health_lock" health run_views health || health_rc=$?
+  views_step "$health_lock" health health run_views health || health_rc=$?
   [[ "$VIEWS_STEP_SKIPPED" == true ]] && { say 'views step skipped: health lock is held'; return "$dashboard_rc"; }
   (( dashboard_rc == 0 )) || return "$dashboard_rc"
   return "$health_rc"
@@ -454,13 +505,13 @@ rule_entry_apply() {
       fi
       set_unit "$1" "$(hist supervisor-close "supervisor ruling $3: ${4:-see ruling}") | .stage=\"closed\" | .note=$(js "supervisor ruling: ${4:-see ruling}") | del(.parked_reason)" ;;
     reroute) [[ "$(unit_field "$1" .stage)" != closed ]] || { closed_unit_refusal "$1"; return 1; }
-      supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" null ;; # releases blocked_on and moves the unit back to its work stage, parked or not
+      supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: reroute' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;; # releases blocked_on and moves the unit back to its work stage, parked or not
     *) if [[ "$2" == requeue ]]; then
          stage="$(unit_field "$1" .stage)"
          case "$stage" in
-           parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" null ;;
+           parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;;
            closed) rc=0; closed_unit_route "$1" || rc=$?
-             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" null; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
+             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)"; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
            *) echo "rule: $1 is in $stage; use --reroute to move it" >&2; return 1 ;;
          esac
        elif [[ "$2" == approve && "$(unit_field "$1" .stage)" =~ ^(parked|supervisor-review)$ ]]; then # row 983: lands like the arbiter's APPROVE

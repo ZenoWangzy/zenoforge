@@ -350,36 +350,54 @@ gh_api_cached() { # [-p] key url [gh api 参数…]；--jq 的输出即缓存正
   local paginate=false
   [[ "${1:-}" == "-p" ]] && { paginate=true; shift; }
   local key="$1" url="$2"; shift 2
-  local etag="" first out body next pages=0
-  mkdir -p "$GH_ETAG_DIR" 2>/dev/null || return 1
+  local etag="" first out body next pages=0 jq_output=false arg request_rc=0 rc=0
+  for arg in "$@"; do
+    case "$arg" in -q|--jq|-q=*|--jq=*) jq_output=true ;; esac
+  done
+  mkdir -p "$GH_ETAG_DIR" 2>/dev/null || { rc=$?; printf 'gh_api_cached: create ETag directory failed rc=%s key=%s\n' "$rc" "$key" >&2; return 1; }
   local -a cond=()
   [[ ! -r "$GH_ETAG_DIR/$key.etag" ]] || IFS= read -r etag <"$GH_ETAG_DIR/$key.etag" || etag=""
   [[ -n "$etag" ]] && cond=(-H "If-None-Match: $etag")
-  out="$(gh api -i "${cond[@]}" "$url" "$@" 2>/dev/null)" || :  # 304 时 gh 退出码 1 但 stdout 有头部，内容要保留
+  out="$(gh api -i "${cond[@]}" "$url" "$@" 2>/dev/null)" || request_rc=$?
   out="${out//$'\r'/}"  # 头部行以 CRLF 结尾：先去掉 \r，空行分隔与 ETag/Link 值才干净
   first="$(head -n1 <<<"$out")"
   if [[ "$first" == *" 304 "* ]]; then
-    [[ -f "$GH_ETAG_DIR/$key.body" ]] || return 1
-    cat "$GH_ETAG_DIR/$key.body"
-    return 0
+    if [[ -f "$GH_ETAG_DIR/$key.body" ]] \
+      && { [[ "$jq_output" == true ]] \
+        || { [[ "$paginate" == true ]] && jq -se 'length > 0 and all(.[]; type == "array")' "$GH_ETAG_DIR/$key.body" >/dev/null 2>&1; } \
+        || { [[ "$paginate" != true ]] && jq -se 'length == 1' "$GH_ETAG_DIR/$key.body" >/dev/null 2>&1; }; }; then
+      if cat "$GH_ETAG_DIR/$key.body"; then return 0; else rc=$?; printf 'gh_api_cached: read cached body failed rc=%s key=%s http=%s\n' "$rc" "$key" "$first" >&2; return "$rc"; fi
+    fi
+    rm -f -- "$GH_ETAG_DIR/$key.etag"
+    request_rc=0
+    out="$(gh api -i "$url" "$@" 2>/dev/null)" || request_rc=$?
+    out="${out//$'\r'/}"
+    first="$(head -n1 <<<"$out")"
   fi
-  [[ "$first" == *" 200 OK"* ]] || return 1
+  [[ "$first" == *" 200 OK"* ]] || { printf 'gh_api_cached: request failed rc=%s http=%s key=%s\n' "$request_rc" "${first:-<empty>}" "$key" >&2; return 1; }
   etag="$(grep -i '^etag: ' <<<"$out" | head -1 | cut -d' ' -f2-)"
   body="$(sed -e '1,/^$/d' <<<"$out")"
   next="$(grep -io '<[^>]*>; *rel="next"' <<<"$out" | head -1 | grep -o '<[^>]*>' | tr -d '<>')"
   if [[ "$paginate" == true ]]; then
     while [[ -n "$next" ]]; do
-      (( pages < 50 )) || { say "gh_api_cached $key: page cap hit; treating as unavailable"; return 1; }
-      out="$(gh api -i "$next" "$@" 2>/dev/null)" || :
+      (( pages < 50 )) || { say "gh_api_cached $key: page cap hit; treating as unavailable"; printf 'gh_api_cached: page cap reached rc=1 pages=%s key=%s\n' "$pages" "$key" >&2; return 1; }
+      request_rc=0
+      out="$(gh api -i "$next" "$@" 2>/dev/null)" || request_rc=$?
       out="${out//$'\r'/}"
-      [[ "$(head -n1 <<<"$out")" == *" 200 OK"* ]] || return 1  # 任一页非 200 整次判失败，不缓存部分结果
+      first="$(head -n1 <<<"$out")"
+      [[ "$first" == *" 200 OK"* ]] || { printf 'gh_api_cached: page request failed rc=%s page=%s http=%s key=%s\n' "$request_rc" "$((pages + 2))" "${first:-<empty>}" "$key" >&2; return 1; }
       body+=$'\n'"$(sed -e '1,/^$/d' <<<"$out")"
       pages=$((pages + 1))
       next="$(grep -io '<[^>]*>; *rel="next"' <<<"$out" | head -1 | grep -o '<[^>]*>' | tr -d '<>')"
     done
   fi
-  printf '%s' "$body" >"$GH_ETAG_DIR/$key.body.tmp" 2>/dev/null \
-    && mv -f "$GH_ETAG_DIR/$key.body.tmp" "$GH_ETAG_DIR/$key.body" || return 1
+  if printf '%s' "$body" >"$GH_ETAG_DIR/$key.body.tmp" 2>/dev/null; then
+    if mv -f "$GH_ETAG_DIR/$key.body.tmp" "$GH_ETAG_DIR/$key.body"; then :; else rc=$?; printf 'gh_api_cached: replace cached body failed rc=%s key=%s\n' "$rc" "$key" >&2; return 1; fi
+  else
+    rc=$?
+    printf 'gh_api_cached: write cached body failed rc=%s key=%s\n' "$rc" "$key" >&2
+    return 1
+  fi
   if [[ -n "$etag" ]] && mkdir -p -- "$GH_ETAG_DIR" 2>/dev/null; then
     printf '%s\n' "$etag" >"$GH_ETAG_DIR/$key.etag" 2>/dev/null || :
   fi
@@ -501,9 +519,9 @@ gh_run_jobs_invalidate() { # run id → forget snapshots after a successful reru
       "$GH_TICK_CACHE_DIR"/actions-runs-*.json "$GH_TICK_CACHE_DIR/actions-runs-all.ok"
   fi
   if declare -p CI_RUN_JOBS_CACHE >/dev/null 2>&1; then
-    unset "CI_RUN_JOBS_CACHE[$id]"
+    unset 'CI_RUN_JOBS_CACHE[$id]'
     for cache_key in "${!CI_RUN_JOBS_CACHE[@]}"; do
-      [[ "$cache_key" != "$id-"* ]] || unset "CI_RUN_JOBS_CACHE[$cache_key]"
+      [[ "$cache_key" != "$id-"* ]] || unset 'CI_RUN_JOBS_CACHE[$cache_key]'
     done
   fi
   TICK_UNFINISHED_LOADED=false TICK_UNFINISHED_ALL_OK=false

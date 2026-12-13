@@ -20,8 +20,10 @@ const practiceRuleKeys = (source) => [...source.matchAll(/\[(?:current )?registe
   .map((match) => match[1]);
 const normalizeRuleText = (value) => value.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const ruleMatchesWithoutTextualPrefix = [
+  ['bash-double-expanded-array-subscript: Dynamic array references passed to Bash builtins', 'rule-bash-double-expanded-array-subscript'],
   ['A new numbered ADR uses a number absent from origin/main', 'rule-51f21503efd5'],
   ['Every agent stage names its default Matt skill', 'rule-1ea5793b1a3f'],
+  ['Every engine PR merge route reaches the same', 'rule-84df4b0de7f9'],
   ['Engine-owned resolved-config changes enter a pin', 'rule-56b1c88bacf5'],
   ['Public text excludes customer names', 'rule-43c12b1274c2'],
   ['A non-test engine file may not add a literal', 'rule-f9ed569fe4b6'],

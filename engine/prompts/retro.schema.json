@@ -37,7 +37,7 @@
             "additionalProperties": false,
             "description": "Use null when no exact matcher can be stated. Otherwise provide one path and JSON-encoded scalar or array value per matcher leaf. Expand nested objects into paths to their leaf values."
           },
-          "derived_from": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"}, "uniqueItems": true}
+          "derived_from": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"}}
         }
       }
     }

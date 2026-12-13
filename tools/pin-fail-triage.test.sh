@@ -94,7 +94,7 @@ case_dir() {
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$CANDIDATE_CALLS"
 if [[ $1 == "$FAIL_SHA" ]]; then
-  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine check failed\n' "$1" "$ACTIVE_SHA" >&2
+  [[ ${FAIL_SILENT:-0} == 1 ]] || printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine check failed\n' "$1" "$ACTIVE_SHA" >&2
   exit "$FAIL_RC"
 fi
 exit 0
@@ -332,6 +332,33 @@ chmod +x "$bare/hooks/pre-receive"
 run_triage
 alert_has PIN-FAIL-REVERT-CONFLICT || fail 'rejected revert push did not alert'
 head_is "$h" || fail 'rejected revert push moved main'
+
+case_dir pin_body
+h=$(put base bad 'break pin')
+refusal="pin-vecta: refusing pin selected sha=$h active sha=$g reason=build_status=1 check_status=1 preflight_status=1"
+printf 'pin-build: required target configuration preflight failed: Missing target configuration: CI_RUNNER_USER\n%s\n' "$refusal" > "$log"
+run_triage
+alert_has PIN-FAIL-AUTO-REVERT || fail 'pin refusal did not open a revert'
+jq -e --arg log "$log" --arg refusal "$refusal" \
+  '.body | contains("engine pin preparation") and contains("> " + $refusal) and contains($log) and contains("> pin-build: required target configuration preflight failed")' \
+  "$PR_CREATED" >/dev/null || fail 'pin revert PR body omitted the pin refusal line or pin log file name'
+
+case_dir no_evidence
+first=$(put first one 'first change')
+h=$(put second two 'second change')
+printf 'pin-build: setup failed before any refusal\n' > "$log"
+export MISSING_FAILURE_DETAILS=1
+run_triage
+alert_has PIN-FAIL-NO-CULPRIT || fail 'no pin refusal line and no failed job did not stop triage'
+head_is "$h" || fail 'no pin refusal line and no failed job pushed a revert'
+[[ -z $(revert_ref) ]] || fail 'no pin refusal line and no failed job pushed a revert branch'
+unset MISSING_FAILURE_DETAILS
+export FAIL_SHA=$first FAIL_RC=1 FAIL_SILENT=1
+run_triage
+alert_has PIN-FAIL-NO-CULPRIT || fail 'candidate failure without a pin refusal line selected a culprit'
+head_is "$h" || fail 'candidate failure without a pin refusal line pushed a revert'
+[[ -z $(revert_ref) ]] || fail 'candidate failure without a pin refusal line pushed a revert branch'
+unset FAIL_SILENT
 
 case_dir merge
 git -C "$engine" checkout -q -b feature
