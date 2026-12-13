@@ -210,7 +210,10 @@ def _section_targets(config_path, host_id, current_name, current_repo, current_r
 
 def luna_input_paths(luna_root):
     paths = [luna_root]
-    run_files = ("rc", "wrapper.pid", "codex.pid", "cwd", "gate-wait")
+    run_files = (
+        "rc", "wrapper.pid", "codex.pid", "cwd", "gate-wait", "backend",
+        "events.jsonl", "stderr.log", "stdout.log",
+    )
     for run_dir in glob.glob(os.path.join(luna_root, "*")):
         key = os.path.basename(run_dir)
         paths.extend(os.path.join(run_dir, name) for name in run_files)
@@ -231,9 +234,17 @@ def luna_input_paths(luna_root):
 def _input_signature(path):
     try:
         stat = os.stat(path)
-        return [stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino]
     except OSError:
         return None
+    signature = [stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino]
+    if os.path.basename(path) in ("wrapper.pid", "codex.pid"):
+        try:
+            with open(path, encoding="utf-8") as source:
+                pid = source.readline(32).strip()
+        except OSError:
+            pid = ""
+        signature.append(dashboard_factory_live._pid_alive(pid))
+    return signature
 
 
 def _workdir_config_entry(workdir, cached):

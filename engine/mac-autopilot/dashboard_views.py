@@ -108,11 +108,11 @@ def dashboard_input_snapshot(scheduler, scheduler_fingerprint, marker):
         paths.extend(os.path.join(root, name) for name in (".git/HEAD", ".git/refs/heads/main", ".git/packed-refs"))
     facts = [scheduler_fingerprint, json.dumps(target_context, sort_keys=True, separators=(",", ":"))]
     for path in sorted(set(paths)):
-        try:
-            stat = os.stat(path)
-            facts.append(f"{path}\t{stat.st_mtime_ns}\t{stat.st_ctime_ns}\t{stat.st_size}\t{stat.st_ino}")
-        except OSError:
+        signature = dashboard_targets._input_signature(path)
+        if signature is None:
             facts.append(f"{path}\tmissing")
+        else:
+            facts.append(f"{path}\t" + "\t".join(map(str, signature)))
     return hashlib.sha256("\n".join(facts).encode()).hexdigest(), archive_inputs, previous_state
 
 

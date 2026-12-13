@@ -27,13 +27,27 @@ timeout_calls="$fixture/timeout.calls"
 timeout_started="$fixture/timeout.started"
 timeout_release="$fixture/timeout.release"
 : > "$timeout_calls"
-timeout_rc=0
-timeout --foreground -k 1 1 env SCHED_DIR="$script_dir" VIEWS_LOCK="$fixture/timeout-dashboard.lock" \
+timeout --foreground -k 1 10 env SCHED_DIR="$script_dir" VIEWS_LOCK="$fixture/timeout-dashboard.lock" \
   HEALTH_VIEWS_LOCK="$fixture/timeout-health.lock" DASHBOARD_DATA="$timeout_data" DASHBOARD_CALLS="$timeout_calls" \
-  HEALTH_STARTED="$timeout_started" HEALTH_RELEASE="$timeout_release" bash "$probe" >/dev/null 2>&1 || timeout_rc=$?
+  HEALTH_STARTED="$timeout_started" HEALTH_RELEASE="$timeout_release" bash "$probe" >/dev/null 2>&1 & timeout_pid=$!
+for _ in {1..180}; do
+  [[ -e "$timeout_started" ]] && break
+  kill -0 "$timeout_pid" 2>/dev/null || break
+  command sleep 0.05
+done
+if [[ ! -e "$timeout_started" ]]; then
+  kill -TERM "$timeout_pid" 2>/dev/null || :
+  wait "$timeout_pid" 2>/dev/null || :
+  fail 'health scoring did not start before the bounded wait expired'
+fi
+[[ "$(cat "$timeout_data" 2>/dev/null)" == fresh ]] || {
+  kill -TERM "$timeout_pid" 2>/dev/null || :
+  wait "$timeout_pid" 2>/dev/null || :
+  fail 'dashboard data was not written before health scoring started'
+}
+timeout_rc=0
+wait "$timeout_pid" || timeout_rc=$?
 [[ "$timeout_rc" == 124 || "$timeout_rc" == 137 || "$timeout_rc" == 143 ]] || fail "hanging health pass did not outlast its timeout (rc=$timeout_rc)"
-[[ -e "$timeout_started" ]] || fail 'health scoring did not start before timeout'
-[[ "$(cat "$timeout_data" 2>/dev/null)" == fresh ]] || fail 'dashboard data was not written before health scoring timed out'
 
 parallel="$fixture/parallel"
 mkdir -p "$parallel"

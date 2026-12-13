@@ -16,6 +16,112 @@ import roi_rollup
 
 
 class DashboardLedgerSnapshotTest(unittest.TestCase):
+    def _worker_cache_fixture(self, root):
+        runtime = root / "runtime"
+        runtime.mkdir()
+        agent_home = root / "agent"
+        agent_home.mkdir()
+        factory_home = root / "factory"
+        factory_home.mkdir()
+        luna_root = root / "luna"
+        run_dir = luna_root / "run-1"
+        run_dir.mkdir(parents=True)
+        for filename in ("backend", "events.jsonl", "stderr.log", "stdout.log"):
+            (run_dir / filename).write_text("before\n")
+        output = runtime / "dashboard.data.js"
+        output.write_text("published")
+        config = root / "factories.json"
+        config.write_text(json.dumps({"schema_version": 1, "factories": []}))
+        marker = runtime / ".dashboard-views-inputs.json"
+        environment = {
+            "AGENT_HOME": str(agent_home),
+            "HOME": str(root / "home"),
+            "MAC_AUTOPILOT_ROOT": str(root),
+            "MAC_AUTOPILOT_RUNTIME_DIR": str(runtime),
+            "MAC_AUTOPILOT_SUPERVISOR_DIR": str(root),
+            "ZF_FACTORY_CONFIG_FILE": str(config),
+            "ZF_FACTORY_HOME": str(factory_home),
+            "ZF_FACTORY_NAME": "default",
+            "ZF_FACTORY_REPO": "",
+            "ZF_FACTORY_TARGET_REPOSITORY": "",
+            "ZF_HOST_ID": "",
+            "ZF_LUNA_DIR": str(luna_root),
+            "ZF_REPO": "",
+        }
+        return run_dir, output, marker, environment
+
+    def test_events_change_invalidates_worker_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, output, marker, environment = self._worker_cache_fixture(root)
+
+            with patch.dict(os.environ, environment, clear=True):
+                fingerprint, _, _ = dashboard_views.dashboard_input_snapshot(
+                    str(root / "scheduler.sh"), "scheduler-sha", str(marker)
+                )
+                cache_state = {"fingerprint": fingerprint, "rendered_at": 1000}
+                self.assertTrue(dashboard_views.cached_dashboard_inputs(
+                    cache_state, fingerprint, str(output), 1001
+                ))
+
+                (run_dir / "events.jsonl").write_text('{"after":2}\n')
+                changed, _, _ = dashboard_views.dashboard_input_snapshot(
+                    str(root / "scheduler.sh"), "scheduler-sha", str(marker)
+                )
+
+                self.assertFalse(dashboard_views.cached_dashboard_inputs(
+                    cache_state, changed, str(output), 1001
+                ))
+
+    def test_backend_and_worker_logs_invalidate_worker_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, output, marker, environment = self._worker_cache_fixture(root)
+
+            with patch.dict(os.environ, environment, clear=True):
+                for filename in ("backend", "stderr.log", "stdout.log"):
+                    with self.subTest(filename=filename):
+                        fingerprint, _, _ = dashboard_views.dashboard_input_snapshot(
+                            str(root / "scheduler.sh"), "scheduler-sha", str(marker)
+                        )
+                        cache_state = {"fingerprint": fingerprint, "rendered_at": 1000}
+                        (run_dir / filename).write_text("after\n")
+                        changed, _, _ = dashboard_views.dashboard_input_snapshot(
+                            str(root / "scheduler.sh"), "scheduler-sha", str(marker)
+                        )
+
+                        self.assertFalse(dashboard_views.cached_dashboard_inputs(
+                            cache_state, changed, str(output), 1001
+                        ))
+
+    def test_pid_liveness_invalidates_worker_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, output, marker, environment = self._worker_cache_fixture(root)
+            process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            pid_file = run_dir / "wrapper.pid"
+            pid_file.write_text(f"{process.pid}\n")
+
+            try:
+                with patch.dict(os.environ, environment, clear=True):
+                    fingerprint, _, _ = dashboard_views.dashboard_input_snapshot(
+                        str(root / "scheduler.sh"), "scheduler-sha", str(marker)
+                    )
+                    cache_state = {"fingerprint": fingerprint, "rendered_at": 1000}
+                    process.terminate()
+                    process.wait(timeout=5)
+                    changed, _, _ = dashboard_views.dashboard_input_snapshot(
+                        str(root / "scheduler.sh"), "scheduler-sha", str(marker)
+                    )
+
+                    self.assertFalse(dashboard_views.cached_dashboard_inputs(
+                        cache_state, changed, str(output), 1001
+                    ))
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+
     def test_fingerprint_tracks_configured_target_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
