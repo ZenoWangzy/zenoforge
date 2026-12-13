@@ -199,5 +199,13 @@ fresh_token_calls="$(wc -l < "$FRESH_TOKEN_CALLS" | tr -d ' ')"
   || { printf 'active-writer ledger query ran %s jqf commands for 8 units\n' "$active_rows_jq" >&2; awk -F '\t' '$2=="footprint_active_rows" || $2=="footprint_active_local_rows_read" {print}' "$CALLS_FILE" >&2; exit 1; }
 [[ "$footprint_room_jq" -le 120 ]] \
   || { printf 'footprint_room ran %s jqf commands for 8 units (limit 120)\n' "$footprint_room_jq" >&2; exit 1; }
+token_park_class() { printf 'unclassified\n'; }
+to_supervisor() { :; }
+: > "$FRESH_TOKEN_CALLS"
+park_rc=0
+token_spend_gate cached-park '{"id":"cached-park","stage":"implement-pending","history":[],"spend_runs":[]}' '' "$TOKEN_PARK_SOFT_TOKENS" || park_rc=$?
+[[ "$park_rc" == 1 ]] || { printf 'cached soft token park returned rc=%s\n' "$park_rc" >&2; exit 1; }
+[[ ! -s "$FRESH_TOKEN_CALLS" ]] \
+  || { printf 'cached token park reparsed spend_runs %s times\n' "$(wc -l < "$FRESH_TOKEN_CALLS" | tr -d ' ')" >&2; exit 1; }
 printf 'dispatch-idle-work.test.sh: 8 ready units dispatched=%s token_gate_jq=%s row_fields_jq=%s footprint_room_jq=%s hot_conflict_jq=%s active_rows_jq=%s gh=0\n' \
   "$BENCH_DISPATCHED" "$token_gate_jq" "$row_fields_jq" "$footprint_room_jq" "$hot_conflict_jq" "$active_rows_jq"
