@@ -519,9 +519,9 @@ gh_run_jobs_invalidate() { # run id → forget snapshots after a successful reru
       "$GH_TICK_CACHE_DIR"/actions-runs-*.json "$GH_TICK_CACHE_DIR/actions-runs-all.ok"
   fi
   if declare -p CI_RUN_JOBS_CACHE >/dev/null 2>&1; then
-    unset "CI_RUN_JOBS_CACHE[$id]"
+    unset 'CI_RUN_JOBS_CACHE[$id]'
     for cache_key in "${!CI_RUN_JOBS_CACHE[@]}"; do
-      [[ "$cache_key" != "$id-"* ]] || unset "CI_RUN_JOBS_CACHE[$cache_key]"
+      [[ "$cache_key" != "$id-"* ]] || unset 'CI_RUN_JOBS_CACHE[$cache_key]'
     done
   fi
   TICK_UNFINISHED_LOADED=false TICK_UNFINISHED_ALL_OK=false

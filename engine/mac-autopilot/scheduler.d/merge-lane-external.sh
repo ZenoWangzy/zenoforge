@@ -121,7 +121,7 @@ merge_lane_worker_finish() {
     MERGE_WORKER_DONE[$i]="${MERGE_WORKER_DONE[$((i + 1))]}"
     MERGE_WORKER_LOGS[$i]="${MERGE_WORKER_LOGS[$((i + 1))]}"
   done
-  unset "MERGE_WORKER_PIDS[$((count - 1))]" "MERGE_WORKER_PRS[$((count - 1))]" "MERGE_WORKER_PATHS[$((count - 1))]" "MERGE_WORKER_DONE[$((count - 1))]" "MERGE_WORKER_LOGS[$((count - 1))]"
+  unset 'MERGE_WORKER_PIDS[$((count - 1))]' 'MERGE_WORKER_PRS[$((count - 1))]' 'MERGE_WORKER_PATHS[$((count - 1))]' 'MERGE_WORKER_DONE[$((count - 1))]' 'MERGE_WORKER_LOGS[$((count - 1))]'
 }
 merge_lane_workers_reap_finished() {
   local i rc

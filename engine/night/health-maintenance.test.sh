@@ -7,6 +7,12 @@ REPO_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/zenoforge-health-maintenance-test.XXXXXX")"
 trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 
+assert_eq() {
+  local label="$1" expected="$2" actual="$3"
+  [[ "$expected" == "$actual" ]] || { printf 'not ok - %s: expected %s, got %s\n' "$label" "$expected" "$actual" >&2; exit 1; }
+  printf 'ok - %s\n' "$label"
+}
+
 fixture_repo="$tmp/repo"
 fixture_agent="$tmp/agent"
 mkdir -p -- "$fixture_repo/engine/night" "$fixture_agent/night" "$tmp/bin"
@@ -16,7 +22,8 @@ cat > "$fixture_repo/engine/night/node-health.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$@" > "$PRODUCTION_MONITOR_ARGS"
-printf 'production monitor completed\n'
+printf '%s\n' "$PRODUCTION_MONITOR_OUTPUT"
+exit "$PRODUCTION_MONITOR_EXIT"
 EOF
 cat > "$fixture_repo/engine/worktree-lifecycle.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -53,6 +60,24 @@ exec "$@"
 EOF
 chmod +x "$tmp/bin/timeout"
 
+run_maintenance() {
+  local monitor_exit="$1" monitor_output="$2" reaper_timeout="$3"
+  AGENT_HOME="$fixture_agent" \
+  ZF_NIGHT_DIR="$fixture_agent/night" \
+  ZF_REPO_DIR="$fixture_repo" \
+  PRODUCTION_MONITOR_ARGS="$tmp/production-monitor-args" \
+  PRODUCTION_MONITOR_EXIT="$monitor_exit" \
+  PRODUCTION_MONITOR_OUTPUT="$monitor_output" \
+  WORKTREE_REAP_BUDGET_FILE="$tmp/worktree-reap-budget" \
+  WORKTREE_REAP_MAX_FILE="$tmp/worktree-reap-max" \
+  WORKTREE_REAP_BUDGET_TIMEOUT_FILE="$tmp/worktree-reap-budget-timeout" \
+  WORKTREE_REAP_TIMEOUT_FILE="$tmp/worktree-reap-timeout" \
+  WORKTREE_REAP_PATCH_BATCHES_FILE="$tmp/worktree-reap-patch-batches" \
+  ZF_WORKTREE_REAP_TIMEOUT_SECONDS="$reaper_timeout" \
+  PATH="$tmp/bin:$PATH" \
+    bash "$fixture_repo/engine/night/health-maintenance.sh" maintenance
+}
+
 AGENT_HOME="$fixture_agent" \
 ZF_NIGHT_DIR="$fixture_agent/night" \
 ZF_REPO_DIR="$fixture_repo" \
@@ -65,17 +90,7 @@ jq -e '.verdict == "OK" and .detail == "maintainer health mail tick completed"' 
   "$fixture_agent/night/founder-health-mail-last-result.json" >/dev/null
 echo 'ok - health maintenance invokes maintainer mail without a HEALTH path'
 
-AGENT_HOME="$fixture_agent" \
-ZF_NIGHT_DIR="$fixture_agent/night" \
-ZF_REPO_DIR="$fixture_repo" \
-PRODUCTION_MONITOR_ARGS="$tmp/production-monitor-args" \
-WORKTREE_REAP_BUDGET_FILE="$tmp/worktree-reap-budget" \
-WORKTREE_REAP_MAX_FILE="$tmp/worktree-reap-max" \
-WORKTREE_REAP_BUDGET_TIMEOUT_FILE="$tmp/worktree-reap-budget-timeout" \
-WORKTREE_REAP_TIMEOUT_FILE="$tmp/worktree-reap-timeout" \
-WORKTREE_REAP_PATCH_BATCHES_FILE="$tmp/worktree-reap-patch-batches" \
-PATH="$tmp/bin:$PATH" \
-  bash "$fixture_repo/engine/night/health-maintenance.sh" maintenance
+run_maintenance 0 'production monitor completed' ''
 [[ "$(cat "$tmp/production-monitor-args")" == --prod-anomaly-only ]]
 [[ "$(cat "$tmp/worktree-reap-timeout")" == 180 ]]
 [[ "$(cat "$tmp/worktree-reap-budget-timeout")" == 180 ]]
@@ -86,18 +101,31 @@ jq -e '.verdict == "OK" and .detail == "production monitor completed"' \
   "$fixture_agent/night/production-monitor-last-result.json" >/dev/null
 echo 'ok - ten-minute health maintenance invokes bounded maintenance steps'
 
-AGENT_HOME="$fixture_agent" \
-ZF_NIGHT_DIR="$fixture_agent/night" \
-ZF_REPO_DIR="$fixture_repo" \
-PRODUCTION_MONITOR_ARGS="$tmp/production-monitor-args" \
-WORKTREE_REAP_BUDGET_FILE="$tmp/worktree-reap-budget" \
-WORKTREE_REAP_MAX_FILE="$tmp/worktree-reap-max" \
-WORKTREE_REAP_BUDGET_TIMEOUT_FILE="$tmp/worktree-reap-budget-timeout" \
-WORKTREE_REAP_TIMEOUT_FILE="$tmp/worktree-reap-timeout" \
-WORKTREE_REAP_PATCH_BATCHES_FILE="$tmp/worktree-reap-patch-batches" \
-ZF_WORKTREE_REAP_TIMEOUT_SECONDS=37 \
-PATH="$tmp/bin:$PATH" \
-  bash "$fixture_repo/engine/night/health-maintenance.sh" maintenance
+for expected in 1 2 3; do
+  if run_maintenance 7 'production monitor last exit text' ''; then
+    printf 'not ok - BROKEN production monitor run %s returned success\n' "$expected" >&2
+    exit 1
+  fi
+  assert_eq "BROKEN production monitor run increments streak to $expected" "$expected" \
+    "$(jq -r '.broken_streak // "missing"' "$fixture_agent/night/production-monitor-last-result.json")"
+done
+assert_eq 'production monitor result keeps the latest failure text' \
+  'production monitor failed (exit 7): production monitor last exit text' \
+  "$(jq -r '.detail' "$fixture_agent/night/production-monitor-last-result.json")"
+printf 'ok - three BROKEN production monitor runs persist the failure streak and detail\n'
+
+run_maintenance 0 'production monitor recovered' ''
+assert_eq 'an OK production monitor run clears the broken streak' '0' \
+  "$(jq -r '.broken_streak // "missing"' "$fixture_agent/night/production-monitor-last-result.json")"
+if run_maintenance 7 'production monitor failure one' ''; then exit 1; fi
+run_maintenance 0 'production monitor recovered between failures' ''
+if run_maintenance 7 'production monitor failure two' ''; then exit 1; fi
+if run_maintenance 7 'production monitor failure three' ''; then exit 1; fi
+assert_eq 'an OK between three BROKEN runs leaves the consecutive streak below alert threshold' '2' \
+  "$(jq -r '.broken_streak // "missing"' "$fixture_agent/night/production-monitor-last-result.json")"
+printf 'ok - an OK between BROKEN production monitor runs prevents a three-run streak\n'
+
+run_maintenance 0 'production monitor completed' '37'
 [[ "$(cat "$tmp/worktree-reap-timeout")" == 37 ]]
 [[ "$(cat "$tmp/worktree-reap-budget-timeout")" == 37 ]]
 echo 'ok - health maintenance preserves the configured reaper timeout'
