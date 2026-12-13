@@ -389,7 +389,7 @@ run_case() {
   if [[ $initial_backend == auto ]]; then backend_override=(-u WORKER_BACKEND); else backend_override=(WORKER_BACKEND="$initial_backend"); fi
   if [[ $factory == yes ]]; then
     root="$state_root/hosts/host-one/scratch"
-    factory_override=(ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$agent_home/factories.json" ZF_HOST_ID=host-one ZF_FACTORY_WORKER=1)
+    factory_override=(ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$agent_home/factories.json" ZF_HOST_ID=host-one ZF_FACTORY_WORKER=1 ZF_REPO=ZenoWangzy/zenoforge)
   elif [[ $factory == legacy ]]; then
     factory_override=(ZF_FACTORY_WORKER=1)
   fi
@@ -1631,6 +1631,7 @@ factory_worker_output="$(timeout "${WORKER_TEST_RUN_TIMEOUT:-60}" env -u ZF_FACT
 git -C "$alpha_repo" remote set-url origin git@github.com:owner/beta-target.git
 factory_worker_rc=0
 factory_worker_output="$(timeout "${WORKER_TEST_RUN_TIMEOUT:-60}" env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+  ZF_REPO=ZenoWangzy/zenoforge \
   ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" alpha-mismatch "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
@@ -1644,7 +1645,7 @@ for factory_name in alpha beta; do
   if [[ "$factory_name" == beta ]]; then git -C "$factory_repo" remote set-url origin git@github.com:owner/beta-target.git; fi
   factory_worker_rc=0
   factory_worker_output="$(timeout "${WORKER_TEST_RUN_TIMEOUT:-60}" env HOME="$test_root/home" AGENT_HOME="$factory_host" \
-    ZF_HOST_ID=host-one ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+    ZF_REPO=ZenoWangzy/zenoforge ZF_HOST_ID=host-one ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
     WORKER_SCRATCH_ROOT="$shared_scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
     bash "$worker_script" "$factory_name-worker" "$factory_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
   [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'invalid health timeout or interval'* ]] \

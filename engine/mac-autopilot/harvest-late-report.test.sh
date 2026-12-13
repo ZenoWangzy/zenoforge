@@ -12,7 +12,7 @@ unset GH_TOKEN GITHUB_TOKEN
 source "$script_dir/scheduler.sh"
 source "$script_dir/../coord.sh"
 tick_prs_prime() { :; }
-session_usage_for_id() { echo null; }
+session_usage_for_id() { :; }
 blocked_on_of() { :; }
 cancel_unit_runs() { :; }
 # The group leader exits before its child writes the report.
@@ -41,6 +41,7 @@ for _ in {1..100}; do [[ -s "$sup/report.md" ]] && break; sleep 0.05; done
 for _ in {1..100}; do [[ "$(ps -p "$backend" -o stat= 2>/dev/null || :)" =~ ^[[:space:]]*Z ]] && break; ! kill -0 "$backend" 2>/dev/null && break; sleep 0.05; done
 harvest_workers
 jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null
+jq -e '.workers[0] | .token_accounting == "missing-baseline" and .token_usage_end == null' "$WORKERS" >/dev/null
 jq -e '.units[0] | .stage == "blocked-external" and .review_report == "report.md" and all(.history[]; .stage != "worker-no-output" and .stage != "fresh-session-retry")' "$UNITS" >/dev/null
 echo 'ok - late review report waits for backend and is harvested'
 
