@@ -605,12 +605,12 @@ SESSION_OWNED_LABEL="session-owned"
 release_session_pr_units() {
   [[ "$(jqf -r '.factory_prs_only // false' <<<"$CFG")" == true ]] || return 0
   local id prs rc=0; if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; release_session_pr_units || rc=$?; release_scheduler_lock; return "$rc"; fi
-  slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; SCHEDULER_LOCK_YIELDED=true
+  slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate; SCHEDULER_LOCK_YIELDED=true
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; fi
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate; fi
       if ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" '
         [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
         | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
@@ -675,6 +675,7 @@ retire_landed_pr_units() {
   scheduler_lock_yield_between_units || { rm -rf -- "$tmpdir"; return 1; }
   rm -rf -- "$tmpdir"
   retry_awaiting_release
+  slow_call_yield release_awaiting_release_adoption release_adopt_untracked_awaiting_release || return 1
 }
 # A merged unit keeps this mark until its issue reaches awaiting-release, so a killed tick or a refused write is retried.
 awaiting_release_mark() { # pr -> jq filter
@@ -721,6 +722,61 @@ retry_awaiting_release() {
   done < <(jqf -r '.units[] | select(.awaiting_release_pending != null and (.issue | type) == "number")
     | [.id, .issue, .awaiting_release_pending, (.awaiting_release_tries // 0), (.awaiting_release_ready_only // false)] | @tsv' "$UNITS")
   scheduler_lock_yield_between_units || return 1
+}
+release_adopt_untracked_awaiting_release() {
+  local repo="${REPO:-${ZF_REPO:-}}" rows candidates contextual issue n state_json state_pr merge_pr merge_sha merged_at refs refs_pr refs_merged_at unit title
+  local -a candidate_rows=()
+  [[ -n "$repo" ]] || return 0
+  rows="$(issue_rest_list "$repo" open awaiting-release 1000 intake_gh_read 2>/dev/null)" || { say 'awaiting-release adoption issue list unavailable'; return 0; }
+  jqf -e 'type == "array"' <<<"$rows" >/dev/null 2>&1 || { say 'awaiting-release adoption issue list invalid'; return 0; }
+  candidates="$(jqf -c --slurpfile ledger <(units_history_index) '
+    [.[] | select(type == "object" and (.number | type) == "number" and .state == "OPEN"
+      and any(.labels[]?; .name == "awaiting-release") and all(.labels[]?; .name != "on-hold")) as $candidate
+      | select(all($ledger[0].units[]?; .issue != $candidate.number
+        and .branch != ("agent/issue-" + ($candidate.number | tostring))))
+    ]' <<<"$rows")" || { say 'awaiting-release adoption ledger view unavailable'; return 0; }
+  [[ "$candidates" != '[]' ]] || return 0
+  contextual="$(issue_rest_with_context intake_gh_read <<<"$candidates")" || { say 'awaiting-release adoption blocker view unavailable'; return 0; }
+  jqf -e 'type == "array"' <<<"$contextual" >/dev/null 2>&1 || { say 'awaiting-release adoption blocker view invalid'; return 0; }
+  mapfile -t candidate_rows < <(jqf -c '.[]' <<<"$contextual")
+  for issue in "${candidate_rows[@]}"; do
+    n="$(jqf -r '.number | select(type == "number" and . > 0)' <<<"$issue")" || continue
+    jqf -e '(.state == "OPEN") and any(.labels[]?; .name == "awaiting-release")
+      and all(.labels[]?; .name != "on-hold") and all(.blockedBy.nodes[]?; .state != "OPEN")' <<<"$issue" >/dev/null 2>&1 || continue
+    state_json="$(scheduler_issue_state "$n" 2>/dev/null)" || continue
+    jqf -e '.state == "awaiting-release" and .hold == null and .run.outcome == "merged"
+      and (.deploy_state | IN("pending", "deployed"))' <<<"$state_json" >/dev/null 2>&1 || continue
+    state_pr="$(jqf -r '.run.evidence.pr_number // empty | tostring' <<<"$state_json")" || continue
+    merge_pr="$(jqf -r '.run.evidence.merged_pr.number // empty | tostring' <<<"$state_json")" || continue
+    merge_sha="$(jqf -r '.run.evidence.merged_pr.merge_sha // empty' <<<"$state_json")" || continue
+    merged_at="$(jqf -r '.run.evidence.merged_pr.merged_at // empty' <<<"$state_json")" || continue
+    [[ "$state_pr" =~ ^[1-9][0-9]*$ && "$merge_pr" == "$state_pr" && "$merge_sha" =~ ^[0-9a-f]{40,64}$ && -n "$merged_at" ]] || continue
+    refs="$(intake_merged_refs_pr_for_issue "$n")" || continue
+    IFS=$'\t' read -r refs_pr refs_merged_at <<<"$refs"
+    [[ "$refs_pr" == "$state_pr" && "$refs_merged_at" == "$merged_at" ]] || continue
+    state_json="$(scheduler_issue_state "$n" 2>/dev/null)" || continue
+    jqf -e --arg pr "$state_pr" --arg merge_sha "$merge_sha" --arg at "$merged_at" '
+      .state == "awaiting-release" and .hold == null and .run.outcome == "merged"
+      and (.deploy_state | IN("pending", "deployed"))
+      and ((.run.evidence.pr_number // "") | tostring) == $pr
+      and ((.run.evidence.merged_pr.number // "") | tostring) == $pr
+      and .run.evidence.merged_pr.merge_sha == $merge_sha
+      and .run.evidence.merged_pr.merged_at == $at' <<<"$state_json" >/dev/null 2>&1 || continue
+    title="$(jqf -r '.title // ""' <<<"$issue")" || continue
+    unit="$(jqf -cn --argjson n "$n" --arg title "$title" --argjson pr "$state_pr" --arg merge_sha "$merge_sha" --arg at "$merged_at" \
+      '{id:("issue-" + ($n | tostring)),issue:$n,title:$title,pr:$pr,merge_sha:$merge_sha,stage:"merged",adopted_from_session:true,
+        history:[{stage:"merged",result:("session merged Refs PR #" + ($pr | tostring) + " adopted into release state"),at:$at}]}')" || continue
+    [[ -s "$UNITS_ARCHIVE" ]] || printf '%s\n' '{"units":[]}' > "$UNITS_ARCHIVE"
+    if units_update --slurpfile archive "$UNITS_ARCHIVE" --argjson unit "$unit" '
+      if any(.units[]; .issue == $unit.issue or .branch == ("agent/issue-" + ($unit.issue | tostring)))
+        or any($archive[0].units[]?; .issue == $unit.issue or .branch == ("agent/issue-" + ($unit.issue | tostring)))
+      then . else .units += [$unit] end'; then
+      say "awaiting-release adoption issue #$n PR#$state_pr merge=$merge_sha unit=issue-$n recorded"
+    else
+      say "awaiting-release adoption issue #$n PR#$state_pr ledger write failed; retry next tick"
+    fi
+  done
+  return 0
 }
 
 # CI 只花在会合并的 head 上（约束理论：瓶颈不做无用功）。CI 是交付瓶颈（10-21 一天批准 110、合并 17），而评审

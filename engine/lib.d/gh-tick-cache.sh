@@ -1,17 +1,21 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/gh-graphql-fallback.sh"
 
 gh_tick_cache_get() {
-  local key="$1" fetch="$2" cache lock_fd="" output="" tmp="" rc=0
+  local key="$1" fetch="$2" cache lock_fd="" output="" tmp="" rc=0 cache_rc=0
   shift 2
-  [[ -n "${GH_TICK_CACHE_DIR:-}" ]] || { "$fetch" "$@"; return $?; }
+  [[ -n "${GH_TICK_CACHE_DIR:-}" ]] || { "$fetch" "$@" || { rc=$?; printf 'gh_tick_cache_get: fetch failed without tick cache rc=%s fetch=%s key=%s\n' "$rc" "$fetch" "$key" >&2; return "$rc"; }; return 0; }
   cache="$GH_TICK_CACHE_DIR/$key"
-  mkdir -p -- "$GH_TICK_CACHE_DIR" 2>/dev/null || { "$fetch" "$@"; return $?; }
-  exec {lock_fd}>>"$cache.lock" || return 1
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  mkdir -p -- "$GH_TICK_CACHE_DIR" 2>/dev/null || {
+    cache_rc=$?
+    "$fetch" "$@" || { rc=$?; printf 'gh_tick_cache_get: cache directory creation failed rc=%s and fetch failed rc=%s key=%s\n' "$cache_rc" "$rc" "$key" >&2; return "$rc"; }
+    return 0
+  }
+  exec {lock_fd}>>"$cache.lock" || { rc=$?; printf 'gh_tick_cache_get: open lock failed rc=%s key=%s\n' "$rc" "$key" >&2; return 1; }
+  flock -x "$lock_fd" || { rc=$?; exec {lock_fd}>&-; printf 'gh_tick_cache_get: acquire lock failed rc=%s key=%s\n' "$rc" "$key" >&2; return 1; }
   if [[ -f "$cache" ]]; then
-    cat "$cache" || rc=$?
+    cat "$cache" || { rc=$?; printf 'gh_tick_cache_get: read cached response failed rc=%s key=%s\n' "$rc" "$key" >&2; }
   else
-    output="$("$fetch" "$@")" || rc=$?
+    output="$("$fetch" "$@")" || { rc=$?; printf 'gh_tick_cache_get: fetch failed rc=%s fetch=%s key=%s\n' "$rc" "$fetch" "$key" >&2; }
     if (( rc == 0 )); then
       tmp="$(mktemp "$cache.XXXXXX")" || tmp=""
       if [[ -n "$tmp" ]]; then

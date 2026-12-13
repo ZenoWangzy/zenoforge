@@ -7,6 +7,7 @@ host_home="$fixture/host"
 alpha_state="$fixture/alpha"
 beta_state="$fixture/beta"
 config="$host_home/factories.json"
+export ZF_REPO=ZenoWangzy/zenoforge
 mkdir -p "$host_home" "$alpha_state/checkout" "$beta_state/checkout"
 for repo in alpha beta; do
   state="$fixture/$repo"

@@ -11,7 +11,10 @@ MANIFEST="${ZF_WORKTREE_CLEANUP_MANIFEST:-$NIGHT/worktree-cleanup-manifest.txt}"
 AGENTS_FILE="${ZF_HAND_AGENTS_FILE:-$NIGHT/agents.txt}"
 REPO=""; REPO_ROOT=""
 REAP_REMOTE_HEADS=""
-_WORKTREE_LIFECYCLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"; source "$_WORKTREE_LIFECYCLE_DIR/proc.sh"
+_WORKTREE_LIFECYCLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$_WORKTREE_LIFECYCLE_DIR/lib.d/worktree-cleanup-manifest.sh"
+source "$_WORKTREE_LIFECYCLE_DIR/proc.sh"
+source "$_WORKTREE_LIFECYCLE_DIR/worktree-lifecycle-patch-index.sh"
 [[ -r "$_WORKTREE_LIFECYCLE_DIR/night/hand-exit-handoff.sh" ]] && source "$_WORKTREE_LIFECYCLE_DIR/night/hand-exit-handoff.sh"
 REPO_NAME=""
 ACTIVE_UNITS=""
@@ -152,20 +155,6 @@ refresh_origin() {
 }
 
 pid_start_ticks() { pid_start_id "$1"; }
-
-manifest_record() {
-  local action="$1" name="$2" head="$3" detail="${4:-}"
-  mkdir -p -- "$(dirname -- "$MANIFEST")" || return 1
-  exec 9>>"$MANIFEST" || return 1
-  flock -x 9 || return 1
-  if [ ! -s "$MANIFEST" ]; then
-    printf 'time_utc\taction\tname\thead_sha\tdetail\n' >&9 || return 1
-  fi
-  printf '%s\t%s\t%s\t%s\t%s\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$action" "$name" "$head" "$detail" >&9 || return 1
-  flock -u 9 || true
-  exec 9>&-
-}
 
 record_kept_worktree() {
   local target="$1" head="$2" reason="$3"
@@ -1357,189 +1346,6 @@ rescue_issue_is_closed() {
   case "$state" in closed) return 0 ;; open) return 1 ;; *) return 2 ;; esac
 }
 
-load_main_patch_ids() {
-  local index_dir="$REAP_PROGRESS_PREFIX.patchids" state_file commits_file ids_file
-  local current_head indexed_head pending_head cursor total batch_end remaining reserve chunk_reserve
-  local state_version state_cursor tmp_ids batch_ids batch_status loaded_pending_head=""
-  local cache_existed=0 invalidated=0
-  local -a state_lines=() pending_commits=() batch_commits=()
-  state_file="$index_dir/state"
-  commits_file="$index_dir/commits"
-  ids_file="$index_dir/ids"
-  [ -d "$index_dir" ] && cache_existed=1
-  mkdir -p -- "$index_dir" || return 1
-
-  if [ ! -f "$state_file" ]; then
-    : > "$ids_file" || return 1
-    main_patch_index_write_state "$index_dir" - - 0 || return 1
-    if [ "$cache_existed" = 1 ]; then invalidated=1; fi
-  else
-    mapfile -t state_lines < "$state_file" || return 1
-    if [ "${#state_lines[@]}" -ne 4 ] || [ "${state_lines[0]}" != v1 ] \
-      || { [ "${state_lines[1]}" != - ] && ! [[ "${state_lines[1]}" =~ ^[0-9a-f]{40,64}$ ]]; } \
-      || { [ "${state_lines[2]}" != - ] && ! [[ "${state_lines[2]}" =~ ^[0-9a-f]{40,64}$ ]]; } \
-      || ! [[ "${state_lines[3]}" =~ ^[0-9]+$ ]] || [ ! -f "$ids_file" ]; then
-      : > "$ids_file" || return 1
-      rm -f -- "$commits_file" || return 1
-      main_patch_index_write_state "$index_dir" - - 0 || return 1
-      invalidated=1
-    fi
-  fi
-  if [ "$invalidated" = 1 ]; then
-    say "reap deferred; main patch index cache invalidated"
-    printf 'progress=main-patch-index state=invalidated\n'
-    return 3
-  fi
-
-  while :; do
-    current_head="$(git -C "$REPO" rev-parse --verify refs/remotes/origin/main 2>/dev/null)" || return 1
-    mapfile -t state_lines < "$state_file" || return 1
-    state_version="${state_lines[0]}"
-    indexed_head="${state_lines[1]}"
-    pending_head="${state_lines[2]}"
-    state_cursor="${state_lines[3]}"
-    [[ "$state_version" = v1 && "$state_cursor" =~ ^[0-9]+$ ]] || return 1
-    cursor=$((10#$state_cursor))
-
-    if [ "$pending_head" != - ]; then
-      if ! [[ "$pending_head" =~ ^[0-9a-f]{40,64}$ ]] || [ ! -f "$commits_file" ]; then
-        : > "$ids_file" || return 1
-        rm -f -- "$commits_file" || return 1
-        main_patch_index_write_state "$index_dir" - - 0 || return 1
-        say "reap deferred; incomplete main patch index state reset"
-        printf 'progress=main-patch-index state=invalidated\n'
-        return 3
-      fi
-      if [ "$pending_head" != "$current_head" ] \
-        && ! git -C "$REPO" merge-base --is-ancestor "$pending_head" "$current_head" 2>/dev/null; then
-        : > "$ids_file" || return 1
-        rm -f -- "$commits_file" || return 1
-        main_patch_index_write_state "$index_dir" - - 0 || return 1
-        say "reap deferred; origin/main rewrote during patch indexing"
-        printf 'progress=main-patch-index state=rewritten\n'
-        return 3
-      fi
-    elif [ "$indexed_head" != - ]; then
-      if [ "$indexed_head" = "$current_head" ]; then
-        MAIN_PATCH_INDEXED_HEAD="$indexed_head"
-        MAIN_PATCH_IDS="$(cat -- "$ids_file")" || return 1
-        return 0
-      fi
-      if ! git -C "$REPO" merge-base --is-ancestor "$indexed_head" "$current_head" 2>/dev/null; then
-        : > "$ids_file" || return 1
-        rm -f -- "$commits_file" || return 1
-        main_patch_index_write_state "$index_dir" - - 0 || return 1
-        say "reap deferred; origin/main is not a descendant of the indexed snapshot"
-        printf 'progress=main-patch-index state=rewritten\n'
-        return 3
-      fi
-      main_patch_index_prepare_pending "$index_dir" "$current_head" "$indexed_head" || return $?
-      continue
-    else
-      main_patch_index_prepare_pending "$index_dir" "$current_head" - || return $?
-      continue
-    fi
-
-    if [ "$loaded_pending_head" != "$pending_head" ]; then
-      mapfile -t pending_commits < "$commits_file" || return 1
-      total="${#pending_commits[@]}"
-      loaded_pending_head="$pending_head"
-    fi
-    if (( cursor > total )); then
-      : > "$ids_file" || return 1
-      rm -f -- "$commits_file" || return 1
-      main_patch_index_write_state "$index_dir" - - 0 || return 1
-      say "reap deferred; main patch index cursor exceeded its snapshot"
-      printf 'progress=main-patch-index state=invalidated\n'
-      return 3
-    fi
-    if (( cursor == total )); then
-      indexed_head="$pending_head"
-      main_patch_index_write_state "$index_dir" "$indexed_head" - 0 || return 1
-      rm -f -- "$commits_file" || return 1
-      loaded_pending_head=""
-      continue
-    fi
-
-    reserve="$(reap_remote_batch_reserve_seconds)" || return 1
-    chunk_reserve=$((LIFECYCLE_GIT_TIMEOUT_SECONDS + LIFECYCLE_GIT_KILL_AFTER_SECONDS))
-    remaining="$(reap_budget_remaining_seconds)" || return 1
-    if (( remaining <= reserve + chunk_reserve )); then
-      say "reap deferred; main patch index at $cursor/$total, preserving $reserve seconds for remote lease/readback"
-      printf 'progress=main-patch-index indexed=%s pending=%s cursor=%s total=%s remaining_seconds=%s reserve_seconds=%s\n' \
-        "$indexed_head" "$pending_head" "$cursor" "$total" "$remaining" "$reserve"
-      return 3
-    fi
-
-    batch_end=$((cursor + 64))
-    (( batch_end > total )) && batch_end="$total"
-    batch_commits=("${pending_commits[@]:cursor:batch_end-cursor}")
-    if batch_ids="$(timeout -k "$LIFECYCLE_GIT_KILL_AFTER_SECONDS" "$LIFECYCLE_GIT_TIMEOUT_SECONDS" \
-      bash -c 'set -o pipefail; repo="$1"; shift; git -C "$repo" show --binary --no-ext-diff --format="commit %H" -p "$@" | git -C "$repo" patch-id --stable | awk '\''{print $1}'\''' \
-      _ "$REPO" "${batch_commits[@]}")"; then
-      :
-    else
-      batch_status=$?
-      say "reap deferred; patch-id batch timed out or failed at $cursor/$total (status=$batch_status)"
-      printf 'progress=main-patch-index indexed=%s pending=%s cursor=%s total=%s state=batch-incomplete\n' \
-        "$indexed_head" "$pending_head" "$cursor" "$total"
-      return 3
-    fi
-    tmp_ids="$ids_file.tmp.$$"
-    cat -- "$ids_file" > "$tmp_ids" || { rm -f -- "$tmp_ids"; return 1; }
-    if [ -n "$batch_ids" ]; then printf '%s\n' "$batch_ids" >> "$tmp_ids" || { rm -f -- "$tmp_ids"; return 1; }; fi
-    LC_ALL=C sort -u "$tmp_ids" -o "$tmp_ids" || { rm -f -- "$tmp_ids"; return 1; }
-    mv -f -- "$tmp_ids" "$ids_file" || return 1
-    cursor="$batch_end"
-    main_patch_index_write_state "$index_dir" "$indexed_head" "$pending_head" "$cursor" || return 1
-  done
-}
-
-main_patch_index_write_state() {
-  local index_dir="$1" indexed_head="$2" pending_head="$3" cursor="$4" tmp
-  tmp="$index_dir/state.tmp.$$"
-  printf 'v1\n%s\n%s\n%s\n' "$indexed_head" "$pending_head" "$cursor" > "$tmp" \
-    && mv -f -- "$tmp" "$index_dir/state" || { rm -f -- "$tmp"; return 1; }
-}
-
-main_patch_index_prepare_pending() {
-  local index_dir="$1" pending_head="$2" base_head="$3" tmp status
-  tmp="$index_dir/commits.tmp.$$"
-  if [ "$base_head" = - ]; then
-    if timeout -k "$LIFECYCLE_GIT_KILL_AFTER_SECONDS" "$LIFECYCLE_GIT_TIMEOUT_SECONDS" \
-      git -C "$REPO" rev-list --no-merges "$pending_head" > "$tmp"; then
-      :
-    else
-      status=$?
-      rm -f -- "$tmp"
-      say "reap deferred; could not list main patch-index commits (status=$status)"
-      printf 'progress=main-patch-index pending=%s state=commit-list-incomplete\n' "$pending_head"
-      return 3
-    fi
-  else
-    if timeout -k "$LIFECYCLE_GIT_KILL_AFTER_SECONDS" "$LIFECYCLE_GIT_TIMEOUT_SECONDS" \
-      git -C "$REPO" rev-list --no-merges "$pending_head" "^$base_head" > "$tmp"; then
-      :
-    else
-      status=$?
-      rm -f -- "$tmp"
-      say "reap deferred; could not list main patch-index delta (status=$status)"
-      printf 'progress=main-patch-index indexed=%s pending=%s state=delta-list-incomplete\n' "$base_head" "$pending_head"
-      return 3
-    fi
-  fi
-  mv -f -- "$tmp" "$index_dir/commits" || { rm -f -- "$tmp"; return 1; }
-  if [ "$base_head" = - ]; then
-    main_patch_index_write_state "$index_dir" - "$pending_head" 0 || return 1
-  else
-    main_patch_index_write_state "$index_dir" "$base_head" "$pending_head" 0 || return 1
-  fi
-  if [ ! -s "$index_dir/commits" ]; then
-    main_patch_index_write_state "$index_dir" "$pending_head" - 0 || return 1
-    rm -f -- "$index_dir/commits" || return 1
-  fi
-}
-
 reap_budget_remaining_seconds() {
   local total="${REAP_OUTER_BUDGET_SECONDS:-180}" used="${SECONDS:-0}"
   (( used < total )) && printf '%s\n' "$((total - used))" || printf '0\n'
@@ -2299,7 +2105,7 @@ reap_one() {
   local LIFECYCLE_GIT_TIMEOUT_SECONDS="${WORKTREE_REAP_GIT_TIMEOUT_SECONDS:-12}"
   local LIFECYCLE_GIT_KILL_AFTER_SECONDS=2
   local LIFECYCLE_GH_TIMEOUT_SECONDS="${WORKTREE_REAP_GH_TIMEOUT_SECONDS:-12}"
-  local worktree_budget_seconds="${WORKTREE_REAP_BUDGET_SECONDS:-20}" max_worktrees="${WORKTREE_REAP_MAX_PER_RUN:-0}"
+  local worktree_budget_seconds="${WORKTREE_REAP_BUDGET_SECONDS:-20}" max_worktrees="${WORKTREE_REAP_MAX_PER_RUN:-0}" max_patch_batches="${WORKTREE_REAP_PATCH_BATCHES_PER_RUN:-0}"
   local REAP_OUTER_BUDGET_SECONDS="${ZF_WORKTREE_REAP_TIMEOUT_SECONDS:-180}"
   local worktree_started processed_worktrees=0 current_index
   local shared_stash_rows
@@ -2332,12 +2138,14 @@ reap_one() {
   RESCUE_WORKTREE_INVENTORY_READY=0
   reap_progress_lock || return $?
   [[ "$worktree_budget_seconds" =~ ^[0-9]+$ && "$max_worktrees" =~ ^[0-9]+$ \
-    && "$REAP_OUTER_BUDGET_SECONDS" =~ ^[0-9]+$ && "$LIFECYCLE_GIT_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] || {
-    say "reap refused; worktree budget and batch size must be nonnegative integers"
+    && "$max_patch_batches" =~ ^[0-9]+$ && "$REAP_OUTER_BUDGET_SECONDS" =~ ^[0-9]+$ \
+    && "$LIFECYCLE_GIT_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] || {
+    say "reap refused; invalid reap budget or batch limit"
     return 1
   }
   worktree_budget_seconds=$((10#$worktree_budget_seconds))
   max_worktrees=$((10#$max_worktrees))
+  max_patch_batches=$((10#$max_patch_batches))
   REAP_OUTER_BUDGET_SECONDS=$((10#$REAP_OUTER_BUDGET_SECONDS))
   printf 'phase=worktree-reap:owner-ledger-read\n'
   load_live_state || { say "reap refused; live-owner ledger unreadable"; return 1; }
@@ -2484,7 +2292,7 @@ reap_one() {
       return "$remote_status"
     fi
     printf 'phase=worktree-reap:main-patch-index\n'
-    if load_main_patch_ids; then
+    if load_main_patch_ids "$max_patch_batches"; then
       :
     else
       patch_status=$?

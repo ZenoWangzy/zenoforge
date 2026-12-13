@@ -766,6 +766,7 @@ alpha_old=$(printf 'a%.0s' {1..40})
 alpha_new=$(printf 'b%.0s' {1..40})
 beta_old=$(printf 'c%.0s' {1..40})
 factory_registry="$factory_host/factories.json"
+export ZF_REPO=ZenoWangzy/zenoforge
 factory_supervisor="$alpha_state/.scratch-supervisor"
 factory_host_state="$alpha_state/hosts/host-one"
 factory_runtime="$factory_host_state/.scratch-supervisor/autopi"
