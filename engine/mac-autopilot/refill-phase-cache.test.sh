@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+
+engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+fixture="$test_env_root/refill-phase-cache"
+mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/issue-state" "$fixture/scratch"
+export MAC_AUTOPILOT_ROOT="$fixture/repo"
+export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
+export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
+export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
+jq '.max_workers=4 | .implement_cap=4 | .issue_intake.enabled=true | .issue_intake.product_labels=["ready-for-agent"]' \
+  "$engine_dir/mac-autopilot/config.template.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
+printf '%s\n' '{"units":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
+printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
+printf '%s\n' '{"units":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/units-archive.json"
+printf '%s\n' '{"epoch":0,"states":{}}' > "$MAC_AUTOPILOT_RUNTIME_DIR/dep-check.cache.json"
+now="$(date +%s)"
+jq -cn --argjson now "$now" '{schema:5,created_at:$now,rows:"",skipped:{}}' > "$MAC_AUTOPILOT_RUNTIME_DIR/intake-candidates.json"
+export ZF_ISSUE_STATE_DIR="$fixture/issue-state"
+export WORKER_SCRATCH_ROOT="$fixture/scratch"
+export AGENT_HOME="$fixture/agent"
+export AUTOPI_TEST_LIBRARY_ONLY=true
+source "$engine_dir/mac-autopilot/scheduler.sh"
+unset AUTOPI_TEST_LIBRARY_ONLY
+
+fail() { printf 'refill-phase-cache.test.sh: %s\n' "$*" >&2; exit 1; }
+
+ROOT="$fixture/repo"
+git -C "$ROOT" init -q
+git -C "$ROOT" config user.email fixture@example.invalid
+git -C "$ROOT" config user.name fixture
+printf '%s\n' 'runtime fixture' > "$ROOT/README"
+git -C "$ROOT" add README
+git -C "$ROOT" commit -qm fixture
+A="$fixture/supervisor/autopi"
+UNITS="$A/units.json"
+UNITS_ARCHIVE="$A/units-archive.json"
+WORKERS="$A/workers.json"
+CFG="$(cat "$A/config.json")"
+LOG="$A/scheduler.log"
+STAMP=2026-12-13T13:00:00Z
+NOW_EPOCH="$now"
+MAX=4
+IMPLEMENT_CAP=4
+MAIN_HEAD=0123456789012345678901234567890123456789
+SCHED_LOCK="$A/.scheduler.lock"
+SCHED_LOCK_HELD=false
+TICK_LOCAL_REFILL=true
+TICK_PRS='[]'
+GH_TICK_CALLS_FILE="$A/gh-calls.test"
+: > "$GH_TICK_CALLS_FILE"
+DECISIONS="$fixture/decisions.log"
+ALERTS="$AGENT_HOME/logs/head-watch.alerts"
+mkdir -p "${ALERTS%/*}"
+
+intake_calls=0
+dep_calls=0
+intake_pass() {
+  REFILL_PHASE_STEP_RESULT=acquired
+  intake_calls=$((intake_calls + 1))
+  if [[ "$(jq -r '.units | length' "$UNITS")" == 0 ]]; then
+    printf '%s\n' '{"units":[{"id":"issue-44","issue":44,"stage":"implement-pending"}]}' > "$UNITS"
+    printf '%s\n' 'intake issue #44 -> implement-pending' >> "$DECISIONS"
+    printf '%s\n' 'decision intake issue #44 -> implement-pending' >> "$LOG"
+    printf '%s\n' 'IDLE-CAPACITY live=0/4 pending=0' >> "$ALERTS"
+  fi
+}
+register_new_issues() {
+  case "${1:-}" in
+    intake_locked|intake_out_of_room|intake_partial) "$1" ;;
+    *) intake_pass ;;
+  esac
+}
+dep_pass() {
+  dep_calls=$((dep_calls + 1))
+  DEP_DELIVERED_CACHE[44]=1
+  DEP_DELIVERED_PR[44]='PR #12 merged at abcdef123456'
+}
+run_pair() {
+  local mode="$1"
+  TICK_PHASE_DETAILS=''
+  if [[ "$mode" == direct ]]; then
+    phase register_new_issues 0 true
+    step_timed dep_snapshot dep_pass
+    phase register_new_issues 0 true
+    step_timed dep_snapshot dep_pass
+  else
+    refill_phase_run register_new_issues phase 0 true
+    refill_phase_run dep_snapshot step_timed dep_pass
+    refill_phase_run register_new_issues phase 0 true
+    DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
+    refill_phase_run dep_snapshot step_timed dep_pass
+    refill_phase_run register_new_issues phase 0 true
+    DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
+    refill_phase_run dep_snapshot step_timed dep_pass
+  fi
+}
+
+direct="$fixture/direct"
+cached="$fixture/cached"
+for dir in "$direct" "$cached"; do
+  mkdir -p "$dir/autopi/alerts" "$dir/issue-state" "$dir/scratch"
+  cp "$A/config.json" "$dir/autopi/config.json"
+  printf '%s\n' '{"units":[]}' > "$dir/autopi/units.json"
+  printf '%s\n' '{"workers":[]}' > "$dir/autopi/workers.json"
+  printf '%s\n' '{"units":[]}' > "$dir/autopi/units-archive.json"
+  printf '%s\n' '{"epoch":0,"states":{}}' > "$dir/autopi/dep-check.cache.json"
+  printf '%s\n' "$NOW_EPOCH" > "$dir/autopi/.supply-cut.last"
+  jq -cn --argjson now "$NOW_EPOCH" '{schema:5,created_at:$now,rows:"",skipped:{}}' > "$dir/autopi/intake-candidates.json"
+  mkdir -p "$dir/alerts" "$dir/agent/logs"
+  : > "$dir/autopi/gh-calls.test"
+done
+
+intake_calls=0; dep_calls=0
+A="$direct/autopi" UNITS="$direct/autopi/units.json" UNITS_ARCHIVE="$direct/autopi/units-archive.json" \
+  WORKERS="$direct/autopi/workers.json" LOG="$direct/autopi/scheduler.log" DECISIONS="$direct/decisions.log" \
+  ALERTS="$direct/alerts/head-watch.alerts" GH_TICK_CALLS_FILE="$direct/autopi/gh-calls.test" run_pair direct
+[[ "$intake_calls" == 2 && "$dep_calls" == 2 ]] || fail 'direct execution did not run both phases twice'
+direct_details="$TICK_PHASE_DETAILS"
+
+intake_calls=0; dep_calls=0
+DEP_DELIVERED_CACHE=() DEP_DELIVERED_PR=() TRACKER_KIDS=() DEP_NATIVE_KIDS=()
+A="$cached/autopi" UNITS="$cached/autopi/units.json" UNITS_ARCHIVE="$cached/autopi/units-archive.json" \
+  WORKERS="$cached/autopi/workers.json" LOG="$cached/autopi/scheduler.log" DECISIONS="$cached/decisions.log" \
+  ALERTS="$cached/alerts/head-watch.alerts" GH_TICK_CALLS_FILE="$cached/autopi/gh-calls.test" run_pair cached
+[[ "$intake_calls" == 2 && "$dep_calls" == 1 ]] || fail "unchanged refill phases ran again (intake=$intake_calls dep=$dep_calls)"
+cached_details="$TICK_PHASE_DETAILS"
+[[ "${DEP_DELIVERED_CACHE[44]:-}" == 1 ]] || fail 'skipped dependency snapshot did not restore its in-memory decision input'
+[[ "${DEP_DELIVERED_PR[44]:-}" == 'PR #12 merged at abcdef123456' ]] || fail 'skipped dependency snapshot did not restore its merge detail'
+printf 'refill-phase-cpu direct=%s cached=%s\n' "$direct_details" "$cached_details"
+cmp -s "$direct/autopi/units.json" "$cached/autopi/units.json" || fail 'cached refill changed the unit ledger result'
+cmp -s "$direct/alerts/head-watch.alerts" "$cached/alerts/head-watch.alerts" || fail 'cached refill changed alert output'
+cmp -s "$direct/decisions.log" "$cached/decisions.log" || fail 'cached refill changed decision output'
+grep -F 'decision intake ' "$direct/autopi/scheduler.log" > "$direct/decision-lines"
+grep -F 'decision intake ' "$cached/autopi/scheduler.log" > "$cached/decision-lines"
+cmp -s "$direct/decision-lines" "$cached/decision-lines" || fail 'cached refill changed scheduler log decisions'
+grep -Fq 'register_new_issues:' "$TICK_PHASE_DETAILS" || fail 'intake phase entry is missing'
+grep -Fq 'dep_snapshot:' "$TICK_PHASE_DETAILS" || fail 'dependency phase entry is missing'
+grep -Fq 'skipped=unchanged' "$TICK_PHASE_DETAILS" || fail 'unchanged phase entry is missing its skip reason'
+
+A="$cached/autopi"
+UNITS="$A/units.json"
+UNITS_ARCHIVE="$A/units-archive.json"
+WORKERS="$A/workers.json"
+LOG="$A/scheduler.log"
+DECISIONS="$cached/decisions.log"
+ALERTS="$cached/alerts/head-watch.alerts"
+GH_TICK_CALLS_FILE="$A/gh-calls.test"
+mkdir -p "$A/.aged-pr-reservations"
+printf '%s\n' '{"action":"hold"}' > "$A/.aged-pr-reservations/pr-12.json"
+refill_phase_run register_new_issues phase 0 true
+[[ "$intake_calls" == 3 ]] || fail 'changed aged PR reservation did not run intake again'
+
+issue_json64="$(printf '%s' '{"number":45,"title":"Changed issue","body":"","state":"OPEN","labels":[{"name":"ready-for-agent"}],"subIssuesSummary":{"total":0},"blockedBy":{"nodes":[]}}' | base64 | tr -d '\n')"
+jq -c --arg encoded "$issue_json64" '.rows=("45\tpr\tChanged issue\t[\"ready-for-agent\"]\t" + $encoded + "\t2026-12-13T13:00:00Z\t0")' \
+  "$cached/autopi/intake-candidates.json" > "$cached/autopi/intake-candidates.next"
+mv "$cached/autopi/intake-candidates.next" "$cached/autopi/intake-candidates.json"
+refill_phase_run register_new_issues phase 0 true
+[[ "$intake_calls" == 4 ]] || fail 'changed intake input did not run intake again'
+
+printf '%s\n' '{"epoch":1,"states":{"44":{"state":"MERGED"}}}' > "$cached/autopi/dep-check.cache.json"
+refill_phase_run dep_snapshot step_timed dep_pass
+[[ "$dep_calls" == 2 ]] || fail 'changed dependency input did not run snapshot again'
+
+intake_locked() { REFILL_PHASE_STEP_RESULT=skipped; }
+intake_out_of_room() { REFILL_PHASE_STEP_RESULT=acquired; REFILL_PHASE_OUTCOME=room; }
+intake_partial() { REFILL_PHASE_STEP_RESULT=acquired; REFILL_PHASE_OUTCOME=partial; }
+intake_marker="$cached/autopi/.refill-phase-register_new_issues.fingerprint"
+rm -f "$intake_marker"
+A="$cached/autopi" UNITS="$cached/autopi/units.json" UNITS_ARCHIVE="$cached/autopi/units-archive.json" \
+  WORKERS="$cached/autopi/workers.json" LOG="$cached/autopi/scheduler.log" GH_TICK_CALLS_FILE="$cached/autopi/gh-calls.test" \
+  refill_phase_run register_new_issues phase intake_locked
+[[ ! -e "$intake_marker" ]] || fail 'a lock-refused intake pass stored a skip marker'
+A="$cached/autopi" UNITS="$cached/autopi/units.json" UNITS_ARCHIVE="$cached/autopi/units-archive.json" \
+  WORKERS="$cached/autopi/workers.json" LOG="$cached/autopi/scheduler.log" GH_TICK_CALLS_FILE="$cached/autopi/gh-calls.test" \
+  refill_phase_run register_new_issues phase intake_out_of_room
+[[ ! -e "$intake_marker" ]] || fail 'an out-of-room intake pass stored a skip marker'
+A="$cached/autopi" UNITS="$cached/autopi/units.json" UNITS_ARCHIVE="$cached/autopi/units-archive.json" \
+  WORKERS="$cached/autopi/workers.json" LOG="$cached/autopi/scheduler.log" GH_TICK_CALLS_FILE="$cached/autopi/gh-calls.test" \
+  refill_phase_run register_new_issues phase intake_partial
+[[ ! -e "$intake_marker" ]] || fail 'a partial intake pass stored a skip marker'
+
+printf 'ok - unchanged refill phases skip, changed inputs rerun, and ledger/alerts/decisions match\n'
