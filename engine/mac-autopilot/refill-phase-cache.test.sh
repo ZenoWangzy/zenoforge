@@ -166,7 +166,7 @@ if [[ "$intake_calls" != 2 || "$dep_calls" != 1 ]]; then
   phase_cache_state dep_snapshot
   trace="$A/.refill-phase-cache-intake.trace"
   ( set -x; refill_phase_cache_intake_inputs ) >/dev/null 2>"$trace" || :
-  tail -n 80 "$trace" >&2
+  sed -E 's#(/[^[:space:]]+)#<path>#g' "$trace" | tail -n 80 >&2
   if [[ -r "$A/.refill-phase-dep_snapshot.result.json" ]]; then
     stat -c 'dep-result size=%s inode=%i mtime=%y ctime=%z' "$A/.refill-phase-dep_snapshot.result.json" >&2
     cat "$A/.refill-phase-dep_snapshot.result.json" >&2
