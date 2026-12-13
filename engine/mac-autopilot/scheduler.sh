@@ -774,6 +774,7 @@ main() {
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
+if ! scheduler_checkout_identity_reconcile "$ZF_AGENT_GIT_USER_NAME" "$ZF_AGENT_GIT_USER_EMAIL"; then exit 1; fi
 case "${1:-}" in
   --views) views_entry "${2:-dashboard}" ;;
   --refill) tick_step_run refill ;;

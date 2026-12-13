@@ -1,35 +1,62 @@
 
 declare -gA PR_BRANCH_WRITER_CACHE=()
+pr_factory_identity_aliases() {
+  local now
+  now="$(date -u +%FT%TZ)" || return 1
+  jqf -cn --arg now "$now" '
+    [{email:"migration-safety-scratch@example.test",expires_at:"2027-02-01T00:00:00Z"}]
+    | map(select(.expires_at > $now) | .email)
+  '
+}
+scheduler_checkout_identity_reconcile() {
+  local configured_name="$1" configured_email="$2" checkout_name checkout_email attempt config_scope=--local
+  if [[ "$(git -C "$ROOT" config --bool --get extensions.worktreeConfig 2>/dev/null || true)" == true ]]; then
+    config_scope=--worktree
+  fi
+  checkout_name="$(git -C "$ROOT" config --get user.name 2>/dev/null || true)"
+  checkout_email="$(git -C "$ROOT" config --get user.email 2>/dev/null || true)"
+  [[ "$checkout_name" == "$configured_name" && "$checkout_email" == "$configured_email" ]] && return 0
+  say "factory=$ZF_FACTORY_NAME CHECKOUT-GIT-IDENTITY-MISMATCH; restoring configured checkout identity"
+  mkdir -p "$A/alerts" 2>/dev/null || :
+  printf '[%s] CHECKOUT-GIT-IDENTITY-MISMATCH restoring configured checkout identity\n' "$STAMP" >> "$A/alerts/events.md" 2>/dev/null || :
+  for attempt in 1 2 3; do
+    git -C "$ROOT" config "$config_scope" --replace-all user.name "$configured_name" || :
+    git -C "$ROOT" config "$config_scope" --replace-all user.email "$configured_email" || :
+    checkout_name="$(git -C "$ROOT" config --get user.name 2>/dev/null || true)"
+    checkout_email="$(git -C "$ROOT" config --get user.email 2>/dev/null || true)"
+    [[ "$checkout_name" == "$configured_name" && "$checkout_email" == "$configured_email" ]] && return 0
+    (( attempt == 3 )) || sleep 1
+  done
+  say "factory=$ZF_FACTORY_NAME CHECKOUT-GIT-IDENTITY-RESTORE-FAILED; scheduler stopped"
+  printf '[%s] CHECKOUT-GIT-IDENTITY-RESTORE-FAILED scheduler stopped\n' "$STAMP" >> "$A/alerts/events.md" 2>/dev/null || :
+  return 1
+}
 pr_branch_ownership_policy() {
-  local state teammates factory_email factory_login worker_email owner repo
+  local factory_name="${1,,}" factory_email="${2,,}" state teammates factory_login factory_aliases owner repo
   state="$(hand_priority_state_file)" || return 1
   teammates="$(jqf -ce 'if type=="object" and ((.teammate_pr_authors // []) | type)=="array" and all((.teammate_pr_authors // [])[]; type=="string") then ((.teammate_pr_authors // []) | map(ascii_downcase)) else error("invalid teammate_pr_authors") end' "$state")" || return 1
-  factory_email="${ZF_AGENT_GIT_USER_EMAIL:-$(git -C "$ROOT" config user.email 2>/dev/null || true)}"
-  factory_email="${factory_email,,}"
-  [[ -n "$factory_email" ]] || factory_email=zenoforge-agent@users.noreply.github.com
   factory_login=""
   if [[ "$factory_email" == *@users.noreply.github.com ]]; then
     factory_login="${factory_email%@users.noreply.github.com}"
     factory_login="${factory_login##*+}"
   fi
-  [[ -n "$factory_login" ]] || factory_login="${ZF_AGENT_GIT_USER_NAME:-$(git -C "$ROOT" config user.name 2>/dev/null || true)}"
+  [[ -n "$factory_login" ]] || factory_login="$factory_name"
   factory_login="${factory_login,,}"
-  worker_email="$(git -C "$ROOT" config user.email 2>/dev/null || true)"
-  worker_email="${worker_email,,}"
+  factory_aliases="$(pr_factory_identity_aliases)" || return 1
   repo="${GH_REPO:-}"
   owner=""
   [[ "$repo" != */* ]] || owner="${repo%%/*}"
-  jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" --arg worker "$worker_email" \
-    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase),worker_email:$worker,owner_author:"commits"}'
+  jqf -cn --argjson teammates "$teammates" --argjson aliases "$factory_aliases" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" \
+    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_email_aliases:$aliases,factory_login:($login|ascii_downcase),owner_author:"commits"}'
 }
 pr_branch_ownership_status() {
-  local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login worker_email pr_doc="${3:-}" author live_owner head commits current_head commit_rows commit_count status
-  policy="$(pr_branch_ownership_policy)" || return 1
+  local pr="$1" expected="$2" configured_name="$3" configured_email="$4" pr_doc="${5:-}" policy teammates owner factory_email factory_aliases factory_login author live_owner head commits current_head commit_rows commit_count status
+  policy="$(pr_branch_ownership_policy "$configured_name" "$configured_email")" || return 1
   teammates="$(jqf -c '.teammates' <<<"$policy")" || return 1
   owner="$(jqf -r '.owner // empty' <<<"$policy")" || return 1
   factory_email="$(jqf -r '.factory_email // empty' <<<"$policy")" || return 1
+  factory_aliases="$(jqf -c '.factory_email_aliases // []' <<<"$policy")" || return 1
   factory_login="$(jqf -r '.factory_login // empty' <<<"$policy")" || return 1
-  worker_email="$(jqf -r '.worker_email // empty' <<<"$policy")" || return 1
   [[ -n "$pr_doc" ]] || pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
   head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
   author="$(jqf -r '.user.login // empty' <<<"$pr_doc")" || return 1
@@ -48,7 +75,7 @@ pr_branch_ownership_status() {
   pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
   current_head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
   [[ "$current_head" == "$head" ]] || return 1
-  status="$(jqf -sr --argjson teammates "$teammates" --arg owner "$owner" --arg factory_email "$factory_email" --arg factory_login "$factory_login" --arg worker_email "$worker_email" '
+  status="$(jqf -sr --argjson teammates "$teammates" --argjson factory_aliases "$factory_aliases" --arg owner "$owner" --arg factory_email "$factory_email" --arg factory_login "$factory_login" '
     def commit_login:
       ((.login // "") | ascii_downcase) as $login
       | if $login != "" then $login else
@@ -56,7 +83,7 @@ pr_branch_ownership_status() {
         end;
     . as $commits
     | ([range(0; length) as $i | select(
-        (($commits[$i].email // "") | ascii_downcase) as $email | $email == $factory_email or ($worker_email != "" and $email == $worker_email)
+        (($commits[$i].email // "") | ascii_downcase) as $email | $email == $factory_email or (($factory_aliases | index($email)) != null)
         or ($factory_login != "" and ($commits[$i] | commit_login) == $factory_login)
       ) | $i] | last // -1) as $last_factory
     | [range($last_factory + 1; length) as $i | ($commits[$i] | commit_login)] as $later_logins
@@ -71,7 +98,8 @@ pr_branch_writer_gate() {
   local id="${1:-}" pr="${2:-}" expected="${3:-}" policy policy_hash result status head cache_key log_dir log_marker repo_hash pr_doc author live_owner owner teammates
   [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { say "branch ownership unavailable PR#${pr:-unknown}; branch write refused"; return 1; }
   [[ "$expected" =~ $SHA_RE ]] || expected=""
-  policy="$(pr_branch_ownership_policy)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
+  policy="$(pr_branch_ownership_policy "$ZF_AGENT_GIT_USER_NAME" "$ZF_AGENT_GIT_USER_EMAIL")" \
+    || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
   policy_hash="$(printf '%s\n' "$policy" | sha256sum | awk '{print $1}')" || return 1
   pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
   head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")"; author="$(jqf -r '.user.login // empty' <<<"$pr_doc")"; live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")"
@@ -91,7 +119,7 @@ pr_branch_writer_gate() {
     status="${PR_BRANCH_WRITER_CACHE[$cache_key]}"
   fi
   if [[ -z "${status:-}" ]]; then
-    result="$(pr_branch_ownership_status "$pr" "$expected" "$pr_doc")" || result=""
+    result="$(pr_branch_ownership_status "$pr" "$expected" "$ZF_AGENT_GIT_USER_NAME" "$ZF_AGENT_GIT_USER_EMAIL" "$pr_doc")" || result=""
     status="${result%%$'\t'*}"
     head="${result#*$'\t'}"
     [[ "$head" =~ $SHA_RE ]] || head="$expected"
