@@ -2,7 +2,7 @@ scheduler_log_lock() {
   local file="$1"
   [[ -z "${SCHEDULER_LOG_LOCK_FD:-}" ]] || return 1
   exec {SCHEDULER_LOG_LOCK_FD}>>"$file.lock" || return 1
-  flock -x "$SCHEDULER_LOG_LOCK_FD" || { exec {SCHEDULER_LOG_LOCK_FD}>&-; unset SCHEDULER_LOG_LOCK_FD; return 1; }
+  flock -x -w "${SCHEDULER_LOG_LOCK_WAIT_SECONDS:-60}" "$SCHEDULER_LOG_LOCK_FD" || { echo "scheduler log lock wait over ${SCHEDULER_LOG_LOCK_WAIT_SECONDS:-60}s: $file.lock" >&2; exec {SCHEDULER_LOG_LOCK_FD}>&-; unset SCHEDULER_LOG_LOCK_FD; return 1; }
 }
 scheduler_log_unlock() {
   [[ "${SCHEDULER_LOG_LOCK_FD:-}" =~ ^[0-9]+$ ]] || return 0
@@ -18,10 +18,11 @@ scheduler_log_append() {
   return "$status"
 }
 scheduler_log_tee() {
-  local file="$1" status=0
-  scheduler_log_lock "$file" || return 1
-  tee -a "$file" || status=$?
-  scheduler_log_unlock
+  local file="$1" line status=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    printf '%s\n' "$line" || status=$?
+    scheduler_log_append "$file" "$line" || status=$?
+  done
   return "$status"
 }
 scheduler_log_capture() {

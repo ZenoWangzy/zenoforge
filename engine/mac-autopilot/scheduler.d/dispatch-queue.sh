@@ -107,8 +107,11 @@ declare -gA DISPATCH_CAP_TRIED=() TICK_FOOTPRINT_CAP_TRIED=()
 # so the next change for that unit was judged "same gate" and never logged.
 declare -gA DISPATCH_WHY_TOUCHED=()
 dispatch_why() { # unit gate [detail]
-  [[ -n "${1:-}" && -n "${2:-}" && "${DISPATCH_WHY_LAST[$1]:-}" != "$2" ]] || return 0
-  DISPATCH_WHY_LAST[$1]="$2"; DISPATCH_WHY_TOUCHED[$1]="$2"; DISPATCH_WHY_DIRTY=true
+  local why_key="${2:-}"
+  [[ -n "${1:-}" && -n "${2:-}" ]] || return 0
+  [[ "$2" != footprint-error || -z "${3:-}" ]] || why_key+=" detail=$3"
+  [[ "${DISPATCH_WHY_LAST[$1]:-}" != "$why_key" ]] || return 0
+  DISPATCH_WHY_LAST[$1]="$why_key"; DISPATCH_WHY_TOUCHED[$1]="$why_key"; DISPATCH_WHY_DIRTY=true
   say "dispatch why unit=$1 gate=$2${3:+ detail=$3}"
   if declare -F factory_dispatch_record_gate >/dev/null; then
     factory_dispatch_record_gate "$1" "$2" || say "factory dispatch event append failed unit=$1 gate=$2"
