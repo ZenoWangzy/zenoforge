@@ -726,7 +726,7 @@ coord_on_expire() { # claim JSON; called under that ticket's claim lock
     # An archived unit has no footprint left to clear; its expired claim must still be freed.
     [[ -z "$(unit_field "$unit" .id)" ]] || set_unit "$unit" '.footprint=[]' || return 1
     TICK_ACTIVE_FOOTPRINTS_VALID=false
-    unset "TICK_FOOTPRINT_CACHE[$unit]" "TICK_CHECK_SCOPE_SOURCE[$unit]" "TICK_CHECK_SCOPE[$unit]"
+    unset 'TICK_FOOTPRINT_CACHE[$unit]' 'TICK_CHECK_SCOPE_SOURCE[$unit]' 'TICK_CHECK_SCOPE[$unit]'
   fi
   LIVE_WORKER_CACHE_UNTIL=0
   say "claim expired unit=$unit type=$type footprint=$([[ "$type" == implement || "$type" == repair ]] && echo released || echo none)"

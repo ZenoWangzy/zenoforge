@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  arraySubscriptFailures,
   entryCheckFailures,
   exactSecondFailures,
   formatLintRefusal,
@@ -607,6 +608,58 @@ test('exact-second grep on an elapsed-seconds message fails; a regex over [0-9]+
 
 test('a deleted changed test file is skipped instead of failing the lint', () => {
   assert.deepEqual(exactSecondFailures(['engine/gone.test.sh'], () => { throw new Error('missing'); }), []);
+});
+
+test('bash builtins cannot receive an unquoted dynamic array subscript', () => {
+  const sources = {
+    'engine/a.sh': [
+      'unset "A[$k]"',
+      'unset -v "A[$k]"',
+      'printf -v "A[$k]" %s v',
+      'read -r "A[$k]"',
+      'read -r -u 3 "A[$k]"',
+      'test -v "A[$k]"',
+      '[ -v "A[$k]" ]',
+      'declare -n ref="A[$k]"',
+      'local -n ref="A[$k]"',
+      'typeset -n ref="A[$k]"',
+      'unset A[$k]',
+      "unset 'A[$k]'",
+      'echo "${A[$k]+x}"',
+      'A[$k]=v',
+      '[[ -v A[$k] ]]',
+      '(( A[$k]++ ))',
+      'unset "A[fixed]"',
+      '# unset "A[$k]"',
+      'read -r -p "A[$k]" name',
+      'declare value="A[$k]"',
+      'printf \'%s\' -v "A[$k]"',
+      'value=$(unset "A[$k]")',
+      'value=`unset "A[$k]"`',
+      'value=$(printf \')\'); unset "A[$k]"',
+      'unset "A[${k}]"',
+      'unset <(printf x) "A[$k]"',
+    ].join('\n'),
+    'engine/a.test.sh': 'unset "A[$k]"\n',
+  };
+
+  assert.deepEqual(
+    arraySubscriptFailures(Object.keys(sources), (file) => sources[file]),
+    [...Array.from({ length: 11 }, (_, index) => `engine/a.sh:${index + 1}`), 'engine/a.sh:22', 'engine/a.sh:23', 'engine/a.sh:24', 'engine/a.sh:25', 'engine/a.sh:26'],
+  );
+});
+
+test('the landing lint applies to changed engine shell files', () => {
+  const fixture = lintRepoFixture({ headFiles: { 'engine/subscript.sh': 'unset "A[$k]"\n' } });
+  const lines = [];
+  try {
+    runLessonLints({ ...fixture, log: (line) => lines.push(line) });
+    assert.ok(lines.some((line) => line.includes('incident_class=bash-double-expanded-array-subscript verdict=fail')
+      && line.includes('found="engine/subscript.sh:1"')
+      && line.includes("unset 'A[$k]'")));
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test('every registered lesson lint names its alternative and documentation when it refuses', () => {
