@@ -949,7 +949,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
     if [[ "$TICK_ACTIVE_FOOTPRINTS_VALID" == true ]]; then
       TICK_ACTIVE_FOOTPRINTS="$(printf '%s\n' "$TICK_ACTIVE_FOOTPRINTS" "$footprint" | jqf -cs --arg id "$1" \
         '.[0] as $active | .[1] as $footprint | ($active | map(select(.id != $id))) + [{id:$id,footprint:$footprint}]')" \
-        && footprint_merge_changed_owners || :
+        && { footprint_merge_changed_owners || :; footprint_active_local_rows_add "$1" "$2" "$unit_json" "$footprint" "${10:-$ROOT}" || :; } || :
     fi
   fi
   local extra=""
