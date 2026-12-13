@@ -716,7 +716,7 @@ footprint_room() { # unit type; report checks that materially delay dispatch
   elif (( rc != 0 )); then dispatch_why "$1" footprint-wait; fi
   if [[ "$cap_candidate" == true && "$footprint_error" != true ]]; then (( TICK_FOOTPRINT_CAP_SEEN += 1 )); fi
   if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "$footprint_error" == true ]]; then
-    TICK_FOOTPRINT_CAP_ERRORS=$((${TICK_FOOTPRINT_CAP_ERRORS:-0} + 1))
+    TICK_FOOTPRINT_CAP_ERRORS=$((TICK_FOOTPRINT_CAP_ERRORS + 1))
     if (( TICK_FOOTPRINT_CAP_ERRORS >= TICK_FOOTPRINT_CAP )); then
       say "dispatch walk stopped at cap $TICK_FOOTPRINT_CAP footprint errors: units from $1 wait for the next refill"
       dispatch_skip footprint-cap; TICK_FOOTPRINT_CAP_HIT=true
