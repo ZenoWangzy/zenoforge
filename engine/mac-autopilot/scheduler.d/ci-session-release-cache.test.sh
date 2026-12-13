@@ -45,6 +45,7 @@ set_unit() { printf '%s\n' "$*" >> "$fixture/writes"; }
 say() { printf '%s\n' "$*" >> "$fixture/decisions"; }
 hist() { printf 'history'; }
 
+source "$here/scheduler.d/tick-census.sh"
 source "$here/scheduler.d/ci-status.sh"
 slow_call_yield() { SESSION_RELEASE_PRS="$SESSION_RELEASE_PRS"; }
 release_session_pr_units
