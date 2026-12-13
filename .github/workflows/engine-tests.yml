@@ -227,6 +227,7 @@ jobs:
           SHARD_COUNT: ${{ needs.select.outputs.shard_count }}
           SELECTED_SUITES: ${{ needs.select.outputs.suites }}
           FULL_SUITE_RUN: ${{ needs.select.outputs.full_suite }}
+          ZF_DASHBOARD_SKIP_VISUAL: '1'
         run: |
           if [[ "$EVENT_NAME" != workflow_dispatch && "$FULL_SUITE_RUN" != true ]]; then
             suite_file="$RUNNER_TEMP/engine-suites.txt"
@@ -252,6 +253,34 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
+  dashboard-visual:
+    needs: select
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (needs.select.outputs.full_suite == 'true' || needs.select.outputs.suites != '[]') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)) ) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+        with:
+          chrome-version: 155.0.8059.84
+          install-dependencies: true
+      - name: Run dashboard visual fixture
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          ZF_DASHBOARD_SCREENSHOT_DIR: ${{ runner.temp }}/zf-dashboard-screenshots
+        run: node --test engine/mac-autopilot/dashboard-visual.test.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-overview-screenshots
+          path: ${{ runner.temp }}/zf-dashboard-screenshots/*.png
+          if-no-files-found: ignore
   tighten-ratchet-baselines:
     needs: suites
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}

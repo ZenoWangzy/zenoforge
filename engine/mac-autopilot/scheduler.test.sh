@@ -10,6 +10,7 @@ set -E
 trap 'printf "not ok - scheduler.test.sh line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+dashboard_data() { python3 "$script_dir/dashboard-test-data.py" "$1"; }
 repo_root="$(cd "$script_dir/../.." && pwd -P)"
 scheduler="$script_dir/scheduler.sh"
 merge_lane="$script_dir/scheduler.d/merge-lane.sh"
@@ -497,7 +498,7 @@ with open(cache_path, "w", encoding="utf-8") as output:
     json.dump({"version": 2, "files": files}, output)
 PY
 PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
-dashboard_data="$(sed 's/^window.DASH=//; s/;$//' "$A/dashboard.data.js")"
+dashboard_data="$(dashboard_data "$A/dashboard.data.js")"
 # 看板的 CI 现状与控制旋钮：没有 GitHub 数据时数值为空（显示"无数据"），不报错；旋钮列出当前值。
 # 60ba960cf 起 CI 现状按 runner 池展示（wip_limit 与 ci_wip 旋钮已删，名额由 runner 算出）。
 jq -e '(.ci_live.values | has("runners_online") and has("queued_runs") and has("wip_waiting"))
@@ -547,7 +548,7 @@ cp "$A/config.json" "$fixture/config.with-pricing.json"
 jq 'del(.pricing)' "$A/config.json" > "$A/config.without-pricing.json"
 mv "$A/config.without-pricing.json" "$A/config.json"
 PATH="$fixture/bin:$PATH" TZ=Etc/GMT+12 python3 "$script_dir/gen_dashboard.py"
-dashboard_fallback="$(sed 's/^window.DASH=//; s/;$//' "$A/dashboard.data.js")"
+dashboard_fallback="$(dashboard_data "$A/dashboard.data.js")"
 jq -e '.cost.today.dollars > 1.8199 and .cost.today.dollars < 1.8201
   and .cost.yesterday.dollars > 14.7999 and .cost.yesterday.dollars < 14.8001
   and (.cost.pricing_note | contains("混合模型 session"))' \
@@ -578,7 +579,7 @@ cat > "$A/units.json" <<'JSON'
  {"id":"pr-k","stage":"closed","history":[]}]}
 JSON
 DEPLOYMENT_FIXTURE="$journey_deployment_fixture" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
-sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -e '(.units[0].journey | .status == "awaiting-release" and .age_min == 300 and .split_min == {work:120, ready:120, supervisor:60} and .rounds == 0) and .units[1].journey.status == "closed"' >/dev/null \
+dashboard_data "$override_output" | jq -e '(.units[0].journey | .status == "awaiting-release" and .age_min == 300 and .split_min == {work:120, ready:120, supervisor:60} and .rounds == 0) and .units[1].journey.status == "closed"' >/dev/null \
   || { echo 'not ok - scheduler.test.sh: unit journey split/status wrong' >&2; exit 1; }
 # 上线按改动碰到的镜像判：example 改动在 example 镜像发布前不算上线，哪怕别的镜像已发布到更新的提交
 rel="$fixture/rel-repo"; mkdir -p "$rel/packages/example-pack/src" "$rel/packages/example-admin/src"
@@ -614,14 +615,14 @@ cat > "$A/units.json" <<JSON
  {"id":"pr-wait","pr":4,"stage":"blocked-external","blocked_on":9,"history":[]},{"id":"pr-sup","pr":5,"stage":"supervisor-review","history":[]}]}
 JSON
 DEPLOYMENT_FIXTURE="$deployment_fixture" MAC_AUTOPILOT_ROOT="$rel" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
-sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -e '([.units[] | select(.stage == "merged") | .journey.status] == ["release-unknown","release-unknown"]) and .front.release.prod_sha == null' >/dev/null \
-  || { echo "not ok - scheduler.test.sh: unreadable deployment state was not unknown ($(sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -c '{units: [.units[] | select(.stage == "merged") | .journey.status], prod_sha: .front.release.prod_sha}'))" >&2; exit 1; }
+dashboard_data "$override_output" | jq -e '([.units[] | select(.stage == "merged") | .journey.status] == ["release-unknown","release-unknown"]) and .front.release.prod_sha == null' >/dev/null \
+  || { echo "not ok - scheduler.test.sh: unreadable deployment state was not unknown ($(dashboard_data "$override_output" | jq -c '{units: [.units[] | select(.stage == "merged") | .journey.status], prod_sha: .front.release.prod_sha}'))" >&2; exit 1; }
 cat > "$deployment_fixture" <<JSON
 [{"id":1,"sha":"$rel_admin","payload":{"images":{"example-pack":"sha256:example","example-admin":"sha256:admin"},"image_shas":{"example-pack":"$rel_base","example-admin":"$rel_admin"}}}]
 JSON
 DEPLOYMENT_FIXTURE="$deployment_fixture" MAC_AUTOPILOT_ROOT="$rel" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
-sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -e '([.units[] | {(.id): .journey.status}] | add) == {"pr-example":"awaiting-release","pr-admin":"released","pr-wait":"blocked","pr-sup":"waiting"}' >/dev/null \
-  || { echo "not ok - scheduler.test.sh: release status ignores the touched image ($(sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -c '[.units[] | {(.id): .journey.status}]'))" >&2; exit 1; }
+dashboard_data "$override_output" | jq -e '([.units[] | {(.id): .journey.status}] | add) == {"pr-example":"awaiting-release","pr-admin":"released","pr-wait":"blocked","pr-sup":"waiting"}' >/dev/null \
+  || { echo "not ok - scheduler.test.sh: release status ignores the touched image ($(dashboard_data "$override_output" | jq -c '[.units[] | {(.id): .journey.status}]'))" >&2; exit 1; }
 printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/bin/ssh"
 mv "$fixture/units.saved.json" "$A/units.json"
 grep -Fq '(u.journey||{}).status)).length' "$script_dir/dashboard.html" || { echo 'not ok - scheduler.test.sh: in-flight card counts closed/done units' >&2; exit 1; }

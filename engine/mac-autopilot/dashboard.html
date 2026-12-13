@@ -470,6 +470,51 @@
   .lwc.w-bad .lw-t { color:var(--bad-ink); }
   @media (max-width:900px) { .pb { grid-template-columns:10px minmax(0,1fr) auto auto; row-gap:2px; } .pb .ad { grid-row:1; } .pb-n { grid-row:1; grid-column:2; } .pb-v { grid-row:1; grid-column:3; } .pb-a { grid-row:1; grid-column:4; } .pb-w { grid-row:2; grid-column:2 / -1; } .pb-r { grid-row:3; grid-column:2 / -1; } .hks { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   .a-t { position:relative; height:8px; border-radius:2px; overflow:hidden; background:var(--sunk); } .a-t i { position:absolute; top:0; bottom:0; } .a-t i.z-ok { background:var(--ok-bg); } .a-t i.z-warn { background:var(--warn-bg); } .a-t i.z-bad { background:var(--bad-zone); } .a-t b { position:absolute; top:-1px; bottom:-1px; width:2px; background:var(--ink); }
+  .overview { display:grid; gap:12px; }
+  .overview-status { display:flex; align-items:center; gap:10px; min-height:48px; padding:10px 14px; border:0.5px solid var(--hairline); border-radius:8px; background:var(--surface); color:var(--ink); }
+  .overview-status.s-bad { border-color:var(--bad); background:var(--bad-bg); color:var(--bad-ink); }
+  .overview-status.s-warn, .overview-status.s-partial { border-color:var(--warn); background:var(--warn-bg); color:var(--warn-ink); }
+  .overview-status.s-ok { border-color:var(--ok); background:var(--ok-bg); color:var(--ok-ink); }
+  .overview-status.s-paused, .overview-status.s-none { color:var(--none-ink); }
+  .overview-status b { color:inherit; font-size:18px; }
+  .overview-status small { margin-left:auto; color:var(--steel); font-size:12px; }
+  .dot.s-partial { background:var(--warn); }
+  .dot.s-paused, .dot.s-none { background:var(--none-ink); }
+  .attention-list { display:grid; gap:6px; }
+  .attention-row { display:grid; grid-template-columns:8px minmax(0,1fr) auto; align-items:center; gap:10px; min-height:42px; width:100%; padding:7px 10px; border:0.5px solid var(--hairline); border-radius:6px; background:var(--surface); text-align:left; cursor:pointer; }
+  .attention-row:hover { border-color:var(--hairline-strong); background:var(--soft); }
+  .attention-row .ad { width:8px; height:8px; border-radius:50%; background:var(--s); }
+  .attention-row .attention-copy { min-width:0; }
+  .attention-row b { display:block; overflow:hidden; color:var(--ink); text-overflow:ellipsis; white-space:nowrap; }
+  .attention-row small { display:block; color:var(--steel); font-size:12px; }
+  .attention-row .attention-action { color:var(--link); font-size:12px; white-space:nowrap; }
+  .signal-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  .signal-card { display:grid; grid-template-columns:minmax(0,1fr) 112px; gap:4px 12px; align-content:start; min-height:142px; padding:12px 14px; border:0.5px solid var(--hairline); border-radius:8px; background:var(--surface); color:inherit; text-align:left; cursor:pointer; }
+  .signal-card:hover { border-color:var(--hairline-strong); }
+  .signal-card.s-bad { border-color:var(--bad); background:var(--bad-bg); }
+  .signal-card.s-warn { border-color:var(--warn); background:var(--warn-bg); }
+  .signal-title { grid-column:1 / -1; overflow:hidden; color:var(--steel); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+  .signal-value { align-self:center; color:var(--ink); font-size:27px; font-weight:650; letter-spacing:-.03em; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .signal-value small { margin-left:4px; color:var(--stone); font-size:12px; font-weight:500; letter-spacing:0; }
+  .signal-trend { align-self:center; min-width:0; text-align:right; }
+  .signal-spark { display:block; width:100%; height:34px; }
+  .signal-spark path { fill:none; stroke:var(--primary); stroke-width:2; vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round; }
+  .signal-spark circle { fill:var(--primary); }
+  .signal-trend-label { display:block; overflow:hidden; color:var(--steel); font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+  .signal-context { grid-column:1 / -1; display:flex; justify-content:space-between; gap:8px; padding-top:5px; border-top:0.5px solid var(--hairline-soft); color:var(--steel); font-size:11px; }
+  .signal-context span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .signal-reference-extra { grid-column:1 / -1; overflow:hidden; color:var(--stone); font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+  .repositories { display:grid; gap:12px; }
+  .detail-loading { padding:24px; border:0.5px solid var(--hairline); border-radius:8px; background:var(--surface); color:var(--steel); }
+  @media (max-width:900px) {
+    .signal-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .signal-card { grid-template-columns:minmax(0,1fr) 76px; gap:3px 6px; min-height:120px; padding:9px; }
+    .signal-value { font-size:22px; }
+    .signal-trend { display:contents; }
+    .signal-spark { grid-column:2; width:76px; height:28px; }
+    .signal-trend-label { grid-column:1 / -1; font-size:9px; text-align:right; }
+    .signal-context { font-size:10px; }
+  }
 </style>
 </head>
 <body>
@@ -612,12 +657,12 @@ const repoPanels = D => (D.repo_sections||[]).map(r => {
 }).join("");
 const targetRuntimePanels = D => {
   const sections = (D.target_sections||[]).map(target => {
-    const health = target.health || {}, metrics = health.metrics || [], hasUnits = Array.isArray(target.units), hasWorkers = Array.isArray(target.workers), units = hasUnits ? target.units : [], workers = hasWorkers ? target.workers : [], pause = target.pause || {}, delivery = target.delivery || null, release = target.release || target.release_train || null, lanes = delivery && Array.isArray(delivery.merge_lanes) ? delivery.merge_lanes : [];
+    const health = target.health || {}, metrics = health.metrics || [], hasUnits = Array.isArray(target.units), hasWorkers = Array.isArray(target.workers), units = hasUnits ? target.units : [], rawWorkers = hasWorkers ? target.workers : [], workerKey = worker => String(worker.key || worker.unit || worker.id || "worker").trim().toLowerCase(), workers = [...new Map(rawWorkers.map(worker => [workerKey(worker), worker])).values()], pause = target.pause || {}, delivery = target.delivery || null, release = target.release || target.release_train || null, lanes = delivery && Array.isArray(delivery.merge_lanes) ? delivery.merge_lanes : [];
     const pauseText = pause.paused === true ? `暂停自 ${esc(pause.since || "时间未知")}` : pause.paused === false ? "运行中" : "暂停状态 无";
     const pauseChip = stChip(pause.paused === true ? "warn" : pause.paused === false ? "ok" : "none", pauseText);
     const metricRows = !target.health ? emptyMsg("无") : metrics.length ? `<div class="buls">${metrics.map(bNode).join("")}</div>` : emptyMsg("尚无评分");
     const unitRows = !hasUnits ? emptyMsg("无") : units.length ? `<div class="issue-chips">${units.map(unit => `<span class="tag">${esc(unit.title || unit.id || "unit")}</span>`).join("")}</div>` : emptyMsg("没有工作单");
-    const workerRows = !hasWorkers ? emptyMsg("无") : workers.length ? `<div class="issue-chips">${workers.map(worker => `<span class="tag" title="cwd repo: ${esc(worker.cwd_repo || worker.repo || "未知")}">${esc(worker.key || worker.unit || worker.id || "worker")}</span>`).join("")}</div>` : emptyMsg("没有员工");
+    const workerRows = !hasWorkers ? emptyMsg("无") : workers.length ? `<div class="issue-chips">${workers.map(worker => `<span class="tag" data-worker-key="${esc(workerKey(worker))}" title="cwd repo: ${esc(worker.cwd_repo || worker.repo || "未知")}">${esc(worker.key || worker.unit || worker.id || "worker")}</span>`).join("")}</div>` : emptyMsg("没有员工");
     const releaseRows = delivery
       ? `<div class="issue-chips"><span class="tag">engine pin ${esc(delivery.engine_pin || "无")}</span><span class="tag">今日 MERGED ${delivery.merged_today == null ? "无" : num(delivery.merged_today)}</span></div>${lanes.length ? `<div class="rows">${lanes.map(lane => `<div class="srow"><div class="nm">lane ${esc(lane.lane)}${lane.total ? "/"+esc(lane.total) : ""}</div><b>${esc(lane.at || "无")}</b><div class="sub">${esc(lane.detail || "无")}</div></div>`).join("")}</div>` : emptyMsg("无 merge lane 记录")}`
       : release && Object.keys(release).length
@@ -1529,7 +1574,7 @@ const pbRow = r => `<div class="pb s-${r.s}"${r.tip ? ` data-tip="${esc(r.tip)}"
 function hk(icon, label, vis, st, mod, tip, sub = "") {
   return `<button class="hk s-${st}" type="button" data-m="${mod}"${tip ? ` data-tip="${esc(tip)}"` : ""}><div class="hk-l">${ic(icon)}${esc(label)}</div>${vis}${sub ? `<div class="hk-s">${sub}</div>` : ""}</button>`;
 }
-function vOverview(D) {
+function vOverviewLegacy(D) {
   const f = freshness(D), STD = D.standards || {}, ms = nodeMetrics(D), S = D.summary || {}, T = D.totals || {}, F = FR(D), nowS = workerNowS(D);
   const {bad, warn} = metricStatusGroups(ms), rows = problems(D);
   const LWok = !!(D.live_workers && Array.isArray(D.live_workers.items)), LW = LWok ? D.live_workers.items : [], LWM = lwGrouped(LW), L = D.live_workers || {};
@@ -1598,6 +1643,37 @@ function vOverview(D) {
     ${tePanel}
     ${panel("health", "健康指标", (mrows ? mrows + (more > 0 ? `<div class="anom more" data-m="health">另有 ${more} 项</div>` : "") : emptyMsg("全部正常")), aside)}</div>`;
 }
+function vOverview(D) {
+  const O = D.overview;
+  if (!O || !Array.isArray(O.signals)) return vOverviewLegacy(D);
+  const stateLabels = {ok:"正常", warn:"需留意", bad:"异常", paused:"已暂停", partial:"部分数据", none:"无数据"};
+  const status = Object.prototype.hasOwnProperty.call(stateLabels, O.status) ? O.status : "none";
+  const generated = O.generated || D.generated;
+  const attention = (O.attention || []).slice(0, 3).map(row => {
+    const severity = row.severity === "bad" || row.severity === "warn" ? row.severity : "none";
+    return `<button class="attention-row" type="button" data-m="${esc(row.module || "health")}"><i class="ad s-${severity}"></i><span class="attention-copy"><b>${esc(row.label || "需要查看")}</b><small>${esc(row.detail || "")}</small></span><span class="attention-action">${esc(row.action || "查看")}</span></button>`;
+  }).join("") || `<div class="detail-loading">${status === "none" ? "暂无可用数据" : "目前没有需要处理的事项"}</div>`;
+  const modules = {merged:"release", workorders:"orders", ci:"ci", release:"release", psi:"host", budget:"cost"};
+  const cards = O.signals.slice(0, 6).map(signal => {
+    const value = signal.display == null || signal.display === "" ? "—" : String(signal.display);
+    const unit = signal.unit ? `<small>${esc(signal.unit)}</small>` : "";
+    const trend = signal.trend || {}, values = Array.isArray(trend.values) ? trend.values.filter(value => typeof value === "number" && Number.isFinite(value)) : [];
+    let visual = `<span class="signal-trend-label">暂无趋势</span>`;
+    if (trend.state === "ready" && values.length >= 2) {
+      const low = Math.min(...values), high = Math.max(...values), span = high - low || 1;
+      const points = values.map((point, index) => `${(index * 120 / (values.length - 1)).toFixed(1)},${(29 - (point - low) * 24 / span).toFixed(1)}`);
+      const last = points[points.length - 1].split(",");
+      visual = `<svg class="signal-spark" viewBox="0 0 120 34" role="img" aria-label="${esc(trend.window || signal.window || "")}"><path d="M${points.join(" L")}"></path><circle cx="${last[0]}" cy="${last[1]}" r="2.5"></circle></svg><span class="signal-trend-label">${esc(trend.window || "趋势")}</span>`;
+    }
+    const signalStatus = Object.prototype.hasOwnProperty.call(stateLabels, signal.status) ? signal.status : "none";
+    const supportingReference = signal.supporting_reference ? `<span class="signal-reference-extra">${esc(signal.supporting_reference)}</span>` : "";
+    return `<button class="signal-card s-${signalStatus}" type="button" data-m="${modules[signal.id] || "health"}"><span class="signal-title">${esc(signal.label || signal.id || "指标")}</span><span class="signal-value">${esc(value)}${unit}</span><span class="signal-trend">${visual}</span><span class="signal-context"><span>${esc(signal.reference || "目标 暂无")}</span><span>${esc(signal.window || "当前")}</span></span>${supportingReference}</button>`;
+  }).join("");
+  return `<section class="overview" aria-label="工厂总览"><div class="overview-status s-${status}"><span class="dot s-${status}"></span><b>${esc(O.status_label || stateLabels[status])}</b><small>${D.partial || O.partial ? "详情沿用上一份完整快照" : generated ? `更新于 ${esc(utc(generated))}` : "更新时间暂无"}</small></div><div class="attention-list" aria-label="需要关注">${attention}</div><div class="signal-grid">${cards}</div></section>`;
+}
+function vRepositories(D) {
+  return `<div class="repositories">${repoPanels(D)}${targetRuntimePanels(D)}</div>`;
+}
 function vReqs(D) { return `<div class="stack16">${founderPanel(D)}</div>`; }
 function sumReqs(D) { const R = D.founder_reqs;
   if (!R || R.error || !Array.isArray(R.items)) return {s:"bad", v:"—", l:"需求台账不可用"};
@@ -1605,9 +1681,10 @@ function sumReqs(D) { const R = D.founder_reqs;
   return {s: blocked ? "warn" : "ok", v: R.items.length, l: blocked ? `未完成，${blocked} 条有卡点` : "未完成需求"}; }
 function vRoi(D) { return `<div class="stack16">${D.issue_flow ? panel("arrow", "工单流动时间与效率", D.issue_flow_html || emptyMsg("工单流动数据不可用"), fetchedChip("工单流动", D.issue_flow.fetched_at, 900, !!D.issue_flow.source_error)) : ""}${roiLinePanel(D)}${archivePanel(D)}${trendPanel(D)}</div>`; }
 function sumRoi(D) { const F = D.factory, n = F && Array.isArray(F.archive) ? F.archive.length : null; return {s:"none", v: n==null ? "—" : n, l:"最近完成"}; }
-function sumOverview(D) { const f = freshness(D); return {s: f.display_s, v: f.age==null ? "—" : fDur(Math.round(f.age)), l: "数据新鲜度"}; }
+function sumOverview(D) { const overview = D.overview || {}; return {s: overview.status || "none", v: overview.status_label || "无数据", l: "工厂状态"}; }
 const MODULES = [
   {id:"overview", nm:"总览", en:"Overview", icon:"overview", render:vOverview, sum:sumOverview},
+  {id:"repositories", nm:"仓库与目标", en:"Repositories & targets", icon:"git", render:vRepositories, sum:D => ({s:"none", v:(D.target_sections||[]).length, l:"目标"})},
   {id:"reqs",     nm:"需求", en:"Founder requirements", icon:"layers", render:vReqs, sum:sumReqs},
   {id:"intake",   nm:"入口与分诊", en:"Intake & triage", icon:"intake", render:vIntake, sum:sumIntake},
   {id:"advisor",  nm:"顾问", en:"Advisor", icon:"advisor", render:vAdvisor, sum:sumAdvisor},
@@ -1671,30 +1748,80 @@ function plainTitles(D) {
   ((D.factory || {}).archive || []).forEach(o => fix(o, "task"));
   (D.units || []).forEach(o => fix(o, "title"));
 }
+let detailRevision = null, detailAssets = {}, detailPromises = new Map();
+const isDashboardManifest = data => !!(data && data.schema === 1 && data.resources && data.overview);
+const detailGroupsFor = id => id === "repositories" ? ["core", "repositories"] : id === "workers" || id === "orders" ? ["core", "work"] : ["core"];
+function dashboardViewData(manifest) {
+  if (!isDashboardManifest(manifest)) return manifest;
+  if (detailRevision !== manifest.revision) { detailRevision = manifest.revision; detailAssets = {}; detailPromises = new Map(); }
+  return Object.assign({}, manifest, ...Object.values(detailAssets));
+}
+async function loadDetailGroup(name, manifest) {
+  const reference = manifest.resources[name];
+  if (!reference || typeof reference.url !== "string") throw new Error(`看板详情资源缺失：${name}`);
+  const key = `${manifest.revision}:${name}`;
+  if (!detailPromises.has(key)) {
+    detailPromises.set(key, fetch(reference.url, {cache:"force-cache"}).then(response => {
+      if (!response.ok) throw new Error(`看板详情读取失败：${name}`);
+      return response.json();
+    }).then(asset => {
+      if (!asset || asset.resource !== name || asset.revision !== manifest.revision || !asset.data || typeof asset.data !== "object")
+        throw new Error(`看板详情版本不匹配：${name}`);
+      return asset.data;
+    }));
+  }
+  const values = await detailPromises.get(key);
+  if (window.DASH && window.DASH.revision === manifest.revision) detailAssets[name] = values;
+  return values;
+}
 function renderModule(id) {
-  if (window.DASH) plainTitles(window.DASH);
-  const D = window.DASH, m = MODULES.find(x => x.id===id) || MODULES[0];
+  const manifest = window.DASH, m = MODULES.find(x => x.id===id) || MODULES[0];
   const nav = document.getElementById("nav"), view = document.getElementById("view");
-  if (!D) {
+  if (!manifest) {
     nav.innerHTML = MODULES.map(x => `<button class="nv" type="button" data-m="${x.id}">${ic(x.icon)}<span class="nv-t">${esc(x.nm)}</span></button>`).join("");
     view.innerHTML = `<div class="unavail">${ic("bad")}<div><b style="color:inherit">数据不可用</b>，dashboard.data.js 尚未生成或无法解析<div class="sub">由 gen_dashboard.py 每拍写出；页面每 30 秒重试</div></div></div>`;
     return;
   }
-  // 导航分别显示不健康与警告数量，文案和总览状态 chip 保持一致。
-  const navStatusCounts = id => { const ms = id==="overview"||id==="health" ? nodeMetrics(D) : modMetrics(D, id), counts = metricStatusGroups(ms); return {bad: counts.bad.length, warn: counts.warn.length}; };
-  morph(nav, MODULES.map(x => { const a = navStatusCounts(x.id);
-    const labels = [a.bad ? metricStatusText("bad", a.bad) : "", a.warn ? metricStatusText("warn", a.warn) : ""].filter(Boolean);
-    const badges = [["bad", a.bad], ["warn", a.warn]].filter(([, n]) => n).map(([s, n]) => `<span class="nv-n s-${s}">${n}</span>`).join("");
-    return `<button class="nv ${x.id===m.id?"on":""}" type="button" data-m="${x.id}" title="${esc(labels.length ? x.nm + "，" + labels.join("，") : x.nm)}">${ic(x.icon)}<span class="nv-t">${esc(x.nm)}</span>${badges}</button>`; }).join(""));
+  const isManifest = isDashboardManifest(manifest), D = dashboardViewData(manifest);
+  if (!isManifest) plainTitles(D);
+  const navStatusCounts = moduleId => {
+    if (isManifest) return manifest.overview.nav_status_counts?.[moduleId] || {bad:0, warn:0};
+    const metrics = moduleId === "overview" || moduleId === "health" ? nodeMetrics(D) : modMetrics(D, moduleId);
+    const counts = metricStatusGroups(metrics);
+    return {bad:counts.bad.length, warn:counts.warn.length};
+  };
+  morph(nav, MODULES.map(x => {
+    const counts = navStatusCounts(x.id), labels = [counts.bad ? metricStatusText("bad", counts.bad) : "", counts.warn ? metricStatusText("warn", counts.warn) : ""].filter(Boolean);
+    const badges = [["bad", counts.bad], ["warn", counts.warn]].filter(([, count]) => count).map(([state, count]) => `<span class="nv-n s-${state}">${count}</span>`).join("");
+    return `<button class="nv ${x.id===m.id?"on":""}" type="button" data-m="${x.id}" title="${esc(labels.length ? x.nm + "，" + labels.join("，") : x.nm)}">${ic(x.icon)}<span class="nv-t">${esc(x.nm)}</span>${badges}</button>`;
+  }).join(""));
   morph(document.getElementById("title"), `${ic(m.icon)}${esc(m.nm)}<small>${esc(m.en)}</small>`);
-  const STD = D.standards || {}, f = freshness(D), sample = scorecardFreshness(D, STD);
-  const sampleStatus = sample.age==null ? "none" : sample.stale ? "bad" : "ok";
-  const sampleLabel = sample.age==null ? "健康评分暂无样本" : sample.stale ? "健康评分已过期" : `健康评分 ${fDur(Math.round(sample.age))}前`;
-  const commit = (D.engine_live||{}).pin ? String(D.engine_live.pin).slice(0,12) : "未知";
-  const pauses = D.pipeline_pauses || {}, targetPause = pauses.target_line, factoryPause = pauses.zenoforge_factory || (Object.prototype.hasOwnProperty.call(STD,"paused") ? {paused:!!STD.paused,...(STD.paused||{})} : null);
-  const pauseLabel = (name,state) => !state || state.paused==null ? `${name}状态未知` : state.paused ? `${name}暂停，${state.since?utc(state.since):"时间未知"}，${state.reason||"原因未知"}` : `${name}运行中`, pauseStatus = state => !state || state.paused==null ? "none" : state.paused ? "warn" : "ok";
-  const targetLabel = pauseLabel("Target line",targetPause), factoryLabel = pauseLabel("Zenoforge 工厂",factoryPause), targetStatus = pauseStatus(targetPause), factoryStatus = pauseStatus(factoryPause);
-  morph(document.getElementById("fresh"), `<span class="chip s-${f.display_s}" data-tip="看板数据生成于 ${esc(utc(D.generated))}\n每 30 秒自动刷新">${ic(f.display_s==="ok"?"clock":f.display_s)}${D.partial?"部分数据 · ":""}${f.age==null?"—":fDur(Math.round(f.age))+"前"}</span><span class="chip s-${sampleStatus}" data-tip="评分采样于 ${esc(utc(sample.sampledAt))}，每个调度拍采样">${ic(sampleStatus==="ok"?"clock":sampleStatus)}${sampleLabel}${sample.sampledAt?`，${esc(utc(sample.sampledAt))}`:""}</span><span class="sub" data-tip="engine-live 读取于 ${esc(utc((D.engine_live||{}).fetched_at))}">运行版本 <code>${esc(commit)}</code></span><span class="chip s-${targetStatus}" data-tip="状态读取于 ${esc(utc(targetPause&&targetPause.fetched_at))}">${esc(targetLabel)}</span><span class="chip s-${factoryStatus}" data-tip="状态读取于 ${esc(utc(factoryPause&&factoryPause.fetched_at))}">${esc(factoryLabel)}</span>`);
+  if (isManifest && m.id === "overview") {
+    morph(document.getElementById("fresh"), "");
+  } else {
+    const STD = D.standards || {}, f = freshness(D), sample = scorecardFreshness(D, STD);
+    const sampleStatus = sample.age==null ? "none" : sample.stale ? "bad" : "ok";
+    const sampleLabel = sample.age==null ? "健康评分暂无样本" : sample.stale ? "健康评分已过期" : `健康评分 ${fDur(Math.round(sample.age))}前`;
+    const commit = (D.engine_live||{}).pin ? String(D.engine_live.pin).slice(0,12) : "未知";
+    const pauses = D.pipeline_pauses || {}, targetPause = pauses.target_line, factoryPause = pauses.zenoforge_factory || (Object.prototype.hasOwnProperty.call(STD,"paused") ? {paused:!!STD.paused,...(STD.paused||{})} : null);
+    const pauseLabel = (name,state) => !state || state.paused==null ? `${name}状态未知` : state.paused ? `${name}暂停，${state.since?utc(state.since):"时间未知"}，${state.reason||"原因未知"}` : `${name}运行中`, pauseStatus = state => !state || state.paused==null ? "none" : state.paused ? "warn" : "ok";
+    const targetLabel = pauseLabel("Target line",targetPause), factoryLabel = pauseLabel("Zenoforge 工厂",factoryPause), targetStatus = pauseStatus(targetPause), factoryStatus = pauseStatus(factoryPause);
+    morph(document.getElementById("fresh"), `<span class="chip s-${f.display_s}" data-tip="看板数据生成于 ${esc(utc(D.generated))}\n每 30 秒自动刷新">${ic(f.display_s==="ok"?"clock":f.display_s)}${D.partial?"部分数据 · ":""}${f.age==null?"—":fDur(Math.round(f.age))+"前"}</span><span class="chip s-${sampleStatus}" data-tip="评分采样于 ${esc(utc(sample.sampledAt))}，每个调度拍采样">${ic(sampleStatus==="ok"?"clock":sampleStatus)}${sampleLabel}${sample.sampledAt?`，${esc(utc(sample.sampledAt))}`:""}</span><span class="sub" data-tip="engine-live 读取于 ${esc(utc((D.engine_live||{}).fetched_at))}">运行版本 <code>${esc(commit)}</code></span><span class="chip s-${targetStatus}" data-tip="状态读取于 ${esc(utc(targetPause&&targetPause.fetched_at))}">${esc(targetLabel)}</span><span class="chip s-${factoryStatus}" data-tip="状态读取于 ${esc(utc(factoryPause&&factoryPause.fetched_at))}">${esc(factoryLabel)}</span>`);
+  }
+  if (isManifest && m.id !== "overview") {
+    const groups = detailGroupsFor(m.id), missing = groups.filter(group => !detailAssets[group]);
+    if (missing.length) {
+      view.innerHTML = `<div class="detail-loading">正在读取${esc(m.nm)}详情…</div>`;
+      Promise.all(missing.map(group => loadDetailGroup(group, manifest))).then(() => {
+        if (current === m.id && window.DASH && window.DASH.revision === manifest.revision) renderModule(m.id);
+      }).catch(error => {
+        if (current === m.id && window.DASH && window.DASH.revision === manifest.revision)
+          view.innerHTML = `<div class="unavail">${ic("bad")}<div><b style="color:inherit">详情数据不可用</b><div class="sub">${esc(error && error.message || error)}</div></div></div>`;
+      });
+      document.title = `${m.nm}，Zenoforge`;
+      return;
+    }
+  }
   try { morph(view, m.render(D)); }
   catch (e) { view.innerHTML = `<div class="unavail">${ic("bad")}<div><b style="color:inherit">此模块渲染出错</b><div class="sub">${esc(e && e.stack || e)}</div></div></div>`; }
   document.title = `${m.nm}，Zenoforge`;

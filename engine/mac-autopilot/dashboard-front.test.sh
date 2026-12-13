@@ -5,6 +5,8 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+dashboard_data() { python3 "$script_dir/dashboard-test-data.py" "$1"; }
+dashboard_manifest() { sed 's/^window.DASH=//; s/;$//' "$1"; }
 fail() { echo "dashboard-front.test.sh: $*" >&2; exit 1; }
 f="$test_env_root/front"; root="$f/repo"; sup="$root/.scratch-supervisor"; a="$sup/autopi"
 export LUNA_WORKER_SLICE_DIR="$f/workers.slice" LUNA_SLOTS="$f/luna-slots"
@@ -183,7 +185,7 @@ chmod +x "$f/bin/gh" "$f/bin/ssh" "$f/bin/systemctl"
 export FAKE_GH_LOG="$f/gh.log" FAKE_GRAPHQL="$f/graphql.json" FAKE_GRAPHQL_PAGE2="$f/graphql-page2.json" FAKE_READY_ISSUES="$f/ready-issues.json"; : > "$FAKE_GH_LOG"
 export FAKE_OBSERVED_SHA="$deployed" FAKE_OBSERVED_IMAGE=sha256:observed
 export PATH="$f/bin:$PATH"
-front() { sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -c '.front'; }
+front() { dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -c '.front'; }
 run() { ZF_ENGINE_DIR="$root/engine" ZF_CI_SUITES_LANE=lane-x python3 "$script_dir/gen_dashboard.py"; }
 
 scorecard_sampled_at="$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
@@ -204,10 +206,17 @@ jq -n --arg tick "$(iso now)" --arg stale_created "$(iso '-8 minutes')" --arg st
 
 # 1. 全部可用：阶段计数 / 滞留 / 顾问 / triage / 发布；每个数字都有标准和状态
 mkfifo "$sup/unrelated.worker.log"
+build_started_ns="$(date +%s%N)"
+build_rc=0
 ZF_ENGINE_DIR="$root/engine" ZF_CI_SUITES_LANE=lane-x timeout 60 python3 "$script_dir/gen_dashboard.py" \
-  || fail 'an unrelated worker log blocked dashboard generation'
+  || build_rc=$?
+build_elapsed_ms=$(( ($(date +%s%N) - build_started_ns) / 1000000 ))
+printf 'DASHBOARD_BUILD_RESULT rc=%s duration_ms=%s\n' "$build_rc" "$build_elapsed_ms"
+[[ "$build_rc" == 0 ]] || fail 'an unrelated worker log blocked dashboard generation'
 unlink "$sup/unrelated.worker.log"
 cp "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" "$f/partial-out.js"
+dashboard_data "$f/partial-out.js" > "$f/partial-before.json"
+previous_unit_title="$(jq -r '.units[0].title' "$f/partial-before.json")"
 cp "$a/units.json" "$f/units-before-timeout.json"
 jq '.units[0].title = "updated during timed run"' "$a/units.json" > "$f/units-during-timeout.json"
 cp "$f/units-during-timeout.json" "$a/units.json"
@@ -221,26 +230,28 @@ AUTOPI_DASHBOARD_BUDGET_SECONDS=5 MAC_AUTOPILOT_DASHBOARD_OUTPUT="$f/partial-fir
 unlink "$sup/impl-1.worker.log"
 cp "$f/units-before-timeout.json" "$a/units.json"
 [[ "$rc" == 124 && "$fresh_rc" == 124 ]] || fail "budgeted dashboard returned $rc / $fresh_rc"
-sed 's/^window.DASH=//; s/;$//' "$f/partial-out.js" | jq -e \
-  '.partial == true and any(.units[]; .id == "pr-1" and .title == "updated during timed run") and (.front.stages | type) == "array"' >/dev/null \
-  || fail 'budgeted dashboard did not preserve completed and previously available sections'
-sed 's/^window.DASH=//; s/;$//' "$f/partial-first.js" | jq -e \
-  '.partial == true and any(.units[]; .id == "pr-1" and .title == "updated during timed run")' >/dev/null \
+dashboard_data "$f/partial-out.js" | jq -e --arg title "$previous_unit_title" \
+  'any(.units[]; .id == "pr-1" and .title == $title) and (.front.stages | type) == "array"' >/dev/null \
+  && dashboard_manifest "$f/partial-out.js" | jq -e '.partial == true and .overview.status == "partial"' >/dev/null \
+  || fail 'budgeted dashboard did not preserve its previous complete detail assets'
+dashboard_data "$f/partial-first.js" | jq -e \
+  'any(.units[]; .id == "pr-1" and .title == "updated during timed run")' >/dev/null \
+  && dashboard_manifest "$f/partial-first.js" | jq -e '.partial == true and .overview.status == "partial"' >/dev/null \
   || fail 'budgeted dashboard did not create a first partial page'
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard did not make one keyed runner read'
 run
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard refetched runners before the shared five-minute TTL'
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
   jq -e '.ci_live.values.queued_runs == 1' >/dev/null \
   || fail 'queued run count included an expired entry or a run whose authoritative state is completed'
 grep -Fxq 'run-view:101' "$FAKE_GH_LOG" || fail 'dashboard did not reconcile the stale queued entry with run detail'
 grep -Fxq 'run-view:102' "$FAKE_GH_LOG" || fail 'dashboard did not count a live queued run confirmed by run detail'
 ! grep -Fxq 'run-view:103' "$FAKE_GH_LOG" || fail 'dashboard fetched an expired queued entry'
 out="$(front)"
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
   jq -e '.ci_live.pools.PR.total == 2 and .ci_live.pools.PR.online == 2' >/dev/null \
   || fail 'dashboard did not count the configured suites runner in the PR pool'
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   '.front.github.fetched_at as $front_fetched_at
    | .front.fetched_at == $front_fetched_at
    and (.repo_sections | length == 1 and .[0].fetched_at == $front_fetched_at and .[0].factory_live != null)
@@ -254,12 +265,12 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
    and (.release_train.fetched_at | type) == "string"
    and (.standards.fetched_at | type) == "string"' >/dev/null \
   || fail 'panel fetch times were missing or did not match their source reads'
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
   jq -e '.founder_reqs.items | any(.[]; .issue == 555 and .text == "config override wording" and .from_ruling == true)' \
   >/dev/null || fail 'dashboard rulings reader did not use target config'
 jq -e --arg sha "$deployed" '.[0].sha == $sha and .[0].payload.images["example-admin"] == "sha256:observed"' "$FAKE_DEPLOYMENTS" >/dev/null \
   || fail 'dashboard fixture has no production Deployment record'
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg sid "$partial_session_id" \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg sid "$partial_session_id" \
   '.cost.budget_status=="partial" and .cost.budget_incomplete_sessions==[$sid] and .summary.real_daily_tokens==3600' >/dev/null \
   || fail 'partial daily usage or incomplete sessions did not reach dashboard data'
 [[ ! -e "$a/deployed.json" ]] || fail 'dashboard recreated host-local deployed.json'
@@ -355,8 +366,8 @@ while IFS= read -r id; do
   grep -Fq "\`$key" "$health_doc" || fail "NODE-HEALTH.md lacks front standard $id"
 done < <(jq -r '.standards | keys[]' <<<"$out")
 # 整个看板数据仍是完整的
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units | length == 9' >/dev/null || fail "dashboard lost its units"
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units | length == 9' >/dev/null || fail "dashboard lost its units"
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   --arg sampled_at "$scorecard_sampled_at" --arg pause_since "$pause_since" \
   '.standards.generated_at == $sampled_at and .standards.source_commit == "a1b2c3d4e5f6"
    and .standards.paused.reason == "marker in ZF_FACTORY_HOME"
@@ -369,7 +380,8 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
    and .repo_sections[0].factory_live.merge_lane_today == []
    and (.pipeline_pauses.target_line.fetched_at | type) == "string"' >/dev/null \
   || fail 'dashboard did not report the independent current target and Zenoforge pause states'
-node - "$script_dir/dashboard.html" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" <<'JS' || fail 'dashboard pause chips did not render the independent target and factory fixtures'
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" > "$f/dashboard-pause.json"
+node - "$script_dir/dashboard.html" "$f/dashboard-pause.json" <<'JS' || fail 'dashboard pause chips did not render the independent target and factory fixtures'
 const fs = require("fs"), vm = require("vm"), [htmlPath, dataPath] = process.argv.slice(2), src = fs.readFileSync(htmlPath, "utf8");
 const inline = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 const raw = fs.readFileSync(dataPath, "utf8").replace(/^window\.DASH=/, "").replace(/;\s*$/, ""), D = JSON.parse(raw);
@@ -384,7 +396,7 @@ if (!factory || !factory.includes("暂停") || !factory.includes("marker in ZF_F
 JS
 export ZF_FACTORY_REPO="example/factory-repo" ZF_DASHBOARD_REPOS="$ZF_REPO,example/factory-repo"
 run
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   --arg primary "$ZF_REPO" --arg factory "$ZF_FACTORY_REPO" --arg worker "$factory_worker_key" \
   '([.repo_sections[] | select(.repo == $primary)][0].factory_live == null)
    and ([.repo_sections[] | select(.repo == $factory)][0].factory_live.luna_workers | any(.key == $worker))
@@ -423,8 +435,10 @@ out="$(front)"
 jq -e '(.errors | keys) == ["stages"] and (.errors.stages | contains("502")) and .stages == [] and .search_counts == null
   and .advisor.job.job_id == "advisor-batch-J1" and .triage.done_today == 2 and .release.held == true' <<<"$out" >/dev/null \
   || fail "GitHub failure leaked beyond the stage block: $(jq -c '{errors, stages}' <<<"$out")"
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units | length == 9' >/dev/null || fail "GitHub failure broke the dashboard"
-node - "$script_dir/dashboard.html" "$f/out-success.js" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" <<'JS' || fail "intake totals partition or unread rendering was wrong"
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.units | length == 9' >/dev/null || fail "GitHub failure broke the dashboard"
+dashboard_data "$f/out-success.js" > "$f/out-success.json"
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" > "$f/out-failed.json"
+node - "$script_dir/dashboard.html" "$f/out-success.json" "$f/out-failed.json" <<'JS' || fail "intake totals partition or unread rendering was wrong"
 const fs = require("fs"), vm = require("vm");
 const [htmlPath, successPath, failedPath] = process.argv.slice(2), src = fs.readFileSync(htmlPath, "utf8");
 const inline = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
@@ -508,7 +522,7 @@ gen_block() { # extra env, then config main_workflow, then the codex root
   env TZ=Asia/Shanghai SESSION_TZ=America/Los_Angeles CODEX_SESSIONS_DIR="$codex" MAC_AUTOPILOT_COST_CACHE="$f/cost-block.json" \
     MAC_AUTOPILOT_DASHBOARD_OUTPUT="$f/out-block.js" python3 "$script_dir/gen_dashboard.py"
 }
-block_out() { sed 's/^window.DASH=//; s/;$//' "$f/out-block.js"; }
+block_out() { dashboard_data "$f/out-block.js"; }
 cp "$a/config.json" "$f/config.saved.json"
 gen_block >/dev/null
 grep -Fq -- 'api search/issues' "$FAKE_PR_LOG" && grep -Fq -- "merged:>=$la_midnight_utc" "$FAKE_PR_LOG" \
@@ -660,7 +674,7 @@ python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit 
 jq -e '(.metrics | length > 0) and (.metrics | all(has("value_1h") and has("trend_1h") and has("short_window"))) and (.trend_metrics | type == "array")' "$a/node-health.json" >/dev/null \
   || fail "node_health scorecard omitted short-window fields or trend panel data"
 run >/dev/null
-dash_fp="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -c '.efficiency.review_first_pass')"
+dash_fp="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -c '.efficiency.review_first_pass')"
 nh_fp="$(jq -c '.metrics[] | select(.id == "review.first_pass_pct") | .value' "$a/node-health.json")"
 [[ "$nh_fp" != "null" && -n "$nh_fp" ]] || fail "node_health emitted no review.first_pass_pct"
 [[ "$dash_fp" == "$nh_fp" ]] || fail "dashboard first_pass $dash_fp differs from node_health $nh_fp"
@@ -673,7 +687,7 @@ cat > "$a/node-health.json" <<'JSON'
 {"generated":"2026-11-07T12:00:00Z","metrics":[{"id":"delivery.revert_rate_30d_pct","node":"delivery","desc":"revert rate 30 d","meaning":"reverts","value":12,"value_1h":4,"trend_1h":{"delta":-2,"direction":"down"},"short_window":"1h","healthy":5,"unhealthy":10,"higher_is_better":false,"status":"UNHEALTHY","source":"release records"}],"trend_metrics":[{"id":"delivery.revert_rate_30d_pct","node":"delivery","desc":"revert rate 30 d","meaning":"reverts","value":12,"value_1h":4,"trend_1h":{"delta":-2,"direction":"down"},"short_window":"1h","healthy":5,"unhealthy":10,"higher_is_better":false,"status":"UNHEALTHY","source":"release records"}]}
 JSON
 run >/dev/null
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.standards.trend_metrics | length == 1 and .[0].id == "delivery.revert_rate_30d_pct" and .[0].value > .[0].unhealthy' >/dev/null \
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e '.standards.trend_metrics | length == 1 and .[0].id == "delivery.revert_rate_30d_pct" and .[0].value > .[0].unhealthy' >/dev/null \
   || fail "30-day metric did not reach the dashboard trend-panel data"
 
 # Traffic trend: three readable day files reach traffic.days; the malformed day and the missing day drop out, nothing raises.
@@ -686,7 +700,7 @@ traffic_row 4000000000 1000000000 '{"gaps":1}' > "$AGENT_HOME/metrics/traffic-$(
 traffic_row 2000000000 500000000 '"full"' > "$AGENT_HOME/metrics/traffic-$(traffic_day 4).jsonl"
 printf '{"daily":' > "$AGENT_HOME/metrics/traffic-$(traffic_day 2).jsonl"
 run >/dev/null
-sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg d4 "$(traffic_day 4)" --arg d1 "$(traffic_day 1)" --arg d0 "$(traffic_day 0)" '
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg d4 "$(traffic_day 4)" --arg d1 "$(traffic_day 1)" --arg d0 "$(traffic_day 0)" '
   (.traffic.days | map(.day) == [$d4, $d1, $d0])
   and (.traffic.days[0] | .rx_gb == 2 and .tx_gb == 0.5 and .partial == false)
   and (.traffic.days[1] | .rx_gb == 4 and .tx_gb == 1 and .partial == true)
@@ -728,7 +742,8 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg 
   env ZF_DASHBOARD_REPOS=ZenoWangzy/zenoforge,example-maintainer/other-repo WORKER_SCRATCH_ROOT="$worker_scratch" \
     LUNA_WORKER_SLICE_DIR="$worker_slice" LUNA_SLOTS="$worker_slots" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$f/repo-sections.js" \
     MAC_AUTOPILOT_FRONT_CACHE="$f/repo-section-cache.json" python3 "$script_dir/gen_dashboard.py"
-  sed 's/^window.DASH=//; s/;$//' "$f/repo-sections.js" | jq -e '
+  dashboard_data "$f/repo-sections.js" > "$f/repo-sections.json"
+  dashboard_data "$f/repo-sections.js" | jq -e '
     [.repo_sections[].repo] == ["ZenoWangzy/zenoforge","example-maintainer/other-repo"]
     and .repo_sections[0].counts == {issues_open:21,ready_for_agent:8,prs_open:4,prs_merged_24h:3}
     and .repo_sections[1].counts == {issues_open:55,ready_for_agent:12,prs_open:7,prs_merged_24h:1}
@@ -739,8 +754,8 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg 
     and .repo_sections[0].waiters[0].waiter_ahead == "other-wait-77"
     and (.repo_sections[0].workers[0].age_s > 0)
     and (.repo_sections[0].waiters[0].age_s >= 120)' >/dev/null \
-    || fail "per-repo dashboard data mixed counts or workers: $(sed 's/^window.DASH=//; s/;$//' "$f/repo-sections.js" | jq -c '.repo_sections')"
-  node - "$script_dir/dashboard.html" "$f/repo-sections.js" <<'JS'
+    || fail "per-repo dashboard data mixed counts or workers: $(dashboard_data "$f/repo-sections.js" | jq -c '.repo_sections')"
+  node - "$script_dir/dashboard.html" "$f/repo-sections.json" <<'JS'
 const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8");
 const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, "")); D.repo_sections[0].workers[0].model = "gpt-test-model";
@@ -785,7 +800,7 @@ JS
     MAC_AUTOPILOT_DASHBOARD_OUTPUT="$target_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$f/target-front-cache.json" \
     python3 "$script_dir/gen_dashboard.py"
   target_data="$f/target-sections.json"
-  sed 's/^window.DASH=//; s/;$//' "$target_dashboard" > "$target_data"
+  dashboard_data "$target_dashboard" > "$target_data"
   target_failures=0
   if jq -e '
     [.target_sections[].repo] == ["ZenoWangzy/zenoforge","example/paused-target","example-owner/product-fixture"]
@@ -808,7 +823,7 @@ JS
     echo 'not ok - paused target section carries its pause time' >&2
     target_failures=$((target_failures + 1))
   fi
-  if node - "$script_dir/dashboard.html" "$target_dashboard" <<'JS'
+  if node - "$script_dir/dashboard.html" "$target_data" <<'JS'
 const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8");
 const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, ""));
@@ -881,7 +896,7 @@ JS
   live_dashboard="$live_shape/live-layout.js"
   run_live_shape MAC_AUTOPILOT_DASHBOARD_OUTPUT="$live_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$live_shape/front-cache.json" >/dev/null
   live_data="$live_shape/live-layout.json"
-  sed 's/^window.DASH=//; s/;$//' "$live_dashboard" > "$live_data"
+  dashboard_data "$live_dashboard" > "$live_data"
   if jq -e '
     [.target_sections[].repo] == ["example-owner/product-fixture","example-owner/engine-fixture"]
     and .target_sections[0].units == null and .target_sections[0].health == null
@@ -908,7 +923,7 @@ JS
     echo 'not ok - live-shaped targets keep their own data and preserve absent stages' >&2
     target_failures=$((target_failures + 1))
   fi
-  if node - "$script_dir/dashboard.html" "$live_dashboard" <<'JS'
+  if node - "$script_dir/dashboard.html" "$live_data" <<'JS'
 const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8"), D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, ""));
 const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});

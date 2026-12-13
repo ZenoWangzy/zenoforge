@@ -22,6 +22,7 @@ def fixture_data():
                       activity={"say": "running", "cmd": "python test.py", "unused": "drop"})
     data["issue_flow"]["raw_events"] = "i" * 5_100_000
     data["issue_flow_html"] = "<div>visible issue flow</div>" + "p" * 1_200_000
+    data["overview"] = {"status": "ok", "status_label": "正常", "attention": [], "signals": []}
     return data
 
 
@@ -152,6 +153,51 @@ class DashboardPayloadTest(unittest.TestCase):
         self.assertEqual([{key: worker["activity"][key] for key in ("say", "cmd")} for worker in self.compact["workers"]],
                          [{key: worker["activity"][key] for key in ("say", "cmd")} for worker in self.before["workers"]])
         self.assertEqual(self.compact["workers"][0]["activity"], {"say": "running", "cmd": "python test.py"})
+
+
+class DashboardPublicationTest(unittest.TestCase):
+    def large_fixture(self):
+        data = fixture_data()
+        data["units"] = [{"id": f"issue-{i}", "title": f"Fixture unit {i}", "issue": i,
+                          "stage": "implement-pending", "history": []} for i in range(1, 2058)]
+        data["workers"] = [{"alive": True, "unit": f"issue-{i}", "type": "implement",
+                            "activity": {"say": "working", "cmd": "run"}} for i in range(1, 79)]
+        data["repo_sections"] = [{"repo": f"owner/repo-{i}", "workers": data["workers"]} for i in range(4)]
+        data["target_sections"] = [{"repo": f"owner/repo-{i}", "units": data["units"], "workers": data["workers"]}
+                                   for i in range(4)]
+        data["overview"] = {"status": "bad", "status_label": "异常", "attention": [], "signals": []}
+        return data
+
+    def test_manifest_excludes_records_and_stays_below_ten_percent(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "dashboard.data.js"
+            manifest = dashboard_payload.publish_dashboard(self.large_fixture(), str(output))
+            detail = dashboard_payload.read_dashboard_details(str(output))
+            manifest_bytes = len(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode())
+            detail_bytes = len(json.dumps(detail, ensure_ascii=False, separators=(",", ":")).encode())
+            self.assertFalse({"units", "workers", "target_sections", "repo_sections"} & set(manifest))
+            self.assertLessEqual(manifest_bytes, detail_bytes * 0.1)
+            self.assertEqual((len(detail["units"]), len(detail["workers"])), (2057, 78))
+            self.assertEqual(len(detail["target_sections"][0]["units"]), 2057)
+
+    def test_cached_assets_require_every_referenced_detail(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "dashboard.data.js"
+            manifest = dashboard_payload.publish_dashboard(self.large_fixture(), str(output))
+            self.assertTrue(dashboard_payload.dashboard_assets_complete(str(output)))
+            self.assertTrue(dashboard_payload.dashboard_assets_present(str(output)))
+            (Path(root) / manifest["resources"]["work"]["url"]).unlink()
+            self.assertFalse(dashboard_payload.dashboard_assets_complete(str(output)))
+            self.assertFalse(dashboard_payload.dashboard_assets_present(str(output)))
+
+    def test_manifest_copies_keep_content_addressed_detail_references(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "dashboard.data.js"
+            copied = Path(root) / "partial-out.js"
+            dashboard_payload.publish_dashboard(self.large_fixture(), str(output))
+            copied.write_bytes(output.read_bytes())
+            self.assertTrue(dashboard_payload.dashboard_assets_complete(str(copied)))
+            self.assertEqual(len(dashboard_payload.read_dashboard_details(str(copied))["units"]), 2057)
 
 
 class NoRead:

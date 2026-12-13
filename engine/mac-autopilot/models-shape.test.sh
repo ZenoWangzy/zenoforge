@@ -3,6 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+dashboard_data() { python3 "$script_dir/dashboard-test-data.py" "$1"; }
 fixture="$test_env_root/models-shape"
 repo="$fixture/repo"
 sup="$fixture/supervisor"
@@ -111,7 +112,7 @@ jq '.models.implement_share={zcode:50,codex:50} | .models.review=["gpt-6.1-terra
 mkdir -p "$AGENT_HOME/mac-autopilot"
 printf '%s\n' '{"max_workers":3,"daily_token_budget":42}' > "$AGENT_HOME/mac-autopilot/config.template.json"
 PYTHONPATH="$script_dir" python3 "$script_dir/gen_dashboard.py"
-dashboard_json="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+dashboard_json="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '.config.max_workers == 3 and .config.daily_token_budget == 42' <<<"$dashboard_json" >/dev/null \
   || fail 'dashboard does not report the host worker cap and budget'
 printf '{}\n' > "$AGENT_HOME/mac-autopilot/config.template.json"
@@ -125,13 +126,14 @@ printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","log":"missing.
 jq '.models.implement_share={zcode:50,codex:50} | .models.review={note:"not a tuple"}' \
   "$template" > "$runtime/config.json"
 PYTHONPATH="$script_dir" python3 "$script_dir/gen_dashboard.py"
-dashboard_json="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+dashboard_json="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '.config.models.implement_share == {zcode:50,codex:50}
   and .workers[0].model == "-"' <<<"$dashboard_json" >/dev/null \
   || fail 'dashboard did not skip the malformed role tuple'
 
 # Render the actual dashboard worker module with generated data to exercise its JS .models reader.
-node - "$script_dir/dashboard.html" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" <<'JS'
+dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" > "$fixture/dashboard-detail.json"
+node - "$script_dir/dashboard.html" "$fixture/dashboard-detail.json" <<'JS'
 const fs = require("fs"), vm = require("vm");
 const [html, dataPath] = process.argv.slice(2);
 const src = fs.readFileSync(html, "utf8");

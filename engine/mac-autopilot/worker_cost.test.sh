@@ -5,6 +5,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+dashboard_data() { python3 "$script_dir/dashboard-test-data.py" "$1"; }
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "worker_cost.test.sh: $*" >&2; exit 1; }
 command -v python3 >/dev/null || fail "python3 is required"
@@ -171,7 +172,7 @@ jq -e '.metrics[] | select(.id == "workorders.ticket_tokens_p90")
 export CODEX_SESSIONS_DIR="$fixture/sessions" AGENT_HOME="$agent_home"
 export MAC_AUTOPILOT_DASHBOARD_OUTPUT="$a/dashboard.data.js"
 PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py" || fail "gen_dashboard failed on the fixture"
-dashboard_data="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+dashboard_data="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '
   (.cost_ledger.last_24h.runs == 2 and .cost_ledger.last_24h.raw == 23165000)
   and ([.cost_ledger.by_unit[] | select(.unit == "issue-4355")][0]
@@ -248,7 +249,7 @@ jq -e '
   and ([.metrics[] | select(.id == "efficiency.repair_phase_pct_7d")][0] | (.value - (100 * 1700 / 5100) | abs) < 0.0001 and .healthy == 30 and .unhealthy == 45)' \
   "$token_a/node-health.json" >/dev/null || fail 'node_health omitted the token-efficiency scorecard rows'
 PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py" || fail 'gen_dashboard failed on token-efficiency fixture'
-token_dashboard="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+token_dashboard="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '
   .summary.token_efficiency.window_days == 7
   and .summary.token_efficiency.merged_units == 2
@@ -292,7 +293,7 @@ with sqlite3.connect(sys.argv[1]) as con:
     con.execute("insert into turn_usage values ('provider-fixture', ?, 1000, 400, 100, 0, 0)", (started,))
 PY
 PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py" || fail 'gen_dashboard failed with provider-usage fixture'
-token_dashboard="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+token_dashboard="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '
   ([.cost_ledger.by_unit[] | select(.unit == "issue-7199")][0]
    | .runs == 1 and .tokens == 1100 and .fresh == 700)
@@ -334,7 +335,7 @@ jq -e '
   and ([.metrics[] | select(.id == "efficiency.repair_phase_pct_7d")][0] | .value == null and .status == "NO-DATA")' \
   "$token_a/node-health.json" >/dev/null || fail 'unknown usage was silently counted as zero in node-health KPIs'
 PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py" || fail 'gen_dashboard failed with unknown usage in the KPI cohort'
-token_dashboard="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+token_dashboard="$(dashboard_data "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '
   .summary.token_efficiency.fresh_tokens_per_merged == null
   and .summary.token_efficiency.merged_fresh_measured_units == 3
