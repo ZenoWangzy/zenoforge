@@ -614,8 +614,10 @@ _footprint_room() {
   if [[ "$TICK_ACTIVE_FOOTPRINTS_VALID" == true ]]; then
     active="$TICK_ACTIVE_FOOTPRINTS"
   else
-    footprint_prime_owner_scopes
     FOOTPRINT_ROOM_ERROR_STEP=active_footprint_snapshot:initial
+    footprint_active_local_rows_cache_load || return 1
+    footprint_teammate_pr_rows_cache_load || return 1
+    footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || return 1
     FOOTPRINT_ROOM_ERROR_STEP=''
     TICK_ACTIVE_FOOTPRINTS="$active"
@@ -623,6 +625,7 @@ _footprint_room() {
     refreshed=true
   fi
   FOOTPRINT_ROOM_ERROR_STEP=active_footprint_conflict:initial
+  footprint_hot_conflict_paths_load || return 1
   conflict="$(active_footprint_conflict "$check_scope" "$active" "$id" "$scope")" || return 1
   FOOTPRINT_ROOM_ERROR_STEP=''
   if [[ -n "$conflict" ]]; then
@@ -640,8 +643,10 @@ _footprint_room() {
   # A cached conflict can conservatively reject a candidate. A candidate that
   # appears clear must refresh every active worktree before it can be admitted.
   if [[ "$refreshed" != true ]]; then
-    footprint_prime_owner_scopes
     FOOTPRINT_ROOM_ERROR_STEP=active_footprint_snapshot:fresh
+    footprint_active_local_rows_cache_load || return 1
+    footprint_teammate_pr_rows_cache_load || return 1
+    footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || return 1
     FOOTPRINT_ROOM_ERROR_STEP=''
     TICK_ACTIVE_FOOTPRINTS="$active"

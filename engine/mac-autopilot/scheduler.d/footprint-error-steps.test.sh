@@ -57,6 +57,9 @@ active_footprint_conflict() {
   [[ "$FAIL_STEP" != active_footprint_conflict:fresh || "$calls" != 2 ]] || return 1
   [[ -z "$CONFLICT_OWNER" ]] || printf '%s\n' "$CONFLICT_OWNER"
 }
+footprint_active_local_rows_cache_load() { [[ "$FAIL_STEP" != active_footprint_local_rows_cache ]] || return 1; }
+footprint_teammate_pr_rows_cache_load() { [[ "$FAIL_STEP" != teammate_pr_rows_cache ]] || return 1; }
+footprint_hot_conflict_paths_load() { [[ "$FAIL_STEP" != hot_conflict_paths_cache ]] || return 1; }
 footprint_prime_owner_scopes() { :; }
 footprint_shadow_directory_rule() { :; }
 footprint_shadow_old_rule() { :; }
@@ -95,6 +98,9 @@ run_error_case active_footprint_snapshot:initial active_footprint_snapshot:initi
 run_error_case active_footprint_conflict:initial active_footprint_conflict:initial
 run_error_case active_footprint_snapshot:fresh active_footprint_snapshot:fresh
 run_error_case active_footprint_conflict:fresh active_footprint_conflict:fresh
+run_error_case active_footprint_local_rows_cache active_footprint_snapshot:initial
+run_error_case teammate_pr_rows_cache active_footprint_snapshot:initial
+run_error_case hot_conflict_paths_cache active_footprint_conflict:initial
 run_error_case footprint_scope_for footprint_scope_for
 run_error_case footprint_scope_for footprint_scope_for true
 run_error_case footprint_expand_rows footprint_expand_rows true
