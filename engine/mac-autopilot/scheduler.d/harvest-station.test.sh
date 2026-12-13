@@ -81,6 +81,11 @@ eval "$real_candidates"
 [[ "$(grep -c '^harvest ' "$calls")" == 1 ]] || fail "a worker was harvested twice: $(cat "$calls")"
 
 reset
+printf '%s\n' '{"workers":[{"pid":4102,"unit":"pr-2","type":"repair"},{"pid":4103,"unit":"pr-3","type":"implement"},{"pid":4101,"unit":"pr-1","type":"rereview"}]}' > "$WORKERS"
+AUTOPI_HARVEST_STATION_BATCH_SIZE=1 harvest_station_tick
+grep -Fxq 'harvest local_only=false only=4101:pr-1' "$calls" || fail "a finished review waited behind older repair and implement workers: $(cat "$calls")"
+
+reset
 mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"
 SECONDS=0
 AUTOPI_HARVEST_STATION_LIMIT_SECONDS=10 harvest_station_tick
