@@ -71,6 +71,9 @@ host_mem_pressure_pct() { printf '0\n'; }
 mkdir -p "$fixture/sessions"
 printf 'incident report check failed: missing ## root-cause\n' > "$out"
 printf '## how\nreplay report\n' > "$sup/impl-2022.md"
+SUP="$sup"
+report_unit="$(jqf -cn --arg report 'impl-2022.md' '{implementation_report:$report}')"
+report_hash="$(self_check_report_fingerprint "$report_unit")"
 git -C "$fixture/repo" branch "$branch"
 
 dispatch_order() { printf 'WIP_COUNT=0\n%s\n' "$(jqf -c '.units[]' "$UNITS")"; }
@@ -90,6 +93,7 @@ pick() { PICK_MODEL=replay-model; PICK_EFFORT=max; PICK_PROVIDER=codex; PICK_HAR
 matt_method_rule() { :; }
 footprint_convoy_alert() { :; }
 tick_pr_head() { printf '%040d\n' 1; }
+tick_pr_base() { printf 'main\n'; }
 pr_branch_writer_gate() { return 0; }
 start_silent_breaker() { return 0; }
 coord_remote_enabled() { return 1; }
@@ -101,10 +105,11 @@ coord_renew() { return 0; }
 coord_release() { return 0; }
 worker_scope_launch() { WORKER_SCOPE_PID=$$; WORKER_SCOPE_PID_START=1; WORKER_SCOPE_MODE=''; }
 
-jq -n --arg sid "$sid" --arg branch "$branch" --arg dir "$fixture/repo" --arg out "$out" \
+jq -n --arg sid "$sid" --arg branch "$branch" --arg dir "$fixture/repo" --arg out "$out" --arg sha "$(tick_pr_head 1)" --arg report_hash "$report_hash" \
   '{units:[{id:"issue-2022",issue:2022,pr:1,stage:"review-pending",lane:"pr",branch:$branch,footprint:[],estimated_changed_lines:1,
     self_fix_pending:true,self_fix_active:false,self_check_status:"red",self_check_output:$out,
     self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,implementation_report:"impl-2022.md",
+    self_check_sha:$sha,self_check_lane:"pr",self_check_base:"main",self_check_report_hash:$report_hash,
     implement_model:"replay-model",implement_effort:"max",implement_provider:"codex",
     session_ids:{repair:$sid},sessions:{repair:{id:$sid,provider:"codex",model:"replay-model"}},history:[]}]}' > "$UNITS"
 cp "$UNITS" "$fixture/seed.json"

@@ -154,15 +154,16 @@ grep -Fq 'self-check infra red unit=issue-7908: retry limit reached (retries=2);
 
 code_output="$fixture/self-check-code-red.log"
 printf '%s\n' 'self-check: Judge red ticket=#7904 command=test -s implementation-output.md rc=1' > "$code_output"
-jqf -cn --arg output "$code_output" \
+jqf -cn --arg output "$code_output" --arg sha "$FIXTURE_SHA" \
   '{units:[{id:"issue-7904",issue:7904,pr:9120,branch:"agent/issue-7904",lane:"pr",stage:"review-pending",title:"fixture",
-    implement_model:"gpt-6-luna",self_check_status:"red",self_check_sha:"24675b41b2dcb9a4c63726f65bc2fb5be85ef2e1",
-    self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"61d52fceb69324c61952262f5a2eb128a033fa103aadccfc1c60c48964aafda9",
+    implement_model:"gpt-6-luna",self_check_status:"red",self_check_sha:$sha,
+    self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"missing",
     self_check_return_stage:"review-pending",self_check_output:$output,self_check_workdir:"fixture",
     self_check_fixes:0,self_fix_pending:true,self_fix_active:false,
     session_ids:{repair:"11111111-2222-3333-4444-555555555555"},
     history:[{stage:"self-check-red",at:"2026-12-13T04:37:12Z",reason:"self-check: Judge red ticket=#7904 command=test -s implementation-output.md rc=1"}]}]}' > "$UNITS"
 : > "$LOG"
+set_pr_census
 dispatch_pending true
 [[ "$(field issue-7904 '.stage')" == repair-pending ]] || fail "code-red before-review row stayed at $(field issue-7904 '.stage')"
 [[ "$(field issue-7904 '.self_fix_pending // false')" == false ]] || fail 'code-red before-review row remained queued for self-fix'
@@ -179,6 +180,7 @@ fi
 report_name="$(jqf -r '.implementation_report // .report // empty' <<<"$report_unit")"
 [[ -n "$report_name" && "$report_name" != /* && "$report_name" != *..* ]] || fail 'report-red fixture has an unsafe or missing report path'
 cp "$good_report" "$SUP/$report_name"
+report_hash="$(self_check_report_fingerprint "$report_unit")"
 for report_failure in \
   'acceptance-criteria coverage check failed: missing report row for criterion' \
   'incident report check failed: missing ## root-cause' \
@@ -192,10 +194,10 @@ for report_failure in \
     report_test_unit="$(jqf '.implement_model="recorded-session-model" | .implement_effort="recorded-session-effort" | .implement_provider="claude"' <<<"$report_unit")"
   fi
   [[ -n "$report_session" ]] && : > "$CODEX_SESSIONS_DIR/2026/01/01/rollout-$report_session.jsonl"
-  jqf -cn --argjson unit "$report_test_unit" --arg output "$report_output" --arg workdir "$ROOT" --arg sha "$FIXTURE_SHA" --arg report_failure "$report_failure" \
+  jqf -cn --argjson unit "$report_test_unit" --arg output "$report_output" --arg workdir "$ROOT" --arg sha "$FIXTURE_SHA" --arg report_hash "$report_hash" --arg report_failure "$report_failure" \
     '{units:[($unit | .stage="review-pending" | .self_check_status="red" | .self_check_return_stage="review-pending"
       | .branch="agent/issue-7904" | .self_check_sha=$sha | .self_check_lane="pr" | .self_check_base="main"
-      | .self_check_output=$output | .self_check_workdir=$workdir | .self_fix_pending=false
+      | .self_check_report_hash=$report_hash | .self_check_output=$output | .self_check_workdir=$workdir | .self_fix_pending=false
       | if ($report_failure|startswith("acceptance-criteria coverage")) then del(.self_check_fixes,.self_fix_active,.sessions.repair)
         else .self_check_fixes=0 | .self_fix_active=false end)]}' > "$UNITS"
   : > "$LOG"
@@ -242,10 +244,10 @@ report_session="$(jqf -r '.session_ids.repair // empty' <<<"$report_unit")"
 mkdir -p "$CODEX_SESSIONS_DIR/2026/01/01"
 printf '%s\n' '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}}' \
   > "$CODEX_SESSIONS_DIR/2026/01/01/rollout-$report_session.jsonl"
-jqf -cn --argjson unit "$report_unit" --arg output "$report_output" --arg workdir "$ROOT" --arg sha "$FIXTURE_SHA" \
+jqf -cn --argjson unit "$report_unit" --arg output "$report_output" --arg workdir "$ROOT" --arg sha "$FIXTURE_SHA" --arg report_hash "$report_hash" \
   '{units:[($unit | .stage="review-pending" | .self_check_status="red" | .self_check_return_stage="review-pending"
     | .branch="agent/issue-7904" | .self_check_sha=$sha | .self_check_lane="pr" | .self_check_base="main"
-    | .self_check_output=$output | .self_check_workdir=$workdir | .self_check_fixes=0 | .self_fix_pending=false | .self_fix_active=false)]}' \
+    | .self_check_report_hash=$report_hash | .self_check_output=$output | .self_check_workdir=$workdir | .self_check_fixes=0 | .self_fix_pending=false | .self_fix_active=false)]}' \
   > "$UNITS"
 : > "$LOG"
 SELF_FIX_CALLS=0

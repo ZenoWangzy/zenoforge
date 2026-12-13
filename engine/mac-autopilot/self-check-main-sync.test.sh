@@ -284,7 +284,7 @@ how_why_gate_reason() { :; }
 incident_report_gate_reason() { :; }
 self_check_run() { echo stub; }
 reuse_unit() { # status unit-sha
-  command jq -cn --arg s "$1" --arg sha "$2" '{id:"reuse-unit",lane:"",self_check_sha:$sha,self_check_status:$s,self_check_lane:"",self_check_base:"",self_check_fixes:0}'
+  command jq -cn --arg s "$1" --arg sha "$2" '{id:"reuse-unit",lane:"",self_check_sha:$sha,self_check_status:$s,self_check_lane:"",self_check_base:"",self_check_report_hash:"missing",self_check_fixes:0}'
 }
 ROOT="$clean"
 before="$(ls "$SUP" | wc -l)"

@@ -3707,14 +3707,13 @@ check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
 wait "$check_pid" || true
 
 seed_red_unit review-pending "$HEAD_B" "$report" "" "$red_output"
-u="$(command jq -c '.units[0]' "$UNITS")"
-route_rc=0
-self_check_before_review pr-8821 "$HEAD_B" "$TF/clone" "$u" || route_rc=$?
+dispatched=()
+refill_tick
 command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
   and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="a826b76497094c1d56e3d6962a423ab089a6ba34d4bfaa1656bc7e1530e17e9a"' "$UNITS" >/dev/null \
   || { echo "scheduler.test.sh: restored report fingerprint did not rerun self-check ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
-(( route_rc != 0 )) \
-  || { echo "scheduler.test.sh: changed report fingerprint let review proceed" >&2; exit 1; }
+[[ "${#dispatched[@]}" == 0 ]] \
+  || { echo "scheduler.test.sh: changed report fingerprint dispatched review or repair (${dispatched[*]})" >&2; exit 1; }
 check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
 wait "$check_pid" || true
 
@@ -3742,14 +3741,13 @@ command jq -e '.units[0] | .stage=="repair-pending" and .self_check_status=="red
 printf 'restored report\n' > "$report"
 command jq '.units[0].stage="review-pending"' "$UNITS" > "$UNITS.next"
 mv "$UNITS.next" "$UNITS"
-u="$(command jq -c '.units[0]' "$UNITS")"
-route_rc=0
-self_check_before_review pr-8821 "$HEAD_B" "$TF/clone" "$u" || route_rc=$?
+dispatched=()
+refill_tick
 command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
   and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="a826b76497094c1d56e3d6962a423ab089a6ba34d4bfaa1656bc7e1530e17e9a"' "$UNITS" >/dev/null \
   || { echo "scheduler.test.sh: restored report after missing-report red did not rerun self-check ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
-(( route_rc != 0 )) \
-  || { echo "scheduler.test.sh: restored missing report let review proceed" >&2; exit 1; }
+[[ "${#dispatched[@]}" == 0 ]] \
+  || { echo "scheduler.test.sh: restored missing report dispatched review or repair (${dispatched[*]})" >&2; exit 1; }
 check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
 wait "$check_pid" || true
 )
@@ -5847,7 +5845,7 @@ sched_case_hold_handoff_delivery() {
       id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"rereview-pending",history:[],
       implement_identity:"zcode:GLM-5.3:max",
       handoff_worktree_sha:$integrated,handoff_worktree_dirty:true,handoff_worktree_applied:true,
-      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"main"}]}' > "$TF/supervisor/autopi/units.json"
+      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"missing"}]}' > "$TF/supervisor/autopi/units.json"
     printf '%s\n' "$sha" > "$TF/fetched-head"
     if [[ "$mode" == delivered ]]; then touch "$TF/allow-dispatch" "$TF/worker-alive"; fi
     tick
