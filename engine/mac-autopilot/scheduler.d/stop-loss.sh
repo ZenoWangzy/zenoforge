@@ -135,19 +135,17 @@ stop_loss_same_failure() { # unit-json → repeated check label or conflict/test
 
 stop_loss_self_check_environment_class() {
   local red reason result class
-  red="$(jqf -c '[(.history // [])[] | select(.stage == "self-check-red")] | last // empty' <<<"$1")" || return 1
+  red="$(jqf -c '[(.history // [])[] | select(.stage == "self-check-red" or .stage == "self-check-pass")] | last // empty' <<<"$1")" || return 1
   [[ -n "$red" ]] || return 1
+  [[ "$(jqf -r '.stage' <<<"$red")" == self-check-red ]] || return 1
   reason="$(jqf -r '.reason // empty' <<<"$red")" || return 1
-  case "$reason" in
-    'target missing'|'proof environment unavailable'|'browser unavailable'|'implementation report unavailable') printf '%s\n' "$reason"; return 0 ;;
-  esac
+  class="$(self_check_environment_class "$reason" 2>/dev/null || true)"
+  [[ -z "$class" ]] || { printf '%s\n' "$class"; return 0; }
   result="$(jqf -r '.result // empty' <<<"$red")" || return 1
   [[ "$result" == "$SUP"/self-check-*.log && -r "$result" ]] || return 1
   class="$(self_check_failure_class "$result")" || return 1
-  case "$class" in
-    "target missing"|"browser unavailable"|"proof environment unavailable"|"implementation report unavailable") printf '%s\n' "$class" ;;
-    *) return 1 ;;
-  esac
+  class="$(self_check_environment_class "$class")" || return 1
+  printf '%s\n' "$class"
 }
 
 stop_loss_environment_fix_named() {
