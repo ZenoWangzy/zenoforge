@@ -37,12 +37,26 @@ fi
 task_state_home="${AGENT_HOME:-${ZF_HOME:-${HOME:-$root}/.zenoforge}}"
 task_resume="$root/tmp/$key/task-resume.md"
 resumed_prompt="$root/tmp/$key/prompt-with-task-resume.md"
-node "$engine_dir/task-state.mjs" resume "$task_state_home/task-state" >"$task_resume" || exit 1
+requested_prompt="$prompt"
+issue_number="$(awk '/^[[:space:]]*Issue:[[:space:]]*#?[0-9]+([[:space:]]|$)/ { sub(/^[[:space:]]*Issue:[[:space:]]*#?/, ""); sub(/[^0-9].*$/, ""); print; exit }' "$prompt")"
+key_issue_number=''
+if [[ "$key" =~ (^|-)issue-n([1-9][0-9]*)(-|$) ]]; then
+  key_issue_number="${BASH_REMATCH[2]}"
+elif [[ "$key" =~ ^go[0-9]+-([1-9][0-9]*)$ || "$key" =~ ^review-([1-9][0-9]*)$ ]]; then
+  key_issue_number="${BASH_REMATCH[1]}"
+fi
+issue_task_id="${issue_number:+issue-$issue_number}"
+key_issue_task_id="${key_issue_number:+issue-$key_issue_number}"
+if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 && -n ${ZF_LUNA_TASK_RESUME_FILE:-} ]]; then
+  cp -- "$ZF_LUNA_TASK_RESUME_FILE" "$task_resume" || exit 1
+else
+  node "$engine_dir/task-state.mjs" resume "$task_state_home/task-state" "$key" "$issue_task_id" "$key_issue_task_id" >"$task_resume" || exit 1
+fi
 { printf '## Task state at session start\n\n' && cat "$task_resume" && printf '\n## Requested task\n\n' && cat "$prompt"; } >"$resumed_prompt" || exit 1
 prompt="$resumed_prompt"
 # Shared with bin/zc (lib.d/worker-remote-handoff.sh): a remote run exits there; a refusal falls back to the local gate below.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/worker-remote-handoff.sh"
-worker_remote_handoff luna "$out" "$key" "$cwd" "$prompt" "$schema"
+worker_remote_handoff luna "$out" "$key" "$cwd" "$requested_prompt" "$schema" "$task_resume"
 LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-$(source "$engine_dir/config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_high)}"
 LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-1536M}"
 # The local host gate keeps WSL responsive (maintainer, 2026-10-24: scale worker count with CPU load). A local run starts only while the box has room:
@@ -105,6 +119,28 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/codex-mc
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/worker-output-cap.sh"
 source "$engine_dir/matt-skills.sh"
 matt_codex_context_prepare "$run_cwd"
+prompt_input="$worker_run_dir/codex-input.md"
+matt_codex_prompt_input "$prompt" "$run_cwd" "$MATT_CODEX_CONTEXT_ROOT" >"$prompt_input" || { rm -f -- "$prompt_input"; exit 1; }
+input_sizes="$(node --input-type=module -e '
+import { existsSync, readFileSync } from "node:fs";
+const [resumePath, requestedPath, schemaPath, fullPath, instructionsPath] = process.argv.slice(1);
+const charCount = (text) => Array.from(text).length;
+const resumeChars = charCount(readFileSync(resumePath, "utf8"));
+const requestedChars = charCount(readFileSync(requestedPath, "utf8"));
+const schemaChars = schemaPath ? charCount(readFileSync(schemaPath, "utf8")) : 0;
+const fullChars = charCount(readFileSync(fullPath, "utf8"));
+const instructionsChars = existsSync(instructionsPath) ? charCount(readFileSync(instructionsPath, "utf8")) : 0;
+const otherChars = fullChars - resumeChars - requestedChars + instructionsChars;
+if (otherChars < 0) process.exit(1);
+process.stdout.write([resumeChars, requestedChars, schemaChars, otherChars, fullChars + schemaChars + instructionsChars].join("\t"));
+' "$task_resume" "$requested_prompt" "$schema" "$prompt_input" "${CODEX_HOME:-${HOME:-$root}/.codex}/AGENTS.md")" || { rm -f -- "$prompt_input"; echo 'luna: failed to measure Codex input' >&2; exit 1; }
+IFS=$'\t' read -r task_resume_chars requested_prompt_chars schema_chars other_chars total_input_chars <<<"$input_sizes"
+if (( total_input_chars > 1000000 )); then
+  rm -f -- "$prompt_input"
+  printf 'luna: refusing Codex start: input exceeds 1000000 chars (task_resume_chars=%s requested_prompt_chars=%s schema_chars=%s other_chars=%s total_chars=%s)\n' \
+    "$task_resume_chars" "$requested_prompt_chars" "$schema_chars" "$other_chars" "$total_input_chars" >&2
+  exit 1
+fi
 sandbox=danger-full-access
 args=(exec "${MATT_CODEX_CONTEXT_ARGS[@]}" "${CODEX_PLUGINS_OFF_ARGS[@]}" -m "${CODEX_MODEL:-gpt-6-luna}" -c "model_reasoning_effort=\"${CODEX_EFFORT:-max}\"" -c shell_environment_policy.inherit=all
   -c "tool_output_token_limit=$(worker_output_cap_tokens)" -s "$sandbox" -o "$out/last.md" --json)
@@ -124,13 +160,14 @@ elif [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then cpu_weight=2000
 elif [[ ${LUNA_PRIORITY:-} == hotfix ]]; then cpu_weight=1000; fi
 codex_mcp_context_mode_sentinel_dir "$TMPDIR" && PATH="$engine_bin_dir/install-guard:$root/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
   systemd-run "${systemd_args[@]}" -p TimeoutStopSec="${ZF_WORKER_SCOPE_STOP_SEC:-15}" -p MemoryHigh="${mem_high:-1536M}" -p MemoryMax="${mem_max:-2G}" -p CPUQuota="${LUNA_CPU_QUOTA:-${AGENT_WORKER_CPU_QUOTA:-200%}}" -p CPUWeight="$cpu_weight" -p TasksMax="${AGENT_WORKER_TASKS_MAX:-500}" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
-  "$engine_dir/bin/worker-pid-namespace" "$agent_sandbox" codex "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "$out/last.md" -- codex ${CODEX_SEARCH:+--search} "${args[@]}" - < <(matt_codex_prompt_input "$prompt" "$run_cwd" "$MATT_CODEX_CONTEXT_ROOT") >"$out/events.jsonl" 2>"$out/stderr.log" &
+  "$engine_dir/bin/worker-pid-namespace" "$agent_sandbox" codex "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "$out/last.md" -- codex ${CODEX_SEARCH:+--search} "${args[@]}" - <"$prompt_input" >"$out/events.jsonl" 2>"$out/stderr.log" &
 cpid=$!; echo "$cpid" >"$out/codex.pid"; sleep 3; rm -f -- "$wait_f" "$out/gate-wait"
 # Sample the scope's memory.peak while it lives: systemd reaps the cgroup the moment the run ends (11-21: four
 # ended runs had no scope dir left at a read after wait), so the peak must come from a read made during the run.
 peak_sample="$root/tmp/$key/scope-peak.sample"
 declare -F luna_watch_scope_peak >/dev/null 2>&1 && luna_watch_scope_peak "$scope" "$cpid" "$peak_sample" &
 wait "$cpid"; rc=$?
+rm -f -- "$prompt_input"
 # Record the last peak read while the scope lived; none readable at any time records nothing and leaves rc alone.
 read -r peak_bytes < "$peak_sample" 2>/dev/null || peak_bytes=''
 declare -F luna_record_scope_peak >/dev/null 2>&1 && luna_record_scope_peak luna "$scope" "$peak_bytes"

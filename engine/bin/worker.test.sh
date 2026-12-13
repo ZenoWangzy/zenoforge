@@ -1700,7 +1700,7 @@ os.environ.pop("ZF_FACTORY_NAME", None)
 missing_scratch = root / "missing-identity-scratch"
 os.environ["WORKER_SCRATCH_ROOT"] = str(missing_scratch)
 try:
-    remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna")
+    remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna", "")
 except ValueError as error:
     assert "factory identity" in str(error)
 else:
@@ -1732,7 +1732,7 @@ os.environ["ZF_FACTORY_NAME"] = "beta"
 run_output = root / "run-scratch"
 os.environ["WORKER_SCRATCH_ROOT"] = str(run_output)
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-    assert remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna") == 75
+    assert remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna", "") == 75
 assert "factory=beta" in (run_output / "luna/same-ticket/placement.log").read_text()
 PY
 
@@ -1749,7 +1749,7 @@ chmod +x "$fallback_bin/python3"
 fallback_rc=0
 fallback_output="$(env PATH="$fallback_bin:/usr/bin:/bin" WORKER_SCRATCH_ROOT="$fallback_root" \
   ZF_WORKER_HOST=worker-a ZF_FACTORY_NAME=alpha bash -c \
-  'set -uo pipefail; source "$1"; worker_remote_handoff luna "$WORKER_SCRATCH_ROOT/luna/fallback-ticket" fallback-ticket /tmp /dev/null ""' \
+  'set -uo pipefail; source "$1"; worker_remote_handoff luna "$WORKER_SCRATCH_ROOT/luna/fallback-ticket" fallback-ticket /tmp /dev/null "" ""' \
   _ "$script_dir/../lib.d/worker-remote-handoff.sh" 2>&1)" || fallback_rc=$?
 [[ "$fallback_rc" == 1 && "$fallback_output" == *'factory=alpha'* ]] \
   || fail "remote fallback did not retain the selected factory identity: $fallback_output"
