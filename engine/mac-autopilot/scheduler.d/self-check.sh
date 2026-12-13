@@ -527,7 +527,7 @@ declare -gA TICK_DISPATCH_SKIPS=()
 declare -gA TICK_PRIORITY_HOLD_EXPIRED=()
 # 11-20: parked/blocked units are stopped work, not flow; counting them (152 live at 08:40Z) would stop every new implement.
 STARTED_WIP_STAGES='["implement","review","review-pending","rereview","rereview-pending","repair","repair-pending","supervise","supervisor-review","ready-to-merge","landing"]'
-dispatch_skip() { TICK_DISPATCH_SKIPS[$1]=$(( ${TICK_DISPATCH_SKIPS[$1]:-0} + 1 )); dispatch_why "${why_unit:-}" "$1"; }
+dispatch_skip() { TICK_DISPATCH_SKIPS[$1]=$(( ${TICK_DISPATCH_SKIPS[$1]:-0} + 1 )); dispatch_why "${why_unit:-}" "$1" "${2:-}"; }
 dispatch_skip_summary() { # name:count,... for the reasons that fired this pass, sorted; empty when none
   local k out=""
   (( ${#TICK_DISPATCH_SKIPS[@]} )) || return 0
@@ -794,6 +794,24 @@ $(tail -80 "$check_output" 2>/dev/null)"
   fi
   # The three trailing ledger writes of a started worker (report, write-start, stage) are one rewrite of the whole ledger: same filters, same order.
   ledger_filter="${ledger_filter# | }"
-  set_unit "$1" "${ledger_filter:+$ledger_filter | }.stage=\"$2\"$extra$([[ -z "$merge_rebase_head" ]] || printf ' | .merge_rebase_pending=false')" || { say "dispatch started but unit=$1 dispatch ledger update failed"; return 1; }
+  local stage_update stage_rc
+  stage_update="${ledger_filter:+$ledger_filter | }.stage=\"$2\"$extra$([[ -z "$merge_rebase_head" ]] || printf ' | .merge_rebase_pending=false')"
+  if set_unit "$1" "$stage_update"; then
+    :
+  else
+    stage_rc=$?
+    if [[ "$(unit_field "$1" '.stage // empty')" == "$2" ]]; then
+      say "dispatch started but unit=$1 dispatch ledger update recovered step=set-unit stage=$2 initial_rc=$stage_rc stage-already-recorded=true"
+    else
+      say "dispatch started but unit=$1 dispatch ledger update failed step=set-unit stage=$2 rc=$stage_rc; retry=1"
+      if set_unit "$1" "$stage_update"; then
+        say "dispatch started but unit=$1 dispatch ledger update recovered step=set-unit stage=$2 retry=1"
+      else
+        stage_rc=$?
+        say "dispatch started but unit=$1 dispatch ledger update failed step=set-unit stage=$2 rc=$stage_rc after retry; worker row remains available to live-worker guard and harvest"
+        return 1
+      fi
+    fi
+  fi
   [[ -z "$merge_rebase_head" ]] || say "merge rebase started PR#$(jqf -r '.pr // empty' <<<"$unit_json") head=$merge_rebase_head attempt=$(unit_field "$1" '[(.history // [])[] | select(.merge_rebase_head != null)] | length')"
 }
