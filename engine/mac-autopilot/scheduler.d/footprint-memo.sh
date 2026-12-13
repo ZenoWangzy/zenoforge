@@ -179,10 +179,10 @@ footprint_active_rows() { # ledger rows that hold a live implement/repair worker
       | . + {live_workdir: ([$w[0].workers[] | select(.unit==$u.id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair"))) | .workdir] | first)}]' "$UNITS")" || return 1
   if coord_remote_enabled; then
     remote_rows="$(coord_remote_scheduler_footprints "$local_rows")" || return $?
-    local_rows="$(jqf -cn --argjson local "$local_rows" --argjson remote "$remote_rows" '$local + $remote')" || return 1
+    local_rows="$(printf '%s\n%s\n' "$local_rows" "$remote_rows" | jqf -cs 'add')" || return 1
   fi
   teammate_rows="$(footprint_teammate_pr_rows)" || return 1
-  local_rows="$(jqf -cn --argjson local "$local_rows" --argjson teammates "$teammate_rows" '$local + $teammates')" || return 1
+  local_rows="$(printf '%s\n%s\n' "$local_rows" "$teammate_rows" | jqf -cs 'add')" || return 1
   printf '%s\n' "$local_rows"
 }
 # Every snapshot is taken in $( ), where the memo cannot be filled: compute the owners' scopes here, in the caller's shell, first. A repeat
