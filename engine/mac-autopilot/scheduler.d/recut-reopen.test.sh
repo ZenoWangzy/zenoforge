@@ -95,6 +95,10 @@ for n in 12 14 15; do
   ! intake_reopen_refused_recut "$n" "$AGENT_HOME/state/$n.json" || fail "issue $n must stay closed"
   [[ "$(jq -r '.stage' <<<"$(unit_json "issue-$n")")" == closed ]] || fail "issue $n changed"
 done
+jq --argjson u "$(closed_unit 18 supervisor-budget-recut 2026-01-02T00:00:00Z)" '.units += [$u]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
+jq -n '{state:"ready-for-agent",recut_refused_at:"2026-01-02T00:10:00Z",hold:{holder:"supervisor",kind:"production-access",expires_at:"2026-01-02T01:00:00Z"}}' > "$AGENT_HOME/state/18.json"
+! intake_reopen_refused_recut 18 "$AGENT_HOME/state/18.json" || fail "a held issue must not reopen its recut-closed unit"
+[[ "$(jq -r '.stage' <<<"$(unit_json issue-18)")" == closed ]] || fail "issue 18 reopened under a hold"
 
 # Second stop-loss after the reopen, then a second refused recut: stays closed, one log line.
 set_unit issue-11 ".history += $(starts) | .history += [{stage:\"supervisor-budget-recut\",at:\"2026-01-03T01:00:00Z\"}] | .stage = \"closed\""
