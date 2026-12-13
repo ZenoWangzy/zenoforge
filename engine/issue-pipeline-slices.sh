@@ -193,6 +193,9 @@ run_pipeline_slices() {
   fi
   ZF_PIPELINE_ROADMAP_STALE="${ROADMAP_TREE_STALE:-0}"
   ZF_PIPELINE_ROADMAP_AGE="${ROADMAP_SNAPSHOT_AGE_SECONDS:-0}"
+  if declare -F teammate_open_pr_census >/dev/null && ! teammate_open_pr_census "${REPO:-}" >/dev/null; then
+    echo "issue-pipeline: teammate census prefetch failed; stages read it themselves" >&2
+  fi
   export ZF_OPEN_ISSUES_CACHE_FILE ZF_ROADMAP_TREE_CACHE_FILE \
     ZF_PIPELINE_ROADMAP_SWITCH ZF_PIPELINE_ROADMAP_READY \
     ZF_PIPELINE_ROADMAP_STALE ZF_PIPELINE_ROADMAP_AGE
