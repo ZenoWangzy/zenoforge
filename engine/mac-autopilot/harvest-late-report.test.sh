@@ -80,6 +80,35 @@ jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null
 jq -e '[.units[0].history[] | select(.stage == "worker-no-output")] | length == 1' "$UNITS" >/dev/null
 echo 'ok - legacy missing output is counted after grace'
 
+printf '{"units":[{"id":"issue-replayed-death","stage":"review","history":[{"stage":"worker-no-output","result":"review"}]}]}' > "$UNITS"
+jq -n '{workers:[{pid:999999997,unit:"issue-replayed-death",type:"review",provider:"codex",log:"stale-2026-11-30.worker.log",report:"stale.md",started:"2026-11-30T10:00:00Z",harvested:false}]}' > "$WORKERS"
+rm -f "$sup/stale-2026-11-30.worker.log" "$sup/stale.md"
+(
+  git() { :; }
+  for f in coord_reap_expired coord_reconcile_systemd_workers coord_reconcile_scheduler_workers self_check_harvest precheck_harvest recover_orphans; do eval "$f() { :; }"; done
+  workers_update_original="$(declare -f workers_update | sed '1d')"
+  eval "workers_update_original() $workers_update_original"
+  fail_first_worker_ack=true
+  workers_update() {
+    if [[ "$fail_first_worker_ack" == true && "$*" == *'harvested=true'* ]]; then
+      fail_first_worker_ack=false
+      return 1
+    fi
+    workers_update_original "$@"
+  }
+  harvest_station_tick
+  jq -e '.workers[0].harvested != true' "$WORKERS" >/dev/null || { echo 'failed acknowledgement did not leave the stale worker for replay' >&2; exit 1; }
+  eval "workers_update() $(declare -f workers_update_original | sed '1d')"
+  unset -f workers_update_original
+  harvest_station_tick
+)
+jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null || { echo 'replayed stale worker was not cleared from the active buffer' >&2; exit 1; }
+jq -e '[.units[0].history[] | select(.stage == "worker-no-output")] | length == 2' "$UNITS" >/dev/null || { echo 'one stale worker produced more than one no-output outcome' >&2; exit 1; }
+jq -e '[.units[0].history[] | select(.stage == "fresh-session-retry")] | length == 1' "$UNITS" >/dev/null || { echo 'one stale worker produced more than one fresh-session retry' >&2; exit 1; }
+[[ "$(grep -c 'unit=issue-replayed-death ' "$A/alerts/waste.md")" == 1 ]] || { echo 'one stale worker produced more than one zero-output alert' >&2; exit 1; }
+[[ "$(jq -r '.units[0].stage' "$UNITS")" == review-pending ]] || { echo 'a replay escalated the unit after its first fresh-session retry' >&2; exit 1; }
+echo 'ok - stale missing-log death is counted once across a replay'
+
 # A claim with no pid and no ledger entry: the tick died before launch (free it) or after launch but before coord_renew (keep it).
 # The launch wrapper records the worker's own pid in worker-<unit>.pid before exec; expiry reads only that file.
 pidfile="$(worker_pidfile issue-1)"
