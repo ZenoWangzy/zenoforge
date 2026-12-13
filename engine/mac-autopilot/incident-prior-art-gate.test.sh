@@ -91,9 +91,9 @@ assert_case READY 'escalation with a reference is accepted' "$incident_unit" \
   "$base_body"$'\n## prior-art\nClassic problem: incomplete incident postmortem.\nUncertain sources were escalated to advisor (CTO) and the head.\nEscalation reference: #164\nSource: https://sre.google/workbook/postmortem-culture/\n'
 # A negated mention is not a stated escalation: it must not demand a reference.
 for negated in \
-  '无需 escalation' \
-  '不需要 escalation' \
-  '没有 escalation' \
+  '案例由原始 log 行确认，未发现来源冲突，无需 escalation。' \
+  '不需要 escalation。' \
+  '没有 escalation。' \
   'No escalation was needed.' \
   'Escalation was not needed.' \
   'Escalation: none' \
