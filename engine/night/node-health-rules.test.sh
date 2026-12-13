@@ -238,6 +238,20 @@ set -e
 grep -Fq 'production monitor verdict=UNKNOWN production log read failed' <<< "$blind_output" \
   || { printf 'not ok - a failed production read did not print its verdict: %s\n' "$blind_output" >&2; exit 1; }
 printf 'ok - a failed production read reports its verdict and exits non-zero\n'
+mkdir -p "$tmp/cred-home"
+printf 'PGT=from-env-file\n' > "$tmp/cred-home/env"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'for n in $(sed -nE "s/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\\2/p" "$2"); do' \
+  '  [[ -z "${!n+x}" ]] || { echo "with-credentials: refusing to run: env file would overwrite caller-set variable(s): $n" >&2; exit 4; }' \
+  'done' 'echo "ssh: connect to host target-host port 22: Connection refused" >&2' 'exit 255' > "$tmp/refusing-wrapper"
+chmod +x "$tmp/refusing-wrapper"
+set +e
+clash_output="$(PGT=caller-value ZF_CONFIG_ROOT="$config_root" ZF_PACK_DIR='' ZF_REPO_DIR="$wrapper_repo" TEST_ENV_HOME="$tmp/cred-home" \
+  TEST_CREDENTIAL_WRAPPER="$tmp/refusing-wrapper" bash "$script_dir/node-health.sh" --prod-anomaly-only 2>&1)"
+set -e
+grep -Fq 'Connection refused' <<< "$clash_output" && ! grep -Fq 'refusing to run' <<< "$clash_output" \
+  || { printf 'not ok - a caller variable that the credentials env file also sets stopped the read: %s\n' "$clash_output" >&2; exit 1; }
+printf 'ok - caller copies of credentials env names do not stop the production read\n'
 
 python3 "$script_dir/prod-errors-assess.test.py"
 summary="$(printf '%s\n' \
