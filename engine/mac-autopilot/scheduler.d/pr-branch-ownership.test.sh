@@ -98,6 +98,14 @@ set_case 518 fixture-org 1818181818181818181818181818181818181818 \
   '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}},{"author":{"login":"fixture-org"},"commit":{"author":{"email":"fixture-org@users.noreply.github.com"}}}]'
 blocked_update
 
+[[ -d "$fixture/repo/.git" ]] || git init -q "$fixture/repo"
+git -C "$fixture/repo" config user.email Worker-Identity@example.test
+set_case 519 fixture-org 1919191919191919191919191919191919191919 \
+  '[{"author":null,"commit":{"author":{"email":"worker-identity@example.test"}}}]'
+ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a PR made of commits under the target clone Git identity was not factory-owned'
+[[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'a clone-identity factory PR did not reach update-branch'
+git -C "$fixture/repo" config --unset user.email
+
 rule_repo="$fixture/rule-update"
 mkdir -p "$rule_repo/docs"
 command git init -q -b main "$rule_repo"
