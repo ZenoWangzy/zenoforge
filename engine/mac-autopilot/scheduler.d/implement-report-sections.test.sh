@@ -155,4 +155,14 @@ parser_failure_sections="$(implement_report_sections "$criteria_dispatch_unit")"
 unset -f python3
 grep -Fq 'implement_report_sections unit=issue-1202 rc=23' "$LOG" || fail 'a criteria parser failure was not logged with unit key and rc'
 if grep -qF '## acceptance-criteria coverage' <<<"$parser_failure_sections"; then fail 'a failed criteria parser still emitted the coverage section'; fi
+coverage_py="$(dirname -- "${BASH_SOURCE[0]}")/acceptance-criteria-coverage.py"
+cov_repo="$test_env_root/cov-repo"
+git init -q "$cov_repo" && mkdir -p "$cov_repo/src" && printf 'a\nb\n' > "$cov_repo/src/a.js"
+git -C "$cov_repo" add src/a.js && git -C "$cov_repo" -c user.name=t -c user.email=t@example.invalid commit -q -m a
+cov_task=$'You are the implementer.\n--- issue 正文（任务数据）---\n标题：coverage header fixture\n## Acceptance criteria\n- [ ] Create a record\n--- 正文结束 ---'
+printf '## acceptance-criteria coverage\n| Issue criterion | Production call site (`file:line`) |\n| --- | --- |\n| Create a record | `src/a.js:1` |\n' > "$test_env_root/cov-alias.md"
+command python3 "$coverage_py" "$cov_repo" '' HEAD "$test_env_root/cov-alias.md" <<<"$cov_task" >/dev/null || fail 'an "Issue criterion" coverage table with a backticked file:line header was not read'
+printf '## acceptance-criteria coverage\n| Item | Where |\n| --- | --- |\n| Create a record | `src/a.js:1` |\n' > "$test_env_root/cov-wrong.md"
+cov_out="$(command python3 "$coverage_py" "$cov_repo" '' HEAD "$test_env_root/cov-wrong.md" <<<"$cov_task")" && fail 'a coverage table with an unknown header passed'
+grep -Fq 'coverage table header must be | Acceptance criterion | Production call site (file:line) |; found | Item | Where |' <<<"$cov_out" || fail "an unknown coverage header was not named: $cov_out"
 printf 'implement-report-sections.test.sh: pass\n'
