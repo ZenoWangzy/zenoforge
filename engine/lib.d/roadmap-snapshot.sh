@@ -1,11 +1,15 @@
-roadmap_snapshot_cache_write() {
-  local cache_file="$1" tree="$2" tmp
-  mkdir -p -- "$(dirname -- "$cache_file")" || return 1
-  tmp="$(mktemp "$cache_file.XXXXXX")" || return 1
-  if ! printf '%s\n' "$tree" > "$tmp" || ! mv -f -- "$tmp" "$cache_file"; then
+roadmap_snapshot_atomic_write() {
+  local file="$1" value="$2" tmp
+  mkdir -p -- "$(dirname -- "$file")" || return 1
+  tmp="$(mktemp "$file.XXXXXX")" || return 1
+  if ! printf '%s\n' "$value" > "$tmp" || ! mv -f -- "$tmp" "$file"; then
     rm -f -- "$tmp"
     return 1
   fi
+}
+
+roadmap_snapshot_cache_write() {
+  roadmap_snapshot_atomic_write "$1" "$2"
 }
 
 roadmap_snapshot_load() {
@@ -23,6 +27,24 @@ roadmap_snapshot_load() {
   ROADMAP_SNAPSHOT_FETCHED_AT="$fetched_at"
   ROADMAP_SNAPSHOT_AGE_SECONDS=$((now - fetched_at))
   ROADMAP_SNAPSHOT_TREE="$tree"
+}
+
+roadmap_snapshot_load_for_repo() {
+  local repo="$1" now="$2" ttl="$3" snapshot legacy
+  snapshot="$(roadmap_snapshot_path "$repo")" || return 1
+  if [[ -n "${ZF_ROADMAP_SNAPSHOT_FILE:-}" || -e "$snapshot" || -L "$snapshot" ]]; then
+    roadmap_snapshot_load "$snapshot" "$repo" "$now" "$ttl"
+    return $?
+  fi
+  legacy="$(roadmap_snapshot_legacy_path)" || return 1
+  roadmap_snapshot_load "$legacy" "$repo" "$now" "$ttl"
+}
+
+roadmap_snapshot_write() {
+  local snapshot_file="$1" repo="$2" tree_file="$3" snapshot
+  snapshot="$(jq -cn --arg repo "$repo" --slurpfile tree "$tree_file" \
+    '{repo:$repo,fetched_at:(now | floor),tree:$tree[0]}')" || return 1
+  roadmap_snapshot_atomic_write "$snapshot_file" "$snapshot"
 }
 
 roadmap_snapshot_probe() {
@@ -47,14 +69,13 @@ roadmap_snapshot_probe_since() {
 }
 
 roadmap_fetch_for_admission() {
-  local cache_file="$1" repo="$2" snapshot tree fetched_at now ttl probe_since
+  local cache_file="$1" repo="$2" tree fetched_at now ttl probe_since
   ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
   ROADMAP_TREE_STALE=0
   ROADMAP_SNAPSHOT_AGE_SECONDS=0
   ROADMAP_SNAPSHOT_REUSED=0
-  snapshot="$(roadmap_snapshot_path)" || return 1
   now="$(date +%s)" || return 1
-  if roadmap_snapshot_load "$snapshot" "$repo" "$now" "$ttl"; then
+  if roadmap_snapshot_load_for_repo "$repo" "$now" "$ttl"; then
     fetched_at="$ROADMAP_SNAPSHOT_FETCHED_AT"
     tree="$ROADMAP_SNAPSHOT_TREE"
     if probe_since="$(roadmap_snapshot_probe_since "$fetched_at")" \
@@ -69,7 +90,7 @@ roadmap_fetch_for_admission() {
   if roadmap_fetch_tree "$cache_file" "$repo"; then return 0; fi
   now="$(date +%s)" || return 1
   fetched_at=0
-  if roadmap_snapshot_load "$snapshot" "$repo" "$now" "$ttl"; then
+  if roadmap_snapshot_load_for_repo "$repo" "$now" "$ttl"; then
     fetched_at="$ROADMAP_SNAPSHOT_FETCHED_AT"
     tree="$ROADMAP_SNAPSHOT_TREE"
     roadmap_snapshot_cache_write "$cache_file" "$tree" || return 1
