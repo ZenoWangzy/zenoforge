@@ -398,6 +398,11 @@ register_new_issues_pass() {
     if (( existing_only )); then
       intake_unit_for_row "$n" "$handoff_pr"; intake_mark recut_refused_precheck
       [[ -z "$existing_id" ]] || ! intake_recut_refused "$existing_id" || { intake_skip_refused_recut "$n" "$existing_id"; continue; }
+      if [[ -n "$episode" && -n "$existing_id" ]] && intake_unruled_spent_recut_refusal "$existing_id" "$n"; then
+        intake_skip spent_recut_refusal_pending
+        say "intake skip issue #$n: ownerless hold handoff waits for a ruling on spent recut refusal unit=$existing_id"
+        continue
+      fi
     fi
     # The existing-only walk already took this row through the block below this tick, with the same ledger, census and state file, and the
     # new-issue walk adds nothing for an issue that has a unit (it ends at skip_existing): a repeat would be 6 gh/jq/ledger calls per row for nothing.
