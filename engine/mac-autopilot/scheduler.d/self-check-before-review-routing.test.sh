@@ -58,7 +58,7 @@ SELF_CHECK_RUNS="$fixture/self-check-runs"
 : > "$SELF_CHECK_RUNS"
 DISPATCH_CAPTURE="$fixture/worker-dispatch"
 good_report="$SUP/impl-issue-7905.md"
-printf '%s\n' '## decision-log' 'Tried the change and verified the test.' '' '## how' 'The scheduler checks reports before review.' '' '## why' 'Commit 97ed8be added the report gate for issue #880.' > "$good_report"
+printf '%s\n' '## decision-log' 'Tried the change and verified the test.' 'Next lever: none' '' '## how' 'The scheduler checks reports before review.' '' '## why' 'Commit 97ed8be added the report gate for issue #880.' > "$good_report"
 
 fail() { printf 'self-check-before-review-routing.test.sh: %s\n' "$*" >&2; exit 1; }
 field() { jqf -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }

@@ -130,14 +130,18 @@ incident_report_gate_reason() { # incident unit [implementation report path] →
   return 0
 }
 decision_log_gate_reason() { # unit-json [implementation report] → missing or empty decision-log reason
-  local unit_json="$1" report="${2:-}" section
+  local unit_json="$1" report="${2:-}" section last_line next_lever_pattern
   [[ -n "$report" ]] || report="$(jqf -r '.implementation_report // .report // empty' <<<"$unit_json")"
   [[ -n "$report" ]] || { printf 'missing ## decision-log (implementation report is unavailable)'; return 0; }
   [[ "$report" == /* ]] || report="$SUP/$report"
   [[ -s "$report" ]] || { printf 'missing ## decision-log (implementation report is unavailable: %s)' "${report##*/}"; return 0; }
   grep -qE '^## decision-log[[:space:]]*$' "$report" || { printf 'missing ## decision-log'; return 0; }
   section="$(awk '/^## decision-log[[:space:]]*$/{inside=1; next} /^##[[:space:]]/{inside=0} inside {print}' "$report")"
-  [[ -n "${section//[[:space:]]/}" ]] || printf 'empty ## decision-log'
+  [[ -n "${section//[[:space:]]/}" ]] || { printf 'empty ## decision-log'; return 0; }
+  last_line="$(awk 'NF {line=$0} END {print line}' <<<"$section")"
+  next_lever_pattern='^Next lever: [^[:space:]|][^|]* \| evidence: [^[:space:]|][^|]* \| proof: [^[:space:]].*$'
+  [[ "$last_line" == 'Next lever: none' || "$last_line" =~ $next_lever_pattern ]] \
+    || printf 'missing terminal Next lever instruction'
 }
 how_why_gate_reason() { # unit-json [implementation report] → missing/empty how or why reason, or missing why citation
   # Row 949 (2026-11-21/22: 4 of 17 GLM-5.3 reports wrote "## how（触及代码目前如何工作）"): a heading may carry a note after

@@ -609,7 +609,7 @@ $(cat "$out")"
       prompt+="$(acceptance_criteria_coverage_repair_prompt "$u" "$rep")"
     elif grep -q '^decision-log check failed' "$out"; then
       prompt+="
-失败项是决策日志结构检查：在 ## decision-log 中简要写明试过什么、失败原因、最终选择和验证方式；保留原报告其他内容。"
+失败项是决策日志结构检查：在 ## decision-log 中简要写明试过什么、失败原因、最终选择和验证方式，并以 Next lever: none 或 Next lever: <action> | evidence: <source> | proof: <check> 作为最后一个非空行；保留原报告其他内容。"
     elif grep -q '^how/why check failed' "$out"; then
       prompt+="
 失败项是 how/why 结构检查：补齐非空 ## how（说明触及代码当前如何工作）和 ## why（说明设计原因，并引用至少一个 7 位以上十六进制 commit SHA 或 #N issue）；保留原报告其他内容。"

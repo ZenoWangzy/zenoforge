@@ -5,7 +5,7 @@ incident_report_resume_prompt() { # gate reason source report destination report
   body="$(cat -- "$source_report")" || return 1
   printf 'Continue the same implementer session only to complete its required report sections.\n'
   printf 'The implementation report failed this structural check: %s\n' "$reason"
-  printf 'Return a complete replacement report for %s. Preserve existing content and satisfy the check, including non-empty ## how and ## why sections (with a commit SHA or #N issue citation) and a non-empty ## decision-log with attempts, failure reasons, final choice, and verification.\n' "$destination_report"
+  printf 'Return a complete replacement report for %s. Preserve existing content and satisfy the check, including non-empty ## how and ## why sections (with a commit SHA or #N issue citation) and a ## decision-log with attempts, failure reasons, final choice, verification, and a last nonblank line of `Next lever: none` or `Next lever: <action> | evidence: <source> | proof: <check>`.\n' "$destination_report"
   printf 'The check accepts exactly these formats: a non-empty `## decision-log`; under `## recurrence-guard`, a line beginning `kind: ` followed by one of architecture, state, script, lint, test; under `## prior-art`, at least one direct https:// URL, plus an `Escalation reference: <https:// URL or #N>` line when escalation is mentioned.\n'
   printf 'Do not edit source, tests, configuration, Git state, or any other file. Do not run tests, commit, push, or call GitHub write operations. The scheduler saves your final answer as the replacement report.\n\n'
   printf '%s\n' 'Existing report:' "$body"
