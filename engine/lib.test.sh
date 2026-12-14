@@ -4209,7 +4209,7 @@ EOF
     echo "next_canary_in=$(( $(jq -r .next_canary_at "$(quarantine_file triage)") - (tq + 16 * 60) ))"
     echo "advisor_reask_stage_canaries=$(cat "$ADVISOR_REASK_CANARIES")"
     echo "advisor_reask_first_canaries=$(cat "$ADVISOR_FIRST_CANARIES")"
-    eval "$(sed -n "/^dispatch_advisor_batch() {/,/^}/p" "$ENV_FAULT_LIB_DIR/issue-pipeline.sh")"
+    source "$ENV_FAULT_LIB_DIR/issue-pipeline-advisor.sh"
     zf_advisor_batch_runner() { printf "%s\n" "$ZF_ENGINE_DIR/run-advisor.sh"; }
     agent_memory_floor_allows() { return 0; }; stage_unit_active() { return 1; }
     NEEDS_ADVISOR_IDS=""; ZF_ADVISOR_BATCH_UNIT_ENV=(); ADVISOR_RUNTIME_MAX_SEC=60; UNIT_PREFIX_TRANSIENT=zf

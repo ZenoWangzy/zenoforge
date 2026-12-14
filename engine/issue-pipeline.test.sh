@@ -6,6 +6,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_SRC="$SCRIPT_DIR/issue-pipeline.sh"
+ADVISOR_PIPELINE_SRC="$SCRIPT_DIR/issue-pipeline-advisor.sh"
 ISSUE_PIPELINE_TEST_AGENT_HOME="$(mktemp -d)"
 export AGENT_HOME="$ISSUE_PIPELINE_TEST_AGENT_HOME"
 trap 'rm -rf -- "$ISSUE_PIPELINE_TEST_AGENT_HOME" "$test_env_root"' EXIT
@@ -15,6 +16,7 @@ jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRI
 source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
 export TEAMMATE_PR_CENSUS='[]'
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
+source "$SCRIPT_DIR/issue-pipeline-advisor.sh"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p' "$PIPELINE_SRC")"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$PIPELINE_SRC")"
 # Most scheduler cases exercise state transitions only; checks-blocked restores the real guard.
@@ -124,7 +126,6 @@ if [[ "${1:-}" == "--advisor-runner-only" ]]; then
   ADVISOR_RUNTIME_MAX_SEC=60
   agent_memory_floor_allows() { return 0; }
   guarded_write() { printf '<%s>\n' "$@" >> "$AGENT_HOME/advisor-runner-dispatch.args"; }
-  eval "$(sed -n '/^dispatch_advisor_batch() {/,/^}/p' "$PIPELINE_SRC")"
   dispatch_advisor_batch 1
   assert_eq 'advisor dispatch uses the configured product runner' yes \
     "$(grep -Fx "<$runner_target/scripts/ops/advisor-batch.sh>" "$AGENT_HOME/advisor-runner-dispatch.args" >/dev/null && echo yes || echo no)"
@@ -189,7 +190,7 @@ for dispatch_gate in \
   'ensure_issue_roadmap_parent_for_dispatch "$next_verdict" needs-advisor' \
   'ensure_issue_roadmap_parent_for_dispatch "$n" awaiting-release'; do
   assert_eq "pipeline dispatch route has roadmap gate: $dispatch_gate" true \
-    "$(grep -Fq -- "$dispatch_gate" "$PIPELINE_SRC" && echo true || echo false)"
+    "$(grep -Fq -- "$dispatch_gate" "$PIPELINE_SRC" "$ADVISOR_PIPELINE_SRC" && echo true || echo false)"
 done
 
 assert_contains() {
@@ -610,7 +611,7 @@ eval "$ROUTE_FN"
 NIGHT="$AGENT_HOME/night"
 REPO=test/repo
 INFRA="${FASTLANE_EXTERNAL_INFRA:-example-org/example-infra}"
-REPO_DIR="$MODEL_POLICY_TEST_REPO"
+REPO_DIR="${FASTLANE_EXTERNAL_REPO:-$MODEL_POLICY_TEST_REPO}"
 mkdir -p "$NIGHT"
 pipeline_system_issue_matches() { return 0; }
 land_engine_pr_ci_gate() {
@@ -632,6 +633,7 @@ gh() {
     "repo view") printf "main\n" ;;
     "pr view")
       local paths checks state merge='null' merged_at='null'
+      local head="${FASTLANE_EXTERNAL_PR_HEAD:-0123456789abcdef0123456789abcdef01234567}"
       state="${FASTLANE_EXTERNAL_STATE:-OPEN}"
       case "${FASTLANE_EXTERNAL_MODE:-green}" in
         product) paths='[{"path":"cihost/agent/Dockerfile"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
@@ -640,17 +642,19 @@ gh() {
           checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
         pending) paths='[{"path":"scripts/sync-cihost-nexus-images.sh"}]'; checks='[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}]' ;;
         red) paths='[{"path":"scripts/sync-cihost-nexus-images.sh"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]' ;;
+        budget-open|budget-merged) paths='[{"path":"AGENTS.md"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
         *) paths='[{"path":"scripts/sync-cihost-nexus-images.sh"},{"path":"scripts/test_build_cihost_images_contract.py"},{"path":"scripts/test_sync_cihost_nexus_images_contract.py"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
       esac
       if [ "$state" = MERGED ]; then
         merge="{\"oid\":\"$FASTLANE_EXTERNAL_MERGE_SHA\"}"
         merged_at='"2026-10-12T00:00:00Z"'
       fi
-      jq -cn --arg state "$state" --arg body "Refs $REPO#$FASTLANE_EXTERNAL_ISSUE" \
+      jq -cn --arg state "$state" --arg body "Refs $REPO#$FASTLANE_EXTERNAL_ISSUE" --arg head "$head" \
         --argjson files "$paths" --argjson checks "$checks" --argjson merge "$merge" \
         --argjson mergedAt "$merged_at" \
-        '{number:991113,state:$state,baseRefName:"main",headRefName:("agent/issue-" + (env.FASTLANE_EXTERNAL_ISSUE // "991016")),headRefOid:"0123456789abcdef0123456789abcdef01234567",mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",isDraft:false,mergedAt:$mergedAt,mergeCommit:$merge,body:$body,changedFiles:($files|length),files:$files,statusCheckRollup:$checks}'
+        '{number:991113,state:$state,baseRefName:"main",headRefName:("agent/issue-" + (env.FASTLANE_EXTERNAL_ISSUE // "991016")),headRefOid:$head,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",isDraft:false,mergedAt:$mergedAt,mergeCommit:$merge,body:$body,changedFiles:($files|length),files:$files,statusCheckRollup:$checks}'
       ;;
+    "api --paginate") printf '%s\n' '[{"filename":"AGENTS.md"}]' ;;
     "pr merge")
       printf "merge:%s:%s\n" "${FASTLANE_EXTERNAL_MODE:-green}" "$*" >> "$FASTLANE_EXTERNAL_LOG"
       FASTLANE_EXTERNAL_STATE=MERGED
@@ -658,16 +662,22 @@ gh() {
       ;;
   esac
 }
-for mode in green pending red product product-after-merge manual-merged; do
+external_modes=("${@:3}")
+if ((${#external_modes[@]} == 0)); then
+  external_modes=(green pending red product product-after-merge manual-merged)
+fi
+for mode in "${external_modes[@]}"; do
   FASTLANE_EXTERNAL_ISSUE=991016
   FASTLANE_EXTERNAL_STATE=OPEN
   FASTLANE_EXTERNAL_MODE="$mode"
   if [ "$mode" = manual-merged ]; then FASTLANE_EXTERNAL_STATE=MERGED; FASTLANE_EXTERNAL_MODE=green; fi
+  if [ "$mode" = budget-merged ]; then FASTLANE_EXTERNAL_STATE=MERGED; fi
   export FASTLANE_EXTERNAL_ISSUE FASTLANE_EXTERNAL_STATE FASTLANE_EXTERNAL_MODE
   FASTLANE_EXTERNAL_MERGE_SHA=abcdef0123456789abcdef0123456789abcdef01
   export FASTLANE_EXTERNAL_MERGE_SHA
   printf "STATUS: DONE\nUpdated PR: https://github.com/%s/pull/991113\n" "$INFRA" > "$NIGHT/hand-$FASTLANE_EXTERNAL_ISSUE.report"
   status=0
+  if [[ "$mode" == budget-open || "$mode" == budget-merged ]]; then cd "$REPO_DIR"; fi
   pipeline_system_hand_report_conclusion "$FASTLANE_EXTERNAL_ISSUE" \
     '{"number":991016,"title":"External factory work","body":"pipeline-system","comments":[],"labels":[{"name":"pipeline-system"},{"name":"on-hold"}],"state":"OPEN"}' || status=$?
   printf "status:%s:%s\n" "$mode" "$status" >> "$FASTLANE_EXTERNAL_LOG"
@@ -719,6 +729,49 @@ assert_contains "engine external PR with failed or cancelled CI returns to hand 
   "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'status:green:1'
 assert_eq "engine external PR failed at the shared gate is not merged" '' \
   "$(grep '^merge:green:' "$FASTLANE_EXTERNAL_ENGINE_LOG" || true)"
+FASTLANE_EXTERNAL_BUDGET_REPO="$FASTLANE_EXTERNAL_HOME/budget-repo"
+FASTLANE_EXTERNAL_BUDGET_ORIGIN="$FASTLANE_EXTERNAL_HOME/budget-origin.git"
+git init --bare -q "$FASTLANE_EXTERNAL_BUDGET_ORIGIN"
+git init -q -b main "$FASTLANE_EXTERNAL_BUDGET_REPO"
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" config user.name 'Issue Pipeline Test'
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" config user.email issue-pipeline-test@example.invalid
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" remote add origin "$FASTLANE_EXTERNAL_BUDGET_ORIGIN"
+printf 'x' > "$FASTLANE_EXTERNAL_BUDGET_REPO/CLAUDE.md"
+head -c 8191 /dev/zero > "$FASTLANE_EXTERNAL_BUDGET_REPO/AGENTS.md"
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" add CLAUDE.md AGENTS.md
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" commit -qm 'fixture: within the always-loaded budget'
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" push -q origin main
+head -c 8192 /dev/zero > "$FASTLANE_EXTERNAL_BUDGET_REPO/AGENTS.md"
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" add AGENTS.md
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" commit -qm 'fixture: exceed the always-loaded budget'
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" push -q origin HEAD:refs/pull/991113/head
+FASTLANE_EXTERNAL_BUDGET_HEAD="$(git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" rev-parse HEAD)"
+FASTLANE_EXTERNAL_BUDGET_LOG="$FASTLANE_EXTERNAL_HOME/budget.log"
+FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge \
+  FASTLANE_EXTERNAL_REPO="$FASTLANE_EXTERNAL_BUDGET_REPO" \
+  FASTLANE_EXTERNAL_PR_HEAD="$FASTLANE_EXTERNAL_BUDGET_HEAD" \
+  AGENT_HOME="$FASTLANE_EXTERNAL_HOME/budget-agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_BUDGET_LOG" \
+  bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" budget-open 2>&1)"
+assert_contains 'over-budget AGENTS.md is refused by issue-pipeline admission' \
+  "$FASTLANE_EXTERNAL_OUTPUT" 'CLAUDE.md + AGENTS.md is 8193 bytes, budget 8192 bytes'
+assert_contains 'over-budget AGENTS.md returns the external PR to hand repair' \
+  "$FASTLANE_EXTERNAL_OUTPUT" 'failed shared budget admission; dispatching hand repair'
+assert_contains 'over-budget AGENTS.md never reaches the issue-pipeline merge' \
+  "$(cat "$FASTLANE_EXTERNAL_BUDGET_LOG")" 'status:budget-open:1'
+assert_eq 'over-budget engine PR never reaches the merge command' '' \
+  "$(grep '^merge:budget-open:' "$FASTLANE_EXTERNAL_BUDGET_LOG" || true)"
+FASTLANE_EXTERNAL_MERGED_LOG="$FASTLANE_EXTERNAL_HOME/budget-merged.log"
+FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge \
+  FASTLANE_EXTERNAL_REPO="$FASTLANE_EXTERNAL_BUDGET_REPO" \
+  FASTLANE_EXTERNAL_PR_HEAD="$FASTLANE_EXTERNAL_BUDGET_HEAD" \
+  AGENT_HOME="$FASTLANE_EXTERNAL_HOME/budget-merged-agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_MERGED_LOG" \
+  bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" budget-merged 2>&1)"
+assert_contains 'already-merged engine PR skips prompt budget admission' \
+  "$(cat "$FASTLANE_EXTERNAL_MERGED_LOG")" 'status:budget-merged:0'
+assert_contains 'already-merged AGENTS.md PR returns to the product lane' \
+  "$(cat "$FASTLANE_EXTERNAL_MERGED_LOG")" 'product:991016'
+assert_eq 'already-merged engine PR completes without a budget refusal' false \
+  "$(grep -Fq 'failed shared budget admission' <<< "$FASTLANE_EXTERNAL_OUTPUT" && echo true || echo false)"
 rm -rf "$FASTLANE_EXTERNAL_HOME"
 rm -rf "$FASTLANE_HOME"
 
@@ -1744,7 +1797,7 @@ assert_cond "recovery implement gate precedes attempt bump" "$(awk '
   inside && /state_bump_attempts "\$n"/ { if (gate && gate < NR) found=1; inside=0 }
   END { print found ? 1 : 0 }
 ' "$PIPELINE_SRC")"
-assert_cond "advisor batch and release dispatches have memory gates" "$(grep -qF '{ agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0' "$PIPELINE_SRC" \
+assert_cond "advisor batch and release dispatches have memory gates" "$(grep -qF '{ agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0' "$ADVISOR_PIPELINE_SRC" \
   && grep -qF 'if ! agent_memory_floor_allows release; then' "$PIPELINE_SRC" && echo 1 || echo 0)"
 assert_cond "advisor polls gate before dispatch and slot decrement" "$(awk '
   /^advisor_dispatch_pending_job_pool\(\) \{/ { inside=1 }
@@ -2312,11 +2365,12 @@ run_batch_admission_case() (
   ZF_ENGINE_DIR="$SCRIPT_DIR" UNIT_PREFIX_TRANSIENT=zf
   DRY_RUN=0
   NEEDS_ADVISOR_IDS=910101
+  ADVISOR_QUEUE_SNAPSHOT='[{"number":910101,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]}]'
   RELEASE_RUNTIME_MAX_SEC=60
   ADVISOR_RUNTIME_MAX_SEC=60
   TRIAGE_RUNTIME_MAX_SEC=60
   IMPLEMENT_RUNTIME_MAX_SEC=60
-  eval "$(sed -n '/^dispatch_release_batch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p' "$PIPELINE_SRC")"
+  eval "$(sed -n '/^dispatch_release_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p' "$PIPELINE_SRC")"
   systemctl() { return 3; }
   hand_agent_issue_is_live_owned() { return 1; }
   issue_spend_budget_status() { printf 'clear\t0\t0\n'; }
@@ -3045,13 +3099,14 @@ EOF
 chmod +x "$ENV_PROXY_FAKE_BIN/systemctl"
 ENV_PROXY_CAPTURE="$AGENT_HOME/env-proxy-systemd-run.log"
 : > "$ENV_PROXY_CAPTURE"
-eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
+eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
 run_advisor_route_failure_case() (
   AGENT_HOME="$(mktemp -d)"
   trap 'rm -rf -- "$AGENT_HOME"' EXIT  # subshell trap: this ( ) body has its own EXIT, the test-env cleanup stays
   ADVISOR_RUNTIME_MAX_SEC=60 UNIT_PREFIX_TRANSIENT=zf ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$AGENT_HOME" ZF_CONFIG_ROOT="$AGENT_HOME"
   ZF_ADVISOR_BATCH_UNIT_ENV=()
   NEEDS_ADVISOR_IDS="7044 7045"
+  ADVISOR_QUEUE_SNAPSHOT='[{"number":7044,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]},{"number":7045,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]}]'
   printf '#!/usr/bin/env bash\n' > "$AGENT_HOME/runner.sh"; chmod +x "$AGENT_HOME/runner.sh"
   zf_advisor_batch_runner() { printf '%s\n' "$AGENT_HOME/runner.sh"; }
   pipeline_advisor_issue_skip_inflight() { return 1; }
@@ -3108,7 +3163,7 @@ assert_eq "the three inline issue-pipeline systemd-run sites carry NO_PROXY and 
   "$(grep -c -- '-E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY' "$PIPELINE_SRC")"
 assert_eq 'the stage and triage-batch systemd-run sites import TYPESAFE_ENV_FILE' 2 \
   "$(grep -c -- '-E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE' "$PIPELINE_SRC")"
-assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$PIPELINE_SRC")"
+assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$ADVISOR_PIPELINE_SRC")"
 assert_eq 'the shared unit environment carries the proxies and the provider job directory' yes \
   "$(source "$SCRIPT_DIR/config.sh"; grep -q -- '-E NO_PROXY -E NODE_USE_ENV_PROXY .*-E ZF_WEB_ADVISOR_PROVIDER_JOB_DIR' <<< "${ZF_ADVISOR_BATCH_UNIT_ENV[*]}" && echo yes || echo no)"
 assert_eq 'the single-ticket advisor dispatch passes the provider job directory' 1 \

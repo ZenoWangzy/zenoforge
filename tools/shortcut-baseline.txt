@@ -1,7 +1,6 @@
 # shortcut-ratchet baseline: <count><TAB><path>; lower a count when a limit is paid down.
 1	engine/hotfix/hf-worker-stuck.sh
 1	engine/incident-guards.mjs
-1	engine/issue-pipeline.sh
 2	engine/land-queue.sh
 1	engine/lib.d/release-walk.sh
 1	engine/mac-autopilot/cancel_audit.py

@@ -80,6 +80,34 @@ except (OverflowError, ValueError):
     echo $! > "$A/.ci-spend.pid"
   fi
 }
+gh_measure_snapshot() {
+  local measure_file="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/measure/gh-calls.tsv}"
+  [[ -f "$measure_file" ]] || { printf '0:0:0\n'; return 0; }
+  stat -c '%d:%i:%s' "$measure_file" 2>/dev/null || stat -f '%d:%i:%z' "$measure_file" 2>/dev/null
+}
+log_gh_service_unreachable() {
+  local measure_file="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/measure/gh-calls.tsv}"
+  local snapshot="${1:-}" unit summary alert_file stamp hour marker
+  [[ "$snapshot" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || return 0
+  [[ -s "$measure_file" ]] || return 0
+  unit="${ZF_GH_MEASURE_UNIT:-$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)}"
+  unit="${unit:-?}"
+  [[ "$unit" != '?' ]] || return 0
+  summary="$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/../../gh-measure/summary.py" service-failures "$measure_file" "$unit" "$snapshot")" || return 0
+  [[ -n "$summary" ]] || return 0
+  say "GitHub unreachable from this service: $summary"
+  alert_file="$A/alerts/node-health.md"
+  mkdir -p "$A/alerts" || return 0
+  stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hour="${stamp:0:13}"
+  marker="NODE-GITHUB-UNREACHABLE service=$unit"
+  (
+    flock -x 9 2>/dev/null || exit 0
+    if ! awk -v hour="[$hour" -v marker="$marker" 'index($0, hour) && index($0, marker) { found = 1 } END { exit !found }' "$alert_file"; then
+      printf '[%s] %s %s\n' "$stamp" "$marker" "$summary" >> "$alert_file"
+    fi
+  ) 9>> "$alert_file" || :
+}
 # Reliability alert (#425): checks merge-based reverts, falling back to acceptance-based only when absent, plus flow.main_red_hours.
 # Alert only: it never changes a limit (zenoforge-no-defensive-limits-2026-11-05). A metric leaves the set only when back to OK;
 # WARN, between the two NODE-HEALTH bounds, holds it, so the line does not flap. A missing, stale or unreadable scorecard logs
@@ -160,21 +188,24 @@ scheduler_fork_census_mark() {
 scheduler_fork_census_detach() { scheduler_fork_census_mark detach worker; unset AUTOPI_FORK_CENSUS_MARKERS; }
 # Dispatch refreshes itself because running workers may have pushed.
 phase() {
-  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed cpu_before="" CPU_DELTA
+  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed cpu_before="" CPU_DELTA cg_before cg_delta cg_detail
   SCHEDULER_LOCK_YIELDED=false # stays true after a yield so later snapshot rows are revalidated
   refill_stopped && return 1 # a refused ledger lock wait ended the refill: no later phase runs
   scheduler_fork_census_mark start "$phase_name"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
+  cgroup_cpu_snapshot; cg_before=$CG_CPU_SAMPLE_USEC
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$phase_name"
   [[ "${TICK_LOCAL_REFILL:-false}" == true || "$phase_name" == dispatch_pending || "$phase_name" == tick_prs_prime ]] || tick_prs_prime || { scheduler_fork_census_mark end "$phase_name"; return 1; }
   "$@" || rc=$?
   cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
+  cgroup_cpu_snapshot; cgroup_cpu_delta "$cg_before" "$CG_CPU_SAMPLE_USEC"; cg_delta="$CG_CPU_DELTA"; tick_cgroup_phase_add
+  if [[ "$cg_delta" == unknown ]]; then cg_detail='cg=unknown'; else cg_detail="cg=${cg_delta}s"; fi
   scheduler_fork_census_mark end "$phase_name" "$CPU_DELTA"
   elapsed=$((SECONDS - t0))
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
-  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}${phase_name}:${elapsed}s/${gh_delta}gh/cpu=${CPU_DELTA}s"
+  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}${phase_name}:${elapsed}s/${gh_delta}gh/cpu=${CPU_DELTA}s/${cg_detail}"
   [[ "${TICK_LOCAL_REFILL:-false}" == true || "${SCHED_STATION:-false}" == true ]] || printf '%s\n' "${phase_name}:${elapsed}s/${gh_delta}gh" >> "$A/.tick-phases" || :
   (( elapsed < 5 )) || TICK_PHASES+=" $phase_name=${elapsed}s"
   case "$phase_name" in refill_merge_pass | register_new_issues) refill_cost_record "$phase_name" "$elapsed" ;; esac
@@ -182,18 +213,28 @@ phase() {
 }
 # A refill step that phase() does not wrap: same tick-phases entry, but it runs even after a refused lock wait, as it did before it was timed.
 step_timed() { # name command...
-  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 cpu_before="" CPU_DELTA
+  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 cpu_before="" CPU_DELTA cg_before cg_delta cg_detail
   scheduler_fork_census_mark start "$1"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
+  cgroup_cpu_snapshot; cg_before=$CG_CPU_SAMPLE_USEC
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$1"
   "${@:2}" || rc=$?
   cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
+  cgroup_cpu_snapshot; cgroup_cpu_delta "$cg_before" "$CG_CPU_SAMPLE_USEC"; cg_delta="$CG_CPU_DELTA"; tick_cgroup_phase_add
+  if [[ "$cg_delta" == unknown ]]; then cg_detail='cg=unknown'; else cg_detail="cg=${cg_delta}s"; fi
   scheduler_fork_census_mark end "$1" "$CPU_DELTA"
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
-  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh/cpu=${CPU_DELTA}s"
+  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh/cpu=${CPU_DELTA}s/${cg_detail}"
   return "$rc"
+}
+
+tick_phases_say() {
+  local prefix="$1" suffix="$2" start_usec="$3" cgroup_fields
+  cgroup_fields="$(tick_cgroup_fields "$start_usec" "$TICK_CGROUP_PHASE_USEC" "$TICK_CGROUP_PHASE_UNKNOWN")"
+  TICK_CGROUP_ACTIVE=false
+  say "tick-phases $prefix $cgroup_fields phases=${TICK_PHASE_DETAILS:-none}${suffix:+ $suffix}"
 }
 
 stage_slo_watch() {

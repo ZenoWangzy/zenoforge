@@ -4,13 +4,29 @@
 set -u
 unset CLAUDECODE
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$HERE/scheduler.d/cpu-profile.sh"
+if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
+  SCHEDULER_STATION_CPU_MODE="$(scheduler_station_cpu_mode "$@")"
+  if [[ -n "$SCHEDULER_STATION_CPU_MODE" ]]; then
+    scheduler_station_cpu_capture
+    SCHEDULER_STATION_CPU_LOGGED=false
+    SCHEDULER_TICK_CANARY_COMPLETE=false
+    trap 'scheduler_station_cpu_finish' EXIT
+    export AUTOPI_TICK_GUARD_STATION_CPU=true
+  fi
+fi
 source "$HERE/../merge-result-check.sh"
 source "$HERE/../closing-keywords.sh"
 source "$HERE/runtime-env.sh"
+A="$MAC_AUTOPILOT_RUNTIME_DIR"
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LOG="$A/scheduler.log"
 source "$HERE/scheduler.d/tick-guard.sh"; scheduler_full_tick_entry "$@"
+unset AUTOPI_TICK_GUARD_STATION_CPU
+if [[ "${1:-}" == --tick-guard-skipped ]]; then exit "$2"; fi
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && -z "${1:-}" && -f "$HERE/engine-canary.sh" ]]; then
   bash "$HERE/engine-canary.sh" tick-begin || :
-  trap 'bash "$HERE/engine-canary.sh" tick-complete || :' EXIT
+  SCHEDULER_TICK_CANARY_COMPLETE=true
 fi
 source "$HERE/../verification-plan-runtime.sh"
 source "$HERE/config-reconcile.sh"
@@ -26,16 +42,13 @@ engine_script_path PROOF_BROWSER_RUN_SCRIPT_PATH mac-autopilot/proof_browser_run
 # resolves the engine and the target repo its own way (${ZF_ENGINE_DIR:-$ROOT/engine}), so those must stay unset here.
 ROOT="$MAC_AUTOPILOT_ROOT"
 SUP="$MAC_AUTOPILOT_SUPERVISOR_DIR"
-A="$MAC_AUTOPILOT_RUNTIME_DIR"
 SESSIONS_DIR="${CODEX_SESSIONS_DIR:-${CODEX_HOME:-${HOME:-}/.codex}/sessions}"
 CODEX_REPAIR_RUNNER="${ZF_ENGINE_DIR:-$ROOT/engine}/codex-repair-run.sh"
 [[ -r "$CODEX_REPAIR_RUNNER" ]] || CODEX_REPAIR_RUNNER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/codex-repair-run.sh"
 SESSION_TZ="${SESSION_TZ:-America/Los_Angeles}"
 TODAY="$(TZ="$SESSION_TZ" date +%Y-%m-%d)"
-STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 NOW_EPOCH="$(date +%s)"
-LOG="$A/scheduler.log"
 PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-${AGENT_HOME:-${HOME:-}/.zenoforge}/PAUSE}"
 # 每拍 gh 调用计数（#4725）：48h 审计里 scheduler.log 没有任何 gh 调用数，REST 配额被谁吃掉不可见。
 # 函数在本进程（含子 shell）内拦截 gh；计数文件按进程命名，慢阶段让锁期间并行的 refill 不会互相清零。
@@ -141,6 +154,7 @@ source "$HERE/scheduler.d/park-label-sweep.sh"
 source "$HERE/scheduler.d/orphan-prs.sh"
 source "$HERE/scheduler.d/health-release.sh"
 source "$HERE/scheduler.d/locks-views.sh"
+source "$HERE/scheduler.d/refill-phase-cache.sh"
 RULE_COMMAND=false; [[ "${1:-}" == --rule || "${1:-}" == --rule-check || "${1:-}" == --size-waiver-check ]] && RULE_COMMAND=true; [[ "$RULE_COMMAND" == true ]] || mkdir -p "$A/alerts"
 
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${1:-}" != --refill && "${1:-}" != --ci-admission && "${1:-}" != --merge && "${1:-}" != --harvest-station && "${1:-}" != --dispatch-station && "${1:-}" != --existing-walk && "${1:-}" != --intake-judge && "${1:-}" != --release-deps && "${1:-}" != --tick-step && "${1:-}" != --rule && "${1:-}" != --rule-check && "${1:-}" != --size-waiver-check ]]; then
@@ -427,6 +441,7 @@ HOTPATCH_REVIEW_RULE='
 
 POLICY_SCRIPT="${AUTOPILOT_POLICY_SCRIPT:-$ROOT/scripts/branch-delivery-policy.mjs}"
 declare -A DEP_DELIVERED_CACHE=()
+declare -A DEP_DELIVERED_PR=()
 
 # ---------- 1c. 卡住任务处置（#4371）：消费 f8（#4366）的在制品年龄信号 ----------
 # 检测归 f8：flow.wip_age_stage_p90_hours 越过阈值（UNHEALTHY）时，scorecard 的
@@ -606,18 +621,19 @@ run_issue_intake_phases() {
 run_refill_intake_dispatch_phases() {
   # Dispatch first: a refill exists to fill free slots, and 8 of the 33 refill kills of 2026-11-06/07 died in the merge pass that
   # used to run in front of it, so those refills dispatched nothing. The merge pass and intake run on the time left.
-  step_timed dep_snapshot dep_delivered_snapshot # release_dependency_blocks fills this on a full tick; the body gate reads it on both
+  refill_phase_run dep_snapshot step_timed dep_delivered_snapshot
   step_timed record_run_spend record_run_spend || : # the gate in dispatch_pending reads spend_runs; a refill used to dispatch on whatever the last full tick left
   dispatch_station_fresh || phase dispatch_pending true
   paused_midrun "refill merge" || { phase refill_merge_pass; tick_prs_changed; } # a merge changes the PRs intake reads next
   INTAKE_ADDED=0
-  phase register_new_issues 0 true || say "refill intake failed; continuing to dispatch"
+  refill_phase_run register_new_issues phase 0 true || say "refill intake failed; continuing to dispatch"
   # A pass started this late meets the 300s kill, and the next refill dispatches what intake added.
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
-  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used
+  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used measure_snapshot=""
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
+  tick_cgroup_begin
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
   if [[ ! "$refill_log_offset" =~ ^[0-9]+$ ]]; then
     [[ -f "$LOG" ]] && refill_log_offset="$(wc -c < "$LOG")"
@@ -629,6 +645,7 @@ refill_tick() {
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
+  measure_snapshot="$(gh_measure_snapshot 2>/dev/null)" || measure_snapshot=""
   tick_gh_calls_begin; TICK_LOCK_WAIT=$REFILL_INITIAL_WAIT_SECS
   tick_roadmap_cache_begin
   MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
@@ -656,7 +673,8 @@ refill_tick() {
     fi
   fi
   local gh_calls; gh_calls="$(tick_gh_calls_summary)"
-  say "tick-phases kind=refill secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT phases=${TICK_PHASE_DETAILS:-none}"
+  log_gh_service_unreachable "$measure_snapshot"
+  tick_phases_say "kind=refill secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT" "" "$TICK_CGROUP_START_USEC"
   tick_roadmap_cache_end
   rm -f -- "$GH_TICK_CALLS_FILE" 2>/dev/null || :
   rm -f -- "$TICK_INTAKE_READS_FILE" "$TICK_INTAKE_READS_FILE.lock" "$TICK_INTAKE_READS_FILE.reached" 2>/dev/null || :
@@ -670,7 +688,7 @@ refill_tick() {
 }
 
 main() {
-  local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false
+  local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false measure_snapshot=""
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   acquire_scheduler_lock || { scheduler_log_append "$LOG" "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK"; return 75; } # loop.sh retries soon
   if ! state_schema_ok; then
@@ -678,7 +696,9 @@ main() {
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
+  measure_snapshot="$(gh_measure_snapshot 2>/dev/null)" || measure_snapshot=""
   tick_gh_calls_begin
+  tick_cgroup_begin
   tick_roadmap_cache_begin
   # No lock yield here: a refill that took the lock in this window held it for its first phases, then queued behind the tick's opening
   # (harvest_workers and the phases after it hold the lock for minutes). 9 of the 37 refills that started within 12s of a tick start were killed.
@@ -767,7 +787,8 @@ main() {
   phase_mark cleanup_tick
   cleanup_tick
   gh_calls="$(tick_gh_calls_summary)"
-  say "tick-phases kind=full secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT phases=${TICK_PHASE_DETAILS:-none}"
+  log_gh_service_unreachable "$measure_snapshot"
+  tick_phases_say "kind=full secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT" "" "$TICK_CGROUP_START_USEC"
   tick_roadmap_cache_end
   rm -f -- "$GH_TICK_CALLS_FILE" 2>/dev/null || :
   rm -f -- "$TICK_INTAKE_READS_FILE" "$TICK_INTAKE_READS_FILE.lock" "$TICK_INTAKE_READS_FILE.reached" 2>/dev/null || :
@@ -781,6 +802,10 @@ main() {
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" == "true" ]]; then
   return 0 2>/dev/null || exit 0
 fi
+case "${1:-}" in
+  --rule-check) ;;
+  *) if ! scheduler_checkout_identity_reconcile "$ZF_AGENT_GIT_USER_NAME" "$ZF_AGENT_GIT_USER_EMAIL"; then exit 1; fi ;;
+esac
 case "${1:-}" in
   --views) views_entry "${2:-dashboard}" ;;
   --refill) tick_step_run refill ;;

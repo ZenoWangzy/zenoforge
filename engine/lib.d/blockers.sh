@@ -480,11 +480,11 @@ $recut_reason
         ;;
       needs-info)
         if [ -n "$recut_reason" ]; then
-          question="拆分未能继续：${recut_reason}。请明确可接受的产品范围或权限阶段；流水线会按回复继续。"
+          question="拆分未能继续：${recut_reason}。请明确可接受的产品范围或权限阶段。"
         elif [ -n "$(jq -r '.recut_refused_at // empty' <<< "$state")" ]; then
-          question="拆分拒绝原因无法从记录中恢复。请说明可接受的产品范围或所需前置能力；流水线会按回复继续。"
+          question="拆分拒绝原因无法从记录中恢复。请说明可接受的产品范围或所需前置能力。"
         else
-          question="这项任务的产品预期还需要补充。请回复预期的用户操作、系统应产生的结果，以及没有更多细节时可接受的默认行为；流水线会收到回复后继续。"
+          question="这项任务的产品预期还需要补充。请回复预期的用户操作、系统应产生的结果，以及没有更多细节时可接受的默认行为。"
         fi
         thread_id="$(jq -r 'if .needs_info_origin == "concluded-blocker-recovery" then .needs_info_thread_id // empty else empty end' <<< "$state")"
         if [ -z "$thread_id" ] && [ "$delivery_failed_episode" != "$episode" ]; then
@@ -492,11 +492,10 @@ $recut_reason
         fi
         if [ -n "$thread_id" ]; then
           thread_json="$(jq -cn --arg thread "$thread_id" '$thread')"
-          issue_transition "$n" needs-info blocker-recovery-needs-info \
-            ".needs_info_origin = \"concluded-blocker-recovery\" | .needs_info_thread_id = $thread_json | del(.concluded_blocker_recovery.question_delivery_failed_episode)" \
+          issue_needs_info_transition "$n" blocker-recovery-needs-info "$question" \
+            'Reply directly to this issue with the requested product details; the pipeline will resume after it reads your reply.' \
+            ".needs_info_origin = \"concluded-blocker-recovery\" | .needs_info_thread_id = $thread_json | del(.concluded_blocker_recovery.question_delivery_failed_episode)" "" "" \
             || { blocker_root_fail "needs-info transition failed for #$n"; return 1; }
-          guarded_issue_comment "$n" "$BOT_DISCLAIMER
-$question" || { blocker_root_fail "needs-info comment failed for #$n"; return 1; }
           action=needs-info
         else
           # A rejected or otherwise undelivered question cannot leave a ticket

@@ -40,7 +40,8 @@ printf '%s\n' "$PACK_TREE" > "$root/.zenoforge/build/pack/tree-id"
 export ZF_PACK_DIR="$root/.zenoforge/build/pack"
 printf '{"hook":".zenoforge/build/hook.sh","engine":"%s"}\n' "$BUILD_JSON_SHA" > "$root/.zenoforge/build.json"
 hook_calls="$fixture/hook-calls"; hook_fail="$fixture/hook-fail"
-export BUILD_HOOK_CALLS="$hook_calls" HOOK_FAIL_FILE="$hook_fail"
+export BUILD_HOOK_CALLS="$hook_calls" HOOK_FAIL_FILE="$hook_fail" \
+  BUILD_HOOK_REPORT="$fixture/engine-sync-report" HOOK_OUTPUT_STYLE=pin-build
 cat > "$root/.zenoforge/build/hook.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -58,7 +59,13 @@ case "${1:-}" in
       printf 'id=%s\nzenoforge_sha=%s\nproduct_sha=%s\npack_tree=%s\n' \
         "$(basename "$version")" "$engine_sha" "$product_sha" "$pack_tree" > "$version/BUILD-INFO"
     fi
-    printf 'pin-build: %s exists\n' "$version"
+    if [[ "$HOOK_OUTPUT_STYLE" == engine-sync ]]; then
+      printf 'a\nb\nc\n' > "$version/PACK-FILES"
+      printf 'engine-sync: built %s (%s pack files); report %s\n' \
+        "$version" "$(wc -l < "$version/PACK-FILES")" "$BUILD_HOOK_REPORT"
+    else
+      printf 'pin-build: %s exists\n' "$version"
+    fi
     ;;
   --check)
     version="$2"
@@ -95,9 +102,13 @@ sync_log_new_lines() { # before-count → scheduler.log 新增行
 #    start.sh）记录 .synced-head。
 VID_A1=aaaaaaaaaaaa-111111111111-222222222222-333333333333
 make_version "$VID_A1" "$ZF_SHA"; engine_live_at "$VID_A1"
+echo 'case: target engine-sync build output'
+HOOK_OUTPUT_STYLE=engine-sync
 run_sync || fail "clean sync of a fresh immutable engine failed (rc=$?)"
 first_target="$home/engine-versions/$ZF_SHA-$PACK_TREE/engine/mac-autopilot"
-[[ "$(readlink "$sup/autopi-live")" == "$first_target" ]] || fail 'first sync did not point at the built pin and pack'
+[[ "$(readlink "$sup/autopi-live")" == "$first_target" ]] \
+  || fail 'start.sh did not accept the target engine-sync build line and point at its version directory'
+HOOK_OUTPUT_STYLE=pin-build
 [[ "$(sed -n 's/^zenoforge_sha=//p' "$home/engine-versions/$ZF_SHA-$PACK_TREE/BUILD-INFO")" == "$ZF_SHA" ]] \
   || fail 'build.json engine overrode the active engine pin'
 [[ "$(sed -n 's/^pack_tree=//p' "$home/engine-versions/$ZF_SHA-$PACK_TREE/BUILD-INFO")" == "$PACK_TREE" ]] \

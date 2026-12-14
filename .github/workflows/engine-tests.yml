@@ -96,6 +96,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.head_ref }}
           GH_TOKEN: ${{ github.token }}
           ZF_PUBLIC_TEXT_DENYLIST: ''
         run: |
@@ -135,9 +136,9 @@ jobs:
           fi
           suite_list=''
           if [[ "$full_suite" != true ]]; then
-            # PRs run the direct selection; the main push run adds the tests that only mention a changed file name, batched over the PRs since the last green head.
+            # PRs run the direct selection; batch PRs (head batch/*, one squash on main) and the main push run add the tests that only mention a changed file name.
             focus_direct=0
-            if [[ "$EVENT_NAME" == pull_request ]]; then focus_direct=1; fi
+            if [[ "$EVENT_NAME" == pull_request && "$HEAD_REF" != batch/* ]]; then focus_direct=1; fi
             suite_list="$(ZF_FOCUS_DIRECT="$focus_direct" node engine/focused-test-paths.mjs --range "$base_sha" "$HEAD_SHA")"
             if [[ "$EVENT_NAME" == pull_request && -f engine/focused-selection-misses.mjs ]]; then
               node engine/focused-selection-misses.mjs --record \
@@ -148,11 +149,13 @@ jobs:
           if [[ "$full_suite" == true ]]; then
             printf 'suites=[]\nshard_count=8\nshards=[0,1,2,3,4,5,6,7]\nfull_suite=true\n' >> "$GITHUB_OUTPUT"
           else
+            max_shards=2
+            if [[ "$EVENT_NAME" == pull_request && "$HEAD_REF" == batch/* ]]; then max_shards=8; fi
             if [[ -f engine/pr-suite-selection.mjs ]]; then
-              selection="$(node engine/pr-suite-selection.mjs <<< "$suite_list")"
+              selection="$(node engine/pr-suite-selection.mjs --max-shards "$max_shards" <<< "$suite_list")"
             else
               git show "origin/$BASE_REF:engine/pr-suite-selection.mjs" > "$RUNNER_TEMP/pr-suite-selection.mjs"
-              selection="$(node "$RUNNER_TEMP/pr-suite-selection.mjs" <<< "$suite_list")"
+              selection="$(node "$RUNNER_TEMP/pr-suite-selection.mjs" --max-shards "$max_shards" <<< "$suite_list")"
             fi
             mapfile -t selection <<< "$selection"
             printf 'suites=%s\n' "${selection[0]}" >> "$GITHUB_OUTPUT"

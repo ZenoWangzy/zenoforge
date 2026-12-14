@@ -284,13 +284,13 @@ how_why_gate_reason() { :; }
 incident_report_gate_reason() { :; }
 self_check_run() { echo stub; }
 reuse_unit() { # status unit-sha
-  command jq -cn --arg s "$1" --arg sha "$2" '{id:"reuse-unit",lane:"",self_check_sha:$sha,self_check_status:$s,self_check_lane:"",self_check_base:"",self_check_fixes:0}'
+  command jq -cn --arg s "$1" --arg sha "$2" '{id:"reuse-unit",lane:"",self_check_sha:$sha,self_check_status:$s,self_check_lane:"",self_check_base:"",self_check_report_hash:"missing",self_check_fixes:0}'
 }
 ROOT="$clean"
 before="$(ls "$SUP" | wc -l)"
 : > "$unit_writes"
 rc=0; self_check_before_review reuse-unit "$clean_head" "$clean" "$(reuse_unit red "$clean_head")" || rc=$?
-[[ "$rc" == 1 ]] || fail "stored red for the same sha did not stop review dispatch (rc=$rc)"
+[[ "$rc" == 3 ]] || fail "stored red for the same sha was not routed to repair before review dispatch (rc=$rc)"
 grep -Fq 'repair-pending' "$unit_writes" || fail 'stored red for the same sha was not routed to repair'
 [[ "$(ls "$SUP" | wc -l)" == "$before" ]] || fail 'reused red started a new self-check log'
 rc=0; self_check_before_review reuse-unit "$clean_head" "$clean" "$(reuse_unit pass "$clean_head")" || rc=$?

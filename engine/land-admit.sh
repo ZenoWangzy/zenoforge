@@ -34,6 +34,12 @@ land_candidate_eval_admission_check() {
   fi
 }
 
+land_prompt_byte_budget_paths_relevant() {
+  local changed="$1"
+  grep -q '^engine/prompts/' <<<"$changed" \
+    || grep -Eq '^(CLAUDE\.md|AGENTS\.md|AGENTS\.override\.md)$' <<<"$changed"
+}
+
 land_prompt_byte_budget_check() {
   local root="${1:-}" base="${2:-}" head="${3:-}" changed="${4:-}" table path name budget bytes map_root="${5:-${1:-}}"
   local scan_all=0
@@ -106,7 +112,7 @@ land_pr_prompt_byte_budget_check() {
     return 1
   }
   land_candidate_eval_admission_check "$LAND_ADMIT_ENGINE_DIR" "$files" || return 1
-  if ! grep -q '^engine/prompts/' <<<"$files" && ! grep -Eq '^(CLAUDE\.md|AGENTS\.md|AGENTS\.override\.md)$' <<<"$files"; then
+  if ! land_prompt_byte_budget_paths_relevant "$files"; then
     return 0
   fi
   ref="refs/zf-land-prompt-budget/$pr"

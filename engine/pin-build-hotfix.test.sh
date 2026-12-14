@@ -67,6 +67,31 @@ SYNC_SKILLS
   [[ "$(cat "$root/pin-eval.calls")" == "--pin-eval $(dirname "$live")" ]] \
     || { echo 'FAIL: fake pin-eval did not run before convergence' >&2; return 1; }
 
+  rows_before=$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')
+  printf 'echo main\n' > "$repo/engine/lib/a.sh"
+  git -C "$repo" add engine/lib/a.sh
+  git -C "$repo" commit -qm 'candidate conflicts with the outstanding hotfix'
+  conflict_sha=$(git -C "$repo" rev-parse HEAD)
+  engine_sha="$conflict_sha"
+  printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$conflict_sha" > "$snapshot/build.json"
+  if run_converge "$root" "$repo" "$snapshot" "$home" "$engine_sha" "$state"; then
+    echo 'FAIL: conflicting candidate hotfix converge succeeded' >&2
+    return 1
+  fi
+  [[ "$(readlink -e "$home/engine-live")" == "$live" ]] \
+    || { echo 'FAIL: conflict changed engine-live' >&2; return 1; }
+  grep -Fq 'k3618 lib/a.sh' "$root/converge.out" \
+    || { echo 'FAIL: conflict refusal omitted the hotfix key and path' >&2; return 1; }
+  [[ "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
+    || { echo 'FAIL: conflict changed the ledger' >&2; return 1; }
+  for info in "$home"/engine-versions/*/BUILD-INFO; do
+    [[ -f "$info" ]] || continue
+    if grep -Fqx "zenoforge_sha=$conflict_sha" "$info"; then
+      echo 'FAIL: conflict left a candidate version directory behind' >&2
+      return 1
+    fi
+  done
+
   printf 'echo fix\n' > "$repo/engine/lib/a.sh"
   git -C "$repo" add engine/lib/a.sh
   git -C "$repo" commit -qm 'candidate already contains the hotfix'
@@ -83,30 +108,18 @@ SYNC_SKILLS
   [[ "$(tail -n 1 "$state/ledger.tsv" | awk -F '\t' '{print $5 ":" $6}')" == "$src_sha:$src_sha" ]] \
     || { echo 'FAIL: landed candidate did not retire the ledger row' >&2; return 1; }
 
-  rows_before=$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')
-  printf 'echo main\n' > "$repo/engine/lib/a.sh"
+  printf 'echo later\n' > "$repo/engine/lib/a.sh"
   git -C "$repo" add engine/lib/a.sh
-  git -C "$repo" commit -qm 'candidate conflicts with the outstanding hotfix'
-  conflict_sha=$(git -C "$repo" rev-parse HEAD)
-  engine_sha="$conflict_sha"
-  printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$conflict_sha" > "$snapshot/build.json"
-  if run_converge "$root" "$repo" "$snapshot" "$home" "$engine_sha" "$state"; then
-    echo 'FAIL: conflicting candidate hotfix converge succeeded' >&2
+  git -C "$repo" commit -qm 'upstream edits the file after the fix landed'
+  engine_sha=$(git -C "$repo" rev-parse HEAD)
+  printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
+  if ! run_converge "$root" "$repo" "$snapshot" "$home" "$engine_sha" "$state"; then
+    cat "$root/converge.out" >&2
+    echo 'FAIL: a retired hotfix refused a later upstream edit of its file' >&2
     return 1
   fi
-  [[ "$(readlink -e "$home/engine-live")" == "$landed_live" ]] \
-    || { echo 'FAIL: conflict changed engine-live' >&2; return 1; }
-  grep -Fq 'k3618 lib/a.sh' "$root/converge.out" \
-    || { echo 'FAIL: conflict refusal omitted the hotfix key and path' >&2; return 1; }
-  [[ "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
-    || { echo 'FAIL: conflict changed the ledger' >&2; return 1; }
-  for info in "$home"/engine-versions/*/BUILD-INFO; do
-    [[ -f "$info" ]] || continue
-    if grep -Fqx "zenoforge_sha=$conflict_sha" "$info"; then
-      echo 'FAIL: conflict left a candidate version directory behind' >&2
-      return 1
-    fi
-  done
+  [[ "$(cat "$(readlink -e "$home/engine-live")/lib/a.sh")" == 'echo later' ]] \
+    || { echo 'FAIL: a retired hotfix changed a later upstream file' >&2; return 1; }
 
   if ! run_converge "$root" "$repo" "$snapshot" "$home" "$engine_sha" "$tmp/reapplied/no-ledger"; then
     cat "$root/converge.out" >&2
@@ -114,7 +127,7 @@ SYNC_SKILLS
     return 1
   fi
   live=$(readlink -e "$home/engine-live")
-  [[ "$(cat "$live/lib/a.sh")" == 'echo main' ]] \
+  [[ "$(cat "$live/lib/a.sh")" == 'echo later' ]] \
     || { echo 'FAIL: converge without a ledger changed candidate content' >&2; return 1; }
   [[ ! -e "$tmp/reapplied/no-ledger" ]] \
     || { echo 'FAIL: converge without a ledger created hotfix state' >&2; return 1; }
@@ -132,4 +145,4 @@ run_converge() {
 }
 
 run_converge_cases
-printf 'pin-build-hotfix.test.sh: reapplied, landed, conflict, and missing-ledger candidates PASS\n'
+printf 'pin-build-hotfix.test.sh: reapplied, conflict, landed, later upstream edit, and missing-ledger candidates PASS\n'

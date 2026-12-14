@@ -516,8 +516,6 @@ EOT
   jq -e '.units[0].history[-1].stage == "supervisor-approve"' "$fixture_runtime/units.json" >/dev/null || { echo 'FAIL: supervisor approve still refused after supersede-handoff' >&2; exit 1; }
 )
 printf 'ok - supersede-handoff clears the snapshot, records the ruling and current head, and leaves the rescued ref intact\n'
-# hold.sh --rule --ready (test/repo#42 shape): a tracker parent with a closed recut unit and an owner ruling moves to ready-for-agent
-# with its from-state recorded. needs-advisor and needs-triage move too; ready-for-agent, another hold, and a closed issue are refused.
 (
   fixture_engine="$test_env_root/ready-engine"
   fixture_runtime="$test_env_root/ready-autopi"
@@ -563,12 +561,16 @@ EOT2
   jq -e '.units[0].history[-1].stage == "supervisor-ready" and .units[0].stage == "closed"' "$fixture_runtime/units.json" >/dev/null || { echo "FAIL: --ready did not record the ruling in unit history" >&2; exit 1; }
   grep -Fq -- 'ready-for-agent' "$READY_CALLS" || { echo "FAIL: --ready did not write the ready-for-agent label" >&2; exit 1; }
   printf 'ok - hold --rule --ready moves a tracker parent to ready-for-agent with its from-state recorded\n'
-  for from in needs-advisor needs-triage; do
+  for from in needs-advisor needs-triage needs-info; do
     reset "{\"state\":\"$from\"}" OPEN
     hold_rule 42 ready 9 >/dev/null 2>&1 || { echo "FAIL: --ready refused $from" >&2; exit 1; }
     jq -e --arg from "$from" '.state == "ready-for-agent" and .state_changed_from == $from' "$AGENT_HOME/state/42.json" >/dev/null || { echo "FAIL: --ready did not record $from" >&2; exit 1; }
+    if [ "$from" = needs-info ]; then
+      jq -e '.units[0].history[-1].result | contains("issuecomment-9")' "$fixture_runtime/units.json" >/dev/null || { echo 'FAIL: --ready did not record the needs-info ruling comment id' >&2; exit 1; }
+      printf 'ok - hold --rule --ready exits needs-info with the ruling comment id recorded\n'
+    fi
   done
-  for case in '{"state":"ready-for-agent"}|OPEN' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}|OPEN' '{"state":"tracker"}|CLOSED' '{"state":"needs-info"}|OPEN' '{"state":"tracker"}|FAIL'; do
+  for case in '{"state":"ready-for-agent"}|OPEN' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}|OPEN' '{"state":"tracker"}|CLOSED' '{"state":"tracker"}|FAIL'; do
     reset "${case%|*}" "${case##*|}"
     state_before="$(cat "$AGENT_HOME/state/42.json")"; units_before="$(cat "$fixture_runtime/units.json")"
     rc=0; hold_rule 42 ready 9 >/dev/null 2> "$test_env_root/ready-refused.err" || rc=$?
@@ -614,7 +616,7 @@ EOT
   }
   run_post_read_case outside
   run_post_read_case inside
-  state_read() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"manual","release_condition":"manual hold"}}'; }
+  state_read() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"guarded-recut-repeat","release_condition":"guarded recut repeat"}}'; }
   state_requeue() { return 1; }
   assert_rule_refusal pre-ruling-release 1 hold_cli_main --rule issue-6570 --recut --comment 9
   grep -Fq 'pre-ruling hold release failed' "$test_env_root/pre-ruling-release.err" || { echo 'FAIL: pre-ruling state release refusal was silent or unexplained' >&2; exit 1; }
@@ -679,6 +681,21 @@ EOT
   printf '%s\n' '{"workers":[]}' > "$check_runtime/workers.json"
   cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$check_runtime/config.json"
   mkdir -p "$check_runtime/alerts"
+  (
+    unset AUTOPI_TEST_LIBRARY_ONLY
+    export RULE_CHECK_GH_CALLS="$test_env_root/scheduler-direct-rule-check-gh.calls"
+    : > "$RULE_CHECK_GH_CALLS"
+    rc=0; bash "$SCRIPT_DIR/mac-autopilot/scheduler.sh" --rule-check issue-80 requeue u '' '' '' '' > "$test_env_root/scheduler-direct-rule-check.out" 2> "$test_env_root/scheduler-direct-rule-check.err" || rc=$?
+    [ "$rc" = 0 ] && [ "$(cat "$test_env_root/scheduler-direct-rule-check.out")" = 'would-apply scheduler.sh --rule issue-80 --requeue' ] \
+      && [ ! -s "$test_env_root/scheduler-direct-rule-check.err" ] \
+      && [ ! -e "$check_runtime/scheduler.log" ] && [ ! -e "$check_runtime/scheduler.log.lock" ] || {
+        echo 'FAIL: scheduler --rule-check must not create scheduler.log' >&2
+        cat "$test_env_root/scheduler-direct-rule-check.out" "$test_env_root/scheduler-direct-rule-check.err" >&2
+        find "$check_runtime" -maxdepth 1 -type f -print >&2
+        exit 1
+      }
+  )
+  printf 'ok - scheduler --rule-check leaves scheduler.log absent\n'
   before_files="$(find "$AGENT_HOME" "$check_runtime" -type f -print | sort)"
   before_state="$(sha256sum "$AGENT_HOME/state/80.json")"
   before_units="$(sha256sum "$check_runtime/units.json")"
@@ -789,18 +806,18 @@ hold_rule: ruling author is not the repository owner
 hold_rule: GitHub comment lookup failed for comment $comment_id
 hold_rule: GitHub comment response was unreadable
 hold_rule: ruling comment is not on #$n
-hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor or needs-triage
+hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor, needs-info or needs-triage
 hold_rule: #$n state is unreadable; --ready refused
 hold_rule: #$n is closed; --ready needs an open issue
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
 rule: waiver needs --size-waiver <max_lines>
-rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit
+rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit
 rule: GitHub GraphQL backoff is active
 rule: could not read units for $id
 rule: could not read archived units for $id
 rule: no unit $id
 rule: could not read unit $id
-rule: --size-waiver alone needs an implement or *-pending unit; $id is in $stage, use --requeue
+rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $id is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
 rule: $id has no blocker; pass --blocked-on N
 rule: $id has no issue to recut
@@ -834,8 +851,8 @@ rule: $1 is closed; use --recut to route its issue to recut
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
 rule: no unit $1
 rule: waiver needs --size-waiver <max_lines>
-rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit
-rule: --size-waiver alone needs an implement or *-pending unit; $1 is in $stage, use --requeue
+rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit
+rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $1 is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
 rule: $1 has no blocker; pass --blocked-on N
 rule: $1 has no issue to recut

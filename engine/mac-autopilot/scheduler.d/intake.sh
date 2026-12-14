@@ -230,7 +230,10 @@ register_new_issues_pass() {
   local INTAKE_FULL_SCAN_FLAG="$A/.intake-full-scan.$BASHPID.$RANDOM"
   local -A intake_known_issues=() intake_seen_candidates=() intake_skip_counts=() intake_step_secs=() intake_step_counts=() intake_skip_cache_at=() intake_skip_cache_verdict=() intake_skip_cache_stamp=() intake_skip_cache_pending=()
   local intake_step_at=$SECONDS skip_key skip_line step_name step_line
-  [[ "$refill_mode" != true ]] || refill_room register_new_issues || return 0
+  if [[ "$refill_mode" == true ]] && ! refill_room register_new_issues; then
+    REFILL_PHASE_OUTCOME=room
+    return 0
+  fi
   if [[ "$refill_mode" == true ]]; then
     fresh_seconds="$(jqf -r '.issue_intake.refill_full_tick_fresh_seconds // 600' <<<"$CFG")"
     [[ "$fresh_seconds" =~ ^[0-9]+$ ]] || fresh_seconds=600
@@ -350,7 +353,7 @@ register_new_issues_pass() {
     if (( priority_only )) && ! jqf -e --arg label "$reporter_label" 'index($label) != null' <<<"${labels:-[]}" >/dev/null; then continue; fi; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
     intake_seen_candidates[$n]=1
-    refill_stopped && break # a refused ledger lock wait ended the refill
+    if refill_stopped; then walk_broke="$n"; break; fi
     if (( added >= want )); then
       if [[ -z "${intake_known_issues[$n]:-}" ]]; then
         intake_skip capacity
@@ -643,11 +646,12 @@ register_new_issues_pass() {
       acceptance="$(jqf -r '.body // ""' <<<"$issue_json" | acceptance_block_from_body || true)"
       # M5（#4501）：pipeline-system 票的验收块必须绑定 live-event 到登记机制，否则退回补写。
       if ! acceptance_has_live_event "${acceptance:-}" || ! acceptance_live_event_registered "${acceptance:-}"; then
-        if scheduler_issue_transition "$n" needs-info "m5-live-event-missing" . 0 "$issue_json"; then
-          gh issue comment "$n" --body "M5 生效即验收（#4495/#4501）：pipeline-system 票的验收块（\`\`\`json 围栏内的 acceptance 数组）必须包含一项 id=live-event，并通过 event 字段或登记表 acceptance_item_ids 绑定到 engine/state/mechanism-registry.json 中的机制。补写后重新加 ready-for-agent 标签。" >/dev/null 2>&1
+        if scheduler_issue_needs_info_transition "$n" m5-live-event-missing \
+          'M5 生效即验收（#4495/#4501）：pipeline-system 票的验收块（```json 围栏内的 acceptance 数组）必须包含一项 id=live-event，并通过 event 字段或登记表 acceptance_item_ids 绑定到 engine/state/mechanism-registry.json 中的机制。' \
+          '补写该验收项和登记机制后，重新加 ready-for-agent 标签。' . "$issue_json" ""; then
           say "intake issue #$n -> needs-info (M5 live-event missing)"
         else
-          say "intake issue #$n: M5 live-event relabel failed; retry next tick"
+          say "intake issue #$n rule=m5-live-event-missing: needs-info entry failed; retry next tick"
         fi
         intake_skip m5; continue
       fi
@@ -763,6 +767,7 @@ register_new_issues_pass() {
     say "intake issue #$n -> implement-pending ($lane)"
   done <<<"$intake_candidate_rows"
   fi
+  [[ -z "$walk_broke" ]] || REFILL_PHASE_OUTCOME=partial
   intake_skip_ledger_save || { say 'intake skip ledger write failed'; return 1; }
   say "intake walk refill=$intake_walk_refill walked=$intake_walked cached=$intake_cached secs=$((SECONDS - intake_walk_started))"; intake_skip_cache_flush
   intake_ops_flush
@@ -794,5 +799,14 @@ register_new_issues_pass() {
   fi
 }
 
-register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk
-  if declare -F aged_pr_admission_run >/dev/null 2>&1; then tick_step_lock_run "$step" aged_pr_admission_run register_new_issues_pass "$@"; else tick_step_lock_run "$step" register_new_issues_pass "$@"; fi; }
+register_new_issues() {
+  local step=register_new_issues TICK_STEP_LOCK_RESULT="" rc=0
+  [[ "${1:-}" != 1 ]] || step=existing_walk
+  if declare -F aged_pr_admission_run >/dev/null 2>&1; then
+    tick_step_lock_run "$step" aged_pr_admission_run register_new_issues_pass "$@" || rc=$?
+  else
+    tick_step_lock_run "$step" register_new_issues_pass "$@" || rc=$?
+  fi
+  REFILL_PHASE_STEP_RESULT="$TICK_STEP_LOCK_RESULT"
+  return "$rc"
+}

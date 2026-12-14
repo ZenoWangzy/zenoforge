@@ -668,7 +668,7 @@ _footprint_room() {
   FOOTPRINT_ROOM_ERROR_STEP=''
 }
 footprint_room() { # unit type; report checks that materially delay dispatch
-  local started=$SECONDS rc=0 elapsed room_start="${EPOCHREALTIME:-0}" room_end wait_owner why_unit="$1" pass_secs="${TICK_FOOTPRINT_WAIT_CACHE_SECS:-0}" FOOTPRINT_ROOM_ERROR_STEP=''
+  local started=$SECONDS rc=0 elapsed room_start="${EPOCHREALTIME:-0}" room_end wait_owner why_unit="$1" pass_secs="${TICK_FOOTPRINT_WAIT_CACHE_SECS:-0}" cap_candidate=false footprint_error=false FOOTPRINT_ROOM_ERROR_STEP=''
   if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true && "${TICK_FOOTPRINT_DEFER:-false}" == true && -n "${TICK_FOOTPRINT_WAIT_CACHE[$1]:-}" ]] \
     && { [[ -n "${TICK_FOOTPRINT_CAP:-}" ]] || { [[ "${TICK_FOOTPRINT_MUTEX_ENABLED:-}" == true && "${3:-true}" != true && "${TICK_FOOTPRINT_PREFLIGHT_STATUS:-}" == ready && "${TICK_FOOTPRINT_CONFLICT_VALID:-false}" == true ]] && [[ "${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[$1]:-}" == "${TICK_FOOTPRINT_WAIT_CACHE[$1]}" ]]; }; }; then
     if [[ -z "${TICK_FOOTPRINT_CAP:-}" ]]; then
@@ -691,12 +691,13 @@ footprint_room() { # unit type; report checks that materially delay dispatch
   # Repair reaches this twice (room_for, then the handler); the walk is sequential, so one unit is one candidate.
   if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_FIRST_PASS:-${TICK_FOOTPRINT_DEFER:-false}}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
     TICK_FOOTPRINT_CAP_LAST="$1"
-    if (( ++TICK_FOOTPRINT_CAP_SEEN > TICK_FOOTPRINT_CAP )); then
+    if (( TICK_FOOTPRINT_CAP_SEEN >= TICK_FOOTPRINT_CAP )); then
       say "dispatch walk stopped at cap $TICK_FOOTPRINT_CAP footprint candidates: units from $1 wait for the next refill"
       dispatch_skip footprint-cap; TICK_FOOTPRINT_CAP_HIT=true
       return 1
     fi
     TICK_FOOTPRINT_CAP_TRIED["$1"]=true
+    cap_candidate=true
   fi
   if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true && "${TICK_FOOTPRINT_DEFER:-false}" == true && "${3:-true}" != true \
     && "${TICK_FOOTPRINT_PREFLIGHT_STATUS:-}" == ready && "${TICK_FOOTPRINT_CONFLICT_VALID:-false}" == true \
@@ -705,14 +706,24 @@ footprint_room() { # unit type; report checks that materially delay dispatch
     TICK_FOOTPRINT_ROOM_CALLS=$((${TICK_FOOTPRINT_ROOM_CALLS:-0} + 1))
     say "dispatch detail footprint_check unit=$1 secs=${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}s cache=hit"
     say "dispatch detail room_footprint unit=$1 secs=${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}s"
+    if [[ "$cap_candidate" == true ]]; then (( TICK_FOOTPRINT_CAP_SEEN += 1 )); fi
     return 0
   fi
   _footprint_room "$@" || rc=$?
   # No room left in the refill: the unit keeps waiting untouched, and the walk ends here.
   if (( rc == 75 )); then dispatch_skip refill-room; TICK_FOOTPRINT_CAP_HIT=true; rc=1
   # A wait with an owner is already counted by the footprint skip; any other refusal is an error path.
-  elif (( rc != 0 )) && [[ -z "$(unit_field "$1" '.footprint_wait_owner // empty')" ]]; then dispatch_skip footprint-error "step=${FOOTPRINT_ROOM_ERROR_STEP:-unknown}"
+  elif (( rc != 0 )) && [[ -z "$(unit_field "$1" '.footprint_wait_owner // empty')" ]]; then
+    footprint_error=true; dispatch_skip footprint-error "step=${FOOTPRINT_ROOM_ERROR_STEP:-unknown}"
   elif (( rc != 0 )); then dispatch_why "$1" footprint-wait; fi
+  if [[ "$cap_candidate" == true && "$footprint_error" != true ]]; then (( TICK_FOOTPRINT_CAP_SEEN += 1 )); fi
+  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "$footprint_error" == true ]]; then
+    TICK_FOOTPRINT_CAP_ERRORS=$((TICK_FOOTPRINT_CAP_ERRORS + 1))
+    if (( TICK_FOOTPRINT_CAP_ERRORS >= TICK_FOOTPRINT_CAP )); then
+      say "dispatch walk stopped at cap $TICK_FOOTPRINT_CAP footprint errors: units from $1 wait for the next refill"
+      dispatch_skip footprint-cap; TICK_FOOTPRINT_CAP_HIT=true
+    fi
+  fi
   room_end="${EPOCHREALTIME:-0}"
   TICK_FOOTPRINT_ROOM_USEC=$((${TICK_FOOTPRINT_ROOM_USEC:-0} + 10#${room_end/./} - 10#${room_start/./}))
   TICK_FOOTPRINT_ROOM_CALLS=$((${TICK_FOOTPRINT_ROOM_CALLS:-0} + 1)); (( rc == 0 )) || TICK_FOOTPRINT_ROOM_WAITS=$((${TICK_FOOTPRINT_ROOM_WAITS:-0} + 1))

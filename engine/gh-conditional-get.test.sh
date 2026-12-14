@@ -55,6 +55,17 @@ case "$GH_FAKE_MODE" in
     ;;
   sub-issues-initial) respond 200 '"sub-v1"' '[{"number":77,"state":"open"}]' ;;
   sub-issues-not-modified) respond 304 '' '' ;;
+  cache-miss-retry)
+    if [[ -n "$conditional" ]]; then respond 304 '' ''; else respond 200 '"fresh"' '{"value":"fresh"}'; fi
+    ;;
+  cache-key-mismatch-retry)
+    if [[ -n "$conditional" ]]; then
+      printf '%s\n%s\n\n%s' 'api repos/other/repo/wrong-key' '"other"' '{"value":"other"}' > "$GH_FAKE_CACHE_FILE"
+      respond 304 '' ''
+    else
+      respond 200 '"fresh"' '{"value":"fresh"}'
+    fi
+    ;;
   *) exit 97 ;;
 esac
 FAKE_GH
@@ -91,6 +102,42 @@ export GH_FAKE_MODE=not-modified
 revalidated="$(gh api "$endpoint")"
 [[ "$revalidated" == "$replaced" ]] || { echo "gh-conditional-get.test.sh: replacement body was not reused: $revalidated" >&2; exit 1; }
 grep -Fqx 'GET| "v2"|0|not-modified' "$GH_CALLS" || { echo 'gh-conditional-get.test.sh: replaced response did not update the ETag' >&2; exit 1; }
+
+test_304_cache_body_miss_retries_without_etag() {
+  printf '%s\n' 'case test_304_cache_body_miss_retries_without_etag'
+  local miss_endpoint='repos/example/repo/cache-miss-body' miss_key miss_hash miss_cache call_start body
+  printf -v miss_key '%q ' api "$miss_endpoint"
+  miss_hash="$(printf '%s' "$miss_key" | sha256sum)"
+  miss_hash="${miss_hash%% *}"
+  miss_cache="$AGENT_HOME/state/gh-api-etag/$miss_hash.response"
+  mkdir -p "${miss_cache%/*}"
+  printf '%s\n%s\n\n' "$miss_key" '"dangling"' > "$miss_cache"
+  call_start="$(wc -l < "$GH_CALLS")"
+  export GH_FAKE_MODE=cache-miss-retry
+  body="$(gh api "$miss_endpoint")" || { echo 'gh-conditional-get.test.sh: 304 cache miss did not recover' >&2; return 1; }
+  [[ "$body" == '{"value":"fresh"}' ]] || { echo "gh-conditional-get.test.sh: 304 cache miss returned $body" >&2; return 1; }
+  [[ "$(sed -n "$((call_start + 1)),$((call_start + 2))p" "$GH_CALLS")" == $'GET| "dangling"|0|cache-miss-retry\nGET||0|cache-miss-retry' ]] \
+    || { echo 'gh-conditional-get.test.sh: 304 cache miss did not retry exactly once without ETag' >&2; return 1; }
+}
+test_304_cache_body_miss_retries_without_etag
+
+test_304_cache_key_mismatch_retries_without_etag() {
+  printf '%s\n' 'case test_304_cache_key_mismatch_retries_without_etag'
+  local miss_endpoint='repos/example/repo/cache-miss-key' miss_key miss_hash miss_cache call_start body
+  printf -v miss_key '%q ' api "$miss_endpoint"
+  miss_hash="$(printf '%s' "$miss_key" | sha256sum)"
+  miss_hash="${miss_hash%% *}"
+  miss_cache="$AGENT_HOME/state/gh-api-etag/$miss_hash.response"
+  mkdir -p "${miss_cache%/*}"
+  printf '%s\n%s\n\n%s' "$miss_key" '"dangling"' '{"value":"stale"}' > "$miss_cache"
+  export GH_FAKE_CACHE_FILE="$miss_cache" GH_FAKE_MODE=cache-key-mismatch-retry
+  call_start="$(wc -l < "$GH_CALLS")"
+  body="$(gh api "$miss_endpoint")" || { echo 'gh-conditional-get.test.sh: mismatched 304 cache did not recover' >&2; return 1; }
+  [[ "$body" == '{"value":"fresh"}' ]] || { echo "gh-conditional-get.test.sh: mismatched 304 cache returned $body" >&2; return 1; }
+  [[ "$(sed -n "$((call_start + 1)),$((call_start + 2))p" "$GH_CALLS")" == $'GET| "dangling"|0|cache-key-mismatch-retry\nGET||0|cache-key-mismatch-retry' ]] \
+    || { echo 'gh-conditional-get.test.sh: mismatched 304 cache did not retry exactly once without ETag' >&2; return 1; }
+}
+test_304_cache_key_mismatch_retries_without_etag
 
 for method in POST PATCH DELETE; do
   export GH_FAKE_MODE=write
