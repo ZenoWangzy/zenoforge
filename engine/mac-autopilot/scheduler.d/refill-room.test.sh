@@ -232,7 +232,11 @@ jq -n '{units:[range(0;2) | {id:"u\(.)",stage:"implement-pending",task:"t",branc
 dispatch_order() { jqf -c '.units[]' "$UNITS"; }
 ticket_budget_reason() { return 0; }; loop_rounds() { echo 0; }; blocking_body_dependency() { return 1; }; room_for() { return 0; }
 pick() { PICK_MODEL=fixture; PICK_EFFORT=high; return 0; }; footprint_room() { return 0; }
-priority_admission_has_room() { return 0; }
+export LUNA_PROC_MEMINFO="$fixture/dispatch-meminfo" LUNA_PROC_PSI_MEMORY="$fixture/dispatch-psi" LUNA_WORKER_SLICE_DIR="$fixture/no-worker-slice"
+export LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
+printf 'MemAvailable: 6291456 kB\n' > "$LUNA_PROC_MEMINFO"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$LUNA_PROC_PSI_MEMORY"
+cpu_busy() { printf '0\n'; }
 ensure_clone() { printf '%s\n' "$ROOT"; }; resume_handoff_integration() { return 0; }; size_admission_write_start() { return 0; }
 verification_plan_for_state() { echo '{}'; }; verification_plan_brief() { echo focused; }; matt_method_rule() { :; }; decision_scope() { :; }
 live_workers() { echo 0; }; live_by_type() { echo 0; }; footprint_waiters_revalidate() { return 0; }; tick_prs_prime() { TICK_PRS='[]'; }
