@@ -156,11 +156,7 @@ refill_phase_cache_intake_inputs() {
   live="$(live_workers)" || return 1
   active=false
   if declare -F supply_cut_worker_active >/dev/null 2>&1 && supply_cut_worker_active; then active=true; fi
-  engine_root="${ENGINE_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)}"
-  runner="$engine_root/engine/mac-autopilot/supply-cut-runner.sh"
-  prompt="$engine_root/engine/mac-autopilot/supply-cut.prompt.md"
-  schema="$engine_root/engine/mac-autopilot/supply-cut.schema.json"
-  worker="$engine_root/engine/bin/worker"
+  supply_cut_engine_paths engine_root runner prompt schema worker || return 1
   if (( ready_count == 0 && MAX > live )) && [[ "${ZF_SUPPLY_CUT:-1}" != 0 ]] \
     && [[ -z "${PAUSE_FILE:-}" || ! -e "$PAUSE_FILE" ]] && [[ "$active" != true ]] \
     && [[ -x "$runner" && -r "$prompt" && -r "$schema" && -x "$worker" ]] \
