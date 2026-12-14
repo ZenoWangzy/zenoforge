@@ -636,11 +636,12 @@ register_new_issues_pass() {
       acceptance="$(jqf -r '.body // ""' <<<"$issue_json" | acceptance_block_from_body || true)"
       # M5（#4501）：pipeline-system 票的验收块必须绑定 live-event 到登记机制，否则退回补写。
       if ! acceptance_has_live_event "${acceptance:-}" || ! acceptance_live_event_registered "${acceptance:-}"; then
-        if scheduler_issue_transition "$n" needs-info "m5-live-event-missing" . 0 "$issue_json"; then
-          gh issue comment "$n" --body "M5 生效即验收（#4495/#4501）：pipeline-system 票的验收块（\`\`\`json 围栏内的 acceptance 数组）必须包含一项 id=live-event，并通过 event 字段或登记表 acceptance_item_ids 绑定到 engine/state/mechanism-registry.json 中的机制。补写后重新加 ready-for-agent 标签。" >/dev/null 2>&1
+        if scheduler_issue_needs_info_transition "$n" m5-live-event-missing \
+          'M5 生效即验收（#4495/#4501）：pipeline-system 票的验收块（```json 围栏内的 acceptance 数组）必须包含一项 id=live-event，并通过 event 字段或登记表 acceptance_item_ids 绑定到 engine/state/mechanism-registry.json 中的机制。' \
+          '补写该验收项和登记机制后，重新加 ready-for-agent 标签。' . "$issue_json" ""; then
           say "intake issue #$n -> needs-info (M5 live-event missing)"
         else
-          say "intake issue #$n: M5 live-event relabel failed; retry next tick"
+          say "intake issue #$n rule=m5-live-event-missing: needs-info entry failed; retry next tick"
         fi
         intake_skip m5; continue
       fi

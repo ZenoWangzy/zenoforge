@@ -19,6 +19,26 @@ unit_field() { printf '%s' "$SUP/self-check.log"; }
 test_evidence_has_pass() { return 1; }
 test_evidence_record_pass() { :; }
 
+judge_parsing_task=$'## Acceptance criteria\n- [ ] The whole inline-code span is parsed as a command.\n  Judge: `test -f "report file.txt"`\n- [ ] A plain Judge command is preserved.\n  Judge: test -s report.txt\n- [ ] A Judge command with embedded backticks is preserved.\n  Judge: printf `literal`\n- [ ] Two inline-code spans with a fullwidth semicolon are parsed as separate commands.\n  Judge: `printf first`；`printf second`\n- [ ] Two inline-code spans with an ASCII semicolon are parsed as separate commands.\n  Judge: `printf third`; `printf fourth`'
+parsed_judge_commands="$(python3 "$HERE/scheduler.d/acceptance-criteria-coverage.py" --judge-commands <<<"$judge_parsing_task")"
+jqf -e '.[0] == "test -f \"report file.txt\""' <<<"$parsed_judge_commands" >/dev/null \
+  || { printf '%s\n' "$parsed_judge_commands" >&2; echo 'escape-suite-self-check.test.sh: whole_inline_code_judge_span retained its markup' >&2; exit 1; }
+jqf -e '.[1] == "test -s report.txt"' <<<"$parsed_judge_commands" >/dev/null \
+  || { printf '%s\n' "$parsed_judge_commands" >&2; echo 'escape-suite-self-check.test.sh: plain_judge_value changed during parsing' >&2; exit 1; }
+jqf -e '.[2] == "printf `literal`"' <<<"$parsed_judge_commands" >/dev/null \
+  || { printf '%s\n' "$parsed_judge_commands" >&2; echo 'escape-suite-self-check.test.sh: embedded_backtick_judge_value changed during parsing' >&2; exit 1; }
+jqf -e '.[3] == "printf first" and .[4] == "printf second"' <<<"$parsed_judge_commands" >/dev/null \
+  || { printf '%s\n' "$parsed_judge_commands" >&2; echo 'escape-suite-self-check.test.sh: two_inline_code_spans_fullwidth_semicolon were not parsed separately' >&2; exit 1; }
+jqf -e '.[5] == "printf third" and .[6] == "printf fourth"' <<<"$parsed_judge_commands" >/dev/null \
+  || { printf '%s\n' "$parsed_judge_commands" >&2; echo 'escape-suite-self-check.test.sh: two_inline_code_spans_ascii_semicolon were not parsed separately' >&2; exit 1; }
+
+malformed_judge_task=$'## Acceptance criteria\n- [ ] An unpaired leading backtick Judge is rejected.\n  Judge: `printf unpaired'
+malformed_judge_output=''
+malformed_judge_rc=0
+if malformed_judge_output="$(python3 "$HERE/scheduler.d/acceptance-criteria-coverage.py" --judge-commands <<<"$malformed_judge_task" 2>&1)"; then :; else malformed_judge_rc=$?; fi
+[[ "$malformed_judge_rc" != 0 && "$malformed_judge_output" == *'acceptance-criteria coverage check failed'* && "$malformed_judge_output" == *'line 3:   Judge: `printf unpaired'* ]] \
+  || { printf '%s\n' "$malformed_judge_output" >&2; echo 'escape-suite-self-check.test.sh: malformed_leading_backtick_judge was not refused with its source line' >&2; exit 1; }
+
 cat > "$test_env_bin/pnpm" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$PNPM_LOG"

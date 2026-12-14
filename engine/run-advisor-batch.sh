@@ -1560,7 +1560,7 @@ batch_apply_comment() {
 apply_one_ruling() {
   local n="$1" ruling="$2" issue_json="$3"
   local N="$n"
-  local verdict risk_class level reasoning decision recut_md maintainer_question maintainer_subject maintainer_thread_id maintainer_patch \
+  local verdict risk_class level reasoning decision recut_md maintainer_question maintainer_subject maintainer_patch \
     merge_conditions required_test_paths expected_packages_addendum duplicate_of plan_json \
     prior expected_packages stored_risk stored_level stored_brief model_used \
     effective route_note duplicate_of_json retry_step retry_step_json policy_decision_json policy_patch state_filter policy_decision member_state_status parent_status material material_file convergence_action convergence_pass=0
@@ -1742,14 +1742,7 @@ $reasoning
       retire_tracker_parent "$n" || return 1
       ;;
     maintainer)
-      batch_apply_comment "$n" "$BOT_DISCLAIMER
-$maintainer_question" "$issue_json" || return 1
-      maintainer_thread_id="$(notify_email_verbatim "$n" "$maintainer_subject" "$maintainer_question")"
-      if [ -z "$maintainer_thread_id" ] && [ "${DRY_RUN:-0}" != "1" ]; then
-        echo "run-advisor-batch: #$n notification was not delivered; leaving the issue in the advisor queue" >&2
-        return 1
-      fi
-      needs_info_advisor_asks_transition "$n" "$maintainer_thread_id" || return 1
+      batch_apply_needs_info_ruling "$n" "$maintainer_question" "$maintainer_subject" "$issue_json" || return 1
       ;;
     duplicate)
       batch_apply_comment "$n" "$BOT_DISCLAIMER

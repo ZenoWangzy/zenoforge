@@ -6,6 +6,8 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"
+export AP_SYSTEM_TMP="$fixture/sys-tmp" AP_SYSTEM_TMP_FS=ext4 AP_SYSTEM_SHM="$fixture/sys-shm" AP_SYSTEM_SHM_FS=ext4
+mkdir -p "$AP_SYSTEM_TMP" "$AP_SYSTEM_SHM"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../bin" && pwd -P)/luna-capacity.sh"; scheduler_gate_capacity_fixture
 intake_author_gate() { return 0; } # the author gate has its own test (intake-author.test.sh)
 scheduler_gate_dispatch_provider_fixture() {
@@ -598,6 +600,15 @@ scheduler_issue_transition() {
   scheduler_issue_transition_allowed "$issue" "$to" "$reason" || return 1
   jqf --arg state "$to" '.state=$state' "$state_file" > "$state_file.tmp" && mv "$state_file.tmp" "$state_file"
   NEEDS_INFO_ACTIONS+=("label:$issue:$to")
+}
+scheduler_issue_needs_info_transition_after_comment() {
+  [[ $# == 6 ]] || return 64
+  local issue="$1" expected_from="$6" state_file="$AGENT_HOME/state/$1.json"
+  local last_action_index=$(( ${#NEEDS_INFO_ACTIONS[@]} - 1 ))
+  (( last_action_index >= 0 )) || return 1
+  [[ "${NEEDS_INFO_ACTIONS[$last_action_index]}" == "comment:$issue" \
+    && "$(jqf -r .state "$state_file")" == "$expected_from" ]] || return 1
+  scheduler_issue_transition "$issue" needs-info supervisor-needs-info
 }
 scheduler_issue_transition_allowed 2742 needs-info supervisor-needs-info \
   || fail 'finish-first did not permit the needs-info transition'
@@ -3364,14 +3375,17 @@ command git -C "$ROOT" rev-parse -q --verify refs/heads/agent/local-only >/dev/n
 unset AP_TMPDIR
 fi
 if [[ "$main_gate_subcase" == all || "$main_gate_subcase" == cleanup_rotation ]]; then
-st="$fixture/sys-tmp"; mkdir -p "$st/old-log-dir" "$st/live-build/out" "$st/claude-1000"
+st="$fixture/sys-tmp"; sh="$fixture/sys-shm"; mkdir -p "$st/old-log-dir" "$st/live-build/out" "$st/claude-1000" "$sh"
 touch -d '-8 hours' "$st/old-log-dir" "$st/live-build" "$st/claude-1000"; touch "$st/live-build/out/fresh.js"
 printf 'x' > "$st/old.zip"; touch -d '-8 hours' "$st/old.zip"
 mkdir -p "$st/old-engine-sync/versions/id/engine/bin"; printf 'x' > "$st/old-engine-sync/versions/id/engine/bin/f"
 touch -d '-8 hours' "$st/old-engine-sync/versions/id/engine/bin/f" "$st/old-engine-sync/versions/id/engine/bin" \
   "$st/old-engine-sync/versions/id/engine" "$st/old-engine-sync/versions/id" "$st/old-engine-sync/versions" "$st/old-engine-sync"
 chmod -R a-w "$st/old-engine-sync/versions/id"
-AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick || :
+system_tmpfs_cleanup() {
+  AP_SYSTEM_TMP_FS="$1" AP_SYSTEM_SHM_FS="$2" cleanup_tick
+}
+system_tmpfs_cleanup tmpfs ext4 || :
 [[ ! -e "$st/old-engine-sync" ]] || fail 'system /tmp reap left a read-only engine version tree behind'
 [[ ! -e "$st/old-log-dir" && ! -e "$st/old.zip" && -d "$st/live-build" && -d "$st/claude-1000" ]] \
   || fail "system /tmp reap removed live or Claude entries, or kept stale ones ($(ls "$st" | tr '\n' ' '))"
@@ -3379,21 +3393,45 @@ system_tmp_orphan_reap_case() {
   local orphan="$st/orphan-31m"
   mkdir -p "$orphan"
   touch -d '-31 minutes' "$orphan"
-  AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick || fail 'cleanup tick failed for a 31-minute system /tmp orphan'
+  system_tmpfs_cleanup tmpfs ext4 || fail 'cleanup tick failed for a 31-minute system /tmp orphan'
   [[ ! -e "$orphan" ]] || fail 'system /tmp reap kept an unheld entry idle for 31 minutes'
 }
 system_tmp_orphan_reap_case
-system_tmp_cwd_holder() { cd -- "$1"; exec sleep 60; }
-system_tmp_fd_holder() { exec 9< "$1/open"; exec sleep 60; }
-system_tmp_held_entry_reap_case() {
-  local held="$st/$1" holder="$2" proc_link="$3" expected_target='' held_pid held_target='' kept=false cleanup_status=0
+system_shm_sweep_case() {
+  local orphan="$sh/orphan-31m" other_user="$sh/other-user-31m" postgres_segment="$sh/PostgreSQL.654321"
+  local current_uid other_uid
+  mkdir -p "$orphan" "$other_user"
+  printf x > "$postgres_segment"
+  touch -d '-31 minutes' "$orphan" "$other_user" "$postgres_segment"
+  current_uid="$(id -u)"
+  other_uid="$(id -u nobody)" || fail 'system /dev/shm ownership fixture needs the nobody account'
+  if [[ "$other_uid" == "$current_uid" ]]; then
+    other_uid="$(id -u root)" || fail 'system /dev/shm ownership fixture needs a second account'
+  fi
+  [[ "$other_uid" != "$current_uid" ]] || fail 'system /dev/shm ownership fixture has no second account'
+  if ! chown "$other_uid" "$other_user" 2>/dev/null; then
+    command -v sudo >/dev/null 2>&1 && sudo -n chown "$other_uid" "$other_user" 2>/dev/null \
+      || fail 'system /dev/shm ownership fixture could not assign another owner'
+  fi
+  [[ "$(stat -c %u "$other_user")" == "$other_uid" ]] || fail 'system /dev/shm ownership fixture has the wrong owner'
+  system_tmpfs_cleanup ext4 tmpfs || fail 'cleanup tick failed for /dev/shm entries'
+  [[ ! -e "$orphan" ]] || fail 'system /dev/shm reap kept an unheld entry idle for 31 minutes'
+  [[ -d "$other_user" ]] || fail 'system /dev/shm reap removed an entry owned by another user'
+  [[ -f "$postgres_segment" ]] || fail 'system /dev/shm reap removed a PostgreSQL segment'
+}
+system_shm_sweep_case
+system_tmpfs_cwd_holder() { cd -- "$1"; exec sleep 60; }
+system_tmpfs_fd_holder() { exec 9< "$1/open"; exec sleep 60; }
+system_tmpfs_held_entry_reap_case() {
+  local root="$1" name="$2" holder="$3" proc_link="$4" idle_age="$5" tmp_fs="$6" shm_fs="$7"
+  local held="$root/$name" expected_target='' held_pid held_target='' kept=false cleanup_status=0
   mkdir -p "$held"
   case "$proc_link" in
     cwd) expected_target="$held" ;;
-    fd/9) printf x > "$held/open"; touch -d '-31 minutes' "$held/open"; expected_target="$held/open" ;;
-    *) fail "unknown system /tmp holder link: $proc_link" ;;
+    fd/9) printf x > "$held/open"; touch -d "$idle_age" "$held/open"; expected_target="$held/open" ;;
+    *) fail "unknown system tmpfs holder link: $proc_link" ;;
   esac
-  touch -d '-31 minutes' "$held"
+  touch -d "$idle_age" "$held"
   "$holder" "$held" &
   held_pid=$!
   for _ in {1..100}; do
@@ -3404,19 +3442,21 @@ system_tmp_held_entry_reap_case() {
   if [[ "$held_target" != "$expected_target" ]]; then
     kill "$held_pid" 2>/dev/null || :
     wait "$held_pid" 2>/dev/null || :
-    fail "system /tmp holder fixture did not expose $proc_link"
+    fail "system tmpfs holder fixture did not expose $proc_link"
   fi
-  if AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick; then :; else cleanup_status=$?; fi
+  if system_tmpfs_cleanup "$tmp_fs" "$shm_fs"; then :; else cleanup_status=$?; fi
   [[ -e "$held" ]] && kept=true
   kill "$held_pid" 2>/dev/null || :
   wait "$held_pid" 2>/dev/null || :
-  [[ "$cleanup_status" == 0 ]] || fail "cleanup tick failed for held system /tmp link $proc_link"
-  [[ "$kept" == true ]] || fail "system /tmp reap removed an entry with a process $proc_link inside it"
+  [[ "$cleanup_status" == 0 ]] || fail "cleanup tick failed for held system tmpfs link $proc_link"
+  [[ "$kept" == true ]] || fail "system tmpfs reap removed an entry with a process $proc_link inside it"
 }
-system_tmp_held_entry_reap_case held-31m system_tmp_cwd_holder cwd
-system_tmp_held_entry_reap_case held-fd-31m system_tmp_fd_holder fd/9
+system_tmpfs_held_entry_reap_case "$st" held-31m-cwd system_tmpfs_cwd_holder cwd '-31 minutes' tmpfs ext4
+system_tmpfs_held_entry_reap_case "$st" held-31m-fd system_tmpfs_fd_holder fd/9 '-31 minutes' tmpfs ext4
+system_tmpfs_held_entry_reap_case "$sh" held-7h-cwd system_tmpfs_cwd_holder cwd '-7 hours' ext4 tmpfs
+system_tmpfs_held_entry_reap_case "$sh" held-7h-fd system_tmpfs_fd_holder fd/9 '-7 hours' ext4 tmpfs
 mkdir -p "$st/old-on-disk"; touch -d '-8 hours' "$st/old-on-disk"
-AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=ext4 cleanup_tick || :
+system_tmpfs_cleanup ext4 ext4 || :
 [[ -d "$st/old-on-disk" ]] || fail 'reaped a disk-backed /tmp'
 
 # loop.out rotates by size in place, and the canary's offset survives the truncate.

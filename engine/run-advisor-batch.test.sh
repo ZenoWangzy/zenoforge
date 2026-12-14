@@ -383,7 +383,7 @@ issue_transition() {
   to_json="$(jq -cn --arg state "$2" '$state')" || return 1
   state_merge "$1" "$4 | .state = $to_json"
 }
-needs_info_advisor_asks_transition 930002 thread-930002
+needs_info_advisor_asks_transition 930002 thread-930002 needs-advisor
 jq -e '.state == "needs-info" and .needs_info_origin == "advisor" and .needs_info_advisor_asks == 2 and .needs_info_thread_id == "thread-930002" and .kept == "yes"' \
   "$STATE_DIR/930002.json" >/dev/null
 eval "$MAINTAINER_TEST_ORIGINAL_TRANSITION"
