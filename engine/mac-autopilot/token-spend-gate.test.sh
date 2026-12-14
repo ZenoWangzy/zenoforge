@@ -240,7 +240,6 @@ jq -cn --argjson a "$(run a.log 2026-11-05T10:00:00Z implement 2400000)" '{units
 token_spend_gate issue-4 "$(jq -c '.units[0]' "$UNITS")" '' 2400000 && fail "exactly the hard line parks" || true
 [[ "$(field issue-4 .parked_reason)" == token-hard-park ]] || fail "straight to the hard park"
 
-# A unit over the hard line leaves the park through the budget-recut path: issue to needs-recut, PR closed, unit closed, no OWNER comment.
 hard_unit() { # id issue pr → one unit past the hard line
   jq -cn --arg id "$1" --argjson n "$2" --argjson pr "$3" --argjson a "$(run a.log 2026-11-05T10:00:00Z implement 2500000)" \
     '{id:$id,issue:$n,pr:$pr,stage:"implement-pending",branch:("agent/issue-"+($n|tostring)),spend_runs:[$a],history:[]}'
@@ -248,10 +247,12 @@ hard_unit() { # id issue pr → one unit past the hard line
 ROUTE_RC=0; : > "$calls"; : > "$INBOX"; rm -f "$INBOX.keys"; rm -rf "$WT_ROOT/wt-issue-5"
 echo "{\"units\":[$(hard_unit issue-5 5 55)]}" > "$UNITS"; rm -f "$UNITS_ARCHIVE"
 token_spend_gate issue-5 "$(jq -c '.units[0]' "$UNITS")" && fail "past the hard line the unit is held" || true
-[[ "$(field issue-5 .stage)" == closed ]] || fail "a first hard park leaves the park through the recut, got $(field issue-5 .stage)"
+[[ "$(field issue-5 .stage)" == blocked-external && "$(field issue-5 .size_recut_pending)" == true ]] \
+  || fail "a childless hard-park recut must keep the unit pending: $(jq -c '.units[0]' "$UNITS")"
 [[ "$(cat "$calls")" == $'route:5\npr-close:55' ]] || fail "the issue routes to needs-recut, then its PR closes: $(cat "$calls")"
 [[ "$(field issue-5 '.history | map(.stage) | join(",")')" == token-park,supervisor-budget-recut ]] || fail "token-park stays, the recut follows: $(field issue-5 '[.history[].stage]')"
-[[ "$(field issue-5 '.parked_reason // "none"')" == none ]] || fail "a recut unit carries no park reason"
+[[ "$(field issue-5 .parked_reason)" == token-hard-park ]] \
+  || fail "a childless recut must retain the token hard-park marker"
 grep -q 'token-hard-park unit=issue-5' "$INBOX" || fail "the inbox line stays"
 # A second hard park of the same issue within 7 days, from any unit (here one retired to the archive), goes to the arbiter and not to a recut.
 : > "$calls"
@@ -266,7 +267,9 @@ token_spend_gate issue-7 "$(jq -c '.units[0]' "$UNITS")" && fail "a repeat hard 
 jq -cn --arg at "$(date -u -d '8 days ago' +%Y-%m-%dT%H:%M:%SZ)" '{units:[{id:"issue-7-old",issue:7,stage:"closed",history:[{stage:"token-park",result:"hard: x",at:$at}]}]}' > "$UNITS_ARCHIVE"
 echo "{\"units\":[$(hard_unit issue-7 7 77)]}" > "$UNITS"
 token_spend_gate issue-7 "$(jq -c '.units[0]' "$UNITS")" && fail "past the hard line the unit is held" || true
-[[ "$(field issue-7 .stage)" == closed && "$(cat "$calls")" == $'route:7\npr-close:77' ]] || fail "a hard park 8 days ago recuts: stage=$(field issue-7 .stage) calls=$(cat "$calls")"
+[[ "$(field issue-7 .stage)" == blocked-external && "$(field issue-7 .size_recut_pending)" == true \
+    && "$(cat "$calls")" == $'route:7\npr-close:77' ]] \
+  || fail "a childless hard park 8 days later must keep the unit pending: stage=$(field issue-7 .stage) calls=$(cat "$calls")"
 rm -f "$UNITS_ARCHIVE"; ROUTE_RC=1
 
 # Synthetic fixture: a unit approved on its current PR head, whose CI then went red on that head. When the failed step is a runner-environment
@@ -289,13 +292,19 @@ infra_case '[]'
 [[ "$(field issue-8 '[.history[] | select(.stage == "token-park" and (.result | startswith("hard")))] | length')" == 1 ]] || fail "the token-park event stays"
 # A request-changes on the current head after the approval: not approved, so it recuts.
 infra_case "[{\"stage\":\"review-request-changes\",\"result\":\"$HEAD_B\",\"at\":\"2026-11-05T12:00:00Z\"}]"
-[[ "$(field issue-8 .stage)" == closed && "$(cat "$calls")" == $'route:8\npr-close:88' ]] || fail "request-changes on the head recuts: stage=$(field issue-8 .stage) calls=$(cat "$calls")"
+[[ "$(field issue-8 .stage)" == blocked-external && "$(field issue-8 .size_recut_pending)" == true \
+    && "$(cat "$calls")" == $'route:8\npr-close:88' ]] \
+  || fail "a childless request-changes recut must keep the unit pending: stage=$(field issue-8 .stage) calls=$(cat "$calls")"
 # Approved, but the red is a real test step: recut as before.
 RED_STEP="Run package tests"; infra_case '[]'
-[[ "$(field issue-8 .stage)" == closed && "$(cat "$calls")" == $'route:8\npr-close:88' ]] || fail "a code red recuts: stage=$(field issue-8 .stage) calls=$(cat "$calls")"
+[[ "$(field issue-8 .stage)" == blocked-external && "$(field issue-8 .size_recut_pending)" == true \
+    && "$(cat "$calls")" == $'route:8\npr-close:88' ]] \
+  || fail "a childless code-red recut must keep the unit pending: stage=$(field issue-8 .stage) calls=$(cat "$calls")"
 # Infra-only red, but the PR head moved past the approved one: not approved on the current head, so it recuts.
 RED_STEP="Set up job"; PR_HEAD=3333333333333333333333333333333333333333; infra_case '[]'
-[[ "$(field issue-8 .stage)" == closed && "$(cat "$calls")" == $'route:8\npr-close:88' ]] || fail "a moved head recuts: stage=$(field issue-8 .stage) calls=$(cat "$calls")"
+[[ "$(field issue-8 .stage)" == blocked-external && "$(field issue-8 .size_recut_pending)" == true \
+    && "$(cat "$calls")" == $'route:8\npr-close:88' ]] \
+  || fail "a childless moved-head recut must keep the unit pending: stage=$(field issue-8 .stage) calls=$(cat "$calls")"
 PR_HEAD=""; ROUTE_RC=1
 
 # ---- 6. the gate sits in dispatch, ahead of the stop-loss budget ----
