@@ -90,7 +90,7 @@ done
 read -r child < "$t/pid.fifo"
 kill -TERM "$shim"; wait "$shim" || true
 ! kill -0 "$child" 2>/dev/null || fail 'the real gh outlived a TERM to the shim'
-[ "$(tail -1 "$t/calls.tsv" | cut -f4,8)" = $'hang \tother' ] || fail 'a killed call was not logged'
+[ "$(tail -1 "$t/calls.tsv" | cut -f4,6,8)" = $'hang \t143\ttimeout' ] || fail 'a killed timeout call was not logged as rc 143'
 
 summary="$(python3 "$dir/summary.py" "$t/calls.tsv")"
 "$dir/bin/gh" bytes > "$t/body" || fail '123-byte call failed'
@@ -123,7 +123,7 @@ done
 [ -z "$(python3 "$dir/summary.py" spikes "$t/capacity.tsv")" ] || fail 'capacity rejection triggered a spike'
 ZF_GH_MEASURE_FILE="$t/capacity.tsv" "$dir/bin/gh" api repos/o/r/issues/101/sub_issues \
   >/dev/null 2>/dev/null || true
-[ "$(tail -1 "$t/capacity.tsv" | cut -f8)" = other ] || fail 'a non-POST call was classified as a capacity rejection'
+[ "$(tail -1 "$t/capacity.tsv" | cut -f8)" = http ] || fail 'a non-POST HTTP 422 response was not classified'
 FAKE_GH_RATE_LIMIT=1 "$dir/bin/gh" api repos/o/r/issues/101/sub_issues --method POST -F sub_issue_id=123 \
   > "$t/rate-limit.stdout" 2> "$t/rate-limit.stderr" && rc=0 || rc=$?
 [ "$rc" = 17 ] || fail "rate-limit exit code not passed through: $rc"
