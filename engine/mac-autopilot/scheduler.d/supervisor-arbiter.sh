@@ -281,7 +281,7 @@ supervisor_requeue_rereview() { # unit-json → true when the latest unchanged r
   jqf -e '
     (.history // []) as $history
     | (.review_findings // []) as $records
-    | ([$history | to_entries[] | select(.value.stage | startswith("review-"))] | last // null) as $review
+    | ([$history | to_entries[] | select((.value.stage // "") | if type == "string" then startswith("review-") else false end)] | last // null) as $review
     | if $review == null or $review.value.stage != "review-request-changes" then false
       else
         ([$history | to_entries[]
@@ -344,6 +344,13 @@ supervisor_handoff_retry() {
   event="$(hist handoff-stale-retry "$reason")" || return 1; set_unit "$id" "$event | .history[-1].handoff_episode=$(js "$episode") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$reason") | .history[-1].retry_outcome=\"requeued\" | .handoff_stale_retry={episode:$(js "$episode"),attempt:1,reason:$(js "$reason"),outcome:\"requeued\"} | del(.hold_handoff_wait_issues,.hold_handoff_waiting)"
 }
 
+supervisor_requeue_hard_tokens() {
+  local total
+  total="$(unit_fresh_tokens "$1")"
+  [[ "$total" =~ ^[0-9]+$ ]] && (( total >= TOKEN_PARK_HARD_TOKENS )) || return 1
+  printf '%s\n' "$total"
+}
+
 supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute 落地：选一个工作环节放回去
   local id="$1" action="$2" guidance="$3" decision="$4" u target="" unit_patch="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch pr pr_state branch new_branch redo_task redo_from_main=false
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
@@ -355,6 +362,10 @@ supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute
     case "$pr_state" in
       OPEN|MERGED) ;;
       CLOSED)
+        if supervisor_requeue_hard_tokens "$u" >/dev/null; then
+          token_spend_park "$id" "$u" hard || { supervisor_requeue_retry "$id" "hard token stop-loss disposition failed"; return $?; }
+          return 0
+        fi
         branch="$(jqf -r '.branch // empty' <<<"$u")"
         if [[ -z "$branch" ]]; then
           issue="$(jqf -r '.issue // empty' <<<"$u")"
@@ -365,7 +376,7 @@ supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute
         redo_task="$(printf '\nPR #%s 已关闭未合并，从当前 main 重做' "$pr")"
         target="implement-pending"
         redo_from_main=true
-        unit_patch=' | del(.pr, .reviewed_sha, .reviewed_pr_head, .review_sha, .approved_sha, .conflict_update_head, .merge_sweep_head, .self_check_sha)'
+        unit_patch=' | del(.pr, .reviewed_sha, .reviewed_pr_head, .review_sha, .approved_sha, .conflict_update_head, .merge_sweep_head, .self_check_sha, .parked_reason, .unpark_condition)'
         unit_patch+=' | with_entries(select(((.key | startswith("ci_")) and (.key | endswith("_sha"))) | not))'
         unit_patch+=' | with_entries(select((.key | startswith("handoff_")) | not))'
         unit_patch+=" | .branch=$(js "$new_branch") | .task=((.task // \"\") + $(js "$redo_task"))"
@@ -373,7 +384,7 @@ supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute
       *) supervisor_requeue_retry "$id" "PR #$pr state is unreadable for requeue"; return $? ;;
     esac
   fi
-  if [[ -z "$target" ]] && jqf -e 'any((.history // [])[]?; (.stage | test("^review")) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
+  if [[ -z "$target" ]] && jqf -e 'any((.history // [])[]?; ((.stage // "") | if type == "string" then test("^review") else false end) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
      && { [[ "$(jqf -r '.pr // empty' <<<"$u")" =~ ^[0-9]+$ ]] \
        || { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] && [[ -n "$(jqf -r '.branch // empty' <<<"$u")" ]]; } }; then
     if supervisor_requeue_rereview "$u"; then
@@ -444,7 +455,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
   fi
   [[ "$redo_from_main" != true ]] || history_patch+=" | $(hist supervisor-redo-from-main "PR #$pr 已关闭未合并，从当前 main 重做：$new_branch")"
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch | del(.supervisor_cap_verdict,.hold_wait)" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元

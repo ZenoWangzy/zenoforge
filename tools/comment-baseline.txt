@@ -99,7 +99,7 @@
 14	engine/eval/stage-call.sh
 46	engine/execution-admission.py
 2	engine/execution-admission.sh
-31	engine/execution-admission.test.py
+30	engine/execution-admission.test.py
 2	engine/factory/check-rebase.sh
 5	engine/factory/feeder.sh
 5	engine/factory/launch.sh
@@ -310,7 +310,7 @@
 1	engine/mac-autopilot/incident-fingerprint.test.sh
 5	engine/mac-autopilot/incident-prior-art-gate.test.sh
 24	engine/mac-autopilot/incident-report-resume.test.sh
-8	engine/mac-autopilot/incident-report-self-check.test.sh
+7	engine/mac-autopilot/incident-report-self-check.test.sh
 1	engine/mac-autopilot/incident-rule-label.test.sh
 10	engine/mac-autopilot/intake-author.test.sh
 4	engine/mac-autopilot/intake-auto-filed.test.sh
@@ -383,7 +383,7 @@
 9	engine/mac-autopilot/scheduler-gates-priority.test.sh
 26	engine/mac-autopilot/scheduler-gates-required-checks.test.sh
 6	engine/mac-autopilot/scheduler-gates-suites-retired.test.sh
-309	engine/mac-autopilot/scheduler-gates.test.sh
+308	engine/mac-autopilot/scheduler-gates.test.sh
 1	engine/mac-autopilot/scheduler-part-1.test.sh
 1	engine/mac-autopilot/scheduler-part-2.test.sh
 1	engine/mac-autopilot/scheduler-part-3.test.sh
@@ -399,9 +399,9 @@
 4	engine/mac-autopilot/scheduler.d/ci-cancel-stale.test.sh
 2	engine/mac-autopilot/scheduler.d/ci-merge-admission-batch.test.sh
 4	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
-89	engine/mac-autopilot/scheduler.d/ci-status.sh
+85	engine/mac-autopilot/scheduler.d/ci-status.sh
 3	engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh
-69	engine/mac-autopilot/scheduler.d/cleanup.sh
+67	engine/mac-autopilot/scheduler.d/cleanup.sh
 9	engine/mac-autopilot/scheduler.d/clone-recovery.test.sh
 50	engine/mac-autopilot/scheduler.d/clones.sh
 26	engine/mac-autopilot/scheduler.d/conflict-resolve.sh
@@ -420,8 +420,6 @@
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
 75	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 29	engine/mac-autopilot/scheduler.d/dispatch.sh
-1	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
-8	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
 29	engine/mac-autopilot/scheduler.d/evals-arbiter.sh
 15	engine/mac-autopilot/scheduler.d/existing-walk-station.sh
 22	engine/mac-autopilot/scheduler.d/existing-walk-station.test.sh
@@ -444,17 +442,17 @@
 25	engine/mac-autopilot/scheduler.d/intake-index.sh
 7	engine/mac-autopilot/scheduler.d/intake-judge-station.sh
 16	engine/mac-autopilot/scheduler.d/intake-steps.sh
-71	engine/mac-autopilot/scheduler.d/intake.sh
+70	engine/mac-autopilot/scheduler.d/intake.sh
 14	engine/mac-autopilot/scheduler.d/land-lane.sh
 24	engine/mac-autopilot/scheduler.d/lib-bridge.sh
-12	engine/mac-autopilot/scheduler.d/lock-free-calls.sh
+11	engine/mac-autopilot/scheduler.d/lock-free-calls.sh
 16	engine/mac-autopilot/scheduler.d/locks-views-empty-pid.test.sh
 6	engine/mac-autopilot/scheduler.d/locks-views-term.test.sh
 6	engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
 79	engine/mac-autopilot/scheduler.d/locks-views.sh
 4	engine/mac-autopilot/scheduler.d/main-red-optional-file.test.sh
 12	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
-106	engine/mac-autopilot/scheduler.d/merge-lane.sh
+104	engine/mac-autopilot/scheduler.d/merge-lane.sh
 42	engine/mac-autopilot/scheduler.d/merge-prep.sh
 1	engine/mac-autopilot/scheduler.d/merge-result-check.test.sh
 9	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
@@ -473,7 +471,7 @@
 53	engine/mac-autopilot/scheduler.d/reports.sh
 7	engine/mac-autopilot/scheduler.d/review-fixes.sh
 62	engine/mac-autopilot/scheduler.d/review-rules.sh
-64	engine/mac-autopilot/scheduler.d/self-check.sh
+63	engine/mac-autopilot/scheduler.d/self-check.sh
 93	engine/mac-autopilot/scheduler.d/size-admission.sh
 7	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
@@ -491,7 +489,7 @@
 3	engine/mac-autopilot/scheduler.d/worker-outcomes.sh
 1	engine/mac-autopilot/scheduler.d/worker-rc75.test.sh
 33	engine/mac-autopilot/scheduler.d/worker-scope.sh
-198	engine/mac-autopilot/scheduler.sh
+197	engine/mac-autopilot/scheduler.sh
 284	engine/mac-autopilot/scheduler.test.sh
 2	engine/mac-autopilot/self-check-main-sync.test.sh
 3	engine/mac-autopilot/set-unit-compact-ledger.test.sh

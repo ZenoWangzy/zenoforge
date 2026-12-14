@@ -83,7 +83,7 @@ gh() {
     if [[ ",${JUDGE_FALLBACK_NUMBERS:-}," == *",$number,"* ]]; then echo '{"labels":[{"name":"judge:fallback"}]}'
     else echo '{"labels":[]}'
     fi
-  elif [[ "$1 ${2:-}" == 'api repos/example-maintainer/example-repo/issues?'* ]]; then
+  elif [[ "$1" == api && "${2:-}" == repos/*/issues\?* ]]; then
     local label="${2#*labels=}"
     local page="${2#*&page=}"
     label="${label%%&*}"
@@ -129,6 +129,30 @@ reset() {
   : > "$LOG"; : > "$JUDGE_CALLS"; : > "$QUERY_CALLS"; : > "$CONTEXT_CALLS"; rm -f "$QUERY_CALLS.overlap-done"; echo 0 > "$ACTIVE_FILE"; echo 0 > "$MAX_ACTIVE_FILE"
   JUDGE_MODE=apply; SCHEMA_OK=true; QUERY_OVERLAP=false; make_candidates
 }
+
+target_repo=example-owner/example-target
+SCHEDULER_LIB_CONTEXT_FOR="$SCHEDULER_AGENT_LIB" SCHEDULER_LIB_REPO="$target_repo"
+ZF_REPO="$target_repo" REPO=ZenoWangzy/zenoforge
+reset
+rc=0; intake_judge_station_pass || rc=$?
+[[ "$rc" == 2 ]] || fail "a different REPO was not refused (rc=$rc judged=$(cat "$JUDGE_CALLS"))"
+[[ ! -s "$JUDGE_CALLS" && ! -s "$QUERY_CALLS" ]] || fail 'a different REPO triggered GitHub work'
+grep -Fq "intake-judge refused: repo=$REPO differs from target=$target_repo" "$LOG" || fail 'the REPO mismatch refusal was not logged'
+line="$(grep 'intake-judge done' "$LOG")"
+[[ "$line" == *"repo=$target_repo"* ]] || fail "pass summary omitted its target repo: $line"
+
+reset
+REPO="$target_repo" ZF_REPO=example-owner/other-target
+rc=0; intake_judge_station_pass || rc=$?
+[[ "$rc" == 2 && ! -s "$JUDGE_CALLS" && ! -s "$QUERY_CALLS" ]] || fail 'a different ZF_REPO was not refused before GitHub work'
+grep -Fq "intake-judge refused: repo=$ZF_REPO differs from target=$target_repo" "$LOG" || fail 'the ZF_REPO mismatch refusal was not logged'
+
+reset
+REPO="$target_repo" ZF_REPO="$target_repo" ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1
+intake_judge_station_pass || fail 'the matching target repo was not judged'
+[[ "$(cat "$JUDGE_CALLS")" == 1 ]] || fail 'the matching target repo did not judge its oldest candidate'
+line="$(grep 'intake-judge done' "$LOG")"
+[[ "$line" == *"repo=$target_repo"* ]] || fail "matching pass summary omitted its repo: $line"
 
 reset; touch "$PAUSE_FILE"
 AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1 intake_judge_station_pass || fail 'the label-only pass under PAUSE failed'

@@ -1612,6 +1612,7 @@ test('two parallel row appends to docs/enforced-rules.md and two fragments merge
     mkdirSync(join(repo, 'docs')); mkdirSync(join(repo, 'engine', 'related-tests.d'), { recursive: true });
     writeFileSync(join(repo, 'docs', 'enforced-rules.md'), '| Rule | Enforcer |\n|---|---|\n| base | x |\n');
     git('add', '-A'); git('commit', '-qm', 'base');
+    execFileSync('bash', [fileURLToPath(new URL('../tools/configure-enforced-rules-merge.sh', import.meta.url)), repo]);
     for (const side of ['a', 'b']) {
       git('switch', '-q', '-c', side, 'main');
       mkdirSync(join(repo, 'engine', 'related-tests.d'), { recursive: true });

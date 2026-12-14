@@ -192,18 +192,26 @@ rc=0
 [[ ! -s "$FAKE_LOG" && ! -s "$RUNNER_LOG" ]] || fail 'test receipt command reached a local runner or test host'
 echo 'ok - test files, suites, and local receipt commands are refused for implement/repair workers'
 
-export REPO=fixture-owner/fixture-repo ZF_REPO=fixture-owner/fixture-repo ZF_REPO_DIR="$fixture/repo"
+export ZF_REPO=fixture-owner/fixture-repo ZF_REPO_DIR="$fixture/repo"
+unset REPO GH_REPO
+SCHEDULER_LIB_CONTEXT_FOR=''
+SCHEDULER_LIB_REPO=''
+SCHEDULER_LIB_REPO_DIR=''
 jq '.units += [{id:"fixture-path",issue:777001,lane:"pr"}]' "$UNITS" > "$UNITS.next"
 mv "$UNITS.next" "$UNITS"
 path_transition=''
 path_comment=''
 path_body=''
-path_issue_reads=0
+path_issue_labels='[]'
+path_issue_reads_file="$fixture/path-issue-reads"
+: > "$path_issue_reads_file"
 gh() {
   if [[ "$1 ${2:-}" == 'issue view' ]]; then
-    path_issue_reads=$((path_issue_reads + 1))
-    jq -n --arg body "$path_body" '{number:777001,state:"OPEN",body:$body,labels:[{name:"ready-for-agent"}]}'
-  elif [[ "$1 ${2:-}" == "api repos/$REPO/issues/777002/sub_issues?per_page=100" ]]; then
+    printf '%s\n' read >> "$path_issue_reads_file"
+    [[ " $* " == *' --repo fixture-owner/fixture-repo '* ]] || return 1
+    jq -cn --arg body "$path_body" --argjson labels "$path_issue_labels" \
+      '{number:777001,state:"OPEN",body:$body,labels:$labels}'
+  elif [[ "$1 ${2:-}" == 'api repos/fixture-owner/fixture-repo/issues/777002/sub_issues?per_page=100' ]]; then
     printf '%s\n' '[{"number":777003,"state":"open","closed_at":null,"labels":[]}]'
   fi
 }
@@ -211,6 +219,71 @@ scheduler_issue_transition() { path_transition="$1:$2:$3"; }
 dispatch_issue_path_comment() { path_comment="$*"; }
 coord_issue_key() { printf 'issue:%s\n' "$1"; }
 scheduler_mark_canary_after_worker_start() { :; }
+scheduler_issue_state() { [[ "$1" == 777002 ]] || return 1; printf '%s\n' '{"state":"tracker","tracker_parent":true,"recut_children":[]}'; }
+factory_events_file="$AGENT_HOME/metrics/efficiency-$(date -u +%Y-%m).jsonl"
+DISPATCH_ISSUE_STATES='{}'
+assert_path_refusal() {
+  local reason="$1"
+  grep -Fq "reason=$reason" "$LOG" || fail "missing dispatch log reason=$reason"
+  jq -se --arg reason "$reason" 'any(.[]; .event_type == "factory.dispatch.decision" and .unit_id == "fixture-path" and .result == "refused" and .refusal == $reason)' "$factory_events_file" \
+    >/dev/null || fail "missing factory refusal event reason=$reason"
+}
+path_body=$'## Paths\n- engine/bin/worker'
+path_issue_labels='[{"name":"ready-for-agent"},{"name":"on-hold"}]'
+rc=0
+dispatch_issue_path_admission 777001 fixture-path || rc=$?
+[[ "$rc" == 1 ]] || fail "on-hold issue admission returned $rc with REPO unset"
+assert_path_refusal issue-not-ready
+echo 'ok - dispatch issue-path admission refuses on-hold without REPO'
+
+path_issue_labels='[]'
+: > "$path_issue_reads_file"
+rc=0
+dispatch_issue_path_admission 777001 fixture-path || rc=$?
+[[ "$rc" == 1 ]] || fail "issue without ready-for-agent returned $rc with REPO unset"
+assert_path_refusal issue-not-ready
+echo 'ok - dispatch issue-path admission requires ready-for-agent without REPO'
+
+saved_zf_repo="$ZF_REPO"
+unset ZF_REPO ZF_GH_REPO
+SCHEDULER_LIB_CONTEXT_FOR=''
+SCHEDULER_LIB_REPO=''
+SCHEDULER_LIB_REPO_DIR=''
+scheduler_lib_context || fail 'scheduler lib context failed while preparing the unknown-repository case'
+[[ -z "$SCHEDULER_LIB_REPO" ]] || fail "unknown-repository fixture resolved $SCHEDULER_LIB_REPO"
+export ZF_REPO="$saved_zf_repo"
+: > "$path_issue_reads_file"
+rc=0
+dispatch_issue_path_admission 777001 fixture-path || rc=$?
+[[ "$rc" == 1 ]] || fail "unknown repository admission returned $rc"
+[[ ! -s "$path_issue_reads_file" ]] || fail 'unknown repository still queried the issue'
+assert_path_refusal issue-repo-unknown
+echo 'ok - dispatch issue-path admission refuses when scheduler repo context is empty'
+
+SCHEDULER_LIB_CONTEXT_FOR=''
+SCHEDULER_LIB_REPO=''
+SCHEDULER_LIB_REPO_DIR=''
+path_issue_labels='[{"name":"ready-for-agent"}]'
+REAL_NODE="$(command -v node)"
+ROADMAP_PATH_CALLS="$fixture/roadmap-path-calls"
+export REAL_NODE ROADMAP_PATH_CALLS
+roadmap_probe="$fixture/roadmap-probe"
+mkdir -p "$roadmap_probe"
+cat > "$roadmap_probe/node" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == */roadmap-path-check.mjs ]]; then printf '%s\n' invoked >> "$ROADMAP_PATH_CALLS"; fi
+exec "$REAL_NODE" "$@"
+SH
+chmod +x "$roadmap_probe/node"
+: > "$ROADMAP_PATH_CALLS"
+: > "$path_issue_reads_file"
+PATH="$roadmap_probe:$PATH" dispatch_issue_path_admission 777001 fixture-path \
+  || fail 'ready issue with an existing path was refused with REPO unset'
+[[ "$(wc -l < "$path_issue_reads_file")" == 1 ]] || fail 'ready issue admission did not read the fresh issue snapshot'
+[[ "$(wc -l < "$ROADMAP_PATH_CALLS")" == 1 ]] || fail 'ready issue admission did not run the roadmap path checker exactly once'
+echo 'ok - dispatch issue-path admission runs roadmap-path check without REPO'
+
 path_body=$'## Paths\n- .agents/skills/web-advisor-provider/ask.cjs'
 launches_before="$launch_count"
 rc=0
@@ -229,14 +302,13 @@ dispatch_start implement fixture-model high fixture-path valid-path.log report.m
 
 jq '.units += [{id:"fixture-tracker",issue:777002,lane:"pr"}]' "$UNITS" > "$UNITS.next"
 mv "$UNITS.next" "$UNITS"
-scheduler_issue_state() { [[ "$1" == 777002 ]] || return 1; printf '%s\n' '{"state":"tracker","tracker_parent":true,"recut_children":[]}'; }
 launches_before="$launch_count"
-path_issue_reads=0
+: > "$path_issue_reads_file"
 rc=0
 dispatch_start implement fixture-model high fixture-tracker tracker.log report.md prompt "" "$ROOT" "" "" codex || rc=$?
 [[ "$rc" != 0 ]] || fail 'dispatcher accepted a tracker parent for implementation'
 [[ "$launch_count" == "$launches_before" ]] || fail 'dispatcher launched a worker for a real tracker parent'
-[[ "$path_issue_reads" == 0 ]] || fail 'dispatcher read issue path after identifying a tracker parent'
+[[ ! -s "$path_issue_reads_file" ]] || fail 'dispatcher read issue path after identifying a tracker parent'
 [[ $(grep -Fc 'dispatch skipped unit=fixture-tracker reason=tracker-parent issue=#777002' "$LOG") == 1 ]] \
   || fail 'dispatcher did not log exactly one tracker-parent skip'
 

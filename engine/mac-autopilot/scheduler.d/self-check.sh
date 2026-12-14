@@ -273,7 +273,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
       && "$(jqf -r '.self_check_base // empty' <<<"$u")" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
-    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return 1; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
+    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_before_review_recover_red "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return $?; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
     # No fetched main ref can establish staleness; self_check_run requires one before it runs.
     if self_check_main_fresh "$dir" "$sha" || ! git -C "$dir" rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null 2>&1; then return 0; fi
   fi
@@ -293,7 +293,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   fi
   [[ -n "$config_file" ]] || config_file="$( (unset ZF_CONFIG_ROOT; sched_config_file state/verification.json 2>/dev/null) || true)"
   if [[ -z "$config_file" && "$(jqf -r '.verification_skip_logged // false' <<<"$u")" != true ]]; then
-    incident_reason="$(incident_report_gate_reason "$u")"
+    incident_reason="$(incident_report_gate_reason "$u" "" "$dir" "$sha")"
     if [[ -z "$incident_reason" ]]; then
       set_unit "$id" '.verification_skip_logged=true' || return 1
       say "verification: skipped unit=$id (no state/verification.json)"
@@ -305,7 +305,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
     reason="$(decision_log_gate_reason "$u")"
     if [[ -n "$reason" ]]; then gate=decision-log; else
       reason="$(how_why_gate_reason "$u")"
-      if [[ -n "$reason" ]]; then gate='how/why'; else gate='incident report'; reason="$(incident_report_gate_reason "$u")"; fi
+      if [[ -n "$reason" ]]; then gate='how/why'; else gate='incident report'; reason="$(incident_report_gate_reason "$u" "" "$dir" "$sha")"; fi
     fi
     if [[ -n "$reason" ]]; then
       printf '%s check failed: %s\nreport: %s\n' "$gate" "$reason" "$(jqf -r '.implementation_report // .report // empty' <<<"$u")"
@@ -345,9 +345,87 @@ self_check_failure_class() { # log → short class of the first failure line
   esac
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
+  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""; }
+self_check_report_red() {
+  grep -aEq '^(acceptance-criteria coverage|incident report|decision-log|how/why) check failed:' "$1" 2>/dev/null
+}
+self_check_before_review_recover_red() {
+  local id="$1" out="$2" failure_class fixes fixes_type fixes_valid sid model session_provider unit_json current_stage report_source report_path active active_type infra_retries
+  failure_class="$(self_check_failure_class "$out")"
+  if [[ ! -r "$out" || ! -s "$out" || "$failure_class" == timeout ]] \
+    || { [[ "$failure_class" == 'self-check failure' || "$failure_class" == 'command error' ]] && grep -aEiq 'could not resolve host|failed to connect|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network is unreachable|ERR_PNPM_FETCH|no space left on device|command not found|runner (unavailable|offline|lost)' "$out" 2>/dev/null; }; then
+    infra_retries="$(unit_field "$id" '.self_check_infra_retries // 0')"
+    if [[ ! "$infra_retries" =~ ^[0-9]+$ ]] || (( infra_retries >= 2 )); then
+      self_check_red_to_repair "$id" "$out" "self-check-infra-retry-limit=$infra_retries" || return 1
+      say "self-check infra red unit=$id: retry limit reached (retries=$infra_retries); routed to repair"
+      return 3
+    fi
+    set_unit "$id" "$(hist self-check-infra-retry "$out") | .self_check_infra_retries=((.self_check_infra_retries // 0)+1) | .self_check_status=null | .self_fix_pending=false | .self_fix_active=false | del(.self_check_pid,.self_check_start,.self_check_sha)" \
+      || return 1
+    say "self-check infra red unit=$id: retry scheduled before review"
+    return 2
+  fi
+  if self_check_report_red "$out"; then
+    active_type="$(unit_field "$id" 'if has("self_fix_active") then (.self_fix_active|type) else "missing" end')"
+    active="$(unit_field "$id" '.self_fix_active')"
+    if [[ "$active_type" == missing ]]; then
+      set_unit "$id" '.self_fix_active=false' || return 1
+      active=false
+      say "self-check report red unit=$id: initialized self-fix state"
+    fi
+    if [[ "$active_type" != missing && "$active_type" != boolean ]]; then
+      self_check_red_to_repair "$id" "$out" "invalid-self-fix-state=$active" || return 1
+      say "self-check report red unit=$id: invalid self-fix state routed to repair"
+      return 3
+    fi
+    if [[ "$active" == true ]]; then
+      say "self-check report red unit=$id: same-session self-fix is already active"
+      return 4
+    fi
+    fixes_type="$(unit_field "$id" 'if has("self_check_fixes") then (.self_check_fixes|type) else "missing" end')"
+    fixes="$(unit_field "$id" '.self_check_fixes')"
+    if [[ "$fixes_type" == missing ]]; then
+      set_unit "$id" '.self_check_fixes=0' || return 1
+      fixes=0
+      say "self-check report red unit=$id: initialized self-check fix counter"
+    fi
+    fixes_valid="$(unit_field "$id" 'if (.self_check_fixes|type)=="number" then .self_check_fixes >= 0 and (.self_check_fixes|floor)==.self_check_fixes else false end')"
+    if [[ "$fixes_type" != missing && ( "$fixes_type" != number || "$fixes_valid" != true ) ]]; then
+      self_check_red_to_repair "$id" "$out" "invalid-self-check-fixes=$fixes" || return 1
+      say "self-check report red unit=$id: invalid fix counter routed to repair"
+      return 3
+    fi
+    if [[ "$fixes" != 0 && "$fixes" != 1 ]]; then
+      self_check_red_to_repair "$id" "$out" "self-check-fix-limit-reached=$fixes" || return 1
+      say "self-check report red unit=$id: self-fix limit reached; routed to repair"
+      return 3
+    fi
+    session_provider="$(unit_field "$id" 'if .sessions.repair == null then "codex" else .sessions.repair.provider // empty end')"
+    sid="$(unit_field "$id" 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" or .sessions.repair.provider == "claude" then .sessions.repair.id // empty else empty end')"
+    model="$(unit_field "$id" 'if .sessions.repair == null then .implement_model // empty else .sessions.repair.model // empty end')"
+    report_source="$(unit_field "$id" '.implementation_report // .report // empty')"
+    report_path="$SUP/$report_source"; [[ "$report_source" != /* ]] || report_path="$report_source"
+    if [[ ( "$session_provider" == codex || "$session_provider" == claude ) \
+      && "$sid" =~ $SESSION_RE && -n "$model" \
+      && -n "$report_source" && -r "$report_path" ]]; then
+      set_unit "$id" '.self_fix_pending=true | .self_fix_active=false' || return 1
+      unit_json="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
+      if self_fix_dispatch "$unit_json"; then
+        current_stage="$(unit_field "$id" '.stage // empty')"
+        if [[ "$current_stage" == repair-pending ]]; then return 3; fi
+        say "self-check report red unit=$id: same-session self-fix dispatched (fixes=$(unit_field "$id" '.self_check_fixes // 0'))"
+      else
+        say "self-check report red unit=$id: same-session self-fix dispatch deferred; retrying before review"
+      fi
+      return 4
+    fi
+  fi
+  self_check_red_to_repair "$id" "$out" || return 1
+  say "self-check red unit=$id: routed to repair before review"
+  return 3
+}
 self_check_harvest() {
-  local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
+  local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update route_rc
   while IFS=$'\t' read -r id pid out start; do
     scheduler_lock_yield_between_units || return 1
     [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true \
@@ -377,6 +455,12 @@ self_check_harvest() {
     [[ "$checked_head" =~ $SHA_RE ]] || checked_head="$(unit_field "$id" '.self_check_sha // empty')"
     set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"; [[ "$status" != red ]] || self_check_log_judge_failures "$out"
     [[ "$status" == red ]] || continue
+    if [[ "$(unit_field "$id" '.self_check_return_stage // empty')" == review-pending || "$(unit_field "$id" '.self_check_return_stage // empty')" == rereview-pending ]]; then
+      route_rc=0
+      self_check_before_review_recover_red "$id" "$out" || route_rc=$?
+      if (( route_rc != 2 && route_rc != 3 && route_rc != 4 )); then say "self-check before-review red route failed unit=$id rc=$route_rc"; fi
+      continue
+    fi
     fixes="$(unit_field "$id" '.self_check_fixes // 0')"
     sid="$(unit_field "$id" '.session_ids.repair')"; model="$(unit_field "$id" .implement_model)"
     if (( fixes < 2 )) && [[ "$sid" =~ $SESSION_RE && -n "$model" && "$model" != claude-* ]]; then set_unit "$id" '.self_fix_pending=true'
@@ -385,23 +469,87 @@ self_check_harvest() {
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
-  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file pr head
+  local u="$1" id dir branch out rep impl_report prompt model dispatch_model effort provider session_provider session_model session_file session_tier pr head report_path report_body pending_stage report_only_fix check_footprint dispatch_stage report_context=""
   id="$(jqf -r .id <<<"$u")"
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
-  sid="$(jqf -r 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
-    session_file="$(session_file_for_id "$sid")" || return 1
+  out="$(jqf -r '.self_check_output // empty' <<<"$u")"
+  report_only_fix=false
+  check_footprint=true
+  if self_check_report_red "$out"; then
+    report_only_fix=true
+    check_footprint=false
+  fi
+  if [[ "$report_only_fix" == true && "$(jqf -r '.sessions.repair == null' <<<"$u")" == true ]]; then
+    sid="$(jqf -r '.session_ids.repair // empty' <<<"$u")"
+    session_model="$(jqf -r '.implement_model // empty' <<<"$u")"
+    if [[ "$sid" =~ $SESSION_RE && -n "$session_model" && "$session_model" != claude-* && -n "$(session_file_for_id "$sid")" ]]; then
+      set_unit "$id" '.sessions.repair={id:.session_ids.repair,provider:"codex",model:.implement_model}' || return 1
+      u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
+    fi
+  fi
+  session_provider="$(jqf -r 'if .sessions.repair == null then "codex" else .sessions.repair.provider // empty end' <<<"$u")"
+  sid="$(jqf -r 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" or .sessions.repair.provider == "claude" then .sessions.repair.id // empty else empty end' <<<"$u")"
+  if [[ "$sid" =~ $SESSION_RE ]]; then
+    case "$session_provider" in
+      codex) session_file="$(session_file_for_id "$sid")" || return 1 ;;
+      claude) session_file="$(claude_session_file_for_id "$sid")" ;;
+      *) session_file="" ;;
+    esac
     if [[ -z "$session_file" ]]; then
       self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")" "session-files-missing session=$sid" || return 1
       say "self-check red unit=$id: routed to repair (session-files-missing session=$sid)"; return 0
     fi
   fi
-  room_for "$id" repair "$u" false || return 1
-  pick implement "$u" || return 1
-  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u" || { say "dispatch held unit=$id reason=model-policy-refused"; return 1; }; model="$DISPATCH_MODEL"
+  if [[ "$report_only_fix" == true && "$session_provider" == codex && "$sid" =~ $SESSION_RE && -n "$session_file" ]]; then
+    session_tier="$(codex_session_service_tier "$session_file")"
+    if codex_stored_tier_blocks_resume "$session_tier" ""; then
+      self_check_red_to_repair "$id" "$out" "report-self-fix-stored-service-tier=$session_tier" || return 1
+      say "self-check report red unit=$id: original session service tier cannot be resumed read-only; routed to repair"
+      return 0
+    fi
+  fi
+  room_for "$id" repair "$u" false "$check_footprint" "$report_only_fix" || return 1
+  if [[ "$report_only_fix" == true ]]; then
+    session_model="$(jqf -r '.sessions.repair.model // empty' <<<"$u")"
+    effort="$(jqf -r '.implement_effort // empty' <<<"$u")"
+    if [[ ( "$session_provider" != codex && "$session_provider" != claude ) || -z "$session_model" || -z "$effort" ]]; then
+      self_check_red_to_repair "$id" "$out" "report-self-fix-session-unavailable provider=$session_provider" || return 1
+      say "self-check report red unit=$id: original implementation session is unavailable; routed to repair"
+      return 0
+    fi
+    model="$session_model"
+    provider="$session_provider"
+    PICK_HARD=false
+    PICK_MODEL="$model"; PICK_EFFORT="$effort"; PICK_PROVIDER="$provider"
+    PICK_REASON=report-self-check-session; PICK_ROUTE_PROVIDER="$provider"; PICK_SERVICE_TIER=""
+  else
+    pick implement "$u" || return 1
+    model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"
+  fi
+  if ! effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u"; then
+    if [[ "$report_only_fix" == true ]]; then
+      self_check_red_to_repair "$id" "$out" "report-self-fix-session-policy-refused provider=$provider model=$model" || return 1
+      say "self-check report red unit=$id: original implementation session was refused by model policy; routed to repair"
+      return 0
+    fi
+    say "dispatch held unit=$id reason=model-policy-refused"
+    return 1
+  fi
+  if [[ "$report_only_fix" == true && "$DISPATCH_MODEL" != "$model" ]]; then
+    self_check_red_to_repair "$id" "$out" "report-self-fix-session-model-changed=$DISPATCH_MODEL" || return 1
+    say "self-check report red unit=$id: original implementation session model changed; routed to repair"
+    return 0
+  fi
+  model="$DISPATCH_MODEL"
+  dispatch_model="$PICK_MODEL"
+  [[ "$report_only_fix" != true ]] || dispatch_model="$model"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
+  if [[ "$report_only_fix" == true ]]; then
+    hard_escalation=false; route_reason=report-self-check-session; route_provider="$provider"
+  fi
   dir="$(jqf -r .self_check_workdir <<<"$u")"; branch="$(jqf -r .branch <<<"$u")"
   git -C "$dir" checkout -q "$branch" || return 1
-  out="$(jqf -r .self_check_output <<<"$u")"; key="$(jqf -r '.pr // .id' <<<"$u")"
+  key="$(jqf -r '.pr // .id' <<<"$u")"
   rep="impl-${key}-selfcheck$(( $(jqf -r '.self_check_fixes // 0' <<<"$u") + 1 ))-fix-${TAG}.md"
   deliver="只运行静态检查，然后 git push -u origin ${branch}；PR CI 验证新 head。"
   failure="实现后的确定性自检失败。完整输出：$out
@@ -409,29 +557,44 @@ $(cat "$out")"
   prompt="实现后的确定性自检失败，尚未派出评审。这是原实现会话的自修复，保持原任务范围，修复下列失败，不弱化断言。$failure
 在当前隔离 clone ${dir}、原分支 $branch 修复；$deliver 禁止 merge PR、部署或修改 GitHub 状态。把修复和验证证据写到 $SUP/${rep}，然后结束，流水线会重跑同一自检。
 $(matt_method_rule "$dir")"
-  # The incident sections live in the unit's implementation report, so an incident report failure is repaired there in place; the fix note keeps its own path.
-  if grep -q '^incident report check failed' "$out"; then
-    impl_report="$(jqf -r '.implementation_report // empty' <<<"$u")"
-    prompt+="
-失败项是事故报告结构检查：请就地修改原实现报告 $SUP/${impl_report:-$rep}（保留原有内容，补齐 ## root-cause、带 kind: 行的 ## recurrence-guard、带 http(s) 来源 URL 的 ## prior-art），不要另写一份替代它；$SUP/${rep} 只写修复说明。"
-  elif grep -q '^acceptance-criteria coverage check failed' "$out"; then prompt+="$(acceptance_criteria_coverage_repair_prompt "$u" "$rep")"
-  elif grep -q '^decision-log check failed' "$out"; then
+  if self_check_report_red "$out"; then
     impl_report="$(jqf -r '.implementation_report // .report // empty' <<<"$u")"
+    [[ -n "$impl_report" ]] || return 1
+    report_path="$SUP/$impl_report"; [[ "$impl_report" != /* ]] || report_path="$impl_report"
+    report_body="$(cat -- "$report_path")" || return 1
+    pending_stage="$(jqf -r '.stage // empty' <<<"$u")"
+    report_context="$(jqf -cn --arg source_type repair --arg source_report "$impl_report" --arg pending_stage "$pending_stage" \
+      --arg session_id "$sid" --arg service_tier "${PICK_SERVICE_TIER:-}" \
+      '{incident_report_resume:true,self_check_report_fix:true,incident_report_resume_source_type:$source_type,incident_report_resume_source_report:$source_report,incident_report_resume_pending_stage:$pending_stage,incident_report_resume_session_id:$session_id,incident_report_service_tier:$service_tier}')" || return 1
+    prompt="实现报告的结构自检失败，尚未派出评审。复用原实现会话，完整输出：$out
+$(cat "$out")"
+    if grep -q '^incident report check failed' "$out"; then
+      prompt+="
+失败项是事故报告结构检查：保留原报告所有内容，补齐 ## root-cause、带 kind: 行的 ## recurrence-guard、带 https 来源 URL 的 ## prior-art。"
+    elif grep -q '^acceptance-criteria coverage check failed' "$out"; then
+      prompt+="$(acceptance_criteria_coverage_repair_prompt "$u" "$rep")"
+    elif grep -q '^decision-log check failed' "$out"; then
+      prompt+="
+失败项是决策日志结构检查：在 ## decision-log 中简要写明试过什么、失败原因、最终选择和验证方式；保留原报告其他内容。"
+    elif grep -q '^how/why check failed' "$out"; then
+      prompt+="
+失败项是 how/why 结构检查：补齐非空 ## how（说明触及代码当前如何工作）和 ## why（说明设计原因，并引用至少一个 7 位以上十六进制 commit SHA 或 #N issue）；保留原报告其他内容。"
+    fi
     prompt+="
-失败项是决策日志结构检查：请就地修改原实现报告 $SUP/${impl_report:-$rep}，在 ## decision-log 中简要写明试过什么、失败原因、最终选择和验证方式；保留原有内容，不要另写替代报告。$SUP/${rep} 只写修复说明。"
-  elif grep -q '^how/why check failed' "$out"; then
-    impl_report="$(jqf -r '.implementation_report // .report // empty' <<<"$u")"
-    prompt+="
-失败项是 how/why 结构检查：请就地修改原实现报告 $SUP/${impl_report:-$rep}，补齐非空 ## how（说明触及代码当前如何工作）和 ## why（说明设计原因，并引用至少一个 7 位以上十六进制 commit SHA 或 #N issue）；保留原有内容，不要另写替代报告。$SUP/${rep} 只写修复说明。"
+原报告 $report_path：
+$report_body
+本次是只读报告自修。请在最终回答中输出完整替换报告，调度器会保存到 $SUP/$rep；只更改自检指出的报告部分。不要修改源码、测试、配置或 Git 状态，不要运行测试、提交、推送或调用 GitHub 写操作。"
   fi
-  if [[ "$(jqf -r '.implement_model // empty' <<<"$u")" == "$model" \
+  if [[ "$report_only_fix" == true ]] || { [[ "$(jqf -r '.implement_model // empty' <<<"$u")" == "$model" \
       && "$(jqf -r '.implement_effort // empty' <<<"$u")" == "$effort" \
-      && "$(jqf -r '.implement_provider // empty' <<<"$u")" == "$provider" ]]; then
+      && "$(jqf -r '.implement_provider // empty' <<<"$u")" == "$provider" ]]; }; then
     set_unit "$id" '.self_fix_active=true'
   else
     set_unit "$id" '.self_fix_active=false'
   fi
-  if { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] || { pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[1-9][0-9]*$ ]] && head="$(tick_pr_head "$pr")" && pr_branch_writer_gate "$id" "$pr" "$head"; }; } && dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
+  dispatch_stage=repair
+  [[ "$report_only_fix" != true ]] || dispatch_stage="$pending_stage"
+  if { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] || { pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[1-9][0-9]*$ ]] && head="$(tick_pr_head "$pr")" && pr_branch_writer_gate "$id" "$pr" "$head"; }; } && dispatch_if_room "$id" "$dispatch_stage" repair "${rep%.md}.worker.log" "$rep" "$dispatch_model" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" "$check_footprint" "$provider" "$hard_escalation" "$route_reason" "$route_provider" "$report_context"; then
     set_unit "$id" "$(hist self-fix-dispatched) | .self_fix_pending=false | .self_check_fixes=((.self_check_fixes // 0)+1)"
   else
     set_unit "$id" '.self_fix_active=false'
@@ -611,7 +774,7 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
   if [[ "$2" == implement ]]; then
     n_impl=$(live_by_type implement)
     if (( n_impl >= IMPLEMENT_CAP )); then say "skip dispatch unit=$1 (implement at cap $n_impl/$IMPLEMENT_CAP)"; dispatch_why "$1" implement-cap; return 1; fi
-  elif [[ "$2" == repair ]]; then
+  elif [[ "$2" == repair && "${6:-false}" != true ]]; then
     n_repair=$(live_by_type repair)
     if (( n_repair >= REPAIR_DISPATCH_CAP )); then say "skip dispatch unit=$1 (repair at cap $n_repair/$REPAIR_DISPATCH_CAP)"; dispatch_why "$1" repair-cap; return 1; fi
   fi
@@ -678,7 +841,7 @@ pre_dispatch_skip() { # unit-json → 0 when retired (one log line), 1 to dispat
   say "pre-dispatch skip unit=$id reason=$reason evidence=$evidence"
 }
 dispatch_if_room() { # unit stage type log report model effort prompt [sha] [workdir] [pr-head] [new-failure] [unit-json] [check-footprint] [provider] [hard] [route-reason] [route-provider] [worker-context-json]
-  local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
+  local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status self_check_rc=0 footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
     check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider model_source=configured model_tier="" \
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
@@ -708,7 +871,12 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
   fi
   [[ "$3" != review && "$3" != rereview ]] || pr_body_refresh "$unit_json"
   if [[ "$3" == review || "$3" == rereview ]] && [[ "${9:-}" =~ $SHA_RE ]]; then
-    self_check_before_review "$1" "$9" "${10:-$ROOT}" "$unit_json" || { dispatch_claim_release; say "dispatch held unit=$1 reason=self-check-before-review-failed"; return 1; }
+    self_check_before_review "$1" "$9" "${10:-$ROOT}" "$unit_json" || self_check_rc=$?
+    if (( self_check_rc != 0 )); then
+      dispatch_claim_release
+      if (( self_check_rc != 2 && self_check_rc != 3 && self_check_rc != 4 )); then say "dispatch held unit=$1 reason=self-check-before-review-failed"; fi
+      return 1
+    fi
     check_output="$(jqf -r '.self_check_output // empty' <<<"$unit_json")"
     check_status="$(jqf -r '.self_check_status // empty' <<<"$unit_json")"
     prompt+="
@@ -738,7 +906,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
       ledger_filter+=" | .implementation_report=$(js "$5") | del(.repair_note_report)"
     fi
   fi
-  if [[ "$3" == review || "$3" == rereview ]]; then ledger_filter+=' | .self_check_fixes=0'; fi
+  if [[ "$3" == review || "$3" == rereview ]]; then ledger_filter+=' | .self_check_fixes=0 | .self_check_infra_retries=0'; fi
   if [[ "$report_only" != true && ( "$3" == implement || "$3" == repair ) ]]; then
     if [[ -n "${TICK_FOOTPRINT_CACHE[$1]+cached}" ]]; then
       footprint="${TICK_FOOTPRINT_CACHE[$1]}"

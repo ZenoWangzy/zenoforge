@@ -41,15 +41,30 @@ intake_judge_claim_end() {
   INTAKE_JUDGE_CLAIM_PATH="" INTAKE_JUDGE_CLAIM_TOKEN=""
 }
 
+intake_judge_station_resolve_repo() {
+  local target mismatch=""
+  scheduler_lib_context || return 1
+  target="${SCHEDULER_LIB_REPO:-}"
+  [[ -n "$target" ]] || return 1
+  if [[ -n "${REPO:-}" && "${REPO,,}" != "${target,,}" ]]; then
+    mismatch="$REPO"
+  elif [[ -n "${ZF_REPO:-}" && "${ZF_REPO,,}" != "${target,,}" ]]; then
+    mismatch="$ZF_REPO"
+  fi
+  printf '%s\n' "$target"
+  if [[ -n "$mismatch" ]]; then
+    say "intake-judge refused: repo=$mismatch differs from target=$target"
+    return 2
+  fi
+}
+
 intake_judge_station_query_candidates() {
   local labels label repo rows
   local -a label_rows=()
   labels="$(jqf -r '[((.issue_intake.labels // [])[]), ((.issue_intake.product_labels // ["ready-for-agent"])[]), "needs-advisor"] | unique | .[]' <<<"$CFG")" || return 1
   while IFS= read -r label; do [[ -z "$label" ]] || label_rows+=("$label"); done <<<"$labels"
   (( ${#label_rows[@]} > 0 )) || { printf '[]\n'; return 0; }
-  repo="${REPO:-${ZF_REPO:-}}"
-  if [[ -z "$repo" ]]; then scheduler_lib_context || return 1; repo="$SCHEDULER_LIB_REPO"; fi
-  [[ -n "$repo" ]] || return 1
+  repo="$(intake_judge_station_resolve_repo)" || return $?
   rows="$(issue_rest_list_labels "$repo" open all gh "${label_rows[@]}")" || return 1
   jqf -c "[.[] | select($INTAKE_PRIORITY_OPEN_UNLABELLED_FILTER)]" <<<"$rows"
 }
@@ -165,7 +180,7 @@ intake_judge_station_worker() { # issue file, result dir, repo, stale seconds
 }
 
 intake_judge_station_pass() {
-  local lock="${INTAKE_JUDGE_LOCK:-$A/.intake-judge-station.lock}" old rc=0 started=$SECONDS cap parallel stale_after repo candidates selected total deferred=0 judged=0 applied=0 fallback=0 work_dir result_dir issue number result j a f d w xargs_rc=0 rest_used
+  local lock="${INTAKE_JUDGE_LOCK:-$A/.intake-judge-station.lock}" old rc=0 started=$SECONDS cap parallel stale_after repo repo_rc=0 candidates selected total deferred=0 judged=0 applied=0 fallback=0 work_dir result_dir issue number result j a f d w xargs_rc=0 rest_used
   local -a issue_files=() issue_numbers=()
   cd "$ROOT" || { say "scheduler: root $ROOT unavailable"; return 1; }
   mkdir -p -- "$A" || return 1
@@ -178,7 +193,10 @@ intake_judge_station_pass() {
   printf '%s\n' "$$" >"$lock/pid"
   date +%s >"$A/.intake-judge-epoch"
   tick_gh_calls_begin
-  if [[ -e "$PAUSE_FILE" && "${AUTOPI_INTAKE_JUDGE_DURING_PAUSE:-false}" != true ]]; then
+  repo="$(intake_judge_station_resolve_repo)" || repo_rc=$?
+  if (( repo_rc != 0 )); then
+    rc=$repo_rc
+  elif [[ -e "$PAUSE_FILE" && "${AUTOPI_INTAKE_JUDGE_DURING_PAUSE:-false}" != true ]]; then
     say "intake-judge paused by $PAUSE_FILE: no pass"
   elif ! state_schema_ok; then
     say 'state schema invalid; intake-judge stopped before external actions'
@@ -193,10 +211,7 @@ intake_judge_station_pass() {
     (( parallel > 0 )) || parallel=4
     stale_after="${AUTOPI_INTAKE_JUDGE_KILL_SECONDS:-1200}"
     [[ "$stale_after" =~ ^[1-9][0-9]*$ ]] || stale_after=1200
-    repo="${REPO:-${ZF_REPO:-}}"
-    if [[ -z "$repo" ]]; then
-      rc=1
-    elif ! candidates="$(intake_judge_station_candidates)"; then
+    if ! candidates="$(intake_judge_station_candidates)"; then
       rc=1
     else
       total="$(jqf -r 'length' <<<"$candidates")" || total=0
@@ -238,7 +253,7 @@ intake_judge_station_pass() {
     fi
   fi
   rest_used="$(tick_rest_usage_summary)"
-  say "intake-judge done secs=$((SECONDS - started)) judged=$judged applied=$applied fallback=$fallback deferred=$deferred rc=$rc $rest_used"
+  say "intake-judge done secs=$((SECONDS - started)) judged=$judged applied=$applied fallback=$fallback deferred=$deferred rc=$rc repo=$repo $rest_used"
   rm -f -- "$GH_TICK_CALLS_FILE" "$TICK_INTAKE_READS_FILE" "$TICK_INTAKE_READS_FILE.lock" "$TICK_INTAKE_READS_FILE.reached" 2>/dev/null || :
   [[ "$(cat "$lock/pid" 2>/dev/null)" != "$$" ]] || rm -rf -- "$lock"
   return "$rc"

@@ -602,75 +602,105 @@ hotfix_issue_numbers() {
 # session's, and a session can claim a factory unit's PR with SESSION_OWNED_LABEL: park the unit before dispatch, CI admission and merge.
 # shortcut: an old factory orphan PR with no label parks too; it stays open until aged_pr_lifecycle, upgrade if such PRs return.
 SESSION_OWNED_LABEL="session-owned"
+SESSION_RELEASE_IDS_FILTER='
+  [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
+  | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
+  | .units[]
+  | select((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not)
+      and (.hotpatch // false) != true
+      and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null)))
+  | .id'
+SESSION_RELEASE_CACHE_LINK=""
+SESSION_RELEASE_CACHE_PRS=""
+release_session_cache_cleanup() {
+  [[ -n "${SESSION_RELEASE_CACHE_LINK:-}" ]] || return 0
+  rm -f -- "$SESSION_RELEASE_CACHE_LINK" 2>/dev/null || :
+  SESSION_RELEASE_CACHE_LINK=""
+  SESSION_RELEASE_CACHE_PRS=""
+}
+release_session_candidates_refresh() {
+  local rows candidate
+  [[ -n "${SESSION_RELEASE_CACHE_LINK:-}" ]] || return 1
+  if [[ -s "$SESSION_RELEASE_CACHE_LINK" && "$UNITS" -ef "$SESSION_RELEASE_CACHE_LINK" \
+      && "$prs" == "$SESSION_RELEASE_CACHE_PRS" ]]; then
+    return 0
+  fi
+  if [[ ! -e "$SESSION_RELEASE_CACHE_LINK" ]] || ! [[ "$UNITS" -ef "$SESSION_RELEASE_CACHE_LINK" ]]; then
+    rm -f -- "$SESSION_RELEASE_CACHE_LINK" 2>/dev/null || :
+    ln -- "$UNITS" "$SESSION_RELEASE_CACHE_LINK" 2>/dev/null || return 1
+  fi
+  rows="$(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$SESSION_RELEASE_CACHE_LINK")" || return 1
+  release_current_ids=()
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] && release_current_ids[$candidate]=1
+  done <<<"$rows"
+  SESSION_RELEASE_CACHE_PRS="$prs"
+}
 release_session_pr_units() {
   [[ "$(jqf -r '.factory_prs_only // false' <<<"$CFG")" == true ]] || return 0
   local id prs rc=0; if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; release_session_pr_units || rc=$?; release_scheduler_lock; return "$rc"; fi
-  slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate; SCHEDULER_LOCK_YIELDED=true
+  SESSION_RELEASE_CACHE_LINK="$A/.session-release-units.$BASHPID"
+  release_session_cache_cleanup
+  SESSION_RELEASE_CACHE_LINK="$A/.session-release-units.$BASHPID"
+  declare -F chain_exit_trap >/dev/null 2>&1 && chain_exit_trap 'release_session_cache_cleanup'
+  local -A release_current_ids=()
+  slow_call_yield release_session_pr_units session_release_census || { if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then release_session_cache_cleanup; return 1; fi; release_session_cache_cleanup; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate; SCHEDULER_LOCK_YIELDED=true
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
-    scheduler_lock_yield_between_units || return 1
+    scheduler_lock_yield_between_units || { release_session_cache_cleanup; return 1; }
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate; fi
-      if ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" '
-        [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
-        | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
-        | any(.units[]; .id==$id and ((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not)
-            and (.hotpatch // false) != true
-            and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null))))' "$UNITS" >/dev/null; then
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else
+        slow_call_yield release_session_pr_units session_release_census || { if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then release_session_cache_cleanup; return 1; fi; continue; }
+        prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate
+      fi
+      if release_session_candidates_refresh; then
+        [[ -n "${release_current_ids[$id]+x}" ]] || continue
+      elif ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" \
+          "$SESSION_RELEASE_IDS_FILTER | select(. == \$id) | true" "$UNITS" >/dev/null; then
         continue
       fi
     fi
     set_unit "$id" "$(hist session-owned-release "open PR is not the factory's; the session that owns it lands it") | .stage=\"parked\" | .parked_reason=\"session-owned\" | .unpark_condition=\"the owning session lands the PR\" | .approved_sha=null"
     say "session-owned release unit=$id"
-  done < <(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" '
-    [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
-    | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
-    | .units[] | select((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not) and (.hotpatch // false) != true
-        and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null)))
-    | .id' "$UNITS")
-  scheduler_lock_yield_between_units || return 1
+  done < <(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$UNITS")
+  release_session_cache_cleanup
+  scheduler_lock_yield_between_units || { release_session_cache_cleanup; return 1; }
 }
 retire_landed_pr_units() {
-  local tmpdir open_file rows_file id issue pr state release_mark merge_sha n=0
+  local tmpdir open_file rows_file id pr retire_scan_seq n=0
   tmpdir="$(mktemp -d)" || return 0
   open_file="$tmpdir/open-pr-numbers.json"
   rows_file="$tmpdir/retired-units.tsv"
   tick_prs | jqf -c '[.[].number]' > "$open_file" \
     || { rm -rf -- "$tmpdir"; return 0; }
-  jqf -r --slurpfile open "$open_file" '.units[]
-    | select((.pr | type) == "number" and (.stage | test("^(closed|landed|merged|done|needs-human)$") | not)
-      and (.hold_handoff_waiting // false) == false
-      and (.pr as $p | $open[0] | index($p)) == null)
-    | [.id, (.pr | tostring)] | @tsv' "$UNITS" > "$rows_file" \
+  jqf -r --slurpfile open "$open_file" '
+    .units as $units
+    | ($units | length) as $total
+    | (reduce range(0; $total) as $i ({index: -1, seq: -1};
+        ($units[$i].pr_retire_checked_seq | if type == "number" then . else -1 end) as $seq
+        | if $seq > .seq then {index: $i, seq: $seq} else . end)) as $last
+    | (if $total > 0 then (($last.index + 1) % $total) else 0 end) as $cursor
+    | "__RETIRE_SCAN__\t\($last.seq)",
+      ((range($cursor; $total), range(0; $cursor)) as $index
+      | $units[$index] as $unit
+      | select(($unit.pr | type) == "number" and ($unit.stage | test("^(closed|landed|merged|done|needs-human)$") | not)
+        and ($unit.hold_handoff_waiting // false) == false
+        and ($unit.pr as $p | $open[0] | index($p)) == null)
+      | [$unit.id, ($unit.pr | tostring)] | @tsv)' "$UNITS" > "$rows_file" \
     || { rm -rf -- "$tmpdir"; return 0; }
+  IFS=$'\t' read -r scan_marker retire_scan_seq < "$rows_file"
+  [[ "$scan_marker" == __RETIRE_SCAN__ ]] || { rm -rf -- "$tmpdir"; return 0; }
+  [[ "$retire_scan_seq" =~ ^[0-9]+$ ]] || retire_scan_seq=0
   while IFS=$'\t' read -r id pr; do
+    [[ "$id" == __RETIRE_SCAN__ ]] && continue
     [[ -n "$id" ]] || continue
     scheduler_lock_yield_between_units || { rm -rf -- "$tmpdir"; return 1; }
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]] && ! retire_row_current "$id" "$pr"; then continue; fi
     (( n < ${RETIRE_PR_CHECK_MAX:-10} )) || break
     n=$((n + 1))
-    # Row 898: this unit's GitHub reads (PR state, mergeCommit, the closed-issue route) run in one lock-free
-    # window (lock-free-calls.sh); the write re-checks the row first, and the pure branch tests re-run under the lock.
-    slow_call_yield retire_landed_pr_units retire_unit_collect "$id" "$pr" || { rm -rf -- "$tmpdir"; return 1; }
-    retire_row_current "$id" "$pr" || { say "retire skip unit=$id PR#$pr: the unit changed while the ledger lock was released"; continue; }
-    state="$RETIRE_STATE"
-    [[ "$state" == MERGED || "$state" == CLOSED ]] || continue
-    [[ "$state" == MERGED ]] && state=merged || state=closed
-    release_mark=.
-    # A lane merge may start from concluded/pr-open; every other owner moves on only from ready-for-agent.
-    if [[ "$state" == merged ]] && jqf -e --arg id "$id" 'any(.units[]; .id == $id and .stage == "ready-to-merge"
-        and ((.approved_sha // "") != "") and (.hotpatch // false) == false and (.supervisor_owned // false) == false)' "$UNITS" >/dev/null; then
-      merge_sha="$RETIRE_MERGE_SHA"
-      [[ -n "$merge_sha" ]] || merge_sha="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid // empty' 2>/dev/null)" # not collected: the unit turned ready-to-merge inside the window
-      release_mark="$(awaiting_release_mark "$pr")"
-      [[ ! "$merge_sha" =~ $SHA_RE ]] || release_mark+=" | .merge_sha=$(js "$merge_sha")"
-    elif [[ "$state" == merged ]]; then
-      issue="$(unit_field "$id" .issue)"
-      [[ "$issue" =~ ^[1-9][0-9]*$ ]] && release_mark="$(awaiting_release_mark "$pr") | .awaiting_release_ready_only=true"
-    fi
-    [[ "$state" != closed ]] || [[ "$RETIRE_ROUTE_RC" == 0 ]] || continue
-    set_unit "$id" "$(hist pr-"$state" "PR $state outside the pipeline") | .stage=\"$state\" | $release_mark"
-    say "unit=$id PR#$pr already $state on GitHub; retired before dispatch"
+    retire_scan_seq=$((retire_scan_seq + 1))
+    set_unit "$id" ".pr_retire_checked_seq=$retire_scan_seq" || { rm -rf -- "$tmpdir"; return 0; }
+    retire_landed_pr_unit "$id" "$pr" || { rm -rf -- "$tmpdir"; return 1; }
   done < "$rows_file"
   scheduler_lock_yield_between_units || { rm -rf -- "$tmpdir"; return 1; }
   rm -rf -- "$tmpdir"
@@ -680,6 +710,29 @@ retire_landed_pr_units() {
 # A merged unit keeps this mark until its issue reaches awaiting-release, so a killed tick or a refused write is retried.
 awaiting_release_mark() { # pr -> jq filter
   printf 'if (.issue | type) == "number" then .awaiting_release_pending=%s else . end' "$1"
+}
+retire_landed_pr_unit_apply() {
+  local id="$1" pr="$2" state="$3" merge_sha="$4" route_rc="$5" issue release_mark
+  retire_row_current "$id" "$pr" || { say "retire skip unit=$id PR#$pr: the unit changed while the ledger lock was released"; return 0; }
+  [[ "$state" == MERGED || "$state" == CLOSED ]] || return 0
+  [[ "$state" == MERGED ]] && state=merged || state=closed
+  release_mark=.
+  if [[ "$state" == merged ]] && jqf -e --arg id "$id" 'any(.units[]; .id == $id and .stage == "ready-to-merge"
+      and ((.approved_sha // "") != "") and (.hotpatch // false) == false and (.supervisor_owned // false) == false)' "$UNITS" >/dev/null; then
+    [[ -n "$merge_sha" ]] || merge_sha="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid // empty' 2>/dev/null)"
+    release_mark="$(awaiting_release_mark "$pr")"
+    [[ ! "$merge_sha" =~ $SHA_RE ]] || release_mark+=" | .merge_sha=$(js "$merge_sha")"
+  elif [[ "$state" == merged ]]; then
+    issue="$(unit_field "$id" .issue)"
+    [[ "$issue" =~ ^[1-9][0-9]*$ ]] && release_mark="$(awaiting_release_mark "$pr") | .awaiting_release_ready_only=true"
+  fi
+  [[ "$state" != closed ]] || [[ "$route_rc" == 0 ]] || return 0
+  set_unit "$id" "$(hist pr-"$state" "PR $state outside the pipeline") | .stage=\"$state\" | $release_mark | del(.pr_retire_checked_seq)"
+  say "unit=$id PR#$pr already $state on GitHub; retired before dispatch"
+}
+retire_landed_pr_unit() {
+  slow_call_yield retire_landed_pr_units retire_unit_collect "$1" "$2" "${3:-}" || return 1
+  retire_landed_pr_unit_apply "$1" "$2" "$RETIRE_STATE" "$RETIRE_MERGE_SHA" "$RETIRE_ROUTE_RC"
 }
 retry_awaiting_release() {
   local id issue pr tries ready_only state_json issue_state n=0 clear='del(.awaiting_release_pending) | del(.awaiting_release_tries, .awaiting_release_ready_only)'

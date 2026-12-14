@@ -40,7 +40,11 @@ incident_escalation_stated() { # prior-art section on stdin → success when it 
   tr '[:upper:]' '[:lower:]' | sed -E "s/$before//g; s#$after#  #g" | grep -Eq '(^|[^[:alpha:]])escalat(e|ed|es|ion|ions|ing)([^[:alpha:]]|$)'
 }
 incident_escape_test_registered() {
-  local test_path="$1" repo_root="${dir:-${ROOT:-${MAC_AUTOPILOT_ROOT:-}}}" engine_dir module
+  local test_path="$1" repo_root="${2:-}" ref="${3:-}" engine_dir module
+  if [[ -z "$repo_root" || -z "$ref" ]]; then
+    repo_root="${dir:-${ROOT:-${MAC_AUTOPILOT_ROOT:-}}}"
+    ref=HEAD
+  fi
   [[ -n "$repo_root" ]] || return 1
   if [[ -n "${ZF_ENGINE_DIR:-}" ]]; then
     engine_dir="$ZF_ENGINE_DIR"
@@ -57,15 +61,19 @@ incident_escape_test_registered() {
   module="$engine_dir/mac-autopilot/scheduler.d/escape-suite-runner.mjs"
   node --input-type=module -e '
 import { pathToFileURL } from "node:url";
-const [repo, test, runner] = process.argv.slice(1);
+const [repo, ref, test, runner] = process.argv.slice(1);
 const { escapeTestIsRegistered } = await import(pathToFileURL(runner));
-if (!escapeTestIsRegistered(repo, "HEAD", test)) process.exitCode = 1;
-' "$repo_root" "$test_path" "$module" 2>/dev/null
+if (!escapeTestIsRegistered(repo, ref, test)) process.exitCode = 1;
+' "$repo_root" "$ref" "$test_path" "$module" 2>/dev/null
 }
 
 incident_report_gate_reason() { # incident unit [implementation report path] → missing report requirement or empty
-  local unit_json="$1" report="${2:-}" kind_line kind guard_section prior_art_section missing=() escape_test_line escape_test
+  local unit_json="$1" report="${2:-}" repo_root="${3:-}" pr_head="${4:-}" kind_line kind guard_section prior_art_section missing=() escape_test_line escape_test
   local -a escape_test_lines=()
+  if [[ -z "$repo_root" && -z "$pr_head" ]]; then
+    repo_root="$(jqf -r '.self_check_workdir // empty' <<<"$unit_json")"
+    pr_head="$(jqf -r '.self_check_sha // empty' <<<"$unit_json")"
+  fi
   incident_labels_match_json "$unit_json" "${INCIDENT_LABELS:-$INCIDENT_DEFAULT_LABELS_JSON}" || return 0
   if [[ -z "$report" ]]; then
     report="$(jqf -r '.implementation_report // .report // empty' <<<"$unit_json")"
@@ -114,7 +122,7 @@ incident_report_gate_reason() { # incident unit [implementation report path] →
     escape_test="${escape_test_line#*:}"
     escape_test="${escape_test#"${escape_test%%[![:space:]]*}"}"
     escape_test="${escape_test%"${escape_test##*[![:space:]]}"}"
-    if [[ -z "$escape_test" ]] || ! incident_escape_test_registered "$escape_test"; then
+    if [[ -z "$escape_test" ]] || ! incident_escape_test_registered "$escape_test" "$repo_root" "$pr_head"; then
       printf 'escape-test not registered: %s' "$escape_test"
       return 0
     fi
@@ -152,7 +160,7 @@ incident_report_reason() { # unit-json report-path → the first report gate rea
   local r
   r="$(decision_log_gate_reason "$1" "$2")"
   [[ -n "$r" ]] || r="$(how_why_gate_reason "$1" "$2")"
-  [[ -n "$r" ]] || r="$(incident_report_gate_reason "$1" "$2")"
+  [[ -n "$r" ]] || r="$(incident_report_gate_reason "$1" "$2" "${3:-}" "${4:-}")"
   printf '%s' "$r"
 }
 acceptance_criteria_coverage_check() {
@@ -166,16 +174,16 @@ acceptance_criteria_coverage_check() {
 self_check_report_fingerprint() {
   local name path hash
   name="$(jqf -r '.implementation_report // .report // empty' <<<"$1")"
-  [[ -n "$name" ]] || return 0
+  [[ -n "$name" ]] || { printf 'missing'; return 0; }
   path="$SUP/$name"; [[ "$name" != /* ]] || path="$name"
-  [[ -f "$path" ]] || return 0
+  [[ -f "$path" ]] || { printf 'missing'; return 0; }
   hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$path" 2>/dev/null)" || hash=unreadable
   printf '%s' "$hash"
 }
 acceptance_criteria_coverage_repair_prompt() {
   local report
   report="$(jqf -r '.implementation_report // .report // empty' <<<"$1")"
-  printf '\nAcceptance-criteria coverage failed: update ## acceptance-criteria coverage in the original report %s, quote each issue criterion, and cite an existing production call site as file:line; keep the repair note in %s.' \
+  printf '\nAcceptance-criteria coverage failed: return a complete replacement of the original report %s with ## acceptance-criteria coverage updated, quote each issue criterion, and cite an existing production call site as file:line. The scheduler saves your final response to %s.' \
     "$SUP/${report:-$2}" "$SUP/$2"
 }
 incident_report_merge_adopted() { # unit-report fix-note fix-note-path → atomically writes the fix note and original unit report section beside the unit report; prints its name
@@ -212,16 +220,16 @@ incident_report_merge_adopted() { # unit-report fix-note fix-note-path → atomi
   printf '%s' "$merged"
 }
 incident_report_harvest_target() { # unit-id worker-type unit-json worker-report worker-report-path → report used by the pre-review gate
-  local unit="$1" wtype="$2" unit_json="$3" worker_report="$4" worker_report_path="$5" report="$4" merged
+  local unit="$1" wtype="$2" unit_json="$3" worker_report="$4" worker_report_path="$5" repo_root="${6:-}" pr_head="${7:-}" report="$4" merged
   [[ "$wtype" == repair ]] || { printf '%s' "$report"; return 0; }
   report="$(jqf -r --arg n "$worker_report" '.implementation_report // $n' <<<"$unit_json")"
   # 11-22 (issue-7606 5 rounds, 7619, 7644): a fix note was merged only when it passed the gate alone, so a partial fix
   # note was never read and every round failed on the stale unit report. The gate now judges this repair's delivery
   # (fix note + unit report); the unit pointer still moves only when that passes.
-  if [[ "$worker_report" != "$report" ]] && [[ -n "$(incident_report_reason "$unit_json" "$SUP/$report")" ]]; then
+  if [[ "$worker_report" != "$report" ]] && [[ -n "$(incident_report_reason "$unit_json" "$SUP/$report" "$repo_root" "$pr_head")" ]]; then
     merged="$(incident_report_merge_adopted "$report" "$worker_report" "$worker_report_path")" || merged=""
     [[ -n "$merged" ]] || { printf '%s' "$report"; return 0; }
-    if [[ -z "$(incident_report_reason "$unit_json" "$SUP/$merged")" ]] && set_unit "$unit" ".implementation_report=$(js "$merged")"; then
+    if [[ -z "$(incident_report_reason "$unit_json" "$SUP/$merged" "$repo_root" "$pr_head")" ]] && set_unit "$unit" ".implementation_report=$(js "$merged")"; then
       say "report adopted unit=$unit from=$worker_report"
     fi
     printf '%s' "$merged"
