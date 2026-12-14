@@ -67,39 +67,62 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Restore Homebrew downloads
+      - name: Resolve Homebrew keg paths
+        id: homebrew-kegs
+        run: |
+          set -euo pipefail
+          dependencies="$(brew deps --include-build bash coreutils)"
+          printf 'Homebrew dependencies for bash and coreutils:\n%s\n' "$dependencies"
+          formulas="$(printf '%s\n' bash coreutils "$dependencies" | sort -u | sed '/^$/d')"
+          dependency_hash="$(printf '%s\n' "$formulas" | shasum -a 256 | cut -d ' ' -f 1)"
+          cellar="$(brew --cellar)"
+          prefix="$(brew --prefix)"
+          {
+            echo 'paths<<EOF'
+            while IFS= read -r formula; do
+              printf '%s/%s\n' "$cellar" "$formula"
+              printf '%s/opt/%s\n' "$prefix" "$formula"
+            done <<< "$formulas"
+            echo EOF
+            echo "dependency-hash=$dependency_hash"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore Homebrew kegs
         id: homebrew-cache-restore
         uses: actions/cache/restore@v4
         with:
-          path: ~/Library/Caches/Homebrew
-          key: ${{ runner.os }}-${{ matrix.os }}-homebrew-${{ hashFiles('engine/Brewfile.macos-tests') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.os }}-homebrew-
+          path: ${{ steps.homebrew-kegs.outputs.paths }}
+          key: ${{ runner.os }}-${{ matrix.os }}-homebrew-kegs-${{ steps.homebrew-kegs.outputs.dependency-hash }}-${{ hashFiles('engine/Brewfile.macos-tests') }}
       - name: Run portable-shim contract test
         timeout-minutes: 7
         env:
           ZF_RUNNER: pidfile
         run: bash engine/portable-shim/zf_units.test.sh
       - name: Install macOS test dependencies
-        timeout-minutes: 15
+        timeout-minutes: 35
+        env:
+          HOMEBREW_CACHE_HIT: ${{ steps.homebrew-cache-restore.outputs.cache-hit }}
         run: |
-          brew bundle --no-upgrade --file=engine/Brewfile.macos-tests
+          if [[ "$HOMEBREW_CACHE_HIT" == true ]]; then
+            brew link --overwrite bash coreutils
+          else
+            brew bundle --no-upgrade --file=engine/Brewfile.macos-tests
+          fi
           "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; echo "PATH=$PATH" >> "$GITHUB_ENV"'
+      - name: Save Homebrew kegs
+        if: success() && steps.homebrew-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.homebrew-kegs.outputs.paths }}
+          key: ${{ steps.homebrew-cache-restore.outputs.cache-primary-key }}
       - name: Run hostinfo tests
         timeout-minutes: 7
         run: bash engine/hostinfo.test.sh
       - name: Run execution admission tests
         timeout-minutes: 7
         run: bash engine/execution-admission.test.sh
-      - name: Save Homebrew downloads
-        if: always() && steps.homebrew-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: ${{ steps.homebrew-cache-restore.outputs.cache-primary-key }}

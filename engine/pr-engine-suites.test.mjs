@@ -85,30 +85,42 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   assert.doesNotMatch(macosJobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
-test('macOS test dependencies skip upgrades and save downloads after failures', () => {
+test('macOS dependency cache restores installed kegs and links warm runs', () => {
   const job = macosJobBody('portable-shim-contract-macos');
   assert.ok(job, 'portable-shim contract job exists');
-  const restoreStep = job.match(/      - name: Restore Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  const dependencyStep = job.match(/      - name: Resolve Homebrew keg paths\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  const restoreStep = job.match(/      - name: Restore Homebrew kegs\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
   const installStep = job.match(/      - name: Install macOS test dependencies\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
-  const saveStep = job.match(/      - name: Save Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  const saveStep = job.match(/      - name: Save Homebrew kegs\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  assert.ok(dependencyStep);
   assert.ok(restoreStep);
   assert.ok(installStep);
   assert.ok(saveStep);
-  assert.match(job, /^    timeout-minutes: 40$/m);
+  assert.match(job, /^    timeout-minutes: 50$/m);
   assert.match(job, /^      HOMEBREW_NO_AUTO_UPDATE: "1"$/m);
   assert.match(job, /^      HOMEBREW_NO_INSTALL_CLEANUP: "1"$/m);
+  assert.match(dependencyStep, /brew deps --include-build bash coreutils/);
+  assert.match(dependencyStep, /brew --cellar/);
+  assert.match(dependencyStep, /brew --prefix/);
+  assert.match(dependencyStep, /%s\/opt\/%s/);
+  assert.match(dependencyStep, /dependency-hash=/);
+  assert.match(dependencyStep, /paths<<EOF/);
   assert.match(restoreStep, /id: homebrew-cache-restore/);
   assert.match(restoreStep, /uses: actions\/cache\/restore@v4/);
-  assert.match(restoreStep, /path: ~\/Library\/Caches\/Homebrew/);
-  assert.match(restoreStep, /^          key: .*hashFiles\('engine\/Brewfile\.macos-tests'\)/m);
-  assert.match(installStep, /brew bundle --no-upgrade --file=engine\/Brewfile\.macos-tests/);
-  assert.match(saveStep, /^        if: always\(\) && steps\.homebrew-cache-restore\.outputs\.cache-hit != 'true'$/m);
+  assert.match(restoreStep, /path: \$\{\{ steps\.homebrew-kegs\.outputs\.paths \}\}/);
+  assert.match(restoreStep, /steps\.homebrew-kegs\.outputs\.dependency-hash/);
+  assert.match(restoreStep, /^          key: .*runner\.os.*matrix\.os.*hashFiles\('engine\/Brewfile\.macos-tests'\)/m);
+  assert.match(installStep, /HOMEBREW_CACHE_HIT: \$\{\{ steps\.homebrew-cache-restore\.outputs\.cache-hit \}\}/);
+  assert.match(installStep, /if \[\[ "\$HOMEBREW_CACHE_HIT" == true \]\]; then\s+brew link --overwrite bash coreutils\s+else\s+brew bundle --no-upgrade --file=engine\/Brewfile\.macos-tests/);
   assert.match(saveStep, /uses: actions\/cache\/save@v4/);
-  assert.match(saveStep, /path: ~\/Library\/Caches\/Homebrew/);
+  assert.match(saveStep, /^        if: success\(\) && steps\.homebrew-cache-restore\.outputs\.cache-hit != 'true'$/m);
+  assert.match(saveStep, /path: \$\{\{ steps\.homebrew-kegs\.outputs\.paths \}\}/);
   assert.match(saveStep, /key: \$\{\{ steps\.homebrew-cache-restore\.outputs\.cache-primary-key \}\}/);
-  assert.ok(job.indexOf('Restore Homebrew downloads') < job.indexOf('Install macOS test dependencies'));
-  assert.ok(job.indexOf('Install macOS test dependencies') < job.indexOf('Save Homebrew downloads'));
-  assert.match(installStep, /^        timeout-minutes: 15$/m);
+  assert.ok(job.indexOf('Resolve Homebrew keg paths') < job.indexOf('Restore Homebrew kegs'));
+  assert.ok(job.indexOf('Restore Homebrew kegs') < job.indexOf('Install macOS test dependencies'));
+  assert.ok(job.indexOf('Install macOS test dependencies') < job.indexOf('Save Homebrew kegs'));
+  assert.match(installStep, /^        timeout-minutes: 35$/m);
+  assert.doesNotMatch(job, /Library\/Caches\/Homebrew/);
   const testBrewfile = readFileSync(new URL('./Brewfile.macos-tests', import.meta.url), 'utf8');
   assert.deepEqual(
     [...testBrewfile.matchAll(/^brew "([^"]+)"$/gm)].map((match) => match[1]),
