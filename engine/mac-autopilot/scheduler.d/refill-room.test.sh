@@ -164,16 +164,33 @@ SCHED_LOCK_AT_US=$((LOCK_US - 2500000))
 release_scheduler_lock
 [[ "${REFILL_OWN_HOLD_PHASE:-}" == harvest_workers && "$(( ${REFILL_OWN_HOLD_US:-0} / 1000000 ))" == 2 ]] \
   || fail "the refill's own longest hold was not recorded (${REFILL_OWN_HOLD_PHASE:-none}:$(( ${REFILL_OWN_HOLD_US:-0} / 1000000 ))s)"
+SCHED_LOCK_HELD=false
+phase_mark dispatch_pending
+reacquire_scheduler_lock_timed || fail 'the scheduler lock was not reacquired'
+[[ "$(ledger_lock_holder_phase)" == "dispatch_pending/$BASHPID" ]] \
+  || fail "timed reacquisition left the holder phase at $(ledger_lock_holder_phase)"
+release_scheduler_lock
+printf 'PASS timed_reacquisition_restores_caller_phase\n'
+SCHED_LOCK_HELD=false
+unset SCHED_LOCK_HOLDER_PHASE
+reacquire_scheduler_lock_timed || fail 'timed reacquisition failed without an initial phase'
+[[ "$SCHED_LOCK_HELD" == true && "$(cat "$SCHED_LOCK/pid")" == "$BASHPID" ]] \
+  || fail 'timed reacquisition did not take the scheduler lock without an initial phase'
+release_scheduler_lock
+printf 'PASS timed_reacquisition_without_initial_phase\n'
 TICK_LOCAL_REFILL=false
 holder_ready="$A/.ledger-lock-holder-ready"; rm -f "$holder_ready" "$SCHED_LOCK"
 echo cleanup_tick > "$A/.tick-phase"
 trap 'kill "$holder" 2>/dev/null || :; wait "$holder" 2>/dev/null || :; test_env_chain_exit "$test_env_root" "$test_env_prior_exit"' EXIT
 (
   SCHED_STATION=true SCHED_TICK_STEP_ACTIVE=true
-  phase_mark A
+  SCHED_LOCK_HELD=false
+  phase_mark lock_wait
   acquire_scheduler_lock || exit 1
-  [[ "$(ledger_lock_holder_phase)" == "A/$BASHPID" ]] || exit 1
-  phase_mark B
+  [[ "$(ledger_lock_holder_phase)" == "lock_wait/$BASHPID" ]] || exit 1
+  phase_mark reconcile_size_recuts
+  ledger_lock_holder_phase_into
+  [[ "$LEDGER_HOLDER_PHASE" == "reconcile_size_recuts/$BASHPID" ]] || exit 1
   printf '%s\n' "$BASHPID" > "$holder_ready"
   sleep 300 >/dev/null 2>&1 & sleep_pid=$!
   wait "$sleep_pid"
@@ -183,14 +200,26 @@ for _ in $(seq 100); do [[ -s "$holder_ready" ]] && break; sleep 0.02; done
 holder_pid="$(cat "$SCHED_LOCK/pid")"
 [[ "$holder_pid" == "$(cat "$holder_ready")" ]] || fail 'the ledger lock pid does not name the detached step'
 [[ "$(cat "$A/.tick-phase")" == cleanup_tick ]] || fail 'the detached step changed the full tick phase'
+holder_phase_record="$(cat "$SCHED_LOCK/holder-phase")"
+[[ "$holder_phase_record" == "$holder_pid"$'\t'reconcile_size_recuts ]] \
+  || fail 'the owner phase update changed the holder-phase record format'
+(
+  SCHED_STATION=true
+  SCHED_LOCK_HELD=true
+  phase_mark non_owner_phase
+)
+[[ "$(cat "$SCHED_LOCK/holder-phase")" == "$holder_phase_record" ]] \
+  || fail 'a non-owner phase_mark changed the holder phase record'
+printf 'PASS holder_phase_tracks_reacquisition\n'
+printf 'PASS non_owner_phase_mark_preserves_holder_record\n'
 lock_rc="$A/.lock-wait-rc"; rm -f "$lock_rc"; : > "$LOG"
 TICK_LOCAL_REFILL=true; SECONDS=$((limit - 5))
 ( rc=0; acquire_scheduler_lock_wait || rc=$?; echo "$rc" > "$lock_rc" ) & waiter=$!
 await_rc "$lock_rc" || { kill "$waiter" 2>/dev/null || :; wait "$waiter" 2>/dev/null || :; fail 'a refill past its deadline kept waiting for the ledger lock'; }
 [[ "$(cat "$lock_rc")" == 1 ]] || fail "a refill past its deadline must fail the lock wait (rc=$(cat "$lock_rc"))"
 grep -q 'ledger lock wait stopped' "$LOG" || fail 'the refused wait must say so in the log'
-grep -Fq "holder=$holder_pid holder_phase=B/$holder_pid" "$LOG" || fail 'the waiter must read the current holder phase from the lock record'
-[[ "$(ledger_lock_holder_phase)" == "B/$holder_pid" ]] || fail 'the holder record must advance from phase A to phase B'
+grep -Fq "holder=$holder_pid holder_phase=reconcile_size_recuts/$holder_pid" "$LOG" || fail 'the waiter must read the current holder phase from the lock record'
+[[ "$(ledger_lock_holder_phase)" == "reconcile_size_recuts/$holder_pid" ]] || fail 'the holder record must advance from lock_wait to reconcile_size_recuts'
 [[ "$(ledger_lock_holder_phase)" != *' '* ]] || fail 'the holder phase value must not contain spaces'
 printf '4242\tstale_phase\n' > "$SCHED_LOCK/holder-phase"
 [[ "$(ledger_lock_holder_phase)" == "unknown/$holder_pid" ]] || fail 'a phase record for another pid must be reported as unknown'
@@ -217,6 +246,11 @@ jq -n '{units:[range(0;2) | {id:"u\(.)",stage:"implement-pending",task:"t",branc
 dispatch_order() { jqf -c '.units[]' "$UNITS"; }
 ticket_budget_reason() { return 0; }; loop_rounds() { echo 0; }; blocking_body_dependency() { return 1; }; room_for() { return 0; }
 pick() { PICK_MODEL=fixture; PICK_EFFORT=high; return 0; }; footprint_room() { return 0; }
+export LUNA_PROC_MEMINFO="$fixture/dispatch-meminfo" LUNA_PROC_PSI_MEMORY="$fixture/dispatch-psi" LUNA_WORKER_SLICE_DIR="$fixture/no-worker-slice"
+export LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
+printf 'MemAvailable: 6291456 kB\n' > "$LUNA_PROC_MEMINFO"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$LUNA_PROC_PSI_MEMORY"
+cpu_busy() { printf '0\n'; }
 ensure_clone() { printf '%s\n' "$ROOT"; }; resume_handoff_integration() { return 0; }; size_admission_write_start() { return 0; }
 verification_plan_for_state() { echo '{}'; }; verification_plan_brief() { echo focused; }; matt_method_rule() { :; }; decision_scope() { :; }
 live_workers() { echo 0; }; live_by_type() { echo 0; }; footprint_waiters_revalidate() { return 0; }; tick_prs_prime() { TICK_PRS='[]'; }

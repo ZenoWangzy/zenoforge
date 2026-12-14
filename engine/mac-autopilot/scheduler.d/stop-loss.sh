@@ -28,7 +28,7 @@ effective_write_starts_since_ruling() { # unit-json ruling-stages-json → billa
   jqf -c --argjson ruling_stages "$2" '
     def empty_findings_noop($index; $history; $records):
       ([$history | to_entries[]
-        | select(.key < $index and (.value.stage | startswith("review-")))] | last // null) as $review
+        | select(.key < $index and ((.value.stage // "") | if type == "string" then startswith("review-") else false end))] | last // null) as $review
       | if $review == null or $review.value.stage != "review-request-changes" then false
         else
           ([$history | to_entries[]
@@ -447,7 +447,9 @@ token_spend_gate() { # id unit-json [check-only] → 0 when the unit may dispatc
   case "$verdict" in
     refill)
       ruling="$(jqf -r '(.history // []) as $h | ([$h | to_entries[] | select(.value.stage == "token-park") | .key] | max // -1) as $p
-        | [$h[($p + 1):][] | select((.stage | test("^(supervisor|advisor|arbiter)-")) and (.stage | IN("supervisor-escalated", "supervisor-arbiter") | not)) | .stage] | last // "released"' <<<"$u")"
+        | [$h[($p + 1):][] | (.stage // "") as $stage
+          | select(($stage | type) == "string" and ($stage | test("^(supervisor|advisor|arbiter)-")) and ($stage | IN("supervisor-escalated", "supervisor-arbiter") | not))
+          | $stage] | last // "released"' <<<"$u")"
       set_unit "$id" "$(hist token-refill "once, after $ruling; the hard line stays $TOKEN_PARK_HARD_TOKENS") | del(.token_park)" || return 1
       say "token refill unit=$id after $ruling"
       return 0 ;;

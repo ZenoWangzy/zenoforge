@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -130,6 +131,43 @@ class Table:
                          for (hour, family, kind, source), value in sorted(self.values.items())],
                 "unavailable": [{"family": family, "source_type": kind, "source": source, "reason": reason}
                                 for family, kind, source, reason in sorted(self.problems)]}
+
+
+class ScorerInterrupted(Exception):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+def _run_scorer(args):
+    process = None
+
+    def stop(signum, _frame):
+        if process is not None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if process.poll() is None:
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+        raise ScorerInterrupted(signum)
+
+    previous_handler = signal.signal(signal.SIGTERM, stop)
+    try:
+        process = subprocess.Popen(args, start_new_session=True)
+        return process.wait()
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
 
 
 def _codex(table, root):
@@ -285,23 +323,28 @@ def main():
     quota_stage = f"{stage}.final"
     scorecard = None
     committed = False
+    preserve_stage = False
     scorer_args = sys.argv[1:]
     scorer_args[scorer_args.index("--json") + 1] = stage
     scorer_args.append("--defer-history")
     try:
-        result = subprocess.run([sys.executable, scorer, *scorer_args], check=False)
+        try:
+            scorer_rc = _run_scorer([sys.executable, scorer, *scorer_args])
+        except ScorerInterrupted as error:
+            preserve_stage = True
+            return 128 + error.signum
         try:
             scorecard = _read_scorecard(stage)
         except (OSError, ValueError) as error:
-            if result.returncode:
-                print(f"node_health.py exited with status {result.returncode}: {error}", file=sys.stderr)
-                return result.returncode
+            if scorer_rc:
+                print(f"node_health.py exited with status {scorer_rc}: {error}", file=sys.stderr)
+                return scorer_rc
             raise
-        if result.returncode:
+        if scorer_rc:
             os.replace(stage, args.json)
             committed = True
-            print(f"node_health.py exited with status {result.returncode}", file=sys.stderr)
-            return result.returncode
+            print(f"node_health.py exited with status {scorer_rc}", file=sys.stderr)
+            return scorer_rc
         try:
             with open(os.path.join(args.runtime, "config.json"), encoding="utf-8") as source:
                 config = json.load(source)
@@ -331,6 +374,8 @@ def main():
         return 1
     finally:
         for temporary in (stage, quota_stage):
+            if preserve_stage and temporary == stage:
+                continue
             try:
                 os.unlink(temporary)
             except FileNotFoundError:
