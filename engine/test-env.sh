@@ -46,6 +46,8 @@ test_env_chain_exit() {
 }
 trap "test_env_chain_exit $(printf %q "$test_env_root") $(printf %q "$test_env_prior_exit")" EXIT
 export TMPDIR="$test_env_root"
+export AP_SYSTEM_SHM="$test_env_root/system-shm" AP_SYSTEM_SHM_FS=ext4
+mkdir -p -- "$AP_SYSTEM_SHM"
 export HOME="$test_env_root/home"
 export AGENT_HOME="$test_env_root/agent"
 export ZF_AGENT_TEST_MODE=1 ZF_AGENT_TEST_ROOT="$test_env_root"

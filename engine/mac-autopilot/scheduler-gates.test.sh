@@ -3373,13 +3373,9 @@ touch -d '-8 hours' "$st/old-engine-sync/versions/id/engine/bin/f" "$st/old-engi
   "$st/old-engine-sync/versions/id/engine" "$st/old-engine-sync/versions/id" "$st/old-engine-sync/versions" "$st/old-engine-sync"
 chmod -R a-w "$st/old-engine-sync/versions/id"
 system_tmpfs_cleanup() {
-  case "$1" in
-    system_tmp) AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs AP_SYSTEM_SHM="$sh" AP_SYSTEM_SHM_FS=ext4 cleanup_tick ;;
-    system_shm) AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=ext4 AP_SYSTEM_SHM="$sh" AP_SYSTEM_SHM_FS=tmpfs cleanup_tick ;;
-    *) fail "unknown tmpfs cleanup root: $1" ;;
-  esac
+  AP_SYSTEM_TMP_FS="$1" AP_SYSTEM_SHM_FS="$2" cleanup_tick
 }
-system_tmpfs_cleanup system_tmp || :
+system_tmpfs_cleanup tmpfs ext4 || :
 [[ ! -e "$st/old-engine-sync" ]] || fail 'system /tmp reap left a read-only engine version tree behind'
 [[ ! -e "$st/old-log-dir" && ! -e "$st/old.zip" && -d "$st/live-build" && -d "$st/claude-1000" ]] \
   || fail "system /tmp reap removed live or Claude entries, or kept stale ones ($(ls "$st" | tr '\n' ' '))"
@@ -3387,7 +3383,7 @@ system_tmp_orphan_reap_case() {
   local orphan="$st/orphan-31m"
   mkdir -p "$orphan"
   touch -d '-31 minutes' "$orphan"
-  system_tmpfs_cleanup system_tmp || fail 'cleanup tick failed for a 31-minute system /tmp orphan'
+  system_tmpfs_cleanup tmpfs ext4 || fail 'cleanup tick failed for a 31-minute system /tmp orphan'
   [[ ! -e "$orphan" ]] || fail 'system /tmp reap kept an unheld entry idle for 31 minutes'
 }
 system_tmp_orphan_reap_case
@@ -3408,7 +3404,7 @@ system_shm_sweep_case() {
       || fail 'system /dev/shm ownership fixture could not assign another owner'
   fi
   [[ "$(stat -c %u "$other_user")" == "$other_uid" ]] || fail 'system /dev/shm ownership fixture has the wrong owner'
-  system_tmpfs_cleanup system_shm || fail 'cleanup tick failed for /dev/shm entries'
+  system_tmpfs_cleanup ext4 tmpfs || fail 'cleanup tick failed for /dev/shm entries'
   [[ ! -e "$orphan" ]] || fail 'system /dev/shm reap kept an unheld entry idle for 31 minutes'
   [[ -d "$other_user" ]] || fail 'system /dev/shm reap removed an entry owned by another user'
   [[ -f "$postgres_segment" ]] || fail 'system /dev/shm reap removed a PostgreSQL segment'
@@ -3417,16 +3413,15 @@ system_shm_sweep_case
 system_tmpfs_cwd_holder() { cd -- "$1"; exec sleep 60; }
 system_tmpfs_fd_holder() { exec 9< "$1/open"; exec sleep 60; }
 system_tmpfs_held_entry_reap_case() {
-  local root_kind="$1" root="$st" held holder="$3" proc_link="$4" expected_target='' held_pid held_target='' kept=false cleanup_status=0
-  [[ "$root_kind" == system_shm ]] && root="$sh"
-  held="$root/$2"
+  local root="$1" name="$2" holder="$3" proc_link="$4" idle_age="$5" tmp_fs="$6" shm_fs="$7"
+  local held="$root/$name" expected_target='' held_pid held_target='' kept=false cleanup_status=0
   mkdir -p "$held"
   case "$proc_link" in
     cwd) expected_target="$held" ;;
-    fd/9) printf x > "$held/open"; touch -d '-7 hours' "$held/open"; expected_target="$held/open" ;;
+    fd/9) printf x > "$held/open"; touch -d "$idle_age" "$held/open"; expected_target="$held/open" ;;
     *) fail "unknown system tmpfs holder link: $proc_link" ;;
   esac
-  touch -d '-7 hours' "$held"
+  touch -d "$idle_age" "$held"
   "$holder" "$held" &
   held_pid=$!
   for _ in {1..100}; do
@@ -3439,19 +3434,19 @@ system_tmpfs_held_entry_reap_case() {
     wait "$held_pid" 2>/dev/null || :
     fail "system tmpfs holder fixture did not expose $proc_link"
   fi
-  if system_tmpfs_cleanup "$root_kind"; then :; else cleanup_status=$?; fi
+  if system_tmpfs_cleanup "$tmp_fs" "$shm_fs"; then :; else cleanup_status=$?; fi
   [[ -e "$held" ]] && kept=true
   kill "$held_pid" 2>/dev/null || :
   wait "$held_pid" 2>/dev/null || :
   [[ "$cleanup_status" == 0 ]] || fail "cleanup tick failed for held system tmpfs link $proc_link"
   [[ "$kept" == true ]] || fail "system tmpfs reap removed an entry with a process $proc_link inside it"
 }
-system_tmpfs_held_entry_reap_case system_tmp held-7h-cwd system_tmpfs_cwd_holder cwd
-system_tmpfs_held_entry_reap_case system_tmp held-7h-fd system_tmpfs_fd_holder fd/9
-system_tmpfs_held_entry_reap_case system_shm held-7h-cwd system_tmpfs_cwd_holder cwd
-system_tmpfs_held_entry_reap_case system_shm held-7h-fd system_tmpfs_fd_holder fd/9
+system_tmpfs_held_entry_reap_case "$st" held-31m-cwd system_tmpfs_cwd_holder cwd '-31 minutes' tmpfs ext4
+system_tmpfs_held_entry_reap_case "$st" held-31m-fd system_tmpfs_fd_holder fd/9 '-31 minutes' tmpfs ext4
+system_tmpfs_held_entry_reap_case "$sh" held-7h-cwd system_tmpfs_cwd_holder cwd '-7 hours' ext4 tmpfs
+system_tmpfs_held_entry_reap_case "$sh" held-7h-fd system_tmpfs_fd_holder fd/9 '-7 hours' ext4 tmpfs
 mkdir -p "$st/old-on-disk"; touch -d '-8 hours' "$st/old-on-disk"
-AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=ext4 AP_SYSTEM_SHM="$sh" AP_SYSTEM_SHM_FS=ext4 cleanup_tick || :
+system_tmpfs_cleanup ext4 ext4 || :
 [[ -d "$st/old-on-disk" ]] || fail 'reaped a disk-backed /tmp'
 
 # loop.out rotates by size in place, and the canary's offset survives the truncate.
