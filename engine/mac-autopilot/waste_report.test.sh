@@ -15,13 +15,13 @@ export ZF_REPO_DIR="$lesson_repo"
 
 # Shared scheduler logs set the default window; only the token report's common input sources remain here.
 cat > "$a/scheduler.log.1" <<'LOG'
-[2026-10-19T06:00:00Z] paused by /x/PAUSE: harvest, merge and release train only; no intake, dispatch or admission
+[2026-10-19T06:00:00Z] paused by /x/PAUSE: harvest/verify only, no dispatch or merge
 [2026-10-19T07:40:00Z] tick done units=31 live=2 secs=200
 LOG
 cat > "$a/scheduler.log" <<'LOG'
 [2026-10-20T01:00:00Z] tick done units=33 live=3 secs=300
 [2026-10-20T03:00:00Z] tick done units=33 live=3 secs=500
-[2026-10-21T06:00:00Z] paused by /x/PAUSE: harvest, merge and release train only; no intake, dispatch or admission
+[2026-10-21T06:00:00Z] paused by /x/PAUSE: harvest/verify only, no dispatch or merge
 LOG
 cat > "$audit" <<'JSON'
 {"who":"u","when":"2026-10-20T01:10:00Z","run_id":"run-a","repo":"o/r","reason":"ci deferred"}
@@ -139,7 +139,7 @@ sessions = [
     ("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", 1800, 1300, 200,
      {"type": "function_call", "name": "functions.exec_command", "call_id": "shell-1", "arguments": json.dumps({"cmd": "printf 'fixed' > src/fix.ts"})}),
     ("bbbbbbbb-cccc-dddd-eeee-ffffffffffff", 2700, 2100, 300,
-     {"type": "function_call", "name": "functions.exec_command", "call_id": "read-1", "arguments": json.dumps({"cmd": "r" + "g -n '=>' src"})}),
+     {"type": "function_call", "name": "functions.exec_command", "call_id": "read-1", "arguments": json.dumps({"cmd": "rg -n '=>' src"})}),
 ]
 for sid, input_tokens, cached, output, call in sessions:
     records = [
@@ -262,7 +262,7 @@ records = [
 ]
 for index, command in enumerate(("cat docs/agents/issue-tracker.md",
                                  "sed -n '1,20p' docs/agents/branch-delivery-preflight.md",
-                                 "r" + "g -n '^name:' .agents/skills/ask-matt/SKILL.md",
+                                 "rg -n '^name:' .agents/skills/ask-matt/SKILL.md",
                                  "sed -n '1,20p' docs/agents/development-flow.md")):
     call_id = f"read-product-{index}"
     at_seconds = 20 + index
