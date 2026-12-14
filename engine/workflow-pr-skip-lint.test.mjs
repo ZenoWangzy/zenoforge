@@ -58,13 +58,11 @@ test('every real workflow main-only job names a PR-side check or a reason', () =
   assert.deepEqual(lintWorkflowDirectory(join(root, '.github/workflows')), []);
 });
 
-test('PR ratchet check runs in suites shard 0 and the main-only tighten job installs TypeScript from npm ci', () => {
+test('PR ratchet check runs in suites shard 0 and tightens both baselines', () => {
   const source = readFileSync(join(root, '.github/workflows/engine-tests.yml'), 'utf8');
-  const suites = source.slice(source.indexOf('\n  suites:\n'), source.indexOf('\n  tighten-ratchet-baselines:\n'));
-  const tighten = source.slice(source.indexOf('\n  tighten-ratchet-baselines:\n'));
+  const suites = source.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(suites, /- if: \$\{\{ github\.event_name == 'pull_request' && matrix\.shard == 0 \}\}\n\s+name: Tighten ratchet baselines\n/);
   assert.match(suites, /node tools\/comment-ratchet\.mjs --tighten/);
-  assert.match(tighten, /^      - run: npm ci$/m);
-  assert.match(tighten, /^    # pr-check: suites$/m);
+  assert.match(suites, /bash tools\/size-ratchet\.sh --tighten/);
   assert.doesNotMatch(source, /npm install -g typescript/);
 });
