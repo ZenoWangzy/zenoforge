@@ -55,6 +55,28 @@ reason="$(incident_report_gate_reason "$incident_unit" "$report")"
 expected_reason="escape-test not registered: $escape_test"
 [[ "$reason" == "$expected_reason" ]] || fail "expected '$expected_reason', got '$reason'"
 
+test_gate_reads_candidate_head_registry() {
+  local pr_clone="$test_env_root/incident-escape-gate-pr" pr_head reason
+  git clone -q "$ROOT" "$pr_clone"
+  git -C "$pr_clone" config user.name fixture
+  git -C "$pr_clone" config user.email fixture@example.invalid
+  printf '{"version":1,"packages":{"packages/fruit":[{"test":"%s","command":["bash","%s"]}]}}\n' "$escape_test" "$escape_test" > "$pr_clone/.zenoforge/state/escape-suites.json"
+  git -C "$pr_clone" add .zenoforge/state/escape-suites.json
+  git -C "$pr_clone" commit -qm 'register candidate escape test'
+  pr_head="$(git -C "$pr_clone" rev-parse HEAD)"
+  reason="$(incident_report_gate_reason "$incident_unit" "$report" "$pr_clone" "$pr_head")"
+  [[ -z "$reason" ]] || fail "a candidate-head escape registration was rejected when main lacks it: $reason"
+
+  printf '{"version":1,"packages":{"packages/fruit":[]}}\n' > "$pr_clone/.zenoforge/state/escape-suites.json"
+  git -C "$pr_clone" add .zenoforge/state/escape-suites.json
+  git -C "$pr_clone" commit -qm 'remove candidate escape test registration'
+  pr_head="$(git -C "$pr_clone" rev-parse HEAD)"
+  reason="$(incident_report_gate_reason "$incident_unit" "$report" "$pr_clone" "$pr_head")"
+  [[ "$reason" == "$expected_reason" ]] || fail "an unregistered candidate escape test was not rejected: $reason"
+}
+
+test_gate_reads_candidate_head_registry
+
 jqf -cn --arg report "$report_name" \
   '{units:[{id:"issue-1688",issue:1688,lane:"direct-main",stage:"review-pending",labels:["bug"],implementation_report:$report,history:[]}]}' > "$UNITS"
 self_check_before_review issue-1688 "$(git -C "$ROOT" rev-parse HEAD)" "$ROOT" || true

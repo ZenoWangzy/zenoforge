@@ -191,21 +191,44 @@ grep -q '^Fixed in place' "$sup/$note_name" && [[ "$(jqf -r '.units[0].repair_no
 grep -q '^## prior-art' "$sup/$passing_report_name" || fail 'the recovered final message replaced the edited report'
 
 # A report-only worker is already the single continuation for its source run.
+[[ -z "$(report_self_check_resume_filter '{}')" && -z "$(report_self_check_resume_filter '{"self_check_report_fix":false}')" ]] \
+  || fail 'missing or false report self-check marker changed harvest state'
+resume_filter="$(report_self_check_resume_filter '{"self_check_report_fix":true}')"
+[[ "$resume_filter" == *'.self_check_status=null'* && "$resume_filter" != *'repair-pending'* ]] \
+  || fail 'true report self-check marker did not clear stale state for a self-check rerun'
+resume_filter="$(report_self_check_resume_filter '{"self_check_report_fix":"true"}')"
+[[ "$resume_filter" == *'.stage="repair-pending"'* ]] \
+  || fail 'malformed report self-check marker did not route to full repair'
 resumed_report_name=incident-report-issue-71001-T1.md
 resumed_report="$sup/$resumed_report_name"
 cp "$missing_report" "$resumed_report"
 write_unit "$missing_report_name"
 jqf '.units[0].pr=71001 | .units[0].stage="repair"' "$UNITS" | write_state "$UNITS"
+set_unit issue-71001 '.self_check_status="red" | .self_check_return_stage="review-pending" | .self_check_output="stale-self-check.log" | .self_fix_active=true | .self_fix_pending=false | .self_check_fixes=1'
 write_worker repair "$resumed_report_name" incident-report-issue-71001-T1.worker.log \
-  "$(jqf -cn --arg source "$missing_report_name" '{incident_report_resume:true,incident_report_resume_source_type:"implement",incident_report_resume_source_report:$source,incident_report_resume_pending_stage:"review-pending",incident_report_resume_session_id:"11111111-2222-3333-4444-555555555555"}')"
+  "$(jqf -cn --arg source "$missing_report_name" '{incident_report_resume:true,self_check_report_fix:true,incident_report_resume_source_type:"repair",incident_report_resume_source_report:$source,incident_report_resume_pending_stage:"review-pending",incident_report_resume_session_id:"11111111-2222-3333-4444-555555555555"}')"
 harvest_workers
 [[ "$(jqf -r '.units[0].stage' "$UNITS")" == review-pending \
   && "$(jqf -r '.units[0].implementation_report' "$UNITS")" == "$missing_report_name" \
+  && "$(jqf -r '.units[0].self_check_status' "$UNITS")" == null \
+  && "$(jqf -r '.units[0].self_fix_active' "$UNITS")" == false \
+  && "$(jqf -r '.units[0].self_fix_pending' "$UNITS")" == false \
   && "$RESUME_DISPATCHES" == 1 ]] \
-  || fail "second report failure resumed again or skipped the normal review stage (stage=$(jqf -r '.units[0].stage' "$UNITS") resumes=$RESUME_DISPATCHES)"
+  || fail "report self-fix retained stale self-check state or skipped the normal review stage (stage=$(jqf -r '.units[0].stage' "$UNITS") status=$(jqf -r '.units[0].self_check_status' "$UNITS") active=$(jqf -r '.units[0].self_fix_active' "$UNITS") pending=$(jqf -r '.units[0].self_fix_pending' "$UNITS") resumes=$RESUME_DISPATCHES)"
 dispatch_pending
 [[ "$(jqf -r '.units[0].stage' "$UNITS")" == review && "$REVIEW_DISPATCHES" == 2 ]] \
   || fail "failed continuation did not fall through to review (stage=$(jqf -r '.units[0].stage' "$UNITS") reviews=$REVIEW_DISPATCHES)"
+
+write_unit "$passing_report_name"
+set_unit issue-71001 '.pr=71001 | .stage="repair" | .self_check_status="red" | .self_fix_active=true | .self_fix_pending=false | .self_check_fixes=1'
+write_worker repair "$passing_report_name" incident-report-issue-71001-malformed-marker.worker.log \
+  "$(jqf -cn --arg source "$missing_report_name" '{incident_report_resume:true,self_check_report_fix:"true",incident_report_resume_source_type:"repair",incident_report_resume_source_report:$source,incident_report_resume_pending_stage:"review-pending",incident_report_resume_session_id:"11111111-2222-3333-4444-555555555555"}')"
+harvest_workers
+[[ "$(jqf -r '.units[0].stage' "$UNITS")" == repair-pending \
+  && "$(jqf -r '.units[0].self_check_status' "$UNITS")" == null \
+  && "$(jqf -r '.units[0].self_fix_active' "$UNITS")" == false \
+  && "$(jqf -r '.units[0].self_fix_pending' "$UNITS")" == false ]] \
+  || fail 'harvest advanced a malformed self-check report marker to review'
 
 # A continuation that exits without a final message also returns to review
 # instead of leaving the unit in repair or consuming a normal no-output retry.

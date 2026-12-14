@@ -104,6 +104,7 @@ ensure_clone_source="$(declare -f ensure_clone)"
 checkout_pr_head_source="$(declare -f checkout_pr_head)"
 unset AUTOPI_TEST_LIBRARY_ONLY
 # Gate orchestration has a real-tree fixture in scheduler-self-check.test.sh.
+self_check_before_review_implementation="$(declare -f self_check_before_review)"
 self_check_before_review() { return 0; }
 # Scheduler gate cases use synthetic SHAs without real diffs; this fixture
 # models them as changes that do not affect prompt-evaluation stages.

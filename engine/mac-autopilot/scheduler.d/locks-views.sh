@@ -191,9 +191,9 @@ refill_acquire_scheduler_lock() {
   return "$rc"
 }
 reacquire_scheduler_lock_timed() { # the seconds waiting here go to tick-phases lock_wait=
-  local t0=$SECONDS rc=0
+  local t0=$SECONDS rc=0 resume_phase="${SCHED_LOCK_HOLDER_PHASE:-}"
   phase_mark lock_wait # a full tick has no deadline here: a kill in this wait must not be blamed on the phase before it
-  acquire_scheduler_lock_wait || rc=1
+  if acquire_scheduler_lock_wait; then [[ -z "$resume_phase" ]] || phase_mark "$resume_phase"; else rc=1; fi
   TICK_LOCK_WAIT=$((TICK_LOCK_WAIT + SECONDS - t0))
   return "$rc"
 }
