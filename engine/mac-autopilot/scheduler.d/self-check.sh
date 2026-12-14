@@ -334,7 +334,7 @@ self_check_environment_class() {
   local lower_line
   lower_line="$(tr '[:upper:]' '[:lower:]' <<<"$1")"
   case "$lower_line" in
-    *target*missing*|*missing*target*) printf 'target missing\n'; return ;;
+    *target*missing*|*missing*target*|*target*not\ found*|*not\ found*target*) printf 'target missing\n'; return ;;
     *)
       case "$lower_line" in
         *proof*environment*unavailable*|*proof*environment*not*available*|*proof*environment*not*installed*|*proof*environment*not*found*|*proof*environment*missing*|*proof*runner*unavailable*|*proof:*unavailable*) printf 'proof environment unavailable\n'; return ;;

@@ -600,6 +600,14 @@ stop_loss_case issue-4930 "$environment_history" 530 repair-pending '{}'
 jq -e '.units[0] | .parked_reason == "self-check environment failure: target missing" and .unpark_condition == "self-check environment failure: target missing" and ([.history[] | select(.stage == "supervisor-requeue")] | length == 0)' "$UNITS" >/dev/null \
   || fail "the target-missing park lost its condition or refilled the budget: $(jq -c '.units[0]' "$UNITS")"
 
+target_not_found_history="$(environment_red_history issue-4939 'target check failed: target not found' target)"
+target_not_found_log="$(jq -r '.[0].result' <<<"$target_not_found_history")"
+[[ "$(self_check_failure_class "$target_not_found_log")" == 'target missing' ]] \
+  || fail 'self-check target-not-found output was not classified as an environment failure'
+stop_loss_case issue-4939 "$target_not_found_history" 539 repair-pending '{}'
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4939)" == parked ]] \
+  || fail "a target-not-found self-check red started a fresh repair segment (calls=$stop_loss_calls stage=$(case_stage issue-4939))"
+
 code_history="$(jq -cn --argjson old "$environment_history" '$old + [{stage:"self-check-red",result:"Pipeline suites",reason:"test failure",at:"2026-11-08T11:00:00Z"}]')"
 stop_loss_case issue-4933 "$code_history" 533 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4933)" == repair-pending \
