@@ -11,6 +11,14 @@ seed_eval_map() {
   cp "$repo_root/engine/eval/decision-stages.sh" "$1/engine/eval/decision-stages.sh"
 }
 
+land_prompt_byte_budget_paths_relevant 'AGENTS.md' \
+  || fail 'always-loaded instructions were excluded from prompt-budget admission'
+land_prompt_byte_budget_paths_relevant 'engine/prompts/review.md' \
+  || fail 'engine prompts were excluded from prompt-budget admission'
+if land_prompt_byte_budget_paths_relevant 'engine/issue-pipeline.sh'; then
+  fail 'ordinary engine code was included in prompt-budget admission'
+fi
+
 land_candidate_eval_admission_check "$repo_root" 'engine/prompts/triage.md' \
   || fail 'paired evaluation admission refused a measured prompt'
 land_candidate_eval_admission_check "$repo_root" 'engine/mac-autopilot/review-contract.sh' \
@@ -705,5 +713,68 @@ LAND_MERGE_PR_REFUSAL=1 assert_merge_rc 1 "refusing to merge PR #20: head moved 
 [[ "$(cat "$test_env_root/stderr")" == "refusing to merge PR #20: head moved after the gate: $valid_sha is no longer the head, not merged" ]] || fail 'head-moved refusal changed'
 [[ "$(gh_call_count)" == 4 ]] || fail 'REST fallback deleted the branch after a failed merge'
 unset LAND_MERGE_REST_FALLBACK
+
+merge_pattern='gh pr merg''[e]'
+mapfile -t merge_route_paths < <(git -C "$repo_root" grep -ln "$merge_pattern" -- tools engine | sort)
+expected_merge_route_paths=(
+  engine/coord/sim/worker.sh
+  engine/issue-pipeline.sh
+  engine/lib.d/locks.sh
+  engine/lib.d/merge-lane.sh
+  engine/lib.sh
+  engine/lib.test.sh
+  engine/mac-autopilot/scheduler-gates.test.sh
+  engine/mac-autopilot/scheduler.d/dispatch-queue.sh
+  engine/mac-autopilot/scheduler.d/merge-lane.sh
+  engine/mac-autopilot/scheduler.test.sh
+  engine/mac-autopilot/worker-command.test.sh
+  engine/optimistic-merge.test.sh
+  engine/prompts/agent-settings.json
+  engine/sweep-merges.test.sh
+  engine/vendor/pstack/skills/poteto-mode/playbooks/shipping.md
+  tools/merge-pr.sh
+)
+mapfile -t expected_merge_route_paths < <(printf '%s\n' "${expected_merge_route_paths[@]}" | sort)
+[[ "${merge_route_paths[*]}" == "${expected_merge_route_paths[*]}" ]] \
+  || fail "merge command paths changed: ${merge_route_paths[*]}"
+declare -A merge_route_exemptions=(
+  ["engine/coord/sim/worker.sh"]='simulation host merges a fixture PR'
+  ["engine/lib.d/locks.sh"]='comments describe the guarded API mutation'
+  ["engine/lib.sh"]='comments document the lock; the loaded merge adapter is in lib.d/merge-lane.sh'
+  ["engine/lib.test.sh"]='guarded-write unit fixtures'
+  ["engine/mac-autopilot/scheduler-gates.test.sh"]='scheduler gate tests assert when a merge must not occur'
+  ["engine/mac-autopilot/scheduler.d/dispatch-queue.sh"]='worker instructions explicitly forbid merging'
+  ["engine/mac-autopilot/scheduler.d/merge-lane.sh"]='comment only; merge-lane-external.sh calls land_merge_pr'
+  ["engine/mac-autopilot/scheduler.test.sh"]='scheduler integration fixtures exercise the guarded helper'
+  ["engine/mac-autopilot/worker-command.test.sh"]='worker permission tests deny merge commands'
+  ["engine/optimistic-merge.test.sh"]='merge concurrency test fixture'
+  ["engine/prompts/agent-settings.json"]='permission rationale example; it grants no command'
+  ["engine/sweep-merges.test.sh"]='revert merge test fixtures'
+  ["engine/vendor/pstack/skills/poteto-mode/playbooks/shipping.md"]='vendored stack workflow text; the engine invokes its merge helper'
+)
+for path in "${merge_route_paths[@]}"; do
+  case "$path" in
+    engine/issue-pipeline.sh)
+      grep -Fq 'pipeline_system_hand_external_pr_budget_admission "$pr_number" "$head_sha" "$INFRA" "$pr_state" "$paths_json"' "$repo_root/$path" \
+        || fail 'issue-pipeline merge route does not invoke shared prompt budget admission'
+      grep -Fq 'over-budget AGENTS.md is refused by issue-pipeline admission' "$repo_root/engine/issue-pipeline.test.sh" \
+        || fail 'issue-pipeline merge route lacks its over-budget AGENTS.md case'
+      ;;
+    engine/lib.d/merge-lane.sh)
+      grep -Fq 'land_merge_pr "$pr" "$match_head_commit"' "$repo_root/$path" \
+        || fail 'session merge route bypasses land_merge_pr'
+      ;;
+    tools/merge-pr.sh)
+      grep -Fq 'land_merge_pr "$pr" "$sha" --delete-branch' "$repo_root/$path" \
+        || fail 'direct merge-pr route bypasses land_merge_pr'
+      ;;
+    *)
+      [[ -n "${merge_route_exemptions[$path]:-}" ]] \
+        || fail "merge command path has no tested exemption reason: $path"
+      ;;
+  esac
+done
+grep -Fq 'land_merge_pr "$pr" "$approved"' "$repo_root/engine/mac-autopilot/scheduler.d/merge-lane-external.sh" \
+  || fail 'scheduled merge lane bypasses land_merge_pr'
 
 echo 'land-admit.test.sh: all assertions passed'

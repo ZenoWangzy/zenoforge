@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { sourceCommentKind, sourceComments } from './source-comments.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const MIN_SHA_PREFIX = 7;
@@ -169,8 +170,158 @@ export function checkProof(plan, proofText, head, budgetText = null) {
   return result('ok', performanceFeatures, [], 'ok');
 }
 
+function gitOutput(args, cwd) {
+  const out = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 30 });
+  if (out.error || out.status !== 0) return null;
+  return out.stdout;
+}
+
+function countChangedLines(patch) {
+  let changed = 0, inHunk = false;
+  for (const line of patch.split('\n')) {
+    if (/^@@ /.test(line)) inHunk = true;
+    else if (inHunk && (line.startsWith('-') || line.startsWith('+'))) changed += 1;
+  }
+  return changed;
+}
+
+function isShebang(kind, comment) {
+  if (comment.line !== 1) return false;
+  if (kind === 'sh') return comment.offset === 0 && comment.text.startsWith('!');
+  return comment.column === 0 && comment.text.startsWith('#!');
+}
+
+function codeLinesWithoutComments(kind, source) {
+  let comments;
+  try {
+    comments = sourceComments(kind, source).filter((comment) => !isShebang(kind, comment));
+  } catch {
+    return null;
+  }
+  const lines = source.split(/\r?\n/);
+  const commentRanges = new Map();
+  for (const comment of comments) {
+    for (const [offset, segment] of comment.text.split(/\r?\n/).entries()) {
+      const lineNumber = comment.line + offset;
+      const start = offset === 0 ? comment.column : 0;
+      const line = lines[lineNumber - 1];
+      if (line === undefined || start < 0 || line.slice(start, start + segment.length) !== segment) return null;
+      commentRanges.set(lineNumber, [...(commentRanges.get(lineNumber) ?? []), [start, start + segment.length]]);
+    }
+  }
+  return lines.map((line, index) => {
+    let code = line;
+    for (const [start, end] of (commentRanges.get(index + 1) ?? []).sort((a, b) => b[0] - a[0])) {
+      code = code.slice(0, start) + code.slice(end);
+    }
+    return code;
+  }).filter((line) => line.trim() !== '');
+}
+
+function parseRawDiff(raw) {
+  const fields = raw.split('\0');
+  const files = [];
+  for (let index = 0; index < fields.length;) {
+    const header = fields[index++];
+    if (!header) continue;
+    const path = fields[index++];
+    const [oldMode, newMode, oldSha, newSha, status] = header.slice(1).split(' ');
+    if (!path || !status || !['A', 'D', 'M'].includes(status)) return null;
+    if (!oldMode || !newMode || !oldSha || !newSha) return null;
+    if (status === 'A' && (oldMode !== '000000' || newMode === '000000')) return null;
+    if (status === 'D' && (oldMode === '000000' || newMode !== '000000')) return null;
+    if (status === 'M' && (oldMode === '000000' || newMode === '000000')) return null;
+    if (oldMode !== '000000' && !['100644', '100755'].includes(oldMode)) return null;
+    if (newMode !== '000000' && !['100644', '100755'].includes(newMode)) return null;
+    if (oldMode !== '000000' && newMode !== '000000' && oldMode !== newMode) return null;
+    files.push({ status, path, oldSha, newSha });
+  }
+  return files;
+}
+
+function splitDiffSections(diff, expectedCount) {
+  const starts = [];
+  const marker = /^diff --git .*$/gm;
+  for (let match = marker.exec(diff); match; match = marker.exec(diff)) starts.push(match.index);
+  if (starts.length !== expectedCount) return null;
+  return starts.map((start, index) => diff.slice(start, starts[index + 1] ?? diff.length));
+}
+
+function sameLines(left, right) {
+  return left.length === right.length && left.every((line, index) => line === right[index]);
+}
+
+function readGitObjects(shas, cwd) {
+  const uniqueShas = [...new Set(shas)];
+  if (uniqueShas.length === 0) return new Map();
+  const out = spawnSync('git', ['cat-file', '--batch'], {
+    cwd,
+    input: Buffer.from(`${uniqueShas.join('\n')}\n`),
+    maxBuffer: 1 << 30,
+  });
+  if (out.error || out.status !== 0) return null;
+  const objects = new Map();
+  let offset = 0;
+  for (const sha of uniqueShas) {
+    const headerEnd = out.stdout.indexOf(10, offset);
+    if (headerEnd === -1) return null;
+    const [objectSha, type, sizeText] = out.stdout.subarray(offset, headerEnd).toString('utf8').split(' ');
+    const size = Number(sizeText);
+    const contentStart = headerEnd + 1;
+    const contentEnd = contentStart + size;
+    if (objectSha !== sha || type !== 'blob' || !Number.isSafeInteger(size) || size < 0 || out.stdout[contentEnd] !== 10) return null;
+    const content = out.stdout.subarray(contentStart, contentEnd).toString('utf8');
+    if (content.includes('\0')) return null;
+    objects.set(sha, content);
+    offset = contentEnd + 1;
+  }
+  return offset === out.stdout.length ? objects : null;
+}
+
+function isCommentOnlyDiff({ base, head, repo }) {
+  const range = `${base}...${head}`;
+  const raw = gitOutput(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--raw', '--no-abbrev', '-z', range], repo);
+  const patch = gitOutput(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--unified=0', range], repo);
+  if (raw === null || patch === null) return false;
+  const changedFiles = parseRawDiff(raw);
+  if (changedFiles === null) return false;
+  if (changedFiles.length === 0) return false;
+  const sections = splitDiffSections(patch, changedFiles.length);
+  if (!sections) return false;
+
+  const shas = changedFiles.flatMap(({ status, oldSha, newSha }) => [
+    ...(status === 'A' ? [] : [oldSha]),
+    ...(status === 'D' ? [] : [newSha]),
+  ]);
+  const objects = readGitObjects(shas, repo);
+  if (!objects) return false;
+
+  let changedLineCount = 0;
+  for (const [index, { status, path, oldSha, newSha }] of changedFiles.entries()) {
+    const kind = sourceCommentKind(path);
+    if (!kind) return false;
+    const fileChangedLineCount = countChangedLines(sections[index]);
+    const oldSource = status === 'A' ? '' : objects.get(oldSha);
+    const newSource = status === 'D' ? '' : objects.get(newSha);
+    if (oldSource === undefined || newSource === undefined) return false;
+    if (fileChangedLineCount === 0) return false;
+    const oldCode = codeLinesWithoutComments(kind, oldSource);
+    const newCode = codeLinesWithoutComments(kind, newSource);
+    if (oldCode === null || newCode === null || !sameLines(oldCode, newCode)) return false;
+    changedLineCount += fileChangedLineCount;
+  }
+  return changedLineCount > 0;
+}
+
+function proofResultForDiff(proofResult, plan, diffContext) {
+  if (proofResult.status === 'ok' || proofResult.status === 'not-required') return proofResult;
+  if (!Array.isArray(plan?.matched_features) || plan.matched_features.length === 0) return proofResult;
+  if (!isCommentOnlyDiff(diffContext)) return proofResult;
+  return result('not-required', {}, ['diff changes only comments or blank lines']);
+}
+
 function parseArgs(argv) {
-  const args = {};
+  const args = { base: 'origin/main', repo: process.cwd() };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     const value = argv[++i];
@@ -178,6 +329,8 @@ function parseArgs(argv) {
     if (token === '--plan') args.plan = value;
     else if (token === '--proof') args.proof = value;
     else if (token === '--head') args.head = value;
+    else if (token === '--base') args.base = value;
+    else if (token === '--repo') args.repo = value;
     else throw new Error(`unknown argument: ${token}`);
   }
   for (const name of ['plan', 'proof', 'head']) if (!args[name]) throw new Error(`--${name} is required`);
@@ -196,6 +349,7 @@ function resolvePerformanceBudgetPath() {
 
 export function runCli(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
+  const diffContext = { base: args.base, head: args.head, repo: args.repo };
   let plan;
   try {
     plan = JSON.parse(readFileSync(args.plan, 'utf8'));
@@ -203,34 +357,28 @@ export function runCli(argv = process.argv.slice(2)) {
     throw new Error('cannot read plan ' + args.plan + ': ' + error.message);
   }
   const proofText = existsSync(args.proof) ? readFileSync(args.proof, 'utf8') : null;
-  const functional = checkProof(plan, proofText, args.head);
+  let proofResult = checkProof(plan, proofText, args.head);
   let budgetPath;
+  let budgetError;
   try {
     budgetPath = resolvePerformanceBudgetPath();
   } catch (error) {
-    const output = functional.status === 'ok'
-      ? result('invalid', functional.features, ['performance budget file could not be resolved: ' + error.message])
-      : functional;
-    process.stdout.write(JSON.stringify(output) + '\n');
-    return;
+    budgetError = error;
   }
-  if (!budgetPath) {
+  if (budgetError && proofResult.status === 'ok') {
+    proofResult = result('invalid', proofResult.features, ['performance budget file could not be resolved: ' + budgetError.message]);
+  } else if (!budgetError && !budgetPath) {
     console.error('verify-proof-check: no performance budget file; performance checks skipped');
-    process.stdout.write(JSON.stringify(functional) + '\n');
-    return;
+  } else if (!budgetError && budgetPath && proofResult.status === 'ok') {
+    let budgetText;
+    try {
+      budgetText = readFileSync(budgetPath, 'utf8');
+    } catch (error) {
+      proofResult = result('invalid', proofResult.features, ['performance budget file could not be read: ' + error.message]);
+    }
+    if (budgetText !== undefined) proofResult = checkProof(plan, proofText, args.head, budgetText);
   }
-  if (functional.status !== 'ok') {
-    process.stdout.write(JSON.stringify(functional) + '\n');
-    return;
-  }
-  let budgetText;
-  try {
-    budgetText = readFileSync(budgetPath, 'utf8');
-  } catch (error) {
-    process.stdout.write(JSON.stringify(result('invalid', functional.features, ['performance budget file could not be read: ' + error.message])) + '\n');
-    return;
-  }
-  process.stdout.write(JSON.stringify(checkProof(plan, proofText, args.head, budgetText)) + '\n');
+  process.stdout.write(JSON.stringify(proofResultForDiff(proofResult, plan, diffContext)) + '\n');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(SCRIPT_PATH)) {

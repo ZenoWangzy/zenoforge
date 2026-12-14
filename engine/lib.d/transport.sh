@@ -254,7 +254,7 @@ gh_rate_limit_handle_failure() {
 
 _gh_api_conditional_call() {
   local attempt_timeout="$1" stderr_file="$2" cache_file="$3" cache_key="$4"
-  local cached_key="" etag="" response_file response status code body cache_tmp
+  local cached_key="" etag="" response_file response status code body cache_tmp cache_snapshot cache_remainder current_cached_key current_cached_etag cached_body
   shift 4
   response_file="$(mktemp)" || return 1
   if [[ -r "$cache_file" ]]; then
@@ -269,10 +269,29 @@ _gh_api_conditional_call() {
   GH_RATE_LIMIT_RESPONSE="$response"
   code="${response%%$'\n'*}"; code="${code#* }"; code="${code%% *}"
   body="$(printf '%s' "$response" | sed -e '1,/^$/d'; printf '\001')"; body="${body%$'\001'}"
-  if [[ "$code" == 304 && "$cached_key" == "$cache_key" && -n "$etag" ]]; then
-    sed -e '1,3d' "$cache_file"
+  if [[ "$code" == 304 ]]; then
+    if [[ -r "$cache_file" ]]; then
+      cache_snapshot="$(cat "$cache_file"; printf '\001')"
+      cache_snapshot="${cache_snapshot%$'\001'}"
+      current_cached_key="${cache_snapshot%%$'\n'*}"
+      cache_remainder="${cache_snapshot#*$'\n'}"
+      current_cached_etag="${cache_remainder%%$'\n'*}"
+      cached_body="$(printf '%s' "$cache_snapshot" | sed -e '1,3d'; printf '\001')"
+      cached_body="${cached_body%$'\001'}"
+      if [[ -n "$etag" && "$current_cached_key" == "$cache_key" && "$current_cached_etag" == "$etag" && -n "$cached_body" ]]; then
+        printf '%s' "$cached_body"
+        : > "$stderr_file"
+        return 0
+      fi
+    fi
+    response_file="$(mktemp)" || return 1
     : > "$stderr_file"
-    return 0
+    if command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" --include >"$response_file" 2>"$stderr_file"; then status=0; else status=$?; fi
+    response="$(cat "$response_file"; rm -f -- "$response_file"; printf '\001')"
+    response="${response%$'\001'}"; response="${response//$'\r'/}"
+    GH_RATE_LIMIT_RESPONSE="$response"
+    code="${response%%$'\n'*}"; code="${code#* }"; code="${code%% *}"
+    body="$(printf '%s' "$response" | sed -e '1,/^$/d'; printf '\001')"; body="${body%$'\001'}"
   fi
   etag="$(printf '%s' "$response" | sed -n 's/^[Ee][Tt][Aa][Gg]:[[:space:]]*//p' | head -1)"
   if [[ "$status" == 0 && "$code" == 200 ]]; then

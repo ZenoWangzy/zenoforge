@@ -208,11 +208,16 @@ needs_info_resume_answered_issue() {
 }
 
 
+needs_info_advisor_comment_body() {
+  printf '%s\n%s\n\n%s' "$BOT_DISCLAIMER" "工厂正在等待这项产品决策：$1" '请在此 issue 回复缺少的决策信息；流水线读取回复后会继续。'
+}
+
+
 needs_info_advisor_asks_transition() {
-  local n="$1" thread_id="$2" thread_json
+  local n="$1" thread_id="$2" expected_from="$3" thread_json
   thread_json="$(jq -cn --arg thread "$thread_id" '$thread')" || return 1
-  issue_transition "$n" needs-info advisor-decision-needed \
-    ".needs_info_origin = \"advisor\" | .needs_info_advisor_asks = ((.needs_info_advisor_asks // 0) + 1) | if $thread_json == \"\" then . else .needs_info_thread_id = $thread_json end"
+  _issue_needs_info_transition_after_comment "$n" advisor-decision-needed \
+    ".needs_info_origin = \"advisor\" | .needs_info_advisor_asks = ((.needs_info_advisor_asks // 0) + 1) | if $thread_json == \"\" then . else .needs_info_thread_id = $thread_json end" "" "" "$expected_from"
 }
 
 

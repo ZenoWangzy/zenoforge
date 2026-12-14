@@ -6,7 +6,8 @@
     "engine/land-merge-result-check.test.sh",
     "engine/mac-autopilot/supply-cut-comment-targets.test.mjs",
     "engine/merge-pr-helper.test.sh",
-    "engine/suppression-ratchet.test.sh"
+    "engine/suppression-ratchet.test.sh",
+    "engine/verify-proof-check.test.mjs"
   ],
   "engine/related-tests.d/source-comments.json": ["engine/focused-test-paths.test.mjs"]
 }

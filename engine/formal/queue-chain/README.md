@@ -63,9 +63,9 @@ To run TLC locally set `TLA_HOME` to a directory with `jre/bin/java` and `tla2to
 
 | Model | Code |
 |---|---|
-| `Pre` | `hold_rule_apply` pre-release (`engine/lib.d/hold-rule.sh:108-110`) when `HOLD_RULE_ALLOW_RELEASE=1` (`hold-rule.sh:45`) or the action is `recut`; the release record is built at `hold-rule.sh:105-107` and lands in the same `state_requeue` patch |
-| `Rule` | `bash scheduler.sh --rule` (`hold-rule.sh:112`) |
-| `Final` | re-read and second `state_requeue` (`hold-rule.sh:115-120`), skipped after a pre-release because `state` is cleared at `hold-rule.sh:110` |
+| `Pre` | `hold_rule_apply` pre-release (`engine/lib.d/hold-rule.sh:112-118`) only when `HOLD_RULE_ALLOW_RELEASE=1`; the release record is built at `hold-rule.sh:113` and lands in the same `state_requeue` patch |
+| `Rule` | `bash scheduler.sh --rule` (`hold-rule.sh:119`); the explicit recut branch calls `scheduler_route_to_recut`, which releases `scheduler-stop-loss/stop-loss` before `route_to_recut` |
+| `Final` | re-read and second `state_requeue` (`hold-rule.sh:122-127`), skipped when the pre-release or scheduler rule already cleared the hold |
 
 ## Configs and results
 

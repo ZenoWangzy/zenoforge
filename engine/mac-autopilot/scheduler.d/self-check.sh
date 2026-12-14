@@ -106,7 +106,7 @@ self_check_run() (
       fi
     done < <(jq -r '.affectedPaths[]' <<<"$selection")
   fi
-  [[ "$lane" == pr && "$pr_base" == main && "$run_main_pr_tests" != 1 ]] && delegate_tests=1
+  [[ "$lane" == pr && ( "$pr_base" == main || "$pr_base" == origin/main ) && "$run_main_pr_tests" != 1 ]] && delegate_tests=1
   while read -r pkg; do [[ -n "$pkg" ]] || continue; builds+=(--filter "$pkg..."); done <<<"$targets"
   cached_tests=""
   while read -r pkg; do
@@ -264,16 +264,25 @@ self_check_verification_body() { # unit JSON → the PR's verification section w
     "$(jq -c '.verification.argv' <<<"$1")" "$(jq -r '.verification.exit_code' <<<"$1")" "$(jq -c '.verification.evidence_files' <<<"$1")"
 }
 self_check_before_review() { # unit sha clone; false means wait for the gate/self-fix
-  local id="$1" sha="$2" dir="$3" u="${4:-}" out result pid rc lane pr pr_base="" reason gate config_file="" config_base="" config_temp="" incident_reason report_hash
+  local id="$1" sha="$2" dir="$3" u="${4:-}" out result pid rc lane pr pr_base="" cached_base cached_base_sha selected_base_sha reason gate config_file="" config_base="" config_temp="" incident_reason report_hash
   [[ -n "$u" ]] || u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
   lane="$(jqf -r '.lane // empty' <<<"$u")"; report_hash="$(self_check_report_fingerprint "$u")"
   if [[ "$lane" == pr ]]; then
     pr="$(jqf -r '.pr // empty' <<<"$u")"
     pr_base="$(tick_pr_base "$pr")" || pr_base=""
+    if [[ -n "$pr_base" ]] && git -C "$dir" rev-parse --verify "refs/remotes/origin/$pr_base^{commit}" >/dev/null 2>&1; then
+      pr_base="origin/$pr_base"
+    fi
+  fi
+  cached_base="$(jqf -r '.self_check_base // empty' <<<"$u")"
+  if [[ "$cached_base" != "$pr_base" && "$pr_base" == origin/* && "$cached_base" == "${pr_base#origin/}" ]]; then
+    cached_base_sha="$(git -C "$dir" rev-parse --verify "refs/heads/$cached_base^{commit}" 2>/dev/null || true)"
+    selected_base_sha="$(git -C "$dir" rev-parse --verify "refs/remotes/$pr_base^{commit}" 2>/dev/null || true)"
+    if [[ -n "$cached_base_sha" && "$cached_base_sha" == "$selected_base_sha" ]]; then cached_base="$pr_base"; fi
   fi
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
-      && "$(jqf -r '.self_check_base // empty' <<<"$u")" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
+      && "$cached_base" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
     if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_before_review_recover_red "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return $?; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
     # No fetched main ref can establish staleness; self_check_run requires one before it runs.
     if self_check_main_fresh "$dir" "$sha" || ! git -C "$dir" rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null 2>&1; then return 0; fi
@@ -331,9 +340,26 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   say "self-check pid=$pid unit=$id head=$sha (before review)"
   return 1
 }
+self_check_environment_class() {
+  local lower_line
+  lower_line="$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+  case "$lower_line" in
+    *target*missing*|*missing*target*|*target*not\ found*|*not\ found*target*) printf 'target missing\n'; return ;;
+    *)
+      case "$lower_line" in
+        *proof*environment*unavailable*|*proof*environment*not*available*|*proof*environment*not*installed*|*proof*environment*not*found*|*proof*environment*missing*|*proof*runner*unavailable*|*proof:*unavailable*) printf 'proof environment unavailable\n'; return ;;
+        *browser*unavailable*|*browser*not*available*|*browser*not*installed*|*browser*not*found*|*browser*missing*|*browser*could*not*find*|*browser*could*not*be*found*|*playwright*browser*missing*|*chromium*missing*|*chrome*missing*) printf 'browser unavailable\n'; return ;;
+        *implementation*report*unavailable*|*implementation*report*not*available*|*implementation*report*not*found*|*implementation*report*missing*|*report*unavailable*) printf 'implementation report unavailable\n'; return ;;
+      esac
+      ;;
+  esac
+  return 1
+}
 self_check_failure_class() { # log → short class of the first failure line
-  local line
-  line="$(grep -a -m1 -E '^[^:]{1,80} check failed:|^verification failed|AssertionError|^not ok [0-9]+|^FAIL([[:space:]]|$)|ERR_PNPM|ELIFECYCLE|timed out|(^|[[:space:]])error:' "$1" 2>/dev/null || true)"
+  local line class
+  line="$(grep -a -im1 -E 'target[^[:cntrl:]]*missing|missing[^[:cntrl:]]*target|target[^[:cntrl:]]*not found|browser[^[:cntrl:]]*(unavailable|not available|not installed|not found|missing|could not find|could not be found)|(unavailable|not available|not installed|not found|missing|could not find|could not be found)[^[:cntrl:]]*(browser|playwright|chromium|chrome)|proof[^[:cntrl:]]*(environment|browser|runner)[^[:cntrl:]]*(unavailable|not available|not installed|not found|missing|could not find|could not be found)|proof:[[:space:]]*unavailable|implementation[[:space:]-]+report[^[:cntrl:]]*(unavailable|not available|not found|missing)|report[^[:cntrl:]]*unavailable' "$1" 2>/dev/null || true)"
+  if class="$(self_check_environment_class "$line")"; then printf '%s\n' "$class"; return 0; fi
+  line="$(grep -a -im1 -E '^[^:]{1,80} check failed:|^verification failed|AssertionError|^not ok [0-9]+|^FAIL([[:space:]]|$)|ERR_PNPM|ELIFECYCLE|timed out|(^|[[:space:]])error:' "$1" 2>/dev/null || true)"
   case "$line" in
     *" check failed:"*) printf '%s\n' "${line%%:*}" ;;
     'verification failed'*) printf 'verification failed\n' ;;
@@ -345,8 +371,18 @@ self_check_failure_class() { # log → short class of the first failure line
     *) printf 'self-check failure\n' ;;
   esac
 }
-self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  harvest_station_cas_update "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""; }
+self_check_red_to_repair() {
+  local hint="The deterministic self-check failed. Output from $2:" log_bytes
+  if [[ -n "$2" && -r "$2" ]]; then
+    log_bytes="$(wc -c < "$2" 2>/dev/null || printf '0')"
+    log_bytes="${log_bytes//[[:space:]]/}"
+    if [[ "$log_bytes" =~ ^[0-9]+$ ]] && (( log_bytes > 32768 )); then
+      hint+=$'\n'"Output truncated to the last 32768 bytes; original file: $2"
+    fi
+    hint+=$'\n'"$(tail -c 32768 "$2" 2>/dev/null || true)"
+  fi
+  harvest_station_cas_update "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""
+}
 self_check_report_red() {
   grep -aEq '^(acceptance-criteria coverage|incident report|decision-log|how/why) check failed:' "$1" 2>/dev/null
 }

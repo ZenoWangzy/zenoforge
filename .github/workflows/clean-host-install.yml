@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install --yes gh jq python3 util-linux
       - name: Install macOS host tools
         if: runner.os == 'macOS'
-        run: brew install bash coreutils flock gh jq python util-linux
+        run: brew install bash coreutils flock gh jq util-linux
       - name: Pack and install from an empty home
         run: |
           set -euo pipefail
@@ -53,6 +53,8 @@ jobs:
             brew_path="$(brew --prefix bash)/bin:$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix flock)/bin:$(brew --prefix util-linux)/bin:$(brew --prefix)/bin"
             export PATH="$brew_path:$PATH"
             printf '%s\n' "$brew_path" | tr ':' '\n' >> "$GITHUB_PATH"
+            python3 --version
+            python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 9))'
           fi
           clean_home="$(mktemp -d "$RUNNER_TEMP/clean-home.XXXXXX")"
           pack_dir="$(mktemp -d "$RUNNER_TEMP/clean-pack.XXXXXX")"
