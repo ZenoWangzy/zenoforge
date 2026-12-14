@@ -339,9 +339,26 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   say "self-check pid=$pid unit=$id head=$sha (before review)"
   return 1
 }
+self_check_environment_class() {
+  local lower_line
+  lower_line="$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+  case "$lower_line" in
+    *target*missing*|*missing*target*|*target*not\ found*|*not\ found*target*) printf 'target missing\n'; return ;;
+    *)
+      case "$lower_line" in
+        *proof*environment*unavailable*|*proof*environment*not*available*|*proof*environment*not*installed*|*proof*environment*not*found*|*proof*environment*missing*|*proof*runner*unavailable*|*proof:*unavailable*) printf 'proof environment unavailable\n'; return ;;
+        *browser*unavailable*|*browser*not*available*|*browser*not*installed*|*browser*not*found*|*browser*missing*|*browser*could*not*find*|*browser*could*not*be*found*|*playwright*browser*missing*|*chromium*missing*|*chrome*missing*) printf 'browser unavailable\n'; return ;;
+        *implementation*report*unavailable*|*implementation*report*not*available*|*implementation*report*not*found*|*implementation*report*missing*|*report*unavailable*) printf 'implementation report unavailable\n'; return ;;
+      esac
+      ;;
+  esac
+  return 1
+}
 self_check_failure_class() { # log → short class of the first failure line
-  local line
-  line="$(grep -a -m1 -E '^[^:]{1,80} check failed:|^verification failed|AssertionError|^not ok [0-9]+|^FAIL([[:space:]]|$)|ERR_PNPM|ELIFECYCLE|timed out|(^|[[:space:]])error:' "$1" 2>/dev/null || true)"
+  local line class
+  line="$(grep -a -im1 -E 'target[^[:cntrl:]]*missing|missing[^[:cntrl:]]*target|target[^[:cntrl:]]*not found|browser[^[:cntrl:]]*(unavailable|not available|not installed|not found|missing|could not find|could not be found)|(unavailable|not available|not installed|not found|missing|could not find|could not be found)[^[:cntrl:]]*(browser|playwright|chromium|chrome)|proof[^[:cntrl:]]*(environment|browser|runner)[^[:cntrl:]]*(unavailable|not available|not installed|not found|missing|could not find|could not be found)|proof:[[:space:]]*unavailable|implementation[[:space:]-]+report[^[:cntrl:]]*(unavailable|not available|not found|missing)|report[^[:cntrl:]]*unavailable' "$1" 2>/dev/null || true)"
+  if class="$(self_check_environment_class "$line")"; then printf '%s\n' "$class"; return 0; fi
+  line="$(grep -a -im1 -E '^[^:]{1,80} check failed:|^verification failed|AssertionError|^not ok [0-9]+|^FAIL([[:space:]]|$)|ERR_PNPM|ELIFECYCLE|timed out|(^|[[:space:]])error:' "$1" 2>/dev/null || true)"
   case "$line" in
     *" check failed:"*) printf '%s\n' "${line%%:*}" ;;
     'verification failed'*) printf 'verification failed\n' ;;
