@@ -502,6 +502,14 @@ def remote_prepare(staging, target):
             dest = target / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(raw, dest)
+    merge_installer = target / "tools" / "configure-enforced-rules-merge.sh"
+    if merge_installer.is_file():
+        subprocess.run(
+            ["bash", str(merge_installer), str(target)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
     return 0
 
 
