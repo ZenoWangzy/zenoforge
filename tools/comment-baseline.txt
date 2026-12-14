@@ -167,7 +167,7 @@
 2	engine/issue-pipeline-census-size.test.sh
 9	engine/issue-pipeline-maintenance-budget.test.sh
 40	engine/issue-pipeline-slices.sh
-499	engine/issue-pipeline.sh
+497	engine/issue-pipeline.sh
 80	engine/issue-pipeline.test.sh
 4	engine/issue-rest.test.sh
 31	engine/issue-transition-gh-retry.test.sh
@@ -406,7 +406,7 @@
 50	engine/mac-autopilot/scheduler.d/clones.sh
 26	engine/mac-autopilot/scheduler.d/conflict-resolve.sh
 21	engine/mac-autopilot/scheduler.d/conflict-resolve.test.sh
-55	engine/mac-autopilot/scheduler.d/core.sh
+54	engine/mac-autopilot/scheduler.d/core.sh
 16	engine/mac-autopilot/scheduler.d/dead-park-exit.test.sh
 4	engine/mac-autopilot/scheduler.d/dead-park-salvage.sh
 7	engine/mac-autopilot/scheduler.d/dep-fresh-tick.test.sh

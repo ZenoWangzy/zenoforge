@@ -2288,11 +2288,9 @@ TRIAGE_SELECT_RESERVE="${ZF_TRIAGE_SELECT_RESERVE_SECONDS:-20}"
 NEEDS_TRIAGE_JSON='[]'
 NEEDS_TRIAGE_FILTERED_JSON='[]'
 READY_MEASURE_JSON='[]'
-# Dispatch comes first (2026-11-05: admit and founder-test labelling spent the
-# slice and the 120s kill landed before any batch). The snapshot below reads
-# only labels already on the issues; unlabeled-issue admission and founder-test
-# labelling run after dispatch, so their results are picked up next tick.
-if ! NEEDS_TRIAGE_JSON="$(teammate_claim_filter_live "$(issue_rest_list "$REPO" open needs-triage 1000)" "$REPO")"; then
+# Dispatch first: admission and founder-test labelling spent the 120s slice
+# before any batch; their labels are read next tick.
+if ! NEEDS_TRIAGE_JSON="$(teammate_claim_filter_needs_triage "$(issue_rest_list "$REPO" open needs-triage 1000)" "$REPO")"; then
   TRIAGE_CANDIDATE_QUERY_FAILED=1
   echo "issue-pipeline: needs-triage candidate snapshot failed; skipping triage dispatch this tick" >&2
 elif ! NEEDS_TRIAGE_FILTERED_JSON="$(coord_place_filter_issues_json "$(triage_filter_issues_json "$NEEDS_TRIAGE_JSON")" triage)"; then
