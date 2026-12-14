@@ -239,6 +239,7 @@ rm -f "$failed_agent_lib"
 [[ "$leaf_status" == 2 ]] || { echo 'scheduler.test.sh: failed shared-library load was treated as a verified leaf' >&2; exit 1; }
 unset -f gh
 # Gate orchestration has a real-tree fixture in scheduler-self-check.test.sh.
+self_check_before_review_implementation="$(declare -f self_check_before_review)"
 self_check_before_review() { return 0; }
 
 live_workers() { echo 0; }
@@ -3624,6 +3625,147 @@ command jq -e '.units[0] | .stage=="review" and .self_check_pid==null and .self_
 )
 sched_run_case refill_self_check_harvest
 
+sched_case_refill_self_check_cache_key() (
+new_tick_fixture refill-self-check-cache-key
+ROOT="$TF/repo"; SUP="$TF/supervisor"; A="$SUP/autopi"
+UNITS="$A/units.json"; WORKERS="$A/workers.json"; LOG="$A/scheduler.log"
+WT_ROOT="$TF/clones"; LUNA_SLOTS="$TF/luna-slots"
+SCHED_LOCK="$A/.scheduler.lock"
+mkdir -p "$WT_ROOT" "$TF/luna-slots" "$A/alerts"
+touch "$LOG"
+SCHED_LOCK_HELD=true
+CFG='{"advisor":false,"max_workers":4,"implement_cap":2,"issue_intake":{"enabled":false}}'
+MAX=4; IMPLEMENT_CAP=2; FOCUS_MODE=all
+LOOP_TOTAL_ROUNDS=4; LOOP_BREAKER_ROUNDS=4; ADVISOR_ROUNDS=4
+NOW_EPOCH=1793577600; STAMP=refill-self-check-cache-key; TAG=refill-test
+TICK_DISPATCH_LOCAL_REFILL=true; TICK_FOOTPRINT_CACHE=(); TICK_ACTIVE_FOOTPRINTS_VALID=false; TICK_ACTIVE_FOOTPRINTS='[]'
+DISPATCH_PRIORITY_ORDER='["hotfix","opt","normal"]'
+declare -A TICK_FOOTPRINT_CACHE=()
+HEAD_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+HEAD_B=0123456789abcdef0123456789abcdef01234567
+report="$SUP/pr-8821-report.md"
+red_output="$SUP/self-check-pr-8821-red.log"
+report_output="$SUP/self-check-pr-8821-report-red.log"
+printf 'restored report\n' > "$report"
+printf 'FAIL fixture code red\n' > "$red_output"
+printf 'decision-log check failed: missing report\n' > "$report_output"
+eval "$self_check_before_review_implementation"
+seed_red_unit() {
+  local unit_stage="$1" cached_sha="$2" report_path="$3" report_hash="$4" output="$5"
+  command jq -n --arg stage "$unit_stage" --arg sha "$cached_sha" --arg report "$report_path" --arg hash "$report_hash" --arg out "$output" '{units:[
+    {id:"pr-8821",pr:8821,lane:"pr",branch:"agent/issue-8821",stage:$stage,footprint:[],history:[],
+     implementation_report:$report,self_check_sha:$sha,self_check_lane:"pr",self_check_base:"main",
+     self_check_report_hash:$hash,self_check_status:"red",self_check_output:$out,
+     self_check_return_stage:$stage}]}' > "$UNITS"
+}
+seed_red_unit rereview-pending "$HEAD_A" "$SUP/missing-report.md" missing "$red_output"
+echo '{"workers":[]}' > "$WORKERS"
+dispatched=()
+live_workers() { echo "${#dispatched[@]}"; }
+live_by_type() { echo 0; }
+tick_prs_prime() { :; }
+tick_pr_base() { printf 'main\n'; }
+dispatch() { dispatched+=("$1:$4"); }
+pick() { PICK_MODEL=fixture-model; PICK_EFFORT=high; }
+pick_review_for_unit() { PICK_MODEL=fixture-model; PICK_EFFORT=high; return 0; }
+unit_review_target() { printf '%s %s' "$HEAD_B" "$HEAD_B"; }
+verify_handoff_delivery() { return 0; }
+review_conflict_to_repair() { return 1; }
+ensure_clone() { printf '%s' "$TF/clone"; }
+checkout_pr_head() { return 0; }
+review_prompt() { printf 'fixture review prompt'; }
+subject_of() { printf 'fixture PR %s' "$1"; }
+matt_method_rule() { :; }
+decision_scope() { :; }
+sweep_rule() { :; }
+arbiter_rule() { :; }
+hotpatch_rule() { :; }
+supervisor_rule() { :; }
+risk_class_safety_rule() { :; }
+lane_rule() { :; }
+review_contract_rule() { :; }
+gh() { echo "refill self-check cache path made a gh call: $*" >&2; exit 97; }
+git() {
+  [[ "$*" != *'rev-parse'*'refs/remotes/origin/main'* ]] || { printf '%s\n' "$HEAD_B"; return 0; }
+  return 0
+}
+acquire_scheduler_lock() { return 0; }
+state_schema_ok() { return 0; }
+phase() {
+  case "$1" in
+    harvest_workers|precheck_harvest|recover_orphans|mark_supervisor_owned_units|release_session_pr_units) return 0 ;;
+    self_check_harvest) self_check_harvest ;;
+    register_new_issues) return 0 ;;
+    dispatch_pending) shift; dispatch_pending "$@" ;;
+    refill_merge_pass) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+coord_reap_expired() { return 0; }
+coord_reconcile_systemd_workers() { return 0; }
+coord_reconcile_scheduler_workers() { return 0; }
+supervisor_marking_deferred() { return 1; }
+tick_gh_calls_begin() { GH_TICK_CALLS_FILE="$TF/gh-calls"; : > "$GH_TICK_CALLS_FILE"; }
+tick_gh_calls_count() { echo 0; }
+PAUSE_FILE="$TF/pause"
+refill_tick_and_release_lock() { refill_tick; release_scheduler_lock; }
+
+refill_tick_and_release_lock
+command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="rereview-pending" and .self_check_sha==$head
+  and .self_check_pid!=null and .self_check_status==null' "$UNITS" >/dev/null \
+  || { echo "scheduler.test.sh: stale red self-check did not start on the current rereview head ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
+[[ "${#dispatched[@]}" == 0 ]] \
+  || { echo "scheduler.test.sh: stale red self-check dispatched review or repair (${dispatched[*]})" >&2; exit 1; }
+check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
+wait "$check_pid" || true
+
+seed_red_unit review-pending "$HEAD_B" "$report" "" "$red_output"
+dispatched=()
+refill_tick_and_release_lock
+command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
+  and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="a826b76497094c1d56e3d6962a423ab089a6ba34d4bfaa1656bc7e1530e17e9a"' "$UNITS" >/dev/null \
+  || { echo "scheduler.test.sh: restored report fingerprint did not rerun self-check ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
+[[ "${#dispatched[@]}" == 0 ]] \
+  || { echo "scheduler.test.sh: changed report fingerprint dispatched review or repair (${dispatched[*]})" >&2; exit 1; }
+check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
+wait "$check_pid" || true
+
+rm -f "$report"
+seed_red_unit review-pending "$HEAD_B" "$report" "" "$report_output"
+command jq 'del(.units[0].self_check_sha,.units[0].self_check_lane,.units[0].self_check_base,
+  .units[0].self_check_report_hash,.units[0].self_check_status,.units[0].self_check_output)' \
+  "$UNITS" > "$UNITS.next"
+mv "$UNITS.next" "$UNITS"
+u="$(command jq -c '.units[0]' "$UNITS")"
+route_rc=0
+self_check_before_review pr-8821 "$HEAD_B" "$TF/clone" "$u" || route_rc=$?
+[[ "$route_rc" == 1 ]] \
+  || { echo "scheduler.test.sh: missing-report self-check did not start (rc=$route_rc)" >&2; exit 1; }
+command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
+  and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="missing"' "$UNITS" >/dev/null \
+  || { echo "scheduler.test.sh: missing implementation report did not store the fixed fingerprint ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
+check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
+wait "$check_pid" || true
+self_check_harvest
+command jq -e '.units[0] | .stage=="repair-pending" and .self_check_status=="red"
+  and .self_check_report_hash=="missing"' "$UNITS" >/dev/null \
+  || { echo "scheduler.test.sh: missing-report red did not take the repair route ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
+
+printf 'restored report\n' > "$report"
+command jq '.units[0].stage="review-pending"' "$UNITS" > "$UNITS.next"
+mv "$UNITS.next" "$UNITS"
+dispatched=()
+refill_tick_and_release_lock
+command jq -e --arg head "$HEAD_B" '.units[0] | .stage=="review-pending" and .self_check_sha==$head
+  and .self_check_pid!=null and .self_check_status==null and .self_check_report_hash=="a826b76497094c1d56e3d6962a423ab089a6ba34d4bfaa1656bc7e1530e17e9a"' "$UNITS" >/dev/null \
+  || { echo "scheduler.test.sh: restored report after missing-report red did not rerun self-check ($(command jq -c '.units[0]' "$UNITS"))" >&2; cat "$LOG" >&2; exit 1; }
+[[ "${#dispatched[@]}" == 0 ]] \
+  || { echo "scheduler.test.sh: restored missing report dispatched review or repair (${dispatched[*]})" >&2; exit 1; }
+check_pid="$(command jq -r '.units[0].self_check_pid' "$UNITS")"
+wait "$check_pid" || true
+)
+sched_run_case refill_self_check_cache_key
+
 sched_case_refill_precheck_harvest() (
 # precheck 同一类缺口：预检进程已退出、结论已写盘，补派不收割的话 red 单元要等慢拍才转
 # repair-pending。补派在 dispatch_pending 之前收割：FAIL 转修复，PASS 记 precheck_sha；MAX=0
@@ -5716,7 +5858,7 @@ sched_case_hold_handoff_delivery() {
       id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"rereview-pending",history:[],
       implement_identity:"zcode:GLM-5.3:max",
       handoff_worktree_sha:$integrated,handoff_worktree_dirty:true,handoff_worktree_applied:true,
-      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"main"}]}' > "$TF/supervisor/autopi/units.json"
+      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"missing"}]}' > "$TF/supervisor/autopi/units.json"
     printf '%s\n' "$sha" > "$TF/fetched-head"
     if [[ "$mode" == delivered ]]; then touch "$TF/allow-dispatch" "$TF/worker-alive"; fi
     tick

@@ -5,6 +5,20 @@ supply_cut_worker_active() {
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
+supply_cut_engine_paths() {
+  local root_var="$1" runner_var="$2" prompt_var="$3" schema_var="$4" worker_var="$5"
+  local resolved_root="${ENGINE_ROOT:-}" engine_dir
+  if [[ -z "$resolved_root" ]]; then
+    resolved_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)" || return 1
+  fi
+  printf -v "$root_var" '%s' "$resolved_root"
+  printf -v engine_dir '%s/engine' "$resolved_root"
+  printf -v "$runner_var" '%s/mac-autopilot/supply-cut-runner.sh' "$engine_dir"
+  printf -v "$prompt_var" '%s/mac-autopilot/supply-cut.prompt.md' "$engine_dir"
+  printf -v "$schema_var" '%s/mac-autopilot/supply-cut.schema.json' "$engine_dir"
+  printf -v "$worker_var" '%s/bin/worker' "$engine_dir"
+}
+
 supply_cut_schedule() {
   local live="${1:-}" max="${2:-}" root="${ROOT:-}" runtime="${A:-}" engine_root="${ENGINE_ROOT:-}"
   local interval="${ZF_SUPPLY_CUT_INTERVAL:-1800}" now last cache runner prompt schema worker lock_fd reason="" started_pid="" candidate_state
@@ -13,13 +27,10 @@ supply_cut_schedule() {
   [[ "${ZF_SUPPLY_CUT:-1}" != 0 ]] || { say 'supply-cut: skipped (disabled)'; return 0; }
   [[ -z "${PAUSE_FILE:-}" || ! -e "$PAUSE_FILE" ]] || { say 'supply-cut: skipped (paused)'; return 0; }
   [[ -n "$root" && -d "$runtime" ]] || { say 'supply-cut: skipped (runtime unavailable)'; return 0; }
-  if [[ -z "$engine_root" ]]; then
-    engine_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
+  if ! supply_cut_engine_paths engine_root runner prompt schema worker; then
+    say 'supply-cut: skipped (engine runner or prompt unavailable)'
+    return 0
   fi
-  runner="$engine_root/engine/mac-autopilot/supply-cut-runner.sh"
-  prompt="$engine_root/engine/mac-autopilot/supply-cut.prompt.md"
-  schema="$engine_root/engine/mac-autopilot/supply-cut.schema.json"
-  worker="$engine_root/engine/bin/worker"
   [[ -x "$runner" && -r "$prompt" && -r "$schema" && -x "$worker" ]] \
     || { say 'supply-cut: skipped (engine runner or prompt unavailable)'; return 0; }
   [[ "$interval" =~ ^[0-9]+$ ]] || interval=1800

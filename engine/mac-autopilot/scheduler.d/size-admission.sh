@@ -218,9 +218,15 @@ size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside di
   (( elapsed < 2 )) || say "dispatch detail size_recheck unit=$1 secs=${elapsed}s"
   return "$rc"
 }
+size_admission_clear_pending_on_admit() {
+  [[ "$(jqf -r '.size_recut_pending // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.size_recut_pending)'
+}
 size_admission_write_start() { # unit workdir unit-json → block before worker launch when estimate or current diff is oversized
-  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch base_branch head state limit est_limit reject_limit waived
-  size_admission_exempt_unit "$3" && return 0
+  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch pr has_pr=false base_branch head state limit est_limit reject_limit waived admission_rc=0
+  if size_admission_exempt_unit "$3"; then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+    return 0
+  fi
   issue="$(jqf -r '.issue // empty' <<<"$3")"
   estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$3")"
   if [[ ! "$estimate" =~ ^[0-9]+$ && "$issue" =~ ^[1-9][0-9]*$ ]]; then
@@ -228,6 +234,8 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
     estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$state")"
   fi
   branch="$(jqf -r '.branch // empty' <<<"$3")"
+  pr="$(jqf -r '.pr // empty' <<<"$3")"
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then has_pr=true; fi
   base_branch="$(jqf -r 'if .stacked_on_released == true then "main" else .stacked_on_branch // "main" end' <<<"$3")"
   if [[ -n "$2" && -d "$2" ]]; then
     actual_record="$(changed_lines_in_checkout "$2" "$base_branch")"
@@ -240,20 +248,39 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   est_limit="$limit"; (( limit != SIZE_ADMISSION_LINES )) || est_limit="$(size_admission_estimate_line)"
   waived="$(jqf -r '.size_waiver.max_lines | select(type == "number") // empty' <<<"$3")" # a waiver between the 80% line and the limit lifts the estimate line to itself
   [[ ! "$waived" =~ ^[0-9]+$ ]] || (( waived <= est_limit )) || est_limit="$waived"
-  if [[ "$estimate" =~ ^[0-9]+$ ]] && (( estimate > est_limit )); then
-    lines="$estimate"; source=estimate
-  fi
-  if [[ "$actual" =~ ^[0-9]+$ ]] && (( actual > limit )) && (( actual > ${lines:-0} )); then
-    lines="$actual"; source=diff
+  if [[ "$has_pr" == true && "$actual" =~ ^[0-9]+$ ]]; then
+    if (( actual > limit )); then
+      lines="$actual"; source=diff
+    else
+      size_admission_clear_pending_on_admit "$1" "$3" || return 1
+      return 0
+    fi
+  else
+    if [[ "$estimate" =~ ^[0-9]+$ ]] && (( estimate > est_limit )); then
+      lines="$estimate"; source=estimate
+    fi
+    if [[ "$actual" =~ ^[0-9]+$ ]] && (( actual > limit )) && (( actual > ${lines:-0} )); then
+      lines="$actual"; source=diff
+    fi
   fi
   reject_limit="$limit"; [[ "$source" != estimate ]] || reject_limit="$est_limit"
-  [[ -n "$lines" ]] || return 0
-  [[ "$source" != estimate || ! "$actual" =~ ^[0-9]+$ ]] || (( actual > limit )) || (( $(unit_history_count_since_ruling "$1" size-split-admitted) == 0 )) || return 0
+  if [[ -z "$lines" ]]; then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+    return 0
+  fi
+  if [[ "$source" == estimate && "$actual" =~ ^[0-9]+$ ]] && (( actual <= limit )) && (( $(unit_history_count_since_ruling "$1" size-split-admitted) > 0 )); then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+    return 0
+  fi
   # The 30-second refill may start implement workers using local data only. It
   # defers an oversized ticket for the slow tick, which owns the existing recut
   # issue transition and records the decision once.
   [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 2 # 2 = deferred, not a rejection (dispatch_if_room logs it apart)
-  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit" "$actual_generated"
+  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit" "$actual_generated" || admission_rc=$?
+  if (( admission_rc == 0 )); then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+  fi
+  return "$admission_rc"
 }
 pre_dispatch_pr_admission() { # unit branch PR context → prepared clone; nonzero means defer or recut
   local id="$1" branch="$2" pr="$3" context="$4" head dir
