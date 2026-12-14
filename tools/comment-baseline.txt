@@ -479,7 +479,7 @@
 10	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
 98	engine/mac-autopilot/scheduler.d/stop-loss.sh
 13	engine/mac-autopilot/scheduler.d/stuck-workers.sh
-67	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
+63	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
 1	engine/mac-autopilot/scheduler.d/supervisor-owned.sh
 32	engine/mac-autopilot/scheduler.d/tick-census.sh
 10	engine/mac-autopilot/scheduler.d/tick-steps.sh
@@ -505,7 +505,7 @@
 9	engine/mac-autopilot/station_standards.py
 33	engine/mac-autopilot/stuck-worker-disposition.test.sh
 11	engine/mac-autopilot/supervisor-arbiter-claude-route.test.sh
-134	engine/mac-autopilot/supervisor-arbiter.test.sh
+133	engine/mac-autopilot/supervisor-arbiter.test.sh
 2	engine/mac-autopilot/test-env.sh
 19	engine/mac-autopilot/test-scheduler-gates-fixture.sh
 23	engine/mac-autopilot/test-scheduler-gates-gh-fixture.sh
