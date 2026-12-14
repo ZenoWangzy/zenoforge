@@ -4,7 +4,12 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/engine-tests.yml', import.meta.url), 'utf8');
+const macosWorkflow = readFileSync(new URL('../.github/workflows/engine-tests-macos.yml', import.meta.url), 'utf8');
 const selector = new URL('./pr-suite-selection.mjs', import.meta.url).pathname;
+const macosJobBody = (job) => {
+  const match = macosWorkflow.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\s*$)`));
+  return match?.[1];
+};
 
 function select(count) {
   const input = Array.from({ length: count }, (_, i) => `engine/suite-${i}.test.sh`);
@@ -74,12 +79,37 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(suites, /github\.event_name == 'workflow_dispatch'.*needs\.select\.result == 'success'/);
   assert.match(suites, /needs\.select\.outputs\.suites != '\[\]'/);
-  const macos = readFileSync(new URL('../.github/workflows/engine-tests-macos.yml', import.meta.url), 'utf8');
-  const jobBody = (job) => macos.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\s*$)`))?.[1];
-  assert.match(macos, /\n  push:\n    branches: \[main\]/);
-  assert.doesNotMatch(macos, /\n  pull_request:/);
-  assert.match(jobBody('unitgen-load-macos'), /^    if: github\.event_name != 'pull_request'$/m);
-  assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
+  assert.match(macosWorkflow, /\n  push:\n    branches: \[main\]/);
+  assert.doesNotMatch(macosWorkflow, /\n  pull_request:/);
+  assert.match(macosJobBody('unitgen-load-macos'), /^    if: github\.event_name != 'pull_request'$/m);
+  assert.doesNotMatch(macosJobBody('portable-shim-contract-macos'), /^    if:/m);
+});
+
+test('macOS dependencies are cached and bounded separately from tests', () => {
+  const job = macosJobBody('portable-shim-contract-macos');
+  assert.ok(job, 'portable-shim contract job exists');
+  const cacheStep = job.match(/      - name: Cache Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  const installStep = job.match(/      - name: Install macOS engine dependencies\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  assert.ok(cacheStep);
+  assert.ok(installStep);
+  assert.match(job, /^    timeout-minutes: 40$/m);
+  assert.match(job, /^      HOMEBREW_NO_AUTO_UPDATE: "1"$/m);
+  assert.match(job, /^      HOMEBREW_NO_INSTALL_CLEANUP: "1"$/m);
+  assert.match(cacheStep, /uses: actions\/cache@v4/);
+  assert.match(cacheStep, /path: ~\/Library\/Caches\/Homebrew/);
+  assert.match(cacheStep, /^        key: .*hashFiles\('engine\/Brewfile'\)/m);
+  assert.ok(job.indexOf('Cache Homebrew downloads') < job.indexOf('Install macOS engine dependencies'));
+  assert.match(installStep, /^        timeout-minutes: 15$/m);
+  for (const step of [
+    'Run portable-shim contract test',
+    'Run hostinfo tests',
+    'Run execution admission tests',
+  ]) {
+    const body = job.match(new RegExp(`      - name: ${step}\\n([\\s\\S]*?)(?=\\n      - name:|$)`))?.[1];
+    assert.match(body, /^        timeout-minutes: 7$/m, `${step} keeps the seven-minute bound`);
+  }
+  const relatedTests = JSON.parse(readFileSync(new URL('./related-tests.d/pr-engine-suites.json', import.meta.url), 'utf8'));
+  assert.ok(relatedTests['.github/workflows/engine-tests-macos.yml'].includes('engine/pr-engine-suites.test.mjs'));
 });
 
 test('workflow dispatch uses the full suite matrix and empty main-push selections retain one suite job', () => {
