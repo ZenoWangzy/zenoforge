@@ -97,7 +97,7 @@ test('macOS dependencies are cached and bounded separately from tests', () => {
   assert.match(job, /^      HOMEBREW_NO_INSTALL_CLEANUP: "1"$/m);
   assert.match(cacheStep, /uses: actions\/cache@v4/);
   assert.match(cacheStep, /path: ~\/Library\/Caches\/Homebrew/);
-  assert.match(cacheStep, /^        key: .*hashFiles\('engine\/Brewfile'\)/m);
+  assert.match(cacheStep, /^          key: .*hashFiles\('engine\/Brewfile'\)/m);
   assert.ok(job.indexOf('Cache Homebrew downloads') < job.indexOf('Install macOS engine dependencies'));
   assert.match(installStep, /^        timeout-minutes: 15$/m);
   for (const step of [
