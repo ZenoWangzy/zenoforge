@@ -708,6 +708,7 @@ try:sys.exit"""))
             "AGENT_GLOBAL_EXECUTION_CAP": "1",
             "ZF_AGENT_TEST_MODE": "1",
             "ZF_AGENT_TEST_ROOT": str(test_root),
+            "ZF_EXECUTION_PROC_ROOT": str(self.proc),
         }
         with patch.dict(os.environ, settings):
             with patch.object(guard, "resources", return_value={"available_mb": 9999999, "load1": 0.0}):
