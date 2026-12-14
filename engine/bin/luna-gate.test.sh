@@ -280,6 +280,19 @@ EOF
 }
 install_reload_stubs() {
   local d="$root/reload-bin"; mkdir -p "$d"
+  cat > "$d/command-shim" <<'EOF'
+#!/bin/bash
+name=${0##*/}
+if [[ -e ${LUNA_EXTERNAL_COMMAND_CAPTURE:-} ]]; then
+  printf '%s\n' "$name" >> "$LUNA_EXTERNAL_COMMAND_LOG"
+fi
+real_command=$(PATH=/usr/bin:/bin type -P "$name") || exit 127
+exec "$real_command" "$@"
+EOF
+  chmod +x "$d/command-shim"
+  for command_name in awk bash cat date grep jq mkdir mkfifo mv python3 readlink rm sed sort stat tail touch; do
+    if command -v "$command_name" >/dev/null 2>&1; then ln -sf command-shim "$d/$command_name"; fi
+  done
   cat > "$d/codex" <<'EOF'
 #!/usr/bin/env bash
 printf 'started\n' >> "$LUNA_STARTED"
@@ -372,6 +385,30 @@ EOF
   [[ ! -e "$case_root/started" ]] || fail 'broken B admitted the run'
   kill "$reload_pid" 2>/dev/null || :; wait "$reload_pid" 2>/dev/null || :; reload_pid=""
 }
+unchanged_gate_wake_case() {
+  local case_root="$root/reload-unchanged" engine_a="$root/reload-unchanged/engine-versions/A/engine" \
+    command_name command_count=0 fifo="$root/reload-unchanged/slots/capacity-wake.fifo" fifo_ready=0
+  prepare_gate_case "$case_root"; install_reload_stubs
+  write_gate_version "${engine_a%/engine}" A 1
+  ln -s "$engine_a" "$case_root/agent/engine-live"
+  printf 'LUNA_ADMIT_AVAIL_MB=4096\n' > "$case_root/agent/engine.env"
+  : > "$case_root/commands"
+  export LUNA_EXTERNAL_COMMAND_LOG="$case_root/commands" LUNA_EXTERNAL_COMMAND_CAPTURE="$case_root/capture"
+  start_gate_waiter "$case_root" reload-unchanged
+  wait_for_lines "$case_root/calls" 1 || fail 'unchanged-gate waiter did not call version A'
+  for _ in {1..200}; do [[ -p "$fifo" ]] && { fifo_ready=1; break; }; sleep .01; done
+  (( fifo_ready )) || fail 'unchanged-gate waiter did not create its wake fifo'
+  : > "$case_root/capture"
+  printf '\n' > "$fifo"
+  wait_for_lines "$case_root/calls" 2 || fail 'unchanged-gate waiter did not complete its next wake'
+  rm -f -- "$case_root/capture"
+  while IFS= read -r command_name; do command_count=$((command_count + 1)); done < "$case_root/commands"
+  (( command_count <= 1 )) || fail "unchanged-gate wake started $command_count external commands: $(cat "$case_root/commands")"
+  [[ "$(cat "$case_root/calls")" == $'A\nA' ]] || fail 'unchanged-gate waiter changed the active gate'
+  kill "$reload_pid" 2>/dev/null || :; wait "$reload_pid" 2>/dev/null || :; reload_pid=""
+  unset LUNA_EXTERNAL_COMMAND_LOG LUNA_EXTERNAL_COMMAND_CAPTURE
+  printf 'PASS unchanged gate wake starts at most one external command (%s observed)\n' "$command_count"
+}
 env_file_reload_case() {
   local case_root="$root/reload-env" waiter_pid recorded_pid
   mkdir -p "$case_root/agent/locks"
@@ -419,6 +456,7 @@ EOF
 }
 live_gate_reload_case
 broken_live_gate_case
+unchanged_gate_wake_case
 env_file_reload_case
 for f in "$bin/luna" "$bin/zc"; do
   case "${f##*/}" in luna) gate_backend=luna ;; *) gate_backend=zc ;; esac
