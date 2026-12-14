@@ -493,6 +493,34 @@ human_feedback_block() { # pr since-iso → 提示片段：最新 8 条带链接
     "\n人工 PR 评审反馈（上次派发之后共 \(length) 条，列出最新 \(if length > 8 then 8 else length end) 条；逐条处理，完整内容见链接）：\n"
     + ([.[-8:][] | "- [\(.kind)] \(.who) \(.at)：\(.text) \(.url)"] | join("\n")) end' <<<"$items"
 }
+supervisor_ruling_body() {
+  jqf -r '(.history // []) as $history
+    | ([$history | to_entries[] | select(.value.stage == "write-start") | .key] | last // -1) as $write_start
+    | ([$history | to_entries[]
+        | select(.key > $write_start
+          and (.value.stage | IN("supervisor-requeue", "supervisor-reroute"))
+          and ((.value.decision.owner // "") == "supervisor"
+            or ((.value.result // "") | tostring | startswith("supervisor ruling "))))]
+      | last) as $ruling
+    | if $ruling == null then empty
+      else
+        ($ruling.value.result // "") as $result
+        | (if ($result | type) == "string" and ($result | test("\\S"))
+           then $result
+           else ($ruling.value.decision // "") end) as $body
+        | (if ($body | type) == "string" then $body else ($body | tojson) end)
+        | if test("\\S") then .[0:2000] else empty end
+      end' <<<"$1"
+}
+repair_context_block() {
+  local unit="$1" feedback="$2" hint='' ruling
+  ruling="$(supervisor_ruling_body "$unit")"
+  [[ -z "$ruling" ]] || hint=$'\n主管裁定指令（优先执行；与旧阻断或评审报告冲突时以本裁定为准）：\n'"$ruling"
+  hint+="$(jqf -r '.repair_hint // empty' <<<"$unit")"
+  hint+="$feedback"
+  [[ -n "$hint" ]] || return 0
+  printf '\n本轮额外阻断（优先处理；评审报告若已 READY，只需处理这一条）：%s' "$hint"
+}
 last_dispatch_at() { jqf -r '[(.history // [])[] | select(.stage == "write-start") | .at] | last // ""' <<<"$1"; }
 ready_changes_requested_sweep() {
   local id pr since items requested
