@@ -15,12 +15,20 @@ state_reads="$fixture/pr-state-reads"
 tick_prs() { printf '[]\n'; }
 declare -A pr_states=([900]=CLOSED [901]=OPEN [903]=CLOSED [904]=MERGED [905]=CLOSED [906]=CLOSED)
 pr_view() { [[ "${2:-}" == state ]] || return 1; printf '%s\n' "$1" >> "$state_reads"; [[ -n "${pr_states[$1]:-}" ]] || return 1; printf '%s\n' "${pr_states[$1]}"; }
-gh_calls="$fixture/gh-calls"; recut_calls="$fixture/recut-calls"; : > "$gh_calls"; : > "$recut_calls"
+gh_calls="$fixture/gh-calls"; recut_calls="$fixture/recut-calls"; completed_recuts="$fixture/completed-recuts"; : > "$gh_calls"; : > "$recut_calls"
+mkdir -p "$completed_recuts"
 gh() { printf '%s\n' "$*" >> "$gh_calls"; return 0; }
 cancel_unit_runs() { :; }
-scheduler_route_to_recut() { printf '%s\n' "$1" >> "$recut_calls"; }
+scheduler_route_to_recut() {
+  local issue="$1" child
+  child="$((issue + 10000))"
+  printf '%s\n' "$issue" >> "$recut_calls"
+  jq -cn --argjson child "$child" '{state:"released",recut_children:[$child]}' > "$completed_recuts/$issue.json"
+}
 closed_unit_route() { return 3; }
-scheduler_issue_state() { printf '%s\n' '{"state":"ready-for-agent"}'; }
+scheduler_issue_state() {
+  if [[ -s "$completed_recuts/$1.json" ]]; then cat "$completed_recuts/$1.json"; else printf '%s\n' '{"state":"ready-for-agent"}'; fi
+}
 jq -cn --argjson tokens "$((TOKEN_PARK_HARD_TOKENS + 1))" '{units:[
   {id:"issue-900",issue:900,pr:900,lane:"pr",branch:"agent/issue-900",stage:"closed",task:"old task",reviewed_sha:"old",reviewed_pr_head:"old",review_sha:"old",approved_sha:"old",ci_ready_sha:"old",ci_rerun_sha:"old",conflict_update_head:"old",merge_sweep_head:"old",self_check_sha:"old",handoff_worktree_sha:"old",handoff_start_ref:"old",parked_reason:"token-hard-park",unpark_condition:"never: no ruling refills a unit past the hard token line",history:[{stage:"review-request-changes"},{stage:"pr-closed"}]},
   {id:"issue-901",pr:901,lane:"pr",branch:"agent/issue-901",stage:"supervisor-review",task:"open task",history:[{stage:"review-request-changes"}]},
