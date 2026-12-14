@@ -40,15 +40,16 @@ dispatch_incident_report_resume() { # worker-json source-report gate-reason → 
 }
 
 incident_report_pre_review() { # implement/repair worker-json report-name report-path [harvested-session-id] → start one report-only continuation when needed; rc 1 = one is now running; the row predates harvest, so a fresh run's id comes from the caller
-  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report
+  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report workdir pr_head
   w="$(jqf --arg sid "${4:-}" 'if (.session_id // "") == "" then .session_id=$sid else . end' <<<"$w")"; wtype="$(jqf -r '.type // empty' <<<"$w")"
+  workdir="$(jqf -r '.workdir // empty' <<<"$w")"; pr_head="$(jqf -r '.pr_head // empty' <<<"$w")"
   [[ "$wtype" == implement || "$wtype" == repair ]] || return 0
   [[ "$(jqf -r '.incident_report_resume // false' <<<"$w")" != true ]] || return 0
   unit="$(jqf -r '.unit // empty' <<<"$w")"
   incident_unit_json="$(harvest_unit_snapshot "$unit")"
   worker_report="$report_name"
-  report_name="$(incident_report_harvest_target "$unit" "$wtype" "$incident_unit_json" "$worker_report" "$report_path")"
-  reason="$(incident_report_reason "$incident_unit_json" "$SUP/$report_name")"
+  report_name="$(incident_report_harvest_target "$unit" "$wtype" "$incident_unit_json" "$worker_report" "$report_path" "$workdir" "$pr_head")"
+  reason="$(incident_report_reason "$incident_unit_json" "$SUP/$report_name" "$workdir" "$pr_head")"
   [[ -n "$reason" ]] || { [[ "$(jqf -r 'has("report_gate_fail")' <<<"$incident_unit_json")" == false ]] || set_unit "$unit" 'del(.report_gate_fail)'; return 0; }
   # The same gate reason twice in a row means another repair writes the same kind of report: stop instead of looping (4741).
   n=1; [[ "$(jqf -r '.report_gate_fail.reason // empty' <<<"$incident_unit_json")" != "$reason" ]] || n=$(( $(jqf -r '.report_gate_fail.n // 0' <<<"$incident_unit_json") + 1 ))
@@ -250,7 +251,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
       incident_unit_json="$(harvest_unit_snapshot "$unit")"
       incident_gate_reason="$(decision_log_gate_reason "$incident_unit_json" "$rep")"
       [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json" "$rep")"
-      [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep")"
+      [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
       if [[ -z "$incident_gate_reason" && -s "$rep" ]]; then
         set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")"
         say "report resume passed unit=$unit report=$report; sending to review"
@@ -275,7 +276,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
         incident_unit_json="$(harvest_unit_snapshot "$unit")"
         incident_gate_reason="$(decision_log_gate_reason "$incident_unit_json")"
         [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json")"
-        [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json")"
+        [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
         [[ -z "$incident_gate_reason" ]] || v=NOT_READY
         if [[ "$v" == NOT_READY ]]; then
           original_report="$report"
