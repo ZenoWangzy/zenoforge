@@ -1548,6 +1548,20 @@ echo '{"workers":[]}' > "$WORKERS"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 ! jq -e 'any(.workers[]; .unit=="pr-661")' "$WORKERS" >/dev/null || fail "one ruling is exactly one run"
 
+arbiter_round_owner_ruling_at_cap_is_one_dispatch() {
+  local unit
+  default_unit pr-666 666 '{}' '[{"stage":"supervisor-arbiter-round","result":"supervisor ruling: https://example.com/issues/666#issuecomment-1","at":"2026-10-27T01:00:00Z"}]' 4
+  unit="$(jq -c '.units[0]' "$UNITS")"
+  supervisor_arbiter_owner_ruling_pending "$unit" \
+    || fail "an arbiter-round owner ruling after the last run must be pending: $(jq -c '.units[0].history[-3:]' "$UNITS")"
+  SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
+  jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-666")' "$WORKERS" >/dev/null \
+    || fail "an arbiter-round owner ruling at the cap must dispatch one arbiter run: $(jq -c '.units[0]' "$UNITS")"
+  [[ "$(cap_default_stage pr-666)" == supervisor-review && "$(cap_default_history pr-666 supervisor-cap-default)" == 0 ]] \
+    || fail "an arbiter-round owner ruling must prevent the capped default: $(jq -c '.units[0]' "$UNITS")"
+}
+arbiter_round_owner_ruling_at_cap_is_one_dispatch
+
 # 普通 requeue（没有评论 id）不给额外仲裁。
 default_unit pr-665 665 '{}' '[{"stage":"supervisor-requeue","result":"plain requeue without an owner comment","at":"2026-10-27T01:00:00Z"}]' 4
 echo '{"workers":[]}' > "$WORKERS"
