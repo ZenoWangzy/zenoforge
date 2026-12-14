@@ -28,6 +28,24 @@ issue_unit_task() { echo '{"task":"fixture","body_blocked_by":[],"labels":[]}'; 
 intake_author_gate() { return 0; } # the author gate has its own test (intake-author.test.sh)
 fail() { echo "intake-wip.test.sh: $*" >&2; exit 1; }
 waiters() { jq -n --argjson n "$1" '{units:[range(0;$n) | {id:("waiter-"+tostring),stage:"implement-pending",footprint_wait_owner:"owner"}]} ' > "$UNITS"; }
+load_real_intake_footprints() {
+  unset -f footprint_waiters_revalidate scheduler_footprint active_footprint_conflict intake_footprint_snapshot intake_candidates issue_unit_task intake_author_gate intake_author_gate_steps
+  source "$script_dir/scheduler.d/lib-bridge.sh"
+  source "$script_dir/scheduler.d/footprint.sh"
+  source "$script_dir/scheduler.d/intake.sh"
+  source "$script_dir/scheduler.d/intake-author.sh"
+  intake_gh_read() { [[ "$1 $2" == 'api repos/{owner}/{repo}/issues/'* ]] || return 1; printf '%s\n' '{"author_association":"OWNER","user":{"login":"fixture-author"}}'; }
+}
+write_candidate_cache() {
+  local rows='' number issue row
+  for number in "$@"; do
+    issue="$(jq -cn --argjson n "$number" '{number:$n,title:("split child "+($n|tostring)),body:"Split child from parent #899",state:"OPEN",labels:[{name:"ready-for-agent"}],createdAt:"2026-12-14T00:00:00Z",updatedAt:"2026-12-14T00:00:00Z",subIssues:{totalCount:0,nodes:[]},subIssuesSummary:{total:0,completed:0},blockedBy:{nodes:[]}}')"
+    printf -v row '%s\tpr\tfixture\t["ready-for-agent"]\t%s\t2026-12-14T00:00:00Z\t0' "$number" "$(printf '%s' "$issue" | base64 -w0)"
+    [[ -z "$rows" ]] || rows+=$'\n'
+    rows+="$row"
+  done
+  jq -cn --arg rows "$rows" --argjson created_at "$(date +%s)" '{schema:4,created_at:$created_at,rows:$rows}' > "$A/intake-candidates.json"
+}
 waiters 16
 register_new_issues 0 true
 jq -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null || fail '16 footprint waiters blocked intake'
@@ -154,5 +172,100 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:example"]}'; }
   register_new_issues 0
   jq -e '(.units | length) == 32 and any(.units[]; .id=="issue-900") and all(.units[]; .id != "issue-901")' "$UNITS" >/dev/null || fail 'priority admission exceeded the total upstream ceiling'
+)
+(
+  unset -f footprint_waiters_revalidate
+  source "$script_dir/scheduler.d/footprint.sh"
+  jq -n '{units:[
+    {id:"owner",stage:"implement",footprint:["packages/split"],history:[]},
+    {id:"waiter",stage:"implement-pending",footprint:["packages/split/src/child.ts"],footprint_wait_owner:"owner",footprint_wait_since:"2026-12-14T00:00:00Z",history:[]}
+  ]}' > "$UNITS"
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  TICK_DISPATCH_PENDING_ACTIVE=true
+  TICK_FOOTPRINT_WAIT_CACHE_VALID=false
+  declare -A TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=()
+  declare -a TICK_FOOTPRINT_WAIT_IDS=()
+  units_update '.units |= map(if .id=="owner" then .stage="repair-pending" else . end)' || fail 'repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: could not move owner'
+  footprint_owner_transition owner implement repair-pending || fail 'repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: transition failed'
+  footprint_waiters_revalidate || fail 'repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: revalidation failed'
+  [[ "$TICK_FOOTPRINT_WAIT_CACHE_VALID" == true ]] \
+    || fail 'repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: queued owner bypassed the waiter snapshot cache'
+  jqf -e '.units[] | select(.id=="waiter") | .footprint_wait_owner=="owner"' "$UNITS" >/dev/null \
+    || fail 'repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: the live overlap lost its owner mark'
+  eligible="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
+  [[ "$eligible" == 1 ]] \
+    || fail "repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: expected 1 eligible unit, got $eligible"
+  printf '%s\n' 'repair_pending_owner_keeps_conflicting_waiter_out_of_upstream: pass'
+)
+(
+  load_real_intake_footprints
+  ZF_ISSUE_STATE_DIR="$AGENT_HOME/state"
+  mkdir -p "$ZF_ISSUE_STATE_DIR" "$ROOT/packages/split/src" "$ROOT/tools"
+  : > "$ROOT/tools/comment-baseline.txt"
+  for pair in '910:packages/split' '911:packages/split/src' '912:tools/comment-baseline.txt' '913:tools/comment-baseline.txt' '914:packages/split/src/second.ts'; do
+    number="${pair%%:*}"
+    path="${pair#*:}"
+    jq -cn --arg path "$path" '{expected_paths:[$path]}' > "$ZF_ISSUE_STATE_DIR/$number.json"
+  done
+  TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED=true
+  TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
+  jq '.teammate_pr_authors=[]' "$HAND_PRIORITY_STATE" > "$test_env_root/intake-priority.json"
+  HAND_PRIORITY_STATE="$test_env_root/intake-priority.json"
+  export HAND_PRIORITY_STATE
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  write_candidate_cache 910 911 912 913 914
+  jq -n '{units:[]}' > "$UNITS"
+  rm -f "$A/intake-full-tick-at"
+  register_new_issues 0 true
+  jqf -e '.units | length == 5
+    and any(.[]; .issue==911 and .footprint_wait_owner=="issue-910")
+    and any(.[]; .issue==914 and .footprint_wait_owner=="issue-911")
+    and any(.[]; .issue==913 and .footprint_wait_owner=="issue-912")' "$UNITS" >/dev/null \
+    || fail 'split_children_overlap_wait_outside_upstream: directory and shared-file conflicts were not held behind earlier candidates'
+  eligible="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
+  [[ "$eligible" == 2 ]] \
+    || fail "split_children_overlap_wait_outside_upstream: expected two startable units, got $eligible"
+  units_update '.units |= map(if .id=="issue-910" then .stage="review" else . end)' || fail 'split_children_overlap_wait_outside_upstream: could not release the first split child'
+  footprint_owner_transition issue-910 implement-pending review || fail 'split_children_overlap_wait_outside_upstream: first owner release failed'
+  footprint_waiters_revalidate || fail 'split_children_overlap_wait_outside_upstream: first release revalidation failed'
+  jqf -e '.units[] | select(.id=="issue-914") | .footprint_wait_owner=="issue-911"' "$UNITS" >/dev/null \
+    || fail 'split_children_overlap_wait_outside_upstream: third child did not remain behind the second after first release'
+  eligible="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
+  [[ "$eligible" == 3 ]] \
+    || fail "split_children_overlap_wait_outside_upstream: expected 3 startable units after first release, got $eligible"
+  units_update '.units |= map(if .id=="issue-911" then .stage="review" else . end)' || fail 'split_children_overlap_wait_outside_upstream: could not release the second split child'
+  footprint_owner_transition issue-911 implement-pending review || fail 'split_children_overlap_wait_outside_upstream: second owner release failed'
+  jqf -e '.units[] | select(.id=="issue-914") | (has("footprint_wait_owner") | not)' "$UNITS" >/dev/null \
+    || fail 'split_children_overlap_wait_outside_upstream: third child remained blocked after second release'
+  printf '%s\n' 'split_children_overlap_wait_outside_upstream: pass'
+)
+(
+  load_real_intake_footprints
+  ZF_ISSUE_STATE_DIR="$AGENT_HOME/state"
+  mkdir -p "$ZF_ISSUE_STATE_DIR" "$ROOT/packages/split/src"
+  jq '.teammate_pr_authors=[]' "$HAND_PRIORITY_STATE" > "$test_env_root/intake-priority.json"
+  HAND_PRIORITY_STATE="$test_env_root/intake-priority.json"
+  export HAND_PRIORITY_STATE
+  TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED=true
+  TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
+  TICK_DISPATCH_PENDING_ACTIVE=false
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":3,"max_ready":30,"ready_buffer":0,"refill_max":2}}'
+  write_candidate_cache 900
+  rm -f "$A/intake-full-tick-at"
+  jq -n '{units:[
+    {id:"issue-920",issue:920,stage:"repair-pending",task:"fixture task",footprint:["packages/split"],history:[]},
+    {id:"issue-921",issue:921,stage:"implement-pending",task:"fixture task",footprint:["packages/split/src/child.ts"],history:[]},
+    {id:"issue-922",issue:922,stage:"review",task:"fixture task",history:[]}
+  ]}' > "$UNITS"
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e '.units[] | select(.id=="issue-921") | .footprint_wait_owner=="issue-920"' "$UNITS" >/dev/null \
+    || fail 'legacy_unmarked_overlap_restored_before_upstream_cap: the existing overlap was not reconstructed'
+  jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+    || fail 'legacy_unmarked_overlap_restored_before_upstream_cap: intake remained held at max_upstream'
+  grep -Fq 'intake held: 3 units upstream (max_upstream 3)' "$LOG" \
+    && fail 'legacy_unmarked_overlap_restored_before_upstream_cap: the stale overlap still produced an upstream hold'
+  printf '%s\n' 'legacy_unmarked_overlap_restored_before_upstream_cap: pass'
 )
 echo 'intake-wip.test.sh: pass'
