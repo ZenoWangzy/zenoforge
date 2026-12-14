@@ -181,6 +181,7 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
       | "\(.number)\tpr\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
   done
 }
+declare -F footprint_waiters_revalidate >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/footprint.sh"
 source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
 
 intake_eligible_filter() { # Shared jq predicate for startable pending and eligible upstream units.

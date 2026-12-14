@@ -67,17 +67,17 @@ intake_footprint_waiters_reconcile() {
     stage="$(jqf -r '.stage' <<<"$row")" || return 1
     scope="$(jqf -c '.footprint // []' <<<"$row")" || return 1
     if [[ "$stage" == implement-pending || "$stage" == repair-pending ]]; then
-      comparison="$(jqf -cn --argjson prior "$prior" --argjson base "$base" '($prior | reverse) + $base')" || return 1
+      comparison="$(jqf -cn --argjson base "$base" '((input | reverse) + $base)' <<<"$prior")" || return 1
       conflict=''
       if [[ "$comparison" != '[]' && "$scope" != '[]' ]]; then
         if conflict="$(active_footprint_conflict "$scope" "$comparison" "$id")"; then compare_status=0; else compare_status=$?; fi
       else
-        compare_status=0
+        compare_status=2
       fi
       current_owner="$(jqf -r --arg id "$id" '[.units[] | select(.id==$id) | .footprint_wait_owner][0] // empty' "$UNITS")" || return 1
       current_since="$(jqf -r --arg id "$id" '[.units[] | select(.id==$id) | .footprint_wait_since][0] // empty' "$UNITS")" || return 1
       if (( compare_status != 0 )); then
-        [[ -z "$current_owner" ]] || say "footprint wait retained unit=$id owner=$current_owner compare_error=true"
+        [[ -z "$current_owner" ]] || say "footprint wait retained unit=$id owner=$current_owner compare_unavailable=true"
       elif [[ -n "$conflict" ]]; then
         if [[ "$current_owner" != "$conflict" || ! "$current_since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
           TICK_FOOTPRINT_WAIT_CACHE_VALID=false
@@ -90,6 +90,6 @@ intake_footprint_waiters_reconcile() {
         say "footprint wait cleared unit=$id stale_owner=$current_owner no_overlap=true"
       fi
     fi
-    prior="$(jqf -cn --argjson prior "$prior" --argjson row "$row" '$prior + [$row]')" || return 1
+    prior="$(jqf -cn --argjson row "$row" 'input + [$row]' <<<"$prior")" || return 1
   done < <(jqf -c '.[]' <<<"$rows")
 }
