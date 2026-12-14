@@ -785,9 +785,9 @@ release_adopt_untracked_awaiting_release() {
     <<<"$rows" >/dev/null 2>&1 || { say 'awaiting-release adoption issue list invalid'; return 0; }
   census_tmp="$A/awaiting-release-census.json.tmp.$BASHPID"
   census_at="$(date +%s)"
-  if jqf -cn --argjson created_at "$census_at" --argjson rows "$rows" \
-    '{schema:1,created_at:$created_at,complete:($rows | length < 1000),issues:[$rows[] | {number,state}]}' \
-    > "$census_tmp" && mv -f -- "$census_tmp" "$A/awaiting-release-census.json"; then
+  if jqf -c --argjson created_at "$census_at" \
+    '{schema:1,created_at:$created_at,complete:(length < 1000),issues:[.[] | {number,state}]}' \
+    <<<"$rows" > "$census_tmp" && mv -f -- "$census_tmp" "$A/awaiting-release-census.json"; then
     :
   else
     rm -f -- "$census_tmp"
