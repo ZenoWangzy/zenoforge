@@ -368,17 +368,20 @@ pr_open_retry_active() {
 }
 pr_open_retry() {
   local unit="$1" report dir="$WT_ROOT/wt-$1" PR_OPEN_HELD_SINCE PR_OPEN_RETRY_PID="$BASHPID" PR_OPEN_RETRY_START own_lock=false rc=0
-  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
+    if harvest_station_active; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi
+    own_lock=true
+  fi
   if ! jqf -e --arg id "$unit" 'any(.units[]; .id==$id and .stage=="implement" and .pr_open_held.report != null)' "$UNITS" >/dev/null \
     || jqf -e --arg id "$unit" 'any(.workers[]; .unit==$id and .harvested != true)' "$WORKERS" >/dev/null \
     || pr_open_retry_active "$unit"; then
-    [[ "$own_lock" != true ]] || release_scheduler_lock
+    if [[ "$own_lock" == true ]]; then if harvest_station_active; then hs_unlock; else release_scheduler_lock; fi; fi
     return 0
   fi
   report="$(unit_field "$unit" '.pr_open_held.report // empty')"
   PR_OPEN_HELD_SINCE="$(unit_field "$unit" '.pr_open_held.since // empty')"
   PR_OPEN_RETRY_START="$(coord_process_start_ticks "$PR_OPEN_RETRY_PID" 2>/dev/null || :)"
-  set_unit "$unit" ".pr_open_held.retry_pid=$PR_OPEN_RETRY_PID | .pr_open_held.retry_start=$(js "$PR_OPEN_RETRY_START")" || { [[ "$own_lock" != true ]] || release_scheduler_lock; return 1; }
+  set_unit "$unit" ".pr_open_held.retry_pid=$PR_OPEN_RETRY_PID | .pr_open_held.retry_start=$(js "$PR_OPEN_RETRY_START")" || { if [[ "$own_lock" == true ]]; then if harvest_station_active; then hs_unlock; else release_scheduler_lock; fi; fi; return 1; }
   local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
   local HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
   HARVEST_CAS_UNIT_SNAPSHOT="$(jqf -cS --arg id "$unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
@@ -391,11 +394,11 @@ pr_open_retry() {
   [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
   HARVEST_CAS_ACTIVE=false
   set_unit "$unit" "if .pr_open_held.retry_pid == $PR_OPEN_RETRY_PID and .pr_open_held.retry_start == $(js "$PR_OPEN_RETRY_START") then if .stage == \"implement\" or $HARVEST_CAS_STALE then del(.pr_open_held.retry_pid, .pr_open_held.retry_start) else del(.pr_open_held) end else . end" || rc=1
-  [[ "$own_lock" != true ]] || release_scheduler_lock
+  if [[ "$own_lock" == true ]]; then if harvest_station_active; then hs_unlock; else release_scheduler_lock; fi; fi
   return "$rc"
 }
 pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (supervisor-review, parked, or implement with an owed PR open); the census only, no GitHub API call
-  local id branch row pr draft sha labelled remote cands census_rows census_branch census_pr census_draft census_sha census_labelled
+  local id branch row pr draft sha labelled remote cands census_rows census_branch census_pr census_draft census_sha census_labelled rc
   local -A census_by_branch=()
   PR_ADOPT_HELD_CENSUS_USABLE=false
   cands="$(jqf -r '.units[] | select(.lane == "pr" and (.branch // "") != "" and ((.pr // "") == "") and (.stage == "supervisor-review" or .stage == "parked" or (.stage == "implement" and .pr_open_held != null))) | "\(.id)\t\(.branch)"' "$UNITS")" || return 0
@@ -436,8 +439,18 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
       say "pr-adopt skipped unit=$id PR#$pr: condition 2 failed (PR head ${sha:0:9} is not the branch head ${remote:0:9})"; continue
     fi
     # The .pr guard keeps the event at one per unit if the row changed since the read. Park fields (park_fields: parked_reason, unpark_condition), the cap-exhausted marks, the stale note and the owed-PR-open mark go.
-    set_unit "$id" "if (.pr // null) == null then ($(hist pr-adopted "adopted existing PR#$pr $sha") | .pr=$pr | .lane=\"pr\" | .stage=\"review-pending\" | del(.pr_open_held, .parked_reason, .unpark_condition, .cap_exhausted_mark, .cap_exhausted_by, .note)$([[ "$branch" =~ $GATED_BRANCH_RE ]] && printf ' | .gated=true')) else . end" \
-      && say "unit $id adopted existing PR#$pr on $branch -> review-pending"
+    if harvest_station_active; then
+      harvest_station_cas_begin "$id" || continue
+      jqf -e --arg branch "$branch" '(.lane == "pr" and .branch == $branch and (.pr // null) == null
+        and (.stage == "supervisor-review" or .stage == "parked" or (.stage == "implement" and .pr_open_held != null)))' \
+        <<<"$HARVEST_CAS_UNIT_SNAPSHOT" >/dev/null || { harvest_station_cas_end; continue; }
+    fi
+    if harvest_station_cas_update "$id" "if (.pr // null) == null then ($(hist pr-adopted "adopted existing PR#$pr $sha") | .pr=$pr | .lane=\"pr\" | .stage=\"review-pending\" | del(.pr_open_held, .parked_reason, .unpark_condition, .cap_exhausted_mark, .cap_exhausted_by, .note)$([[ "$branch" =~ $GATED_BRANCH_RE ]] && printf ' | .gated=true')) else . end"; then
+      say "unit $id adopted existing PR#$pr on $branch -> review-pending"
+    else
+      rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"
+    fi
+    harvest_station_cas_end
   done <<<"$cands"
 }
 pr_create_rest() { # branch base title body → SCHED_PR_NUM/OUT/RC; the GraphQL back-off does not cover the REST pulls endpoint (transport.sh classes an api call without graphql as rest)

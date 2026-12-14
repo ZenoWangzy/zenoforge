@@ -40,13 +40,7 @@ harvest_workers() {
   fi
 }
 coord_reconcile_systemd_real="$(declare -f coord_reconcile_systemd_workers)"
-for f in coord_reap_expired coord_reconcile_systemd_workers coord_reconcile_scheduler_workers self_check_harvest precheck_harvest recover_orphans; do
-  if [[ "$f" =~ ^(coord_reap_expired|self_check_harvest|precheck_harvest|recover_orphans)$ ]]; then
-    eval "$f() { echo $f >> \"\$calls\"; [[ \"\${SCHED_LOCK_HELD:-false}\" == true ]] || echo '$f ran without the ledger lock' >> \"\$calls\"; }"
-  else
-    eval "$f() { echo $f >> \"\$calls\"; [[ \"\${SCHED_LOCK_HELD:-false}\" != true ]] || echo '$f ran with the ledger lock' >> \"\$calls\"; }"
-  fi
-done
+self_check_harvest_real="$(declare -f self_check_harvest)"
 reset() { rm -rf "$SCHED_LOCK" "$HARVEST_STATION_LOCK" "$A/.harvest-station-epoch" "$A/.harvest-live-epoch" "$PAUSE_FILE"; : > "$calls"; : > "$LOG"; two_workers; }
 
 reset
@@ -55,8 +49,8 @@ harvest_station_tick
 grep -Fxq 'harvest local_only=false only=4101:pr-1' "$calls" && grep -Fxq 'harvest local_only=false only=4102:pr-2' "$calls" \
   || fail "each worker must be harvested on its own: $(cat "$calls")"
 ! grep -q 'ran with the ledger lock' "$calls" || fail "a slow step ran while the ledger lock was held: $(cat "$calls")"
-for f in coord_reap_expired coord_reconcile_systemd_workers coord_reconcile_scheduler_workers self_check_harvest precheck_harvest recover_orphans; do
-  grep -Fxq "$f" "$calls" || fail "follow-up $f did not run"
+for step in coord_reap coord_systemd coord_scheduler self_check_harvest precheck_harvest recover_orphans; do
+  grep -Fq "harvest-step name=$step " "$LOG" || fail "follow-up step $step did not run"
 done
 [[ "$(jq '[.workers[] | select(.harvested == true)] | length' "$WORKERS")" == 2 ]] || fail 'workers left unharvested'
 [[ ! -e "$SCHED_LOCK" && ! -e "$HARVEST_STATION_LOCK" ]] || fail 'a finished pass left a lock'
@@ -103,26 +97,61 @@ harvest_workers_stub="$(declare -f harvest_workers)"
 harvest_workers() { echo "harvest-started" >> "$selfcheck_ledger"; HARVEST_STATION_DEADLINE=$SECONDS; mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"; }
 harvest_station_tick
 eval "$harvest_workers_stub"; eval "$self_check_harvest_stub"
-[[ "$(head -n1 "$selfcheck_ledger")" == 'self-check ledger locked=true' ]] || fail "self_check_harvest did not run before harvest_workers: $(cat "$selfcheck_ledger")"
-grep -Fxq 'self-check ledger locked=true' "$selfcheck_ledger" || fail "a finished self-check did not reach the ledger when harvest_workers used the whole budget: $(cat "$selfcheck_ledger")"
+[[ "$(head -n1 "$selfcheck_ledger")" == 'self-check ledger locked=false' ]] || fail "self_check_harvest did not run unlocked before harvest_workers: $(cat "$selfcheck_ledger")"
+grep -Fxq 'self-check ledger locked=false' "$selfcheck_ledger" || fail "a finished self-check did not run unlocked when harvest_workers used the whole budget: $(cat "$selfcheck_ledger")"
 rm -rf "$SCHED_LOCK"
 
+reset
+eval "$self_check_harvest_real"
+self_check_output="$td/cas-self-check"; parse_started="$td/cas-parse-started"; parse_release="$td/cas-parse-release"
+echo '{"units":[{"id":"pr-1","stage":"implement","self_check_pid":9001,"self_check_output":"'"$self_check_output"'","self_check_start":"1","self_check_sha":"0123456789012345678901234567890123456789"}]}' > "$UNITS"
+echo '{"workers":[]}' > "$WORKERS"
+echo pass > "$self_check_output.result"
+SCHED_LOCK_HELD=false HARVEST_STATION_ACTIVE=true HARVEST_STATION_DEADLINE=$((SECONDS + 600))
+HS_LOCK_WAIT=0; HS_LOCK_HOLD=0; HS_HOLD_FROM=0
+HARVEST_CAS_ACTIVE=false; HARVEST_CAS_NO_WORKER=false; HARVEST_CAS_STALE=false; HARVEST_CAS_UNIT=""; HARVEST_CAS_PID=""
+cat() {
+  if [[ "${1:-}" == "$self_check_output.result" ]]; then
+    : > "$parse_started"
+    for _ in $(seq 100); do [[ -e "$parse_release" ]] && break; command sleep 0.01; done
+  fi
+  command cat "$@"
+}
+(
+  for _ in $(seq 100); do [[ -e "$parse_started" ]] && break; command sleep 0.01; done
+  [[ -e "$parse_started" ]] || exit 1
+  until acquire_scheduler_lock; do command sleep 0.01; done
+  jqf --arg output "$self_check_output.next" '.units[0].self_check_pid=9002 | .units[0].self_check_output=$output | .units[0].self_check_start="2"' "$UNITS" | write_state "$UNITS"
+  release_scheduler_lock
+  : > "$parse_release"
+) & self_check_writer=$!
+self_check_harvest
+wait "$self_check_writer" || fail 'the concurrent self-check writer did not finish'
+unset -f cat
+eval "$self_check_harvest_stub"
+HARVEST_STATION_ACTIVE=false
+[[ "$(jqf -r '.units[0].self_check_pid' "$UNITS")" == 9002 ]] || fail 'a stale self-check result cleared the new self-check pid'
+[[ "$(jqf -r '.units[0].self_check_output' "$UNITS")" == "$self_check_output.next" ]] || fail 'a stale self-check result replaced the new output path'
+[[ "$(jqf -r '.units[0].self_check_status // "missing"' "$UNITS")" == missing ]] || fail 'a stale self-check result committed its verdict'
+
+reset
 harvest_workers_saved="$(declare -f harvest_workers)"
 harvest_workers() {
   printf '%s\n' 'harvest bound spent' >> "$calls"
+  printf '%s\n' 'harvest bound spent' >> "$LOG"
   HARVEST_STATION_DEADLINE=$SECONDS
   mkdir "$SCHED_LOCK"
   printf '%s\n' "$$" > "$SCHED_LOCK/pid"
 }
 harvest_station_tick
 eval "$harvest_workers_saved"
-grep -Fxq 'precheck_harvest' "$calls" || fail "precheck_harvest did not run after the harvest bound: $(cat "$calls")"
-grep -Fxq 'recover_orphans' "$calls" || fail "recover_orphans did not run after the harvest bound: $(cat "$calls")"
-! grep -q 'ran without the ledger lock' "$calls" || fail "a local follow-up ran without the ledger lock: $(cat "$calls")"
-[[ "$(awk '$0 == "precheck_harvest" { print NR; exit }' "$calls")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$calls")" ]] \
-  || fail "precheck_harvest ran after the harvest bound: $(cat "$calls")"
-[[ "$(awk '$0 == "recover_orphans" { print NR; exit }' "$calls")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$calls")" ]] \
-  || fail "recover_orphans ran after the harvest bound: $(cat "$calls")"
+grep -Fq 'harvest-step name=precheck_harvest ' "$LOG" || fail "precheck_harvest did not run after the harvest bound: $(cat "$LOG")"
+grep -Fq 'harvest-step name=recover_orphans ' "$LOG" || fail "recover_orphans did not run after the harvest bound: $(cat "$LOG")"
+! grep -q 'ran with the ledger lock' "$calls" || fail "a slow follow-up ran with the ledger lock: $(cat "$calls")"
+[[ "$(awk '/harvest-step name=precheck_harvest / { print NR; exit }' "$LOG")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$LOG")" ]] \
+  || fail "precheck_harvest ran after the harvest bound: $(cat "$LOG")"
+[[ "$(awk '/harvest-step name=recover_orphans / { print NR; exit }' "$LOG")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$LOG")" ]] \
+  || fail "recover_orphans ran after the harvest bound: $(cat "$LOG")"
 
 reset
 harvest_workers_real="$(declare -f harvest_workers)"
@@ -263,15 +292,15 @@ harvest_workers_saved="$(declare -f harvest_workers)"
 harvest_workers() {
   if [[ -e "$SCHED_LOCK" ]]; then echo held > "$slow_lock"; else echo free > "$slow_lock"; fi
   : > "$slow_started"
-  for _ in $(seq 50); do [[ -e "$slow_changed" ]] && break; command sleep 0.05; done
+  while [[ ! -e "$slow_changed" ]]; do kill -0 "$writer" 2>/dev/null || break; command sleep 0.05; done
   if [[ -e "$slow_changed" ]]; then : > "$changed_during"; printf '%s\n' "$(unit_field pr-1 .note)" > "$td/snapshot-note"; fi
   set_unit pr-1 '.stage="supervisor-review"' || :
 }
+station_pid=$BASHPID
 (
   SCHED_LOCK_HELD=false HARVEST_STATION_ACTIVE=false
   unset HARVEST_CAS_ACTIVE HARVEST_CAS_UNIT HARVEST_CAS_EXPECTED HARVEST_CAS_STALE
-  for _ in $(seq 100); do [[ -e "$slow_started" ]] && break; command sleep 0.01; done
-  [[ -e "$slow_started" ]] || exit 2
+  while [[ ! -e "$slow_started" ]]; do kill -0 "$station_pid" 2>/dev/null || exit 2; command sleep 0.01; done
   until acquire_scheduler_lock; do command sleep 0.05; done
   jqf --arg id pr-1 '.units |= map(if .id==$id then .stage="ready-to-merge" | .note="concurrent" else . end)' "$UNITS" | write_state "$UNITS"
   release_scheduler_lock

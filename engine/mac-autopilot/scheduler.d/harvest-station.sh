@@ -2,6 +2,12 @@ harvest_station_fresh() {
   local at; at="$(cat "$A/.harvest-station-epoch" 2>/dev/null)"
   [[ "$at" =~ ^[0-9]+$ ]] && (( $(date +%s) - at < ${AUTOPI_HARVEST_STATION_FRESH_SECONDS:-600} ))
 }
+harvest_station_active() {
+  [[ -v HARVEST_STATION_ACTIVE && "$HARVEST_STATION_ACTIVE" == true ]]
+}
+harvest_station_clock() {
+  printf '%s\n' "$SECONDS"
+}
 hs_lock() {
   local t0=$SECONDS
   until acquire_scheduler_lock; do
@@ -45,9 +51,39 @@ harvest_unit_cas_advance() {
 }
 harvest_worker_cas_advance() {
   [[ "${HARVEST_CAS_ACTIVE:-false}" == true ]] || return 0
+  [[ "$HARVEST_CAS_NO_WORKER" != true ]] || return 0
   HARVEST_CAS_WORKER_EXPECTED="$(jqf -cS --argjson pid "$HARVEST_CAS_PID" --arg unit "$HARVEST_CAS_UNIT" \
     '[.workers[] | select(.pid==$pid and .unit==$unit)][0] // null' "$WORKERS")" \
     || { HARVEST_CAS_STALE=true; return 1; }
+}
+harvest_station_cas_begin() {
+  local id="$1" snapshot
+  harvest_station_active || return 0
+  hs_lock || return 1
+  snapshot="$(jqf -cS --arg id "$id" '[.units[] | select(.id==$id)][0] // null' "$UNITS")" || { hs_unlock; return 1; }
+  hs_unlock
+  [[ "$snapshot" != null ]] || return 1
+  HARVEST_CAS_NO_WORKER=true
+  HARVEST_CAS_PID=""
+  HARVEST_CAS_UNIT="$id"
+  HARVEST_CAS_WORKER_EXPECTED=null
+  HARVEST_CAS_UNIT_SNAPSHOT="$snapshot"
+  HARVEST_CAS_EXPECTED="$snapshot"
+  HARVEST_CAS_STALE=false
+  HARVEST_CAS_ACTIVE=true
+}
+harvest_station_cas_end() {
+  harvest_station_active || return 0
+  HARVEST_CAS_ACTIVE=false
+  HARVEST_CAS_NO_WORKER=false
+}
+harvest_station_cas_update() {
+  local rc=0
+  set_unit "$@" || rc=$?
+  if harvest_station_active; then
+    if [[ "$HARVEST_CAS_ACTIVE" == true && "$HARVEST_CAS_STALE" == true ]]; then return 2; fi
+  fi
+  return "$rc"
 }
 workers_update() {
   local own_lock=false rc=0 tmp=""
@@ -78,6 +114,23 @@ coord_reconcile_scheduler_worker_locked() {
     renew) coord_renew "$key" "$owner" || say "claim renewal lost unit=$(jqf -r '.unit' <<<"$worker")" ;;
   esac
 }
+coord_reconcile_scheduler_worker_remote() {
+  local worker="$1" action="$2" key owner current expected rc=0
+  key="$(jqf -r '.claim_key // empty' <<<"$worker")"
+  owner="$(jqf -r '.claim_owner // empty' <<<"$worker")"
+  current="$(jqf -cS --arg key "$key" --arg owner "$owner" '[.workers[] | select(.claim_key==$key and .claim_owner==$owner)][0] // null' "$WORKERS")" || return 3
+  expected="$(jqf -cS . <<<"$worker")" || return 3
+  [[ "$current" == "$expected" ]] || return 0
+  case "$action" in
+    release)
+      coord_release "$key" "$owner" >/dev/null 2>&1 || rc=$?
+      (( rc > 1 )) || RECONCILE_SETTLED+=("$owner")
+      ;;
+    renew)
+      coord_renew "$key" "$owner" || say "claim renewal lost unit=$(jqf -r '.unit' <<<"$worker")"
+      ;;
+  esac
+}
 coord_mark_settled_claims() {
   (( ${#RECONCILE_SETTLED[@]} )) || return 0
   workers_update --argjson owners "$(printf '%s\n' "${RECONCILE_SETTLED[@]}" | jq -Rsc 'split("\n")[:-1]')" \
@@ -91,15 +144,19 @@ harvest_unit_snapshot() {
   fi
 }
 hs_timed() {
-  local name="$1" t0=$SECONDS g0 rc=0 cpu_before=""; shift
+  local name="$1" t0 g0 rc=0 cpu_before="" lock_at_start="$SCHED_LOCK_HELD" elapsed lock_us_before="$LOCK_HOLD_US"; shift
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
+  t0="$(harvest_station_clock "$name" start)"
   phase_mark "$name"
   g0="$(tick_gh_calls_count)"
   "$@" || rc=$?
+  elapsed=$(($(harvest_station_clock "$name" end) - t0))
+  local ledger_lock_us=$((LOCK_HOLD_US - lock_us_before))
   cpu_snapshot || :
   if [[ "$cpu_before" =~ ^[0-9]+$ && "$CPU_SAMPLE_MS" =~ ^[0-9]+$ ]] && (( CPU_SAMPLE_MS >= cpu_before && ${HS_CPU[$name]:-0} >= 0 )); then HS_CPU[$name]=$(( ${HS_CPU[$name]:-0} + CPU_SAMPLE_MS - cpu_before )); else HS_CPU[$name]=-1; fi
-  HS_SECS[$name]=$(( ${HS_SECS[$name]:-0} + SECONDS - t0 ))
+  HS_SECS[$name]=$(( ${HS_SECS[$name]:-0} + elapsed ))
   HS_GH[$name]=$(( ${HS_GH[$name]:-0} + $(tick_gh_calls_count) - g0 ))
+  say "harvest-step name=$name secs=$elapsed lock_at_start=$lock_at_start ledger_lock_us=$ledger_lock_us"
   return "$rc"
 }
 hs_unharvested() {
@@ -121,10 +178,10 @@ harvest_station_pass() {
   phase_mark harvest_workers
   hs_lock || { HS_DEFERRED=$((HS_DEFERRED + 1)); return 0; }
   workers_snapshot="$(jqf -c '[.workers[] | select(.harvested != true)]' "$WORKERS" 2>/dev/null || echo '[]')"
+  hs_unlock
   hs_timed precheck_harvest precheck_harvest || :
   hs_timed recover_orphans recover_orphans || :
   if (( HARVEST_STATION_DEADLINE - SECONDS < 60 )); then say "self-check skipped: station budget left $(( HARVEST_STATION_DEADLINE - SECONDS ))s"; else SELF_CHECK_BOUNDED_YIELD=true hs_timed self_check_harvest self_check_harvest || :; fi
-  hs_unlock
   while IFS= read -r key; do
     if (( HS_WORKERS >= HS_BATCH_SIZE )); then HS_DEFERRED=$((HS_DEFERRED + 1)); break; fi
     HS_WORKERS=$((HS_WORKERS + 1))
@@ -154,17 +211,16 @@ harvest_station_pass() {
     hs_unlock
   done < <(hs_candidates "$live_due" "$workers_snapshot")
   phase_mark coord_reap
-  hs_lock || return 0
   hs_timed coord_reap coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-  hs_unlock
   hs_timed coord_systemd coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
   hs_timed coord_scheduler coord_reconcile_scheduler_workers || say "scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
 }
 harvest_station_tick() {
   local SCHED_STATION=true old limit batch_size gh_calls rest_used name CPU_DELTA phases="" HARVEST_STATION_DEADLINE=0 GH_ETAG_DIR="$A/.gh-etag-harvest" HS_BATCH_SIZE=16
+  local LOCK_HOLD_US=0
   local HS_LOCK_WAIT=0 HS_LOCK_HOLD=0 HS_HOLD_FROM=0 HS_WORKERS=0 HS_HARVESTED=0 HS_DEFERRED=0
   local HARVEST_STATION_ACTIVE=true HARVEST_CAS_ACTIVE=false HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="" HARVEST_CAS_PID=""
-  local HARVEST_CAS_EXPECTED=null HARVEST_CAS_WORKER_EXPECTED=null HARVEST_CAS_UNIT_SNAPSHOT=null
+  local HARVEST_CAS_EXPECTED=null HARVEST_CAS_WORKER_EXPECTED=null HARVEST_CAS_UNIT_SNAPSHOT=null HARVEST_CAS_NO_WORKER=false
   local -A HS_SECS=() HS_GH=() HS_CPU=()
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   if ! mkdir "$HARVEST_STATION_LOCK" 2>/dev/null; then

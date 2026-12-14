@@ -345,7 +345,7 @@ self_check_failure_class() { # log → short class of the first failure line
   esac
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""; }
+  harvest_station_cas_update "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""; }
 self_check_report_red() {
   grep -aEq '^(acceptance-criteria coverage|incident report|decision-log|how/why) check failed:' "$1" 2>/dev/null
 }
@@ -425,25 +425,32 @@ self_check_before_review_recover_red() {
   return 3
 }
 self_check_harvest() {
-  local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update route_rc
+  local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update route_rc rc
   while IFS=$'\t' read -r id pid out start; do
     scheduler_lock_yield_between_units || return 1
-    [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true \
-      || ( "$(unit_field "$id" '.self_check_pid // empty')" == "$pid" \
-        && "$(unit_field "$id" '.self_check_output // empty')" == "$out" \
-        && "$(unit_field "$id" '.self_check_start // empty')" == "$start" ) ]] || continue
+    if harvest_station_active; then
+      harvest_station_cas_begin "$id" || continue
+      if [[ "$(jqf -r '.self_check_pid // empty' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")" != "$pid" \
+        || "$(jqf -r '.self_check_output // empty' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")" != "$out" \
+        || "$(jqf -r '.self_check_start // empty' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")" != "$start" ]]; then harvest_station_cas_end; continue; fi
+    elif [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true \
+      && ( "$(unit_field "$id" '.self_check_pid // empty')" != "$pid" \
+        || "$(unit_field "$id" '.self_check_output // empty')" != "$out" \
+        || "$(unit_field "$id" '.self_check_start // empty')" != "$start" ) ]]; then continue
+    fi
     if [[ ! -s "$out.result" ]]; then
-      if kill -0 "$pid" 2>/dev/null && { [[ -z "$start" || "$(pid_start "$pid")" == "$start" ]]; }; then continue; fi
+      if kill -0 "$pid" 2>/dev/null && { [[ -z "$start" || "$(pid_start "$pid")" == "$start" ]]; }; then harvest_station_cas_end; continue; fi
       # Gate died (reboot, SIGKILL) before any verdict: the check never failed, so run it again.
       say "self-check interrupted without a result unit=$id: rerun"
-      set_unit "$id" "$(hist self-check-interrupted "$out") | del(.self_check_pid, .self_check_start, .self_check_sha, .self_check_status)"
+      harvest_station_cas_update "$id" "$(hist self-check-interrupted "$out") | del(.self_check_pid, .self_check_start, .self_check_sha, .self_check_status)" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
+      harvest_station_cas_end
       continue
     fi
     status="$(cat "$out.result")"; reason_update=""
-    if [[ "$status" == defer ]]; then sha="$(unit_field "$id" '.self_check_sha // empty')"; defer_rc="$(cat "$out.result.rc" 2>/dev/null || true)"; if [[ "$defer_rc" == 125 ]] && (( $(self_check_deferred_count "$id" "$sha") >= 3 )); then status=red; reason_update=" | .history[-1].reason=$(js "self-check retry limit reached after 3 rc 125 deferrals for sha=$sha")"; printf 'self-check retry limit reached after 3 rc 125 deferrals for sha=%s\n' "$sha" >> "$out"; say "self-check red unit=$id: self-check retry limit reached after 3 rc 125 deferrals for sha=$sha"; else defer_rc_update=""; [[ "$defer_rc" != 125 ]] || defer_rc_update=' | .history[-1].defer_rc=125'; [[ "$defer_rc" != 75 ]] || defer_rc_update=' | .history[-1].defer_rc=75'; say "self-check deferred unit=$id: rc=$defer_rc; rerun next tick"; set_unit "$id" "$(hist self-check-deferred "$out") | .history[-1].sha=$(js "$sha")$defer_rc_update | del(.self_check_pid, .self_check_start, .self_check_sha, .self_check_status)"; continue; fi
+    if [[ "$status" == defer ]]; then sha="$(unit_field "$id" '.self_check_sha // empty')"; defer_rc="$(cat "$out.result.rc" 2>/dev/null || true)"; if [[ "$defer_rc" == 125 ]] && (( $(self_check_deferred_count "$id" "$sha") >= 3 )); then status=red; reason_update=" | .history[-1].reason=$(js "self-check retry limit reached after 3 rc 125 deferrals for sha=$sha")"; printf 'self-check retry limit reached after 3 rc 125 deferrals for sha=%s\n' "$sha" >> "$out"; say "self-check red unit=$id: self-check retry limit reached after 3 rc 125 deferrals for sha=$sha"; else defer_rc_update=""; [[ "$defer_rc" != 125 ]] || defer_rc_update=' | .history[-1].defer_rc=125'; [[ "$defer_rc" != 75 ]] || defer_rc_update=' | .history[-1].defer_rc=75'; say "self-check deferred unit=$id: rc=$defer_rc; rerun next tick"; harvest_station_cas_update "$id" "$(hist self-check-deferred "$out") | .history[-1].sha=$(js "$sha")$defer_rc_update | del(.self_check_pid, .self_check_start, .self_check_sha, .self_check_status)" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }; harvest_station_cas_end; continue; fi
     fi
     if [[ "$status" == conflict ]]; then
-      set_unit "$id" 'del(.self_check_pid, .self_check_start) | .self_check_status="conflict"'
+      harvest_station_cas_update "$id" 'del(.self_check_pid, .self_check_start) | .self_check_status="conflict"' || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
       [[ "$(unit_field "$id" '.lane // empty')" == pr && "$(unit_field "$id" '.pr // empty')" =~ ^[1-9][0-9]*$ ]] && declare -F merge_conflict_to_repair >/dev/null && merge_conflict_to_repair "$id" "$(unit_field "$id" '.pr // empty')" "self-check: conflicts with main" "Rebase this PR branch onto origin/main, resolve conflicts preserving both sides, run only static checks, and publish with git push --force-with-lease origin HEAD:<branch>; PR CI runs the tests and provides the receipt." "$(unit_field "$id" '.self_check_sha // empty')"; continue
     fi
     verification_update=""
@@ -453,9 +460,11 @@ self_check_harvest() {
     [[ "$status" != red || -n "$reason_update" ]] || reason_update=" | .history[-1].reason=$(js "$(self_check_failure_class "$out")")"
     checked_head="$(cat "$out.head" 2>/dev/null || true)"
     [[ "$checked_head" =~ $SHA_RE ]] || checked_head="$(unit_field "$id" '.self_check_sha // empty')"
-    set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"; [[ "$status" != red ]] || self_check_log_judge_failures "$out"
-    [[ "$status" == red ]] || continue
+    harvest_station_cas_update "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
+    [[ "$status" != red ]] || self_check_log_judge_failures "$out"
+    if [[ "$status" != red ]]; then harvest_station_cas_end; continue; fi
     if [[ "$(unit_field "$id" '.self_check_return_stage // empty')" == review-pending || "$(unit_field "$id" '.self_check_return_stage // empty')" == rereview-pending ]]; then
+      harvest_station_cas_end
       route_rc=0
       self_check_before_review_recover_red "$id" "$out" || route_rc=$?
       if (( route_rc != 2 && route_rc != 3 && route_rc != 4 )); then say "self-check before-review red route failed unit=$id rc=$route_rc"; fi
@@ -463,9 +472,15 @@ self_check_harvest() {
     fi
     fixes="$(unit_field "$id" '.self_check_fixes // 0')"
     sid="$(unit_field "$id" '.session_ids.repair')"; model="$(unit_field "$id" .implement_model)"
-    if (( fixes < 2 )) && [[ "$sid" =~ $SESSION_RE && -n "$model" && "$model" != claude-* ]]; then set_unit "$id" '.self_fix_pending=true'
-    else self_check_red_to_repair "$id" "$out"; say "self-check red unit=$id: routed to repair (fixes=$fixes, original session=${sid:-unavailable})"; fi
+    if (( fixes < 2 )) && [[ "$sid" =~ $SESSION_RE && -n "$model" && "$model" != claude-* ]]; then
+      harvest_station_cas_update "$id" '.self_fix_pending=true' || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
+    else
+      self_check_red_to_repair "$id" "$out" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
+      say "self-check red unit=$id: routed to repair (fixes=$fixes, original session=${sid:-unavailable})"
+    fi
+    harvest_station_cas_end
   done < <(jqf -r '.units[] | select(.self_check_pid!=null) | [.id,.self_check_pid,.self_check_output,(.self_check_start // "")] | @tsv' "$UNITS")
+  harvest_station_cas_end
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it

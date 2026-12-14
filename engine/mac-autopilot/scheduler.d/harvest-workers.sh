@@ -623,8 +623,8 @@ recover_orphans_helper_inputs() {
     "$census_state"
 }
 recover_orphans() {
-  local id st held rc=0 rows helper_inputs helper_cache helper_tmp
-  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; recover_orphans || rc=$?; release_scheduler_lock; return "$rc"; fi
+  local id st held rc=0 rows helper_inputs helper_cache helper_tmp current_stage update
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]] && ! harvest_station_active; then acquire_scheduler_lock_wait || return 1; recover_orphans || rc=$?; release_scheduler_lock; return "$rc"; fi
   recover_orphans_workers_load
   helper_cache="$A/.recover-orphans-helpers"
   helper_inputs="$(recover_orphans_helper_inputs)"
@@ -644,20 +644,29 @@ recover_orphans() {
   while read -r id st held; do
     [[ -z "$id" ]] && continue
     scheduler_lock_yield_between_units || return 1
-    [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true || "$(unit_field "$id" '.stage // empty')" == "$st" ]] || continue
+    if harvest_station_active; then
+      harvest_station_cas_begin "$id" || continue
+      current_stage="$(jqf -r '.stage // empty' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")"
+      [[ "$current_stage" == "$st" ]] || { harvest_station_cas_end; continue; }
+      held="$(jqf -r 'if .pr_open_held.report then "held" else "-" end' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")"
+    elif [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true && "$(unit_field "$id" '.stage // empty')" != "$st" ]]; then continue
+    fi
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then recover_orphans_workers_refresh; fi
     if [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]]; then
       if [[ "$st" == implement && "$held" == held ]]; then
+        harvest_station_cas_end
         if [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" != true ]]; then pr_open_retry "$id" || return 1; recover_orphans_workers_refresh; fi
         continue
       fi
       if [[ "$(unit_field "$id" '.self_fix_active // false')" == true ]]; then
-        set_unit "$id" '.self_fix_active=false | .self_fix_pending=false | .stage=.self_check_return_stage'
+        update='.self_fix_active=false | .self_fix_pending=false | .stage=.self_check_return_stage'
       else
-        set_unit "$id" ".stage=\"${st}-pending\""
+        update=".stage=\"${st}-pending\""
       fi
+      harvest_station_cas_update "$id" "$update" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
       say "orphan-recover unit=$id ${st} -> ${st}-pending"
     fi
+    harvest_station_cas_end
   done <<<"$rows"
   scheduler_lock_yield_between_units || return 1
 }
@@ -733,6 +742,26 @@ harvest_worker_in_grace() {
   [[ "$after" =~ ^[0-9]+$ ]] && (( after > NOW_EPOCH ))
 }
 
+coord_expiry_with_ledger_lock() {
+  local own_lock=false rc=0
+  if [[ "$SCHED_LOCK_HELD" != true ]]; then
+    acquire_scheduler_lock || return 1
+    own_lock=true
+  fi
+  "$@" || rc=$?
+  if [[ "$own_lock" == true ]]; then release_scheduler_lock || rc=1; fi
+  return "$rc"
+}
+coord_expiry_commit() {
+  local owner="$1" unit="$2" type="$3" update_worker="$4"
+  if [[ "$update_worker" == true ]]; then
+    workers_update --arg owner "$owner" '(.workers[] |= (if .claim_owner==$owner and .harvested!=true then .lease_expired=true else . end))' || return 1
+  fi
+  if [[ "$type" == implement || "$type" == repair ]]; then
+    [[ -n "$unit" ]] || return 1
+    [[ -z "$(unit_field "$unit" .id)" ]] || set_unit "$unit" '.footprint=[]' || return 1
+  fi
+}
 coord_on_expire() { # claim JSON; called under that ticket's claim lock
   local claim="$1" owner unit type worker pid expected_start current_start pgid
   [[ "$(jqf -r '.owner_kind // empty' <<<"$claim")" == scheduler-worker ]] || return 0
@@ -748,7 +777,7 @@ coord_on_expire() { # claim JSON; called under that ticket's claim lock
         return 1
       fi
       if [[ "$(jqf -r '.no_output_check_after // 0' <<<"$worker")" == 0 ]]; then
-        workers_update --arg owner "$owner" --argjson after "$((NOW_EPOCH + 300))" \
+        coord_expiry_with_ledger_lock workers_update --arg owner "$owner" --argjson after "$((NOW_EPOCH + 300))" \
           '(.workers[] | select(.claim_owner==$owner and .harvested != true) | .no_output_check_after)=$after' || return 1
         say "claim expiry awaiting worker recheck owner=$owner pid=$pid; retaining claim"
         return 1
@@ -793,13 +822,10 @@ coord_on_expire() { # claim JSON; called under that ticket's claim lock
     say "claim expiry lacks worker start identity owner=$owner pid=$pid; retaining claim"
     return 1
   fi
-  if [[ -n "$worker" ]]; then
-    workers_update --arg owner "$owner" '(.workers[] |= (if .claim_owner==$owner and .harvested!=true then .lease_expired=true else . end))' || return 1
-  fi
+  local update_worker=false
+  [[ -z "$worker" ]] || update_worker=true
+  coord_expiry_with_ledger_lock coord_expiry_commit "$owner" "$unit" "$type" "$update_worker" || return 1
   if [[ "$type" == implement || "$type" == repair ]]; then
-    [[ -n "$unit" ]] || return 1
-    # An archived unit has no footprint left to clear; its expired claim must still be freed.
-    [[ -z "$(unit_field "$unit" .id)" ]] || set_unit "$unit" '.footprint=[]' || return 1
     TICK_ACTIVE_FOOTPRINTS_VALID=false
     unset 'TICK_FOOTPRINT_CACHE[$unit]' 'TICK_CHECK_SCOPE_SOURCE[$unit]' 'TICK_CHECK_SCOPE[$unit]'
   fi
@@ -810,7 +836,11 @@ coord_on_expire() { # claim JSON; called under that ticket's claim lock
 coord_reconcile_scheduler_workers() { # snapshot workers; check processes unlocked; mutate claims under a short ledger lock
   local worker key owner unit pid harvested expired workers_snapshot unknown=0 rc; RECONCILE_SETTLED=()
   SCHEDULER_LOCK_YIELDED=false
-  workers_snapshot="$(coord_with_scheduler_lock jqf -c '.workers[] | select(.claim_key and .claim_owner and .claim_released != true and (.harvested == true or .lease_expired != true))' "$WORKERS")" || return 1
+  if coord_remote_enabled; then
+    coord_remote_scheduler_call coord_scheduler coord_reconcile_scheduler_workers_snapshot || return 1
+  else
+    coord_with_scheduler_lock coord_reconcile_scheduler_workers_snapshot || return 1
+  fi
   while IFS= read -r worker; do
     key="$(jqf -r '.claim_key // empty' <<<"$worker")"
     owner="$(jqf -r '.claim_owner // empty' <<<"$worker")"
@@ -828,16 +858,27 @@ coord_reconcile_scheduler_workers() { # snapshot workers; check processes unlock
     harvested="$(jqf -r '.harvested // false' <<<"$worker")"
     expired="$(jqf -r '.lease_expired // false' <<<"$worker")"
     if [[ "$harvested" == true ]]; then
-      coord_with_scheduler_lock coord_reconcile_scheduler_worker_locked "$worker" release || { rc=$?; (( rc == 3 )) && { unknown=1; say "claim reconciliation deferred unit=$unit"; }; }
+      if coord_remote_enabled; then
+        coord_remote_scheduler_call coord_scheduler coord_reconcile_scheduler_worker_remote "$worker" release || { rc=$?; (( rc == 3 )) && { unknown=1; say "claim reconciliation deferred unit=$unit"; }; }
+      else
+        coord_with_scheduler_lock coord_reconcile_scheduler_worker_locked "$worker" release || { rc=$?; (( rc == 3 )) && { unknown=1; say "claim reconciliation deferred unit=$unit"; }; }
+      fi
     elif [[ "$expired" != true ]]; then
       pid="$(jqf -r '.pid // empty' <<<"$worker")"
       if [[ "$pid" =~ ^[0-9]+$ ]] && { harvest_worker_alive "$worker" || harvest_worker_in_grace "$worker"; }; then
-        coord_with_scheduler_lock coord_reconcile_scheduler_worker_locked "$worker" renew || { rc=$?; (( rc == 3 )) && { unknown=1; say "claim reconciliation deferred unit=$unit"; }; }
+        if coord_remote_enabled; then
+          coord_remote_scheduler_call coord_scheduler coord_reconcile_scheduler_worker_remote "$worker" renew || { rc=$?; (( rc == 3 )) && { unknown=1; say "claim reconciliation deferred unit=$unit"; }; }
+        else
+          coord_with_scheduler_lock coord_reconcile_scheduler_worker_locked "$worker" renew || { rc=$?; (( rc == 3 )) && { unknown=1; say "claim reconciliation deferred unit=$unit"; }; }
+        fi
       fi
     fi
   done <<<"$workers_snapshot"; coord_mark_settled_claims || :
   scheduler_lock_yield_between_units || return 1
   (( unknown == 0 ))
+}
+coord_reconcile_scheduler_workers_snapshot() {
+  workers_snapshot="$(jqf -c '.workers[] | select(.claim_key and .claim_owner and .claim_released != true and (.harvested == true or .lease_expired != true))' "$WORKERS")"
 }
 source "$(dirname -- "${BASH_SOURCE[0]}")/stuck-workers.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/harvest-collect.sh"

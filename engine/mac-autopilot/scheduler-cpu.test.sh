@@ -40,7 +40,7 @@ grep -Eq 'dispatch detail steps refill=true work=[0-9]+\.[0-9]{3}s/1/cpu=([1-9][
 
 source "$here/scheduler.d/harvest-station.sh"
 declare -A HS_SECS=() HS_GH=() HS_CPU=()
-hs_timed work busy
+SCHED_LOCK_HELD=false LOCK_HOLD_US=0 hs_timed work busy
 (( HS_CPU[work] > 0 )) || { echo 'harvest phase has no CPU time' >&2; exit 1; }
 
 PYTHONPATH="$here" python3 - "$A" <<'PY'
