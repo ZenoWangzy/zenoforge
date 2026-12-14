@@ -11,6 +11,16 @@ incident_report_resume_prompt() { # gate reason source report destination report
   printf '%s\n' 'Existing report:' "$body"
 }
 
+report_self_check_resume_filter() {
+  local marker
+  marker="$(jqf -r 'if has("self_check_report_fix") then if (.self_check_report_fix|type)=="boolean" then .self_check_report_fix else "invalid" end else "missing" end' <<<"$1" 2>/dev/null || printf invalid)"
+  case "$marker" in
+    true) printf ' | .self_fix_active=false | .self_fix_pending=false | .self_check_status=null' ;;
+    false|missing) ;;
+    *) printf ' | .self_fix_active=false | .self_fix_pending=false | .self_check_status=null | .stage="repair-pending" | .repair_hint="invalid report self-check marker; full repair required"' ;;
+  esac
+}
+
 dispatch_incident_report_resume() { # worker-json source-report gate-reason → start one report-only continuation when its existing Codex session is resumable
   local w="$1" source_report="$2" reason="$3" unit provider model effort workdir session_id sha pr_head safe_id output_report output_log prompt context unit_json pending_stage hard route_provider service_tier
   unit="$(jqf -r '.unit // empty' <<<"$w")"
@@ -253,12 +263,12 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
       [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json" "$rep")"
       [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
       if [[ -z "$incident_gate_reason" && -s "$rep" ]]; then
-        set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "report resume passed unit=$unit report=$report; sending to review"
       else
         [[ -n "$incident_gate_reason" ]] || incident_gate_reason='resumed session did not produce a report'
         [[ -n "$report_resume_source" ]] && set_unit "$unit" ".implementation_report=$(js "$report_resume_source")"
-        set_unit "$unit" ".stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "report resume failed unit=$unit reason=$incident_gate_reason; sending to review with the existing report"
       fi
       harvest_scope_stop "$w"
@@ -507,7 +517,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
           esac
         }
         [[ -n "$report_resume_source" ]] && set_unit "$unit" ".implementation_report=$(js "$report_resume_source")"
-        set_unit "$unit" ".stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "incident report resume produced no report unit=$unit; sending to review with the existing report"
         harvest_scope_stop "$w"
         workers_update --argjson accounting "$accounting" --arg finished "$STAMP" \

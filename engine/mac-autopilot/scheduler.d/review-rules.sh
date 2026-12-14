@@ -174,16 +174,16 @@ acceptance_criteria_coverage_check() {
 self_check_report_fingerprint() {
   local name path hash
   name="$(jqf -r '.implementation_report // .report // empty' <<<"$1")"
-  [[ -n "$name" ]] || return 0
+  [[ -n "$name" ]] || { printf 'missing'; return 0; }
   path="$SUP/$name"; [[ "$name" != /* ]] || path="$name"
-  [[ -f "$path" ]] || return 0
+  [[ -f "$path" ]] || { printf 'missing'; return 0; }
   hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$path" 2>/dev/null)" || hash=unreadable
   printf '%s' "$hash"
 }
 acceptance_criteria_coverage_repair_prompt() {
   local report
   report="$(jqf -r '.implementation_report // .report // empty' <<<"$1")"
-  printf '\nAcceptance-criteria coverage failed: update ## acceptance-criteria coverage in the original report %s, quote each issue criterion, and cite an existing production call site as file:line; keep the repair note in %s.' \
+  printf '\nAcceptance-criteria coverage failed: return a complete replacement of the original report %s with ## acceptance-criteria coverage updated, quote each issue criterion, and cite an existing production call site as file:line. The scheduler saves your final response to %s.' \
     "$SUP/${report:-$2}" "$SUP/$2"
 }
 incident_report_merge_adopted() { # unit-report fix-note fix-note-path → atomically writes the fix note and original unit report section beside the unit report; prints its name
