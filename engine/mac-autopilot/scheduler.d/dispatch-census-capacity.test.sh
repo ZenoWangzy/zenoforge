@@ -569,7 +569,9 @@ same_b='self-check failed at 77be0e3a: 15 tests, 3 failed (core/budget)'
 head_one=2222222222222222222222222222222222222222
 tick_pr_head() { printf '%s\n' "$head_one"; }
 stop_loss_case issue-4911 "$(red_history "$same_a" "$same_b")" '' implement-pending '{}'
-[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4911)" == closed ]] || fail "a repeated failure was not recut (calls=$stop_loss_calls stage=$(case_stage issue-4911))"
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4911)" == blocked-external \
+    && "$(jq -r '.units[] | select(.id == "issue-4911") | .size_recut_pending // false' "$UNITS")" == true ]] \
+  || fail "a repeated failure recut did not stay open while child tickets are pending (calls=$stop_loss_calls stage=$(case_stage issue-4911))"
 [[ "$(case_events issue-4911)" == *supervisor-budget-recut,supervisor-cap-default ]] || fail "recut and cap-default events missing: $(case_events issue-4911)"
 [[ "$(case_events issue-4911)" != *supervisor-escalated* && "$(case_events issue-4911)" != *supervisor-review* ]] || fail "a repeated failure reached the arbiter: $(case_events issue-4911)"
 jq -e '.units[0].history[-1].result | contains("stop-loss same failure")' "$UNITS" >/dev/null || fail "the cap-default event does not name the stop-loss same failure"
@@ -788,7 +790,10 @@ unit="$(jq -cn --argjson history "$history" '{id:"issue-4952",stage:"repair-pend
 [[ "$(ticket_budget_reason "$unit")" == 'merge-conflict rounds 3 of 3' ]] || fail 'alternating conflict/test-red rounds did not hit the conflict bound'
 [[ "$(stop_loss_same_failure "$unit")" == 'merge-conflict rounds 3 of 3' ]] || fail 'the conflict bound did not enter the stop-loss route'
 stop_loss_case issue-4952 "$history" '' repair-pending '{}'
-[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4952)" == closed ]] || fail "the alternating failure loop was not stopped at its bound (calls=$stop_loss_calls stage=$(case_stage issue-4952))"
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4952)" == blocked-external \
+    && "$(jq -r '.units[] | select(.id == "issue-4952") | .size_recut_pending // false' "$UNITS")" == true \
+    && "$(case_events issue-4952)" == *supervisor-budget-recut* ]] \
+  || fail "the alternating failure loop did not stop at its bound while keeping its recut unit open (calls=$stop_loss_calls stage=$(case_stage issue-4952))"
 history="$(alternating_failure_history ci-test-red 5)"
 unit="$(jq -cn --argjson history "$history" '{id:"issue-4953",stage:"repair-pending",history:$history}')"
 [[ "$(ticket_budget_reason "$unit")" == 'test-red rounds 3 of 3' ]] || fail 'the test-red bound was not counted separately'
