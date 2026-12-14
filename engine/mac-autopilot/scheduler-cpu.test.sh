@@ -13,6 +13,31 @@ say() { printf '%s\n' "$*" >> "$A/scheduler.log"; }
 busy() { local i; for ((i=0; i<300000; i++)); do :; done; }
 busy_child() { bash -c 'for ((i=0; i<300000; i++)); do :; done'; }
 
+station_cpu_exit_case() {
+  local argument="$1" expected_mode="$2" line count
+  : > "$A/scheduler.log"
+  (
+    SCHEDULER_STATION_CPU_MODE="$(scheduler_station_cpu_mode "$argument")"
+    scheduler_station_cpu_capture
+    SCHEDULER_STATION_CPU_LOGGED=false
+    SCHEDULER_TICK_CANARY_COMPLETE=false
+    scheduler_station_cpu_finish
+  )
+  line="$(grep -F 'station-cpu ' "$A/scheduler.log" || true)"
+  count="$(grep -cF 'station-cpu ' "$A/scheduler.log" || true)"
+  [[ "$count" == 1 ]] || { echo "expected one station CPU row for $argument, found $count" >&2; return 1; }
+  [[ "$line" =~ station-cpu\ mode=${expected_mode}\ secs=[0-9]+\ cpu=[0-9]+\.[0-9]{3}$ ]] \
+    || { echo "unexpected station CPU row for $argument: $line" >&2; return 1; }
+}
+
+station_cpu_exit_logs_selected_mode() {
+  station_cpu_exit_case --refill refill || return 1
+  station_cpu_exit_case --ci-admission ci-admission || return 1
+  printf '%s\n' 'station_cpu_exit_logs_selected_mode: pass'
+}
+
+station_cpu_exit_logs_selected_mode
+
 TICK_PHASE_DETAILS="" TICK_PHASES=""
 phase busy
 phase busy_child
