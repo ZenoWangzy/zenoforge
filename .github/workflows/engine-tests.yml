@@ -245,7 +245,7 @@ jobs:
       - name: Initialize shard failure list
         env:
           SHARD: ${{ matrix.shard }}
-        run: : > "engine-test-failures-${SHARD}.txt"
+        run: ': > "engine-test-failures-${SHARD}.txt"'
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -46,6 +46,7 @@ test('the main schedule selects eight shards and skips a SHA with the latest ful
   assert.match(workflow, /github\.event_name == 'schedule' && needs\.select\.outputs\.skip_suites == 'true'/);
   assert.match(workflow, /full_suite: \$\{\{ github\.event_name == 'schedule' && steps\.schedule_check\.outputs\.full_suite \|\| steps\.select\.outputs\.full_suite \}\}/);
   assert.match(workflow, /skip_suites: \$\{\{ github\.event_name == 'schedule' && steps\.schedule_check\.outputs\.skip_suites \|\| steps\.batch_squash_check\.outputs\.skip_suites \}\}/);
+  assert.match(workflow, /run: ': > "engine-test-failures-\$\{SHARD\}\.txt"'/);
   assert.match(workflow, /node engine\/main-ci-full-suite\.mjs --schedule-plan/);
   assert.match(workflow, /EVENT_NAME.*schedule/);
   assert.match(workflow, /schedule_check\.outputs\.skip_suites/);
