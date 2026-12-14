@@ -165,7 +165,7 @@ stop_loss_environment_fix_named() {
 stop_loss_environment_hold() {
   local id="$1" from="$2" unit="$3" class="$4" pr head failed_sha condition engine_pin engine_pin_patch
   [[ "$from" != supervisor-review && "$from" != parked ]] || from=repair-pending
-  engine_pin="$(bash "$ENGINE_ROOT/engine/engine-pin.sh" current 2>/dev/null || true)"
+  engine_pin="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" current 2>/dev/null || true)"
   [[ "$engine_pin" =~ $SHA_RE ]] || engine_pin=""
   if [[ -n "$engine_pin" ]]; then engine_pin_patch=" | .stop_loss_environment_pin=$(js "$engine_pin")"
   else engine_pin_patch=' | del(.stop_loss_environment_pin)'; fi
@@ -180,7 +180,7 @@ stop_loss_environment_hold() {
 
 stop_loss_environment_pin_change_reason() {
   local unit="$1" engine_pin="${2:-}" stored_pin
-  if [[ -z "$engine_pin" ]]; then engine_pin="$(bash "$ENGINE_ROOT/engine/engine-pin.sh" current 2>/dev/null || true)"; fi
+  if [[ -z "$engine_pin" ]]; then engine_pin="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" current 2>/dev/null || true)"; fi
   [[ "$engine_pin" =~ $SHA_RE ]] || return 1
   stored_pin="$(jqf -r '.stop_loss_environment_pin // empty' <<<"$unit")" || return 1
   [[ "$stored_pin" == "$engine_pin" ]] && return 1
@@ -270,7 +270,7 @@ stop_loss_pr_heads_collect() {
 stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed or the main red the unit waited on turned green
   local id from head red_sha pr park_epoch park_main cur resolved why timed parked_prs unit environment_class environment_pin breaker_head env_pin breaker_evidence_patch stored_environment_pin
   local -A pr_heads=()
-  environment_pin="$(bash "$ENGINE_ROOT/engine/engine-pin.sh" current 2>/dev/null || true)"
+  environment_pin="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" current 2>/dev/null || true)"
   [[ "$environment_pin" =~ $SHA_RE ]] || environment_pin=""
   parked_prs="$(jqf -r '.units[] | select(.stage == "parked" and .stop_loss_park_head != null and ((.pr // "") | tostring | test("^[0-9]+$"))) | .pr' "$UNITS" | sort -u | tr '\n' ' ')"
   if [[ -n "$parked_prs" ]]; then slow_call_yield stop_loss_unpark_sweep stop_loss_pr_heads_collect $parked_prs || return 1; fi
