@@ -239,8 +239,9 @@ ticket_admission_cases() {
   if luna_waiter_has_room "$slots" "$normal" normal 0 2>>"$log"; then fail 'ordinary waiter passed a live hotfix ticket'; fi
   [[ "${LUNA_WAIT_AHEAD:-}" == "${hotfix##*/}" && "$box_calls" == 0 ]] || fail "hotfix ticket did not block before capacity check: ahead=${LUNA_WAIT_AHEAD:-} calls=$box_calls"
   if luna_waiter_has_room "$slots" "$normal" normal 0 2>>"$log"; then fail 'ordinary waiter passed a live hotfix ticket on a later poll'; fi
-  [[ "$(wc -l < "$log")" == 1 ]] || fail "ticket yield was not logged exactly once within a minute: $(tail -n 4 "$log")"
+  [[ "$(grep -Fc 'capacity gate yield waiter=' "$log")" == 1 ]] || fail "ticket yield was not logged exactly once within a minute: $(tail -n 4 "$log")"
   grep -Fq "waiter=${normal##*/} ahead=${hotfix##*/}" "$log" || fail 'ticket yield log omitted waiter keys'
+  grep -Fq 'capacity gate queued BOX_ROOM_WHY=fifo' "$log" || fail 'ticket yield omitted the FIFO wait reason'
 
   rm -rf -- "$slots"; mkdir -p "$slots"
   sleep 30 & ticket_pid=$!
