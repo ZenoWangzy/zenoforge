@@ -389,6 +389,10 @@ def main():
         except OSError:
             pass
         head = f'backup: {bk}\nselected: {len(sel)} of {len(paths)} notes\nworker: rc={rc} backend={backend or "unknown"}' + (' queue/work min={}/{}'.format(*t) if (t := worker_times(f'memcheck-{stamp}')) else '') + (f' note={tail!r}' if tail else '')
+        if rc == 75:
+            log('skipped', 'all', tail)
+            flush(head)
+            return 0
         if rc != 0:
             log('skipped', 'all', 'worker failed, nothing applied')
             flush(head)

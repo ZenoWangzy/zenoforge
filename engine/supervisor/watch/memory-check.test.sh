@@ -184,6 +184,7 @@ cat > "$stub" <<'S'
 key=$1; cwd=$2; n="$cwd/notes/p1"
 [[ -f $3 ]] || exit 2
 [[ ${STUB_RC:-0} != hang ]] || { echo $$ > "$HANG_PID"; exec sleep 60; }   # a worker stuck at its gate
+[[ ${STUB_RC:-0} != 75 ]] || { printf '%s\n' 'worker: queued at the capacity gate for 1800s: no backend process started (codex.pid absent; see gate-wait)' >&2; exit 75; }
 [[ ${STUB_RC:-0} == 0 ]] || { rm -f "$n/tok.md"; exit "$STUB_RC"; }
 sed -i 's#~/.old/bin/tool#~/.new/bin/tool#' "$n/tok.md"                      # small token fix: applied
 rm -f "$n/a2a-product.md" "$n/quoteonly.md" "$n/gone.md"                    # first two refused, last deleted
@@ -228,6 +229,14 @@ free_luna_rc=0; run_hold_worker "$fx/free-luna-state" "$fx/free-luna-calls" "$fx
 rm -f "$hold_home/zcode-exhausted-until"
 mkdir -p "$state/backups"; touch "$state/backups/memory-20200101T000000Z.tar.gz" "$state/backups/memory-20200102T000000Z.tar.gz"
 mkdir "$fx/before"; cp "$mem"/*.md "$fx/before/"
+
+queued_rc=0
+MC_STATE="$fx/queue-state" STUB_RC=75 WORKER_SCRATCH_ROOT="$fx/queue-workers" python3 "$mc" > "$fx/queued.out" 2>&1 || queued_rc=$?
+[[ $queued_rc == 0 ]] || fail "capacity-gate skip must exit successfully: rc=$queued_rc output=$(cat "$fx/queued.out")"
+queue_log=$(cat "$fx/queue-state"/????-??-??.md)
+grep -qF 'worker: rc=75 backend=unknown' <<<"$queue_log" || fail "capacity-gate skip must flush the run head: $queue_log"
+grep -qF 'skipped: `all` — worker: queued at the capacity gate for 1800s: no backend process started (codex.pid absent; see gate-wait)' <<<"$queue_log" || fail "capacity-gate skip must log the worker note: $queue_log"
+[[ ! -e "$fx/queue-workers" ]] || fail "capacity-gate skip started a backend"
 
 # worker failure: nothing applied, nonzero rc
 STUB_RC=1 python3 "$mc" && fail "failed worker must give nonzero rc"
