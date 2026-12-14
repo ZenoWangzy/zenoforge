@@ -300,8 +300,8 @@ gh_commit_check_runs_invalidate() {
   gh_key_cache_invalidate "check-runs:$repo:$sha"
   gh_key_cache_invalidate "check-runs-pending:$repo:$sha"
   [[ -z "${GH_TICK_CACHE_DIR:-}" ]] || rm -f -- "$GH_TICK_CACHE_DIR/check-runs-$sha.json"
-  if declare -p TICK_PR_CHECK_RUNS >/dev/null 2>&1; then unset "TICK_PR_CHECK_RUNS[$sha]"; fi
-  if declare -p CI_MAIN_RED_CHECKS_CACHE >/dev/null 2>&1; then unset "CI_MAIN_RED_CHECKS_CACHE[$sha]"; fi
+  if declare -p TICK_PR_CHECK_RUNS >/dev/null 2>&1; then unset 'TICK_PR_CHECK_RUNS[$sha]'; fi
+  if declare -p CI_MAIN_RED_CHECKS_CACHE >/dev/null 2>&1; then unset 'CI_MAIN_RED_CHECKS_CACHE[$sha]'; fi
 }
 
 gh_key_cache_invalidate() {

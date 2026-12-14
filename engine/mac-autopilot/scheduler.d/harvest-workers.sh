@@ -561,19 +561,83 @@ harvest_worker_alive() { # worker JSON; group survives its leader, and zombies c
 # ---------- 1b. 孤儿自愈：worker stage 无未收割 worker 记录时回对应 pending ----------
 # 只看记录、不看进程：worker 在 harvest_workers 判活之后、本阶段之前退出（中间隔几十秒），按进程判会再派一个，
 # 下一拍又收割原报告，同一单元两条评审/修复链并行（pr-2350 01:30、热修 pr-3588 02:44）。死了未收割的记录交给下一拍收割。
+recover_orphans_file_stamp() {
+  stat -c '%d:%i:%y:%s' -- "$1" 2>/dev/null || printf 'missing'
+}
+recover_orphans_reports_stamp() {
+  find "$SUP" -maxdepth 1 -type f -printf '%D:%i:%T@:%C@:%s:%f\n' 2>/dev/null | LC_ALL=C sort | cksum
+}
+recover_orphans_workers_load() {
+  local worker_units worker_unit
+  declare -gA RECOVER_ORPHANS_ACTIVE_WORKERS=()
+  RECOVER_ORPHANS_WORKER_STAMP="$(recover_orphans_file_stamp "$WORKERS")"
+  RECOVER_ORPHANS_WORKER_UNITS_VALID=true
+  RECOVER_ORPHANS_WORKERS_LOADED=true
+  if worker_units="$(jqf -r '.workers[] | select(.harvested != true and (.unit | type) == "string") | .unit' "$WORKERS" 2>/dev/null)"; then
+    while IFS= read -r worker_unit; do [[ -z "$worker_unit" ]] || RECOVER_ORPHANS_ACTIVE_WORKERS["$worker_unit"]=1; done <<<"$worker_units"
+  else
+    RECOVER_ORPHANS_WORKER_UNITS_VALID=false
+  fi
+}
+recover_orphans_workers_refresh() {
+  local current_worker_stamp
+  current_worker_stamp="$(recover_orphans_file_stamp "$WORKERS")"
+  [[ "$current_worker_stamp" == "${RECOVER_ORPHANS_WORKER_STAMP:-}" ]] || recover_orphans_workers_load
+}
+recover_orphans_helper_inputs() {
+  local census="$A/.tick-prs-census.json" epoch='' census_state=missing now
+  if [[ -r "$census" ]]; then
+    IFS= read -r epoch < "$census" || epoch=''
+    if [[ "$epoch" =~ ^[0-9]+$ ]]; then
+      now="$(date +%s)"
+      if (( now - epoch < 60 )); then census_state=fresh; else census_state=stale; fi
+    else
+      census_state=invalid
+    fi
+  fi
+  printf '%s\n' \
+    "$(recover_orphans_file_stamp "$UNITS")" \
+    "$(recover_orphans_file_stamp "$WORKERS")" \
+    "$(recover_orphans_file_stamp "$SUP")" \
+    "$(recover_orphans_reports_stamp)" \
+    "$(recover_orphans_file_stamp "$A/.tick-prs-census.json")" \
+    "$(recover_orphans_file_stamp "$A/config.json")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/harvest-workers.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/size-admission.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/tick-census.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/review-rules.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/ci-status.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/orphan-prs.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.sh")" \
+    "$census_state"
+}
 recover_orphans() {
-  local id st held rc=0
+  local id st held rc=0 rows helper_inputs helper_cache helper_tmp
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; recover_orphans || rc=$?; release_scheduler_lock; return "$rc"; fi
-  pr_adopt_held_units || return 1 # a unit whose branch already has its PR in the census goes to review at any of these stages, before the orphan sweep below
-  report_gate_stale_recover # row 972: once per unit, back through the gate on its last delivered fix note
+  recover_orphans_workers_load
+  helper_cache="$A/.recover-orphans-helpers"
+  helper_inputs="$(recover_orphans_helper_inputs)"
+  PR_ADOPT_HELD_EXTERNAL_INPUT=false
+  PR_ADOPT_HELD_CENSUS_USABLE=false
+  if [[ "$helper_inputs" != "$(cat "$helper_cache" 2>/dev/null || true)" || "${RECOVER_ORPHANS_HELPERS_UNCACHEABLE:-false}" == true ]]; then
+    pr_adopt_held_units || return 1
+    report_gate_stale_recover
+    if [[ "${RECOVER_ORPHANS_HELPERS_UNCACHEABLE:-false}" != true && "$PR_ADOPT_HELD_EXTERNAL_INPUT" != true && "$PR_ADOPT_HELD_CENSUS_USABLE" == true ]]; then
+      helper_tmp="$(mktemp "$helper_cache.XXXXXX" 2>/dev/null || true)"
+      if [[ -n "$helper_tmp" ]]; then
+        if printf '%s\n' "$helper_inputs" > "$helper_tmp" && mv -f -- "$helper_tmp" "$helper_cache"; then :; else rm -f -- "$helper_tmp"; fi
+      fi
+    fi
+  fi
+  rows="$(jqf -r '.units[] | select(.stage=="review" or .stage=="rereview" or .stage=="repair" or .stage=="implement") | "\(.id) \(.stage) \(if .pr_open_held.report then "held" else "-" end)"' "$UNITS" 2>/dev/null)" || rows=''
   while read -r id st held; do
     [[ -z "$id" ]] && continue
     scheduler_lock_yield_between_units || return 1
     [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true || "$(unit_field "$id" '.stage // empty')" == "$st" ]] || continue
-    if [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]]; then
+    if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then recover_orphans_workers_refresh; fi
+    if [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]]; then
       if [[ "$st" == implement && "$held" == held ]]; then
-        # The implement worker finished and its branch is pushed: only the PR open is owed. A new worker would write the change again (4-6 min, 1-3 M tokens).
-        [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" == true ]] || pr_open_retry "$id" || return 1
+        if [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" != true ]]; then pr_open_retry "$id" || return 1; recover_orphans_workers_refresh; fi
         continue
       fi
       if [[ "$(unit_field "$id" '.self_fix_active // false')" == true ]]; then
@@ -583,7 +647,7 @@ recover_orphans() {
       fi
       say "orphan-recover unit=$id ${st} -> ${st}-pending"
     fi
-  done < <(jqf -r '.units[] | select(.stage=="review" or .stage=="rereview" or .stage=="repair" or .stage=="implement") | "\(.id) \(.stage) \(if .pr_open_held.report then "held" else "-" end)"' "$UNITS")
+  done <<<"$rows"
   scheduler_lock_yield_between_units || return 1
 }
 
@@ -726,7 +790,7 @@ coord_on_expire() { # claim JSON; called under that ticket's claim lock
     # An archived unit has no footprint left to clear; its expired claim must still be freed.
     [[ -z "$(unit_field "$unit" .id)" ]] || set_unit "$unit" '.footprint=[]' || return 1
     TICK_ACTIVE_FOOTPRINTS_VALID=false
-    unset "TICK_FOOTPRINT_CACHE[$unit]" "TICK_CHECK_SCOPE_SOURCE[$unit]" "TICK_CHECK_SCOPE[$unit]"
+    unset 'TICK_FOOTPRINT_CACHE[$unit]' 'TICK_CHECK_SCOPE_SOURCE[$unit]' 'TICK_CHECK_SCOPE[$unit]'
   fi
   LIVE_WORKER_CACHE_UNTIL=0
   say "claim expired unit=$unit type=$type footprint=$([[ "$type" == implement || "$type" == repair ]] && echo released || echo none)"

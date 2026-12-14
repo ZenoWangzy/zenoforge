@@ -22,6 +22,10 @@ scorecard() {
   jq -n --arg at "$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)" --arg r "$2" --arg m "$3" \
     '{generated_at:$at,metrics:[{id:"delivery.revert_rate_30d_pct",status:$r},{id:"flow.main_red_hours",status:$m}]}' > "$A/node-health.json"
 }
+scorecard_merge() {
+  jq -n --arg at "$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)" --arg merge_status "$3" --arg acceptance_status "$4" --argjson value "$2" \
+    '{generated_at:$at,metrics:[{id:"delivery.merge_revert_rate_30d_pct",value:(if $merge_status == "NO-DATA" then null else $value end),status:$merge_status},{id:"delivery.revert_rate_30d_pct",value:(if $acceptance_status == "NO-DATA" then null else 12 end),status:$acceptance_status},{id:"flow.main_red_hours",status:"OK"}]}' > "$A/node-health.json"
+}
 # expect <label> <want log lines so far>: one tick of the read, which must leave the cap alone
 expect() {
   IMPLEMENT_CAP=8
@@ -29,6 +33,17 @@ expect() {
   [[ "$IMPLEMENT_CAP" == 8 ]] || fail "$1: cap changed to $IMPLEMENT_CAP"
   [[ "$(grep -c 'reliability breach' "$LOG" || true)" == "$2" ]] || fail "$1: want $2 log lines"
 }
+
+scorecard_merge "$NOW_EPOCH" 12 UNHEALTHY NO-DATA; expect 'merge revert breach with acceptance NO-DATA' 1
+grep -Fq 'breached=["delivery.merge_revert_rate_30d_pct"]' "$LOG" || fail 'breach line does not name the merge-based metric'
+rm -f "$A/reliability-breach.json"; : > "$LOG"
+scorecard_merge "$NOW_EPOCH" 4 OK NO-DATA; expect 'healthy merge revert metric logs nothing' 0
+rm -f "$A/reliability-breach.json"; : > "$LOG"
+scorecard_merge "$NOW_EPOCH" 12 NO-DATA UNHEALTHY; expect 'present NO-DATA merge metric does not fall back' 0
+rm -f "$A/reliability-breach.json"; : > "$LOG"
+scorecard "$NOW_EPOCH" UNHEALTHY OK; expect 'missing merge metric falls back to acceptance key' 1
+grep -Fq 'breached=["delivery.revert_rate_30d_pct"]' "$LOG" || fail 'fallback breach does not name the acceptance-based metric'
+rm -f "$A/reliability-breach.json" "$A/node-health.json"; : > "$LOG"
 
 expect 'no scorecard' 0
 scorecard "$NOW_EPOCH" OK OK;                     expect 'healthy' 0

@@ -128,6 +128,11 @@ cat > "$test_env_root/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == api && "${2:-}" == repos/*/pulls\?state=open* ]]; then jq -c "${@: -1}" "$NODE_HEALTH_PRS"; exit 0; fi
+if [[ "${1:-}" == issue && "${2:-}" == list && "$*" == *"--state closed"* ]]; then printf '[]\n'; exit 0; fi
+if [[ "${1:-}" == api && "${2:-}" == graphql && "$*" == *"search(query"* ]]; then
+  printf '%s\n' '{"data":{"search":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}'
+  exit 0
+fi
 echo "unexpected fake gh call: $*" >&2
 exit 43
 GH

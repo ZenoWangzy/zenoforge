@@ -14,6 +14,7 @@ fixture_root="$tmp/repo"
 mkdir -p "$fixture_root/engine/mac-autopilot" "$fixture_root/engine/night"
 export MAC_AUTOPILOT_ROOT="$fixture_root"
 trap 'rm -rf "$tmp" "$test_env_root"' EXIT
+python3 "$script_dir/advisor-batch-scan.test.py"
 
 cat > "$bin/ps" <<'SH'
 #!/usr/bin/env bash
@@ -154,6 +155,52 @@ if grep -q 'invalid JSON text' "$tmp/a.stderr"; then
   echo 'bell-scan-cost.test.sh: jq --argjson received invalid text' >&2; exit 1
 fi
 echo 'ok - pending capped, resolution applied in one pass, bell.log rotated'
+
+autopi_c="$tmp/autopi-c"
+mkdir -p "$autopi_c/alerts" "$AGENT_HOME/logs"
+find "$AGENT_HOME/logs" -maxdepth 1 -type f -name 'advisor-batch-*.result.json' -delete
+printf '%s\n' '{"bell":{"enabled":true},"incident":{"file_min_severity":"off"}}' > "$autopi_c/config.json"
+printf 'window.DASH={};\n' > "$autopi_c/dashboard.data.js"
+printf '[%s] tick done units=0 live=0 secs=1\n' "$fresh_tick" > "$autopi_c/scheduler.log"
+printf '%s\n' '{"units":[]}' > "$autopi_c/units.json"
+printf '%s\n' '{"workers":[]}' > "$autopi_c/workers.json"
+jq -n '{monitor_initialized:true,scheduler_lines:1,alert_mtimes:{},merge_events:{},signatures:{},pending:[]}' > "$autopi_c/bell-state.json"
+python3 - "$AGENT_HOME/logs" <<'PY'
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+directory = Path(sys.argv[1])
+now = datetime.now(timezone.utc)
+for index in range(24):
+    recorded = (now - timedelta(minutes=index + 1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    result = {'recorded_at': recorded, 'outcome': 'completed', 'exit_code': 0, 'job_id': f'job-{index}'}
+    (directory / f'advisor-batch-cost-{index}.result.json').write_text(json.dumps(result), encoding='utf-8')
+PY
+real_jq="$(command -v jq)"
+cat > "$bin/jq" <<'SH'
+#!/usr/bin/env bash
+for argument in "$@"; do
+  case "$argument" in *advisor-batch-*.result.json) printf '%s\n' "$argument" >> "$BELL_SCAN_COST_RESULT_READS" ;; esac
+done
+exec "$BELL_REAL_JQ" "$@"
+SH
+chmod +x "$bin/jq"
+export BELL_REAL_JQ="$real_jq" BELL_SCAN_COST_RESULT_READS="$tmp/result-reads.log"
+: > "$BELL_SCAN_COST_RESULT_READS"
+BELL_AUTOPI_DIR="$autopi_c" BELL_SUPERVISOR_DIR="$tmp/supervisor-c" bash "$bell" >/dev/null 2>&1
+: > "$BELL_SCAN_COST_RESULT_READS"
+BELL_AUTOPI_DIR="$autopi_c" BELL_SUPERVISOR_DIR="$tmp/supervisor-c" bash "$bell" >/dev/null 2>&1
+result_reads="$(wc -l < "$BELL_SCAN_COST_RESULT_READS" | awk '{print $1}')"
+(( result_reads == 0 )) || {
+  echo "bell-scan-cost.test.sh: unchanged pass reopened $result_reads advisor result files" >&2; exit 1
+}
+echo 'ok - unchanged advisor results are reused'
+cache="$AGENT_HOME/.advisor-batch-scan-cache.json"
+rm -f "$cache"
+BELL_AUTOPI_DIR="$autopi_c" BELL_SUPERVISOR_DIR="$tmp/supervisor-c" bash "$bell" --check-only >/dev/null 2>&1
+[[ ! -e "$cache" ]] || { echo 'bell-scan-cost.test.sh: check-only advisor scan wrote its cache file' >&2; exit 1; }
+echo 'ok - check-only advisor scan leaves its cache unchanged'
 
 # --- Scenario B: empty-but-successful ci_protection output must not reach --argjson ---
 autopi_b="$tmp/autopi-b"

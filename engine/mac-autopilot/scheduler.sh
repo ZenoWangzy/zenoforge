@@ -312,7 +312,8 @@ worker_death_summary() { # death-json → compact text for history and superviso
 }
 
 handle_worker_death() { # worker-json unit type log-path → diagnose and route a no-report worker exit
-  local w="$1" unit="$2" wtype="$3" lg="$4" death death_summary death_sig death_class death_tail worker_provider no_output
+  local w="$1" unit="$2" wtype="$3" lg="$4" death death_summary death_sig death_class death_tail worker_provider no_output worker_key
+  worker_key="$(jqf -cn --argjson worker "$w" '[$worker.unit // "", $worker.pid // null, $worker.pid_start // null, $worker.claim_owner // "", $worker.started // "", $worker.log // ""] | @json')"
   death="$(worker_death_of "$lg")"
   death_summary="$(worker_death_summary "$death")"
   death_sig="$(jqf -r '.signal // empty' <<<"$death")"
@@ -335,9 +336,15 @@ handle_worker_death() { # worker-json unit type log-path → diagnose and route 
     fi
     return 0
   fi
+  if jqf -e --arg id "$unit" --arg key "$worker_key" '
+    [.units[] | select(.id==$id) | (.history // [])[] | select(.stage=="worker-no-output" and .worker_key==$key)] | length > 0
+  ' "$UNITS" >/dev/null; then
+    say "worker outcome replay unit=$unit; acknowledging the stale worker row"
+    return 0
+  fi
   echo "[$STAMP] WASTE zero-output worker pid=$(jqf -r '.pid // 0' <<<"$w") unit=$unit log=$(basename "$lg") $death_summary" >> "$A/alerts/waste.md"
   say "WASTE zero-output pid=$(jqf -r '.pid // 0' <<<"$w") unit=$unit $death_summary"
-  set_unit "$unit" "$(hist worker-no-output "$wtype $death_summary") | .worker_death=$death"
+  set_unit "$unit" "$(hist worker-no-output "$wtype $death_summary") | .history[-1].worker_key=$(js "$worker_key") | .worker_death=$death"
   no_output="$(jqf -r --arg id "$unit" '[.units[] | select(.id==$id) | (.history // []) | map(select(.stage=="worker-no-output")) | length][0] // 0' "$UNITS")"
   if [[ "$(unit_field "$unit" '.self_fix_active // false')" != true && "$no_output" =~ ^[0-9]+$ ]] && (( no_output >= MAX_NO_OUTPUT )); then
     if [[ "$death_class" == oom-kill ]] && [[ "$(unit_field "$unit" '.issue // empty')" =~ ^[1-9][0-9]*$ ]] \

@@ -14,11 +14,15 @@ model_policy_overlay_json() {
         ({}; .[$role] = (
           ($default.roles[$role] // {}) as $default_role
           | ($live.roles[$role] // {}) as $live_role
+          | (if $mode == "target" and ($live_role | has("provider"))
+             then $default_role | del(.disabled)
+             else $default_role
+             end) as $target_default_role
           | if $mode == "live" and ($default_role.provider // null) != null
                and ($live_role.provider // null) != null
                and $default_role.provider != $live_role.provider
             then (($default_role | with_entries(select(.key == "model" or .key == "effort"))) * $live_role)
-            else $default_role * $live_role
+            else $target_default_role * $live_role
             end
         ))
     | .forbidden = reduce ((($live.forbidden // []) + ($default.forbidden // []))[]) as $word
