@@ -171,6 +171,13 @@ reacquire_scheduler_lock_timed || fail 'the scheduler lock was not reacquired'
   || fail "timed reacquisition left the holder phase at $(ledger_lock_holder_phase)"
 release_scheduler_lock
 printf 'PASS timed_reacquisition_restores_caller_phase\n'
+SCHED_LOCK_HELD=false
+unset SCHED_LOCK_HOLDER_PHASE
+reacquire_scheduler_lock_timed || fail 'timed reacquisition failed without an initial phase'
+[[ "$SCHED_LOCK_HELD" == true && "$(cat "$SCHED_LOCK/pid")" == "$BASHPID" ]] \
+  || fail 'timed reacquisition did not take the scheduler lock without an initial phase'
+release_scheduler_lock
+printf 'PASS timed_reacquisition_without_initial_phase\n'
 TICK_LOCAL_REFILL=false
 holder_ready="$A/.ledger-lock-holder-ready"; rm -f "$holder_ready" "$SCHED_LOCK"
 echo cleanup_tick > "$A/.tick-phase"
