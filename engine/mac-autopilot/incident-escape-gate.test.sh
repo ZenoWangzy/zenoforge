@@ -58,6 +58,8 @@ expected_reason="escape-test not registered: $escape_test"
 test_gate_reads_candidate_head_registry() {
   local pr_clone="$test_env_root/incident-escape-gate-pr" pr_head reason
   git clone -q "$ROOT" "$pr_clone"
+  git -C "$pr_clone" config user.name fixture
+  git -C "$pr_clone" config user.email fixture@example.invalid
   printf '{"version":1,"packages":{"packages/fruit":[{"test":"%s","command":["bash","%s"]}]}}\n' "$escape_test" "$escape_test" > "$pr_clone/.zenoforge/state/escape-suites.json"
   git -C "$pr_clone" add .zenoforge/state/escape-suites.json
   git -C "$pr_clone" commit -qm 'register candidate escape test'

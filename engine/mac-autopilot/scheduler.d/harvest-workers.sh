@@ -40,8 +40,9 @@ dispatch_incident_report_resume() { # worker-json source-report gate-reason → 
 }
 
 incident_report_pre_review() { # implement/repair worker-json report-name report-path [harvested-session-id] → start one report-only continuation when needed; rc 1 = one is now running; the row predates harvest, so a fresh run's id comes from the caller
-  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report
+  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report workdir pr_head
   w="$(jqf --arg sid "${4:-}" 'if (.session_id // "") == "" then .session_id=$sid else . end' <<<"$w")"; wtype="$(jqf -r '.type // empty' <<<"$w")"
+  workdir="$(jqf -r '.workdir // empty' <<<"$w")"; pr_head="$(jqf -r '.pr_head // empty' <<<"$w")"
   [[ "$wtype" == implement || "$wtype" == repair ]] || return 0
   [[ "$(jqf -r '.incident_report_resume // false' <<<"$w")" != true ]] || return 0
   unit="$(jqf -r '.unit // empty' <<<"$w")"
