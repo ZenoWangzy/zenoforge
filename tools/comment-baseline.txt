@@ -310,7 +310,7 @@
 1	engine/mac-autopilot/incident-fingerprint.test.sh
 5	engine/mac-autopilot/incident-prior-art-gate.test.sh
 24	engine/mac-autopilot/incident-report-resume.test.sh
-8	engine/mac-autopilot/incident-report-self-check.test.sh
+7	engine/mac-autopilot/incident-report-self-check.test.sh
 1	engine/mac-autopilot/incident-rule-label.test.sh
 10	engine/mac-autopilot/intake-author.test.sh
 4	engine/mac-autopilot/intake-auto-filed.test.sh
@@ -420,8 +420,6 @@
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
 75	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 29	engine/mac-autopilot/scheduler.d/dispatch.sh
-1	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
-8	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
 29	engine/mac-autopilot/scheduler.d/evals-arbiter.sh
 15	engine/mac-autopilot/scheduler.d/existing-walk-station.sh
 22	engine/mac-autopilot/scheduler.d/existing-walk-station.test.sh
@@ -473,7 +471,7 @@
 53	engine/mac-autopilot/scheduler.d/reports.sh
 7	engine/mac-autopilot/scheduler.d/review-fixes.sh
 62	engine/mac-autopilot/scheduler.d/review-rules.sh
-64	engine/mac-autopilot/scheduler.d/self-check.sh
+63	engine/mac-autopilot/scheduler.d/self-check.sh
 93	engine/mac-autopilot/scheduler.d/size-admission.sh
 7	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
