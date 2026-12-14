@@ -105,7 +105,7 @@ self_check_run() (
       fi
     done < <(jq -r '.affectedPaths[]' <<<"$selection")
   fi
-  [[ "$lane" == pr && "$pr_base" == origin/main && "$run_main_pr_tests" != 1 ]] && delegate_tests=1
+  [[ "$lane" == pr && ( "$pr_base" == main || "$pr_base" == origin/main ) && "$run_main_pr_tests" != 1 ]] && delegate_tests=1
   while read -r pkg; do [[ -n "$pkg" ]] || continue; builds+=(--filter "$pkg..."); done <<<"$targets"
   cached_tests=""
   while read -r pkg; do
@@ -263,7 +263,7 @@ self_check_verification_body() { # unit JSON → the PR's verification section w
     "$(jq -c '.verification.argv' <<<"$1")" "$(jq -r '.verification.exit_code' <<<"$1")" "$(jq -c '.verification.evidence_files' <<<"$1")"
 }
 self_check_before_review() { # unit sha clone; false means wait for the gate/self-fix
-  local id="$1" sha="$2" dir="$3" u="${4:-}" out result pid rc lane pr pr_base="" reason gate config_file="" config_base="" config_temp="" incident_reason report_hash
+  local id="$1" sha="$2" dir="$3" u="${4:-}" out result pid rc lane pr pr_base="" cached_base cached_base_sha selected_base_sha reason gate config_file="" config_base="" config_temp="" incident_reason report_hash
   [[ -n "$u" ]] || u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
   lane="$(jqf -r '.lane // empty' <<<"$u")"; report_hash="$(self_check_report_fingerprint "$u")"
   if [[ "$lane" == pr ]]; then
@@ -273,9 +273,15 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
       pr_base="origin/$pr_base"
     fi
   fi
+  cached_base="$(jqf -r '.self_check_base // empty' <<<"$u")"
+  if [[ "$cached_base" != "$pr_base" && "$pr_base" == origin/* && "$cached_base" == "${pr_base#origin/}" ]]; then
+    cached_base_sha="$(git -C "$dir" rev-parse --verify "refs/heads/$cached_base^{commit}" 2>/dev/null || true)"
+    selected_base_sha="$(git -C "$dir" rev-parse --verify "refs/remotes/$pr_base^{commit}" 2>/dev/null || true)"
+    if [[ -n "$cached_base_sha" && "$cached_base_sha" == "$selected_base_sha" ]]; then cached_base="$pr_base"; fi
+  fi
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
-      && "$(jqf -r '.self_check_base // empty' <<<"$u")" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
+      && "$cached_base" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
     if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_before_review_recover_red "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return $?; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
     # No fetched main ref can establish staleness; self_check_run requires one before it runs.
     if self_check_main_fresh "$dir" "$sha" || ! git -C "$dir" rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null 2>&1; then return 0; fi
