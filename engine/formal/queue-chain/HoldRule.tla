@@ -1,10 +1,10 @@
 ---- MODULE HoldRule ----
 EXTENDS Naturals
 
-\* hold_rule_apply (engine/lib.d/hold-rule.sh): up to three ledger writes, each of which can fail.
-\*   pre:   state_requeue release-hold, only for an allowlisted hold or --recut (HOLD_RULE_ALLOW_RELEASE)
-\*   rule:  bash scheduler.sh --rule, which records the ruling and may or may not clear the hold
-\*   final: re-read the state; a hold that is still there is released (only when no pre-release ran)
+\* hold_rule_apply (engine/lib.d/hold-rule.sh): pre, rule and final phases, each of which can fail.
+\*   pre:   state_requeue release-hold, only for an allowlisted hold (HOLD_RULE_ALLOW_RELEASE)
+\*   rule:  bash scheduler.sh --rule; the recut route may release scheduler-stop-loss/stop-loss
+\*   final: re-read the state; a hold that is still there is released
 CONSTANTS Preload, RuleClears, FinalRelease, RecordRelease
 
 VARIABLES pc, onHold, ruling, releaseRec, preReleased, rc

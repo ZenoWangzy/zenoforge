@@ -37,11 +37,18 @@ hold_rule_decide() {
   if [[ "$unit" == issue-* && "$action" != waiver ]]; then
     HOLD_RULE_STATE="$(state_read "$n")" || { HOLD_RULE_REFUSAL_TEXT="hold_rule: initial state read failed for #$n"; return 75; }
     jq -e 'type == "object"' <<< "$HOLD_RULE_STATE" >/dev/null 2>&1 || { HOLD_RULE_REFUSAL_TEXT="hold_rule: initial state is unreadable for #$n"; return 75; }
-    if ! jq -e '.state != "on-hold" or .hold.holder == "scheduler-stop-loss"' <<< "$HOLD_RULE_STATE" >/dev/null; then
-      if ! jq -e '.hold | (.holder == "supervisor" and (.kind | IN("production-access", "guarded-recut-repeat", "manual", "recut-loop"))) or (.holder == "head" and .kind == "manual")' <<< "$HOLD_RULE_STATE" >/dev/null; then
-        HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is held by someone other than scheduler-stop-loss"
-        return 1
-      fi
+    if ! jq -e --arg action "$action" '
+      .state != "on-hold"
+      or (.hold.holder == "scheduler-stop-loss" and ($action != "recut" or .hold.kind == "stop-loss"))
+      or (.hold.holder == "supervisor" and
+        (if $action == "recut" then (.hold.kind | IN("guarded-recut-repeat", "recut-loop"))
+         else (.hold.kind | IN("production-access", "guarded-recut-repeat", "manual", "recut-loop")) end))
+      or ($action != "recut" and .hold.holder == "head" and .hold.kind == "manual")
+    ' <<< "$HOLD_RULE_STATE" >/dev/null; then
+      HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is held by someone other than scheduler-stop-loss"
+      return 1
+    fi
+    if jq -e '.state == "on-hold" and .hold.holder != "scheduler-stop-loss"' <<< "$HOLD_RULE_STATE" >/dev/null; then
       HOLD_RULE_ALLOW_RELEASE=1
     else
       HOLD_RULE_ALLOW_RELEASE=0
@@ -105,7 +112,7 @@ hold_rule_apply() {
   if [[ "$allow_release" == 1 ]]; then
     release_patch=".hold_release_rulings = ((.hold_release_rulings // []) + [$(jq -c --argjson c "$comment_id" '{holder:.hold.holder,kind:.hold.kind,reason:.hold.release_condition,comment_id:$c,released_at:(now|todate)}' <<< "$state")])" || { echo "hold_rule: could not prepare the hold-release record for #$n" >&2; return 1; }
   fi
-  if [[ ( "$action" == recut || "$allow_release" == 1 ) && -n "$state" ]] && jq -e '.state == "on-hold"' <<< "$state" >/dev/null; then
+  if [[ "$allow_release" == 1 && -n "$state" ]] && jq -e '.state == "on-hold"' <<< "$state" >/dev/null; then
     state_requeue "$n" release-hold hold-requeue "$release_patch" "$(jq -c .hold <<< "$state")" || { echo "hold_rule: pre-ruling hold release failed for #$n; --$action was not run" >&2; return 1; }
     state=""
   fi
