@@ -647,9 +647,22 @@ cleanup_stale_clones() {
     clone_pool_sweep_advance "$queue_dir" "$batch_index" "$batch_count" || :
   fi
 }
+system_tmp_held_paths() {
+  local sys_tmp="$1" target relative
+  while IFS= read -r -d '' target; do
+    relative="${target#"$sys_tmp"/}"
+    relative="${relative%%/*}"
+    [[ -n "$relative" ]] && printf '%s\0' "$sys_tmp/$relative"
+  done < <(find /proc -mindepth 2 -maxdepth 3 -type l \
+    \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/fd/*' \) \
+    -lname "$sys_tmp/*" -printf '%l\0' 2>/dev/null)
+  return 0
+}
 
 cleanup_tick() {
-  local id wt n_total b track r block_reason
+  local id wt n_total b track r block_reason sys_tmp e tmp_held_path tmp_idle_minutes
+  local -a tmp_entries=()
+  local -A tmp_holders=()
   # 43 preserve lines under load ran the tick into its kill in this walk (2026-11-07): stop with time left for the end of the tick.
   local CLEANUP_DEADLINE=$(( ${AUTOPI_TICK_LIMIT_SECONDS:-1800} - 120 )) CLEANUP_LEFT=0
   local -A PRESERVE_SEEN=() PRESERVE_KEEP=() # path -> epoch of its preserve verdict; read and written by cleanup_unit_worktrees (dynamic scope)
@@ -715,13 +728,19 @@ cleanup_tick() {
       remove_readonly_tree "$tmp_entry" 2>/dev/null
     done < <(find "$AP_TMPDIR" -mindepth 1 -maxdepth 1 -mmin +1440 -print0 2>/dev/null)
   fi
-  # worker 常把日志、构建直接写到 /tmp（不走 TMPDIR）：WSL 的 /tmp 是 3.9G tmpfs，10-21 18:4x 再次写满（L72）。
-  # 只收本用户、里外都 6 小时没写过的顶层条目；Claude Code 自己的 claude-* 不动，在跑的构建有新写入不会被收。
-  local sys_tmp="${AP_SYSTEM_TMP:-/tmp}" e
+  sys_tmp="${AP_SYSTEM_TMP:-/tmp}"
+  sys_tmp="${sys_tmp%/}"
   if [[ "${AP_SYSTEM_TMP_FS:-$(stat -f -c %T "$sys_tmp" 2>/dev/null)}" == tmpfs ]]; then
-    while IFS= read -r -d '' e; do
-      [[ -z "$(find "$e" -mmin -360 -print -quit 2>/dev/null)" ]] && remove_readonly_tree "$e"
-    done < <(find "$sys_tmp" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +360 ! -name 'claude-*' -print0 2>/dev/null)
+    while IFS= read -r -d '' e; do tmp_entries+=("$e"); done < <(
+      find "$sys_tmp" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +30 ! -name 'claude-*' -print0 2>/dev/null
+    )
+  fi
+  if ((${#tmp_entries[@]})); then
+    while IFS= read -r -d '' tmp_held_path; do tmp_holders["$tmp_held_path"]=1; done < <(system_tmp_held_paths "$sys_tmp")
+    for e in "${tmp_entries[@]}"; do
+      if [[ -n "${tmp_holders[$e]:-}" ]]; then tmp_idle_minutes=360; else tmp_idle_minutes=30; fi
+      [[ -z "$(find "$e" -mmin "-$tmp_idle_minutes" -print -quit 2>/dev/null)" ]] && remove_readonly_tree "$e"
+    done
   fi
   # 本地分支只在"曾跟踪的远端分支已删除（[gone]）"时清理；从未 push 的本地分支不动。每小时一次。
   if (( SECONDS < CLEANUP_DEADLINE )) && { [[ ! -f "$A/.branch-gc" ]] || [[ -n "$(find "$A/.branch-gc" -mmin +60 2>/dev/null)" ]]; }; then

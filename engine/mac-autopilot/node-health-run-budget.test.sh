@@ -8,9 +8,11 @@ runtime="$fixture/runtime"
 health_code="$fixture/health-code"
 live="$fixture/live"
 cleanup_test() {
-  if [[ -f "$runtime/quota-pids" ]]; then
-    while IFS= read -r pid; do kill -KILL "$pid" 2>/dev/null || :; done < "$runtime/quota-pids"
-  fi
+  local pid_file
+  for pid_file in "$runtime/quota-pids" "$runtime/child-cleanup-pids"; do
+    [[ -f "$pid_file" ]] || continue
+    while IFS= read -r pid; do kill -KILL "$pid" 2>/dev/null || :; done < "$pid_file"
+  done
   rm -rf -- "$test_env_root"
 }
 trap cleanup_test EXIT
@@ -30,7 +32,10 @@ score = {"generated_at": "2026-12-13T00:00:00Z", "metrics": [], "test_marker": o
 with open(stage, "w", encoding="utf-8") as output:
     json.dump(score, output)
 if os.environ.get("HEALTH_SPAWN_CHILD") == "1":
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child_code = "import time; time.sleep(60)"
+    if os.environ.get("HEALTH_CHILD_IGNORE_TERM") == "1":
+        child_code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+    child = subprocess.Popen([sys.executable, "-c", child_code])
     with open(os.environ["HEALTH_PID_FILE"], "w", encoding="utf-8") as output:
         output.write(f"{os.getpid()}\n{child.pid}\n")
     if os.environ.get("HEALTH_HANDLE_TERM") == "1":
@@ -113,9 +118,10 @@ export VIEW_EVENTS="$runtime/views.events"
 export HEALTH_RELEASE="$script_dir/scheduler.d/health-release.sh"
 export LOCKS_VIEWS="$script_dir/scheduler.d/locks-views.sh"
 export HEALTH_CODE="$health_code" FIXTURE_ROOT="$fixture"
+export PYTHONPATH="$script_dir${PYTHONPATH:+:$PYTHONPATH}"
 export VIEWS_LOCK="$runtime/dashboard.lock" HEALTH_VIEWS_LOCK="$runtime/health.lock"
 export LOG="$runtime/views.log"
-export AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=3 AUTOPI_TICK_LIMIT_SECONDS=420
+export AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=3 AUTOPI_HEALTH_RUN_LIMIT_SECONDS=3 AUTOPI_TICK_LIMIT_SECONDS=420
 export HEALTH_DEADLINE_OVERRIDE_SECONDS=90
 export HEALTH_SAMPLE=full-run HEALTH_SCORER_DELAY=0
 printf 'old score\n' > "$runtime/node-health.json.quota-999999999.dead"
@@ -203,6 +209,19 @@ PYTHON
 
 run_budget_case deadline-limited 600 64
 run_budget_case tick-limited 64 300
+
+export HEALTH_SAMPLE=child-cleanup HEALTH_SCORER_DELAY=30 HEALTH_SPAWN_CHILD=1 HEALTH_HANDLE_TERM=1
+export HEALTH_PID_FILE="$runtime/child-cleanup-pids" AUTOPI_TICK_LIMIT_SECONDS=420
+: > "$runtime/health.log"
+AUTOPI_DASHBOARD_DEADLINE_MONOTONIC="$(python3 -c 'import time; print(time.monotonic()+65)')"
+export AUTOPI_DASHBOARD_DEADLINE_MONOTONIC
+SECONDS=0
+bash "$live/scheduler.sh" --views health > "$runtime/child-cleanup.scheduler.log" 2>&1
+grep -Eq 'node health scoring failed rc=124: timed out after [1-4]s' "$runtime/health.log" \
+  || { cat "$runtime/health.log" >&2; echo 'health timeout did not stop its scorer child' >&2; exit 1; }
+while IFS= read -r quota_pid; do
+  ! kill -0 "$quota_pid" 2>/dev/null || { echo "quota process $quota_pid survived the process-group timeout" >&2; exit 1; }
+done < "$HEALTH_PID_FILE"
 
 PYTHONPATH="$script_dir" python3 <<'PYTHON'
 import os

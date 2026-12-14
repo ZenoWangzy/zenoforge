@@ -3,6 +3,7 @@
     "engine/config.test.sh",
     "engine/lib-model-policy.test.sh",
     "engine/model-policy-generic.test.sh",
+    "engine/model-policy-stale-advisor.test.sh",
     "engine/model-policy-live.test.sh",
     "engine/mac-autopilot/review-family.test.sh",
     "engine/mac-autopilot/scheduler-gates.test.sh",

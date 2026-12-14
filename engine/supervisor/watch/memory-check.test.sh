@@ -203,6 +203,29 @@ S
 chmod +x "$stub"
 export MC_MEMORY_GLOB="$fx/projects/*/memory" MC_STATE="$state" MC_WORKER="$stub" MC_NEW_DIR="$mem" MC_REPOS="$fx" MC_BATCH=20 MC_KEEP=2 MC_REAL_PEER="$mem/peer.md"
 export WORKER_SCRATCH_ROOT="$fx/ws"
+hold_home="$fx/launcher-holds"; hold_worker="$fx/hold-worker"
+mkdir -p "$hold_home"
+cat > "$hold_worker" <<'S'
+#!/usr/bin/env bash
+printf '%s\n' "$WORKER_BACKEND" >> "$MC_HOLD_CALLS"
+S
+chmod +x "$hold_worker"
+run_hold_worker() {
+  HOME="$fixture_home" AGENT_HOME="$hold_home" MC_MEMORY_GLOB="$fx/projects/*/memory" MC_STATE="$1" \
+    MC_WORKER="$hold_worker" MC_NEW_DIR="$mem" MC_REPOS="$fx" MC_HOLD_CALLS="$2" \
+    WORKER_SCRATCH_ROOT="$fx/hold-worker-scratch" python3 "$mc" > "$3" 2>&1
+}
+hold_until=$(( $(date +%s) + 3600 ))
+printf '%s\n' "$hold_until" > "$hold_home/codex-exhausted-until"
+held_rc=0; run_hold_worker "$fx/held-state" "$fx/held-calls" "$fx/held.out" || held_rc=$?
+[[ $held_rc == 0 ]] || fail "Luna hold must skip successfully: rc=$held_rc output=$(cat "$fx/held.out")"
+[[ ! -e "$fx/held-calls" ]] || fail "Luna hold started a worker: $(cat "$fx/held-calls")"
+[[ $(wc -l < "$fx/held.out") == 1 ]] && grep -qF 'memory-check: Luna held: codex quota hold active; worker not started' "$fx/held.out" || fail "Luna hold needs one log line naming the hold: $(cat "$fx/held.out")"
+rm -f "$hold_home/codex-exhausted-until"
+printf '%s\n' "$hold_until" > "$hold_home/zcode-exhausted-until"
+free_luna_rc=0; run_hold_worker "$fx/free-luna-state" "$fx/free-luna-calls" "$fx/free-luna.out" || free_luna_rc=$?
+[[ $free_luna_rc == 0 && $(cat "$fx/free-luna-calls") == luna ]] || fail "free Luna backend did not start the worker: rc=$free_luna_rc calls=$(cat "$fx/free-luna-calls" 2>/dev/null || true)"
+rm -f "$hold_home/zcode-exhausted-until"
 mkdir -p "$state/backups"; touch "$state/backups/memory-20200101T000000Z.tar.gz" "$state/backups/memory-20200102T000000Z.tar.gz"
 mkdir "$fx/before"; cp "$mem"/*.md "$fx/before/"
 

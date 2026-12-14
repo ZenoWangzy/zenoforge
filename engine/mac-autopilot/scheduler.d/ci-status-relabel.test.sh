@@ -33,6 +33,15 @@ scheduler_conclude_merged_pr() {
   [[ "${ISSUE_STATES[$1]}" == ready-for-agent ]] || return 1
   ISSUE_STATES[$1]=awaiting-release
 }
+REPO=test/repo
+ADOPT_ISSUES='[]'
+ADOPT_BLOCKER=0
+issue_rest_list() { printf '%s' "$ADOPT_ISSUES"; }
+issue_rest_with_context() {
+  local rows
+  rows="$(cat)"
+  jq -c --argjson blocker "$ADOPT_BLOCKER" '[.[] | . + {blockedBy:{nodes:(if .number == $blocker then [{number:999,state:"OPEN"}] else [] end)}}]' <<<"$rows"
+}
 jq -cn '{units:[
   {id:"issue-801",issue:801,pr:1801,stage:"parked",history:[]},
   {id:"issue-802",issue:802,pr:1802,stage:"parked",history:[]},
@@ -86,5 +95,74 @@ retire_landed_pr_units
 jq -e '.units[0].stage == "landed" and (.units[0].history | length) == 0' "$UNITS" >/dev/null \
   || fail 'a stale retire decision was written: '"$(jq -c '.units[0]' "$UNITS")"
 grep -q 'retire skip unit=issue-804' "$LOG" || fail 'the stale retire skip did not log its one line'
+adopt_gh_calls="$fixture/adopt-gh-calls"
+intake_gh_read() {
+  local issue pr
+  case "$1 $2" in
+    'api search/issues')
+      issue="$(grep -oE 'Refs #[0-9]+' <<<"$*" | tail -n 1 | cut -d# -f2)"
+      printf 'search %s\n' "$issue" >> "$adopt_gh_calls"
+      [[ "$issue" =~ ^900[1-4]$ ]] || { printf '%s\n' '{"items":[]}'; return 0; }
+      pr=$((10000 + issue))
+      printf '{"items":[{"number":%s,"body":"Refs #%s"}]}\n' "$pr" "$issue"
+      ;;
+    'api repos/test/repo/pulls/'*)
+      pr="${2##*/}"
+      issue=$((pr - 10000))
+      printf 'pull %s\n' "$issue" >> "$adopt_gh_calls"
+      printf '{"merged":true,"base":{"ref":"main"},"merge_commit_sha":"%040d","merged_at":"2026-01-02T00:00:00Z","body":"Refs #%s"}\n' "$issue" "$issue"
+      ;;
+    *) return 97 ;;
+  esac
+}
+scheduler_issue_state() { cat "$AGENT_HOME/state/$1.json"; }
+jq -n '{units:[]}' > "$UNITS"
+mkdir -p "$AGENT_HOME/state"
+printf '%s\n' '{"units":[]}' > "$UNITS_ARCHIVE"
+release_state() {
+  jq -n --argjson n "$1" --argjson pr "$2" --argjson hold "$3" \
+    '{state:"awaiting-release",deploy_state:"pending",hold:$hold,run:{outcome:"merged",merged_at:"2026-01-02T00:00:00Z",evidence:{pr_number:$pr,merged_pr:{number:$pr,merge_sha:("0000000000000000000000000000000000000000" + ($n|tostring))[-40:],merged_at:"2026-01-02T00:00:00Z"}}}}' \
+    > "$AGENT_HOME/state/$1.json"
+}
+release_state 9001 19001 null
+release_state 9002 19002 null
+release_state 9003 19003 '{"holder":"test","kind":"manual"}'
+release_state 9004 19004 null
+ADOPT_ISSUES='[
+  {"number":9001,"title":"session merge","body":"Refs #9001","state":"OPEN","labels":[{"name":"awaiting-release"}]},
+  {"number":9002,"title":"blocked session merge","body":"Refs #9002","state":"OPEN","labels":[{"name":"awaiting-release"}]},
+  {"number":9003,"title":"held session merge","body":"Refs #9003","state":"OPEN","labels":[{"name":"awaiting-release"}]},
+  {"number":9004,"title":"on-hold session merge","body":"Refs #9004","state":"OPEN","labels":[{"name":"awaiting-release"},{"name":"on-hold"}]}
+]'
+ADOPT_BLOCKER=9002
+: > "$adopt_gh_calls"
+retire_landed_pr_units
+jq -e '.units | length == 1 and .[0].issue == 9001 and .[0].stage == "merged" and .[0].pr == 19001 and .[0].merge_sha == "0000000000000000000000000000000000009001"' "$UNITS" >/dev/null \
+  || fail "an untracked merged Refs issue was not adopted: $(jq -c . "$UNITS")"
+[[ "$(cat "$adopt_gh_calls")" == $'search 9001\npull 9001' ]] \
+  || fail "blockers and holds must be checked before PR reads: $(cat "$adopt_gh_calls")"
+cp "$UNITS" "$fixture/adopted-units.json"
+retire_landed_pr_units
+cmp -s "$fixture/adopted-units.json" "$UNITS" || fail 'a repeated adoption pass changed units.json'
+[[ "$(wc -l < "$adopt_gh_calls")" == 2 ]] || fail 'a repeated adoption pass re-read the merged PR'
+for n in 9002 9003 9004; do
+  ! jq -e --argjson n "$n" 'any(.units[]; .issue == $n)' "$UNITS" >/dev/null || fail "issue #$n with a blocker or hold was adopted"
+done
 release_scheduler_lock
+RETIRE_PR_CHECK_MAX=10; AWAITING_RELEASE_RETRY_MAX=0; TICK_PR_STATE=()
+fairness_calls="$fixture/retire-fairness-pr-views"; : > "$fairness_calls"
+pr_view() {
+  printf '%s\n' "$1" >> "$fairness_calls"
+  [[ "$1" == 9999 ]] && printf 'MERGED' || printf 'CLOSED'
+}
+closed_unit_issue_route() { return 1; }
+fairness_sha=cccccccccccccccccccccccccccccccccccccccc
+gh() { [[ "$1 $2" == 'pr view' && " $* " == *' mergeCommit '* ]] && { printf '%s\n' "$fairness_sha"; return 0; }; return 0; }
+jq -cn --arg sha "$fairness_sha" '{units:( [range(9001;9012) as $n | {id:("issue-"+($n|tostring)),issue:$n,pr:$n,stage:"ready-to-merge",approved_sha:$sha,history:[]}] + [{id:"issue-9999",issue:9999,pr:9999,stage:"ready-to-merge",approved_sha:$sha,history:[]}] )}' > "$UNITS"
+retire_landed_pr_units
+[[ "$(jq -r '.units[-1].stage' "$UNITS")" == ready-to-merge ]] || fail 'the merged row must be beyond the first capped scan'
+retire_landed_pr_units
+jq -e --arg sha "$fairness_sha" '.units[-1].stage == "merged" and .units[-1].merge_sha == $sha and .units[-1].awaiting_release_pending == 9999' "$UNITS" >/dev/null \
+  || fail 'a merged row behind more than RETIRE_PR_CHECK_MAX stuck rows was not retired within two passes: '"$(jq -c '.units[-1]' "$UNITS")"
+grep -qx '9999' "$fairness_calls" || fail 'the bounded scan never checked the merged row'
 echo 'ci-status-relabel.test.sh: retire lock discipline ok'

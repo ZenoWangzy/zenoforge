@@ -74,6 +74,39 @@ reconcile_size_recuts
 [[ "$(field issue-6303 .stage)" == implement-pending && "$(field issue-6303 .size_recut_roundtrips)" == 0 ]] \
   || fail "a waiver covering the estimate must resume and reset the refusal count: $(jq -c '.units[0]' "$UNITS")"
 
+assert_size_recut_resume_keeps_unreleased_blockers() {
+  SIZE_RECUT_RESUME_MAX=7
+  jq -n '{units:[
+    {id:"issue-6306",issue:6306,branch:"agent/issue-6306",stage:"blocked-external",blocked_on:9178,size_recut_pending:true,
+      history:[{stage:"size-recut",result:"issue #6306: 700 lines exceed 640; head=fff111",at:"2026-11-12T00:00:00Z"}]},
+    {id:"issue-6307",issue:6307,branch:"agent/issue-6307",stage:"blocked-external",blocked_on:9178,size_recut_pending:true,
+      size_recut_roundtrips:7,size_waiver:{max_lines:1100},
+      history:[{stage:"size-recut",result:"issue #6307: 1100 lines exceed 640; head=fff222",at:"2026-11-12T00:00:00Z"}]},
+    {id:"issue-6308",issue:6308,branch:"agent/issue-6308",stage:"blocked-external",size_recut_pending:true,history:[]},
+    {id:"issue-6309",issue:6309,branch:"agent/issue-6309",stage:"blocked-external",blocked_on:9179,size_recut_pending:true,history:[]},
+    {id:"issue-9179",issue:9179,branch:"agent/issue-9179",stage:"landed",history:[]}
+  ]}' > "$UNITS"
+  printf '%s\n' '{"states":{"9178":{"state":"OPEN"}}}' > "$A/dep-check.cache.json"
+  printf '%s\n' '{"state":"OPEN"}' > "$AGENT_HOME/state/9178.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/6306.json"
+  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$AGENT_HOME/state/6307.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/6308.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/6309.json"
+  reconcile_size_recuts
+  [[ "$(field issue-6306 .stage)" == blocked-external && "$(field issue-6306 .blocked_on)" == 9178 \
+      && "$(field issue-6306 .size_recut_pending)" == true ]] \
+    || fail "plain size-recut resume must keep an undelivered predecessor blocked: $(jq -c '.units[] | select(.id=="issue-6306")' "$UNITS")"
+  [[ "$(field issue-6307 .stage)" == blocked-external && "$(field issue-6307 .blocked_on)" == 9178 \
+      && "$(field issue-6307 .size_recut_pending)" == true && "$(field issue-6307 .size_recut_roundtrips)" == 7 ]] \
+    || fail "size-waiver resume must keep an undelivered predecessor blocked: $(jq -c '.units[] | select(.id=="issue-6307")' "$UNITS")"
+  [[ "$(field issue-6308 .stage)" == implement-pending && "$(field issue-6308 '.size_recut_pending // false')" == false ]] \
+    || fail "a size-recut unit without a predecessor must still resume: $(jq -c '.units[] | select(.id=="issue-6308")' "$UNITS")"
+  [[ "$(field issue-6309 .stage)" == implement-pending && "$(field issue-6309 '.blocked_on // empty')" == "" \
+      && "$(field issue-6309 '.size_recut_pending // false')" == false ]] \
+    || fail "a delivered predecessor must be cleared before the size-recut unit resumes: $(jq -c '.units[] | select(.id=="issue-6309")' "$UNITS")"
+}
+assert_size_recut_resume_keeps_unreleased_blockers
+
 # Without the waiver, the same 8th refusal still escalates with the configured limit.
 jq -n '{units:[{id:"issue-6304",issue:6304,branch:"agent/issue-6304",stage:"blocked-external",size_recut_pending:true,
   size_recut_roundtrips:7,
@@ -105,6 +138,9 @@ rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit for this round" "" 10
 set_unit issue-6300 '.stage="parked"'
 rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit" "" 1000 owner apply false >/dev/null 2>&1 || rc=$?
 [[ "$rc" != 0 && "$(field issue-6300 .stage)" == parked ]] || fail "waiver alone must refuse a parked unit and leave it parked"
+set_unit issue-6300 '.stage="blocked-external" | del(.size_waiver)'
+rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit before the blocker lands" "" 1000 owner apply false >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 0 && "$(field issue-6300 .stage)" == blocked-external && "$(field issue-6300 .size_waiver.max_lines)" == 1000 ]] || fail "waiver alone must be accepted on a blocked-external unit and keep its stage: rc=$rc stage=$(field issue-6300 .stage)"
 ROUTED_WITH_ROUNDS=""
 scheduler_route_to_recut() { ROUTED_WITH_ROUNDS="$(jq -r '.recut_rounds // 0' "$AGENT_HOME/state/$1.json")"; }
 jq -n '{units:[{id:"issue-6301",issue:6301,branch:"agent/issue-6301",stage:"supervisor-review",history:[]}]}' > "$UNITS"

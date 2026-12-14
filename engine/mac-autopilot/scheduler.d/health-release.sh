@@ -80,7 +80,7 @@ except (OverflowError, ValueError):
     echo $! > "$A/.ci-spend.pid"
   fi
 }
-# Reliability alert (#425): logs when delivery.revert_rate_30d_pct or flow.main_red_hours goes UNHEALTHY on a fresh scorecard.
+# Reliability alert (#425): checks merge-based reverts, falling back to acceptance-based only when absent, plus flow.main_red_hours.
 # Alert only: it never changes a limit (zenoforge-no-defensive-limits-2026-11-05). A metric leaves the set only when back to OK;
 # WARN, between the two NODE-HEALTH bounds, holds it, so the line does not flap. A missing, stale or unreadable scorecard logs
 # nothing. State is the breached set plus the breach-start epoch (since) in reliability-breach.json; each change logs once, and
@@ -91,7 +91,10 @@ log_reliability_breach() {
   cur="$(jqf_optional_file "$sc" -c --argjson prev "$prev" --argjson now "$NOW_EPOCH" \
     '(try (.generated_at | fromdateiso8601) catch 0) as $at
      | if $at < $now - 7200 then empty else . as $d |
-       [ "delivery.revert_rate_30d_pct", "flow.main_red_hours" | . as $id
+       ([ $d.metrics[]? | select(.id == "delivery.merge_revert_rate_30d_pct") ][0].id //
+        [ $d.metrics[]? | select(.id == "delivery.revert_rate_30d_pct") ][0].id //
+        "delivery.merge_revert_rate_30d_pct") as $revert_id
+       | [ $revert_id, "flow.main_red_hours" | . as $id
          | ([$d.metrics[]? | select(.id == $id)][0].status // "NO-DATA") as $s
          | select($s == "UNHEALTHY" or ($s == "WARN" and ($prev | index($id)))) | $id ] end' 2>/dev/null)" || cur=""
   [[ -n "$cur" && "$cur" != "$prev" ]] || return 0
@@ -157,21 +160,24 @@ scheduler_fork_census_mark() {
 scheduler_fork_census_detach() { scheduler_fork_census_mark detach worker; unset AUTOPI_FORK_CENSUS_MARKERS; }
 # Dispatch refreshes itself because running workers may have pushed.
 phase() {
-  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed cpu_before="" CPU_DELTA
+  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed cpu_before="" CPU_DELTA cg_before cg_delta cg_detail
   SCHEDULER_LOCK_YIELDED=false # stays true after a yield so later snapshot rows are revalidated
   refill_stopped && return 1 # a refused ledger lock wait ended the refill: no later phase runs
   scheduler_fork_census_mark start "$phase_name"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
+  cgroup_cpu_snapshot; cg_before=$CG_CPU_SAMPLE_USEC
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$phase_name"
   [[ "${TICK_LOCAL_REFILL:-false}" == true || "$phase_name" == dispatch_pending || "$phase_name" == tick_prs_prime ]] || tick_prs_prime || { scheduler_fork_census_mark end "$phase_name"; return 1; }
   "$@" || rc=$?
   cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
+  cgroup_cpu_snapshot; cgroup_cpu_delta "$cg_before" "$CG_CPU_SAMPLE_USEC"; cg_delta="$CG_CPU_DELTA"; tick_cgroup_phase_add
+  if [[ "$cg_delta" == unknown ]]; then cg_detail='cg=unknown'; else cg_detail="cg=${cg_delta}s"; fi
   scheduler_fork_census_mark end "$phase_name" "$CPU_DELTA"
   elapsed=$((SECONDS - t0))
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
-  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}${phase_name}:${elapsed}s/${gh_delta}gh/cpu=${CPU_DELTA}s"
+  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}${phase_name}:${elapsed}s/${gh_delta}gh/cpu=${CPU_DELTA}s/${cg_detail}"
   [[ "${TICK_LOCAL_REFILL:-false}" == true || "${SCHED_STATION:-false}" == true ]] || printf '%s\n' "${phase_name}:${elapsed}s/${gh_delta}gh" >> "$A/.tick-phases" || :
   (( elapsed < 5 )) || TICK_PHASES+=" $phase_name=${elapsed}s"
   case "$phase_name" in refill_merge_pass | register_new_issues) refill_cost_record "$phase_name" "$elapsed" ;; esac
@@ -179,18 +185,28 @@ phase() {
 }
 # A refill step that phase() does not wrap: same tick-phases entry, but it runs even after a refused lock wait, as it did before it was timed.
 step_timed() { # name command...
-  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 cpu_before="" CPU_DELTA
+  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 cpu_before="" CPU_DELTA cg_before cg_delta cg_detail
   scheduler_fork_census_mark start "$1"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
+  cgroup_cpu_snapshot; cg_before=$CG_CPU_SAMPLE_USEC
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$1"
   "${@:2}" || rc=$?
   cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
+  cgroup_cpu_snapshot; cgroup_cpu_delta "$cg_before" "$CG_CPU_SAMPLE_USEC"; cg_delta="$CG_CPU_DELTA"; tick_cgroup_phase_add
+  if [[ "$cg_delta" == unknown ]]; then cg_detail='cg=unknown'; else cg_detail="cg=${cg_delta}s"; fi
   scheduler_fork_census_mark end "$1" "$CPU_DELTA"
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
-  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh/cpu=${CPU_DELTA}s"
+  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh/cpu=${CPU_DELTA}s/${cg_detail}"
   return "$rc"
+}
+
+tick_phases_say() {
+  local prefix="$1" suffix="$2" start_usec="$3" cgroup_fields
+  cgroup_fields="$(tick_cgroup_fields "$start_usec" "$TICK_CGROUP_PHASE_USEC" "$TICK_CGROUP_PHASE_UNKNOWN")"
+  TICK_CGROUP_ACTIVE=false
+  say "tick-phases $prefix $cgroup_fields phases=${TICK_PHASE_DETAILS:-none}${suffix:+ $suffix}"
 }
 
 stage_slo_watch() {

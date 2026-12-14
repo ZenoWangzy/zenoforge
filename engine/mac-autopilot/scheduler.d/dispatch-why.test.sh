@@ -203,4 +203,10 @@ grep -q 'dispatch why unit=issue-100 gate=size-admission-deferred$' "$SAY_LOG" |
 ! grep -q 'gate=size-admission-start' "$SAY_LOG" || fail 'a local-refill deferral was logged as size-admission-start'
 TICK_DISPATCH_LOCAL_REFILL=false
 
+injected="$fixture/injected"
+dispatch_why_load
+dispatch_why 'x`touch '"$injected"'`$(touch '"$injected"')' refill-stage
+dispatch_why_save
+[[ ! -e "$injected" ]] || fail 'dispatch_why_save ran shell syntax from a unit key as a command'
+
 printf 'PASS: dispatch why-log, gate change, start clear, prune and refill phase names all hold\n'
