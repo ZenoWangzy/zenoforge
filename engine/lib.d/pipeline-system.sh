@@ -32,6 +32,18 @@ pipeline_system_return_to_product() {
 }
 
 
+pipeline_system_external_pr_to_product() {
+  local n="$1" issue_json="$2" pr_number="$3"
+  echo "issue-pipeline: external PR #$pr_number for #$n changes product paths; returning issue to product lane" >&2
+  pipeline_system_return_to_product "$n" || return 2
+  if jq -e 'any(.labels[]?; .name == "on-hold")' <<< "$issue_json" >/dev/null 2>&1; then
+    state_requeue "$n" release-hold product-path || return 2
+  else
+    state_requeue "$n" "" product-path || return 2
+  fi
+}
+
+
 pipeline_system_route_status() {
   local n="$1" issue_json status=0
   # Live labels define membership; persisted state and caller snapshots can
@@ -185,6 +197,29 @@ pipeline_system_external_close_comment_valid() {
     done
   done
   return 1
+}
+
+
+pipeline_system_hand_external_pr_budget_admission() {
+  local pr_number="$1" head_sha="$2" infra="$3" pr_state="$4" paths_json="$5"
+  local budget_paths budget_output budget_status engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"
+  budget_paths="$(jq -r '.[]' <<< "$paths_json")" || return 2
+  if [[ "${infra,,}" == "${engine_repo,,}" && "$pr_state" == OPEN ]] \
+    && land_prompt_byte_budget_paths_relevant "$budget_paths"; then
+    if budget_output="$(land_pr_prompt_byte_budget_check "$pr_number" "$head_sha" "$infra" 2>&1)"; then
+      [[ -z "$budget_output" ]] || printf '%s\n' "$budget_output"
+    else
+      budget_status=$?
+      [[ -z "$budget_output" ]] || printf '%s\n' "$budget_output" >&2
+      if [[ "$budget_output" == *"could not"* || "$budget_output" == *"unavailable"* || "$budget_output" == *"changed after"* ]] \
+        && [[ "$budget_output" != *" bytes, budget "* && "$budget_output" != *"has no unique byte budget"* ]]; then
+        echo "issue-pipeline: PR #$pr_number budget admission could not be verified; leaving it open" >&2
+        return 2
+      fi
+      echo "issue-pipeline: PR #$pr_number failed shared budget admission; dispatching hand repair (status=$budget_status)" >&2
+      return 3
+    fi
+  fi
 }
 
 

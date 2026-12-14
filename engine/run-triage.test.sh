@@ -309,10 +309,15 @@ MAINTAINER_LOGIN="maintainer-login-for-this-test"
 # run_once <body> <author> -- seeds AGENT_HOME (with a roster naming the
 # maintainer login, no addresses), runs run-triage.sh live (not --dry-run).
 run_once() {
-  local body="$1" author="${2:-testuser}" seed_codex_outage="${3:-0}" seed_advisor_job="${4:-0}" pipeline_system="${5:-0}" stale_mode="${6:-}" expired_freshness="${7:-0}" active_freshness="${8:-0}" analyze_outcomes="${9:-}" advisor_admission="${10:-0}" bug_report="${11:-0}" agent_home state_dir status_index=0 status
+  local body="$1" author="${2:-testuser}" seed_codex_outage="${3:-0}" seed_advisor_job="${4:-0}" pipeline_system="${5:-0}" stale_mode="${6:-}" expired_freshness="${7:-0}" active_freshness="${8:-0}" analyze_outcomes="${9:-}" advisor_admission="${10:-0}" bug_report="${11:-0}" agent_home state_dir runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-}" status_index=0 status
   local -a analyze_statuses=()
   agent_home="$(mktemp -d)"
   TMP_DIRS+=("$agent_home")
+  if [ -z "$runtime_dir" ]; then
+    runtime_dir="$(mktemp -d)"
+    TMP_DIRS+=("$runtime_dir")
+    printf '%s\n' '{"units":[]}' > "$runtime_dir/units.json"
+  fi
   mkdir -p "$agent_home/state" "$agent_home/night"
   jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$agent_home/model-policy.json"
   jq -n --arg f "$MAINTAINER_LOGIN" '{founder_login: $f, recipients: {}}' > "$agent_home/recipients.json"
@@ -375,7 +380,7 @@ run_once() {
   fi
 
   set +e
-  bash "$TRIAGE_SRC" ${RUN_TRIAGE_FLAGS:-} "$N" > "$agent_home/run-triage.stdout" 2> "$agent_home/run-triage.stderr"
+  MAC_AUTOPILOT_RUNTIME_DIR="$runtime_dir" bash "$TRIAGE_SRC" ${RUN_TRIAGE_FLAGS:-} "$N" > "$agent_home/run-triage.stdout" 2> "$agent_home/run-triage.stderr"
   RUN_STATUS=$?
   set -e
   RUN_STDERR_CONTENT="$(cat "$agent_home/run-triage.stderr")"

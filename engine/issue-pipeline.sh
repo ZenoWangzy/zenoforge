@@ -1728,17 +1728,6 @@ pipeline_system_external_pr_check_state() {
   ' <<< "$current_pr"
 }
 
-pipeline_system_external_pr_to_product() {
-  local n="$1" issue_json="$2" pr_number="$3"
-  echo "issue-pipeline: external PR #$pr_number for #$n changes product paths; returning issue to product lane" >&2
-  pipeline_system_return_to_product "$n" || return 2
-  if jq -e 'any(.labels[]?; .name == "on-hold")' <<< "$issue_json" >/dev/null 2>&1; then
-    state_requeue "$n" release-hold product-path || return 2
-  else
-    state_requeue "$n" "" product-path || return 2
-  fi
-}
-
 pipeline_system_hand_external_pr_conclusion() {
   local n="$1" report="$2" issue_json="$3" default_branch pr_number pr_json pr_state paths_json checks_state merge_sha head_sha merge_status=0
   local -a pr_refs=()
@@ -1770,11 +1759,13 @@ pipeline_system_hand_external_pr_conclusion() {
     return 2
   fi
   paths_json="$(jq -c '[.files[].path]' <<< "$pr_json")" || return 2
+  pr_state="$(jq -r '.state' <<< "$pr_json")"
+  head_sha="$(jq -r '.headRefOid' <<< "$pr_json")"
+  pipeline_system_hand_external_pr_budget_admission "$pr_number" "$head_sha" "$INFRA" "$pr_state" "$paths_json" || return $?
   if ! pipeline_system_factory_infra_paths_valid "$paths_json"; then
     pipeline_system_external_pr_to_product "$n" "$issue_json" "$pr_number" || return 2
     return 0
   fi
-  head_sha="$(jq -r '.headRefOid' <<< "$pr_json")"
   checks_state="$(pipeline_system_external_pr_check_state "$pr_json")" || return 2
   case "$checks_state" in
     green) ;;
@@ -1782,7 +1773,6 @@ pipeline_system_hand_external_pr_conclusion() {
     red) echo "issue-pipeline: external factory PR #$pr_number for #$n has red checks; dispatching hand repair" >&2; return 3 ;;
     *) echo "issue-pipeline: external factory PR #$pr_number for #$n checks unreadable; leaving it open" >&2; return 2 ;;
   esac
-  pr_state="$(jq -r '.state' <<< "$pr_json")"
   if [[ "$pr_state" == OPEN ]]; then
     if ! jq -e '.mergeable == "MERGEABLE" and .mergeStateStatus == "CLEAN"' <<< "$pr_json" >/dev/null 2>&1; then
       echo "issue-pipeline: external factory PR #$pr_number for #$n is not cleanly mergeable; dispatching hand repair" >&2
