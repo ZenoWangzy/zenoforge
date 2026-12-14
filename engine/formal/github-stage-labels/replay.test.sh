@@ -9,8 +9,13 @@ modeled="$(sed -n '/^Stages == /,/^}$/p' "$HERE/GitHubStageLabels.tla")"
 [[ "$generated" == "$modeled" ]] || { diff <(printf '%s\n' "$generated") <(printf '%s\n' "$modeled"); exit 1; }
 grep -Fq 'issue_transition "$n" "$to" "$reason" || return $?' "$ENGINE_DIR/bin/zf-issue-transition"
 grep -Fq 'issue_transition "$@"' "$ENGINE_DIR/mac-autopilot/scheduler.d/lib-bridge.sh"
-lock_line="$(grep -nF 'state_lock_take "$n" transition_lock_fd' "$ENGINE_DIR/lib.d/issue-state.sh" | cut -d: -f1)"
-read_line="$(grep -nF 'before="$(state_read "$n")"' "$ENGINE_DIR/lib.d/issue-state.sh" | cut -d: -f1)"
+transition_order="$(awk '
+  /^issue_transition\(\) \(/ { in_transition=1; next }
+  in_transition && /state_lock_take "\$n" transition_lock_fd/ { lock=NR }
+  in_transition && /before="\$\(state_read "\$n"\)"/ { printf "%s %s\n", lock, NR; found=1; exit }
+  END { if (!found) exit 1 }
+' "$ENGINE_DIR/lib.d/issue-state.sh")"
+read -r lock_line read_line <<< "$transition_order"
 [[ "$lock_line" =~ ^[0-9]+$ && "$read_line" =~ ^[0-9]+$ && "$lock_line" -lt "$read_line" ]]
 grep -Fq 'for label in "${ALL_STATE_LABELS[@]}" on-hold tracker; do' "$ENGINE_DIR/lib.d/issue-state.sh"
 grep -Fq 'concluded:conclude:deployed) add_labels=(released)' "$ENGINE_DIR/lib.d/issue-state.sh"
