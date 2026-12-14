@@ -73,11 +73,12 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Cache Homebrew downloads
-        uses: actions/cache@v4
+      - name: Restore Homebrew downloads
+        id: homebrew-cache-restore
+        uses: actions/cache/restore@v4
         with:
           path: ~/Library/Caches/Homebrew
-          key: ${{ runner.os }}-${{ matrix.os }}-homebrew-${{ hashFiles('engine/Brewfile') }}
+          key: ${{ runner.os }}-${{ matrix.os }}-homebrew-${{ hashFiles('engine/Brewfile.macos-tests') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.os }}-homebrew-
       - name: Run portable-shim contract test
@@ -88,7 +89,7 @@ jobs:
       - name: Install macOS engine dependencies
         timeout-minutes: 15
         run: |
-          brew bundle --file=engine/Brewfile
+          brew bundle --no-upgrade --file=engine/Brewfile.macos-tests
           "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; platform_require; echo "PATH=$PATH" >> "$GITHUB_ENV"'
       - name: Run hostinfo tests
         timeout-minutes: 7
@@ -96,3 +97,9 @@ jobs:
       - name: Run execution admission tests
         timeout-minutes: 7
         run: bash engine/execution-admission.test.sh
+      - name: Save Homebrew downloads
+        if: always() && steps.homebrew-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: ${{ steps.homebrew-cache-restore.outputs.cache-primary-key }}

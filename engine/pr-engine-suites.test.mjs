@@ -85,21 +85,36 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   assert.doesNotMatch(macosJobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
-test('macOS dependencies are cached and bounded separately from tests', () => {
+test('macOS dependency setup skips upgrades and saves downloads after failures', () => {
   const job = macosJobBody('portable-shim-contract-macos');
   assert.ok(job, 'portable-shim contract job exists');
-  const cacheStep = job.match(/      - name: Cache Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  const restoreStep = job.match(/      - name: Restore Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
   const installStep = job.match(/      - name: Install macOS engine dependencies\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
-  assert.ok(cacheStep);
+  const saveStep = job.match(/      - name: Save Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  assert.ok(restoreStep);
   assert.ok(installStep);
+  assert.ok(saveStep);
   assert.match(job, /^    timeout-minutes: 40$/m);
   assert.match(job, /^      HOMEBREW_NO_AUTO_UPDATE: "1"$/m);
   assert.match(job, /^      HOMEBREW_NO_INSTALL_CLEANUP: "1"$/m);
-  assert.match(cacheStep, /uses: actions\/cache@v4/);
-  assert.match(cacheStep, /path: ~\/Library\/Caches\/Homebrew/);
-  assert.match(cacheStep, /^          key: .*hashFiles\('engine\/Brewfile'\)/m);
-  assert.ok(job.indexOf('Cache Homebrew downloads') < job.indexOf('Install macOS engine dependencies'));
+  assert.match(restoreStep, /id: homebrew-cache-restore/);
+  assert.match(restoreStep, /uses: actions\/cache\/restore@v4/);
+  assert.match(restoreStep, /path: ~\/Library\/Caches\/Homebrew/);
+  assert.match(restoreStep, /^          key: .*hashFiles\('engine\/Brewfile\.macos-tests'\)/m);
+  assert.match(installStep, /brew bundle --no-upgrade --file=engine\/Brewfile\.macos-tests/);
+  assert.match(saveStep, /^        if: always\(\) && steps\.homebrew-cache-restore\.outputs\.cache-hit != 'true'$/m);
+  assert.match(saveStep, /uses: actions\/cache\/save@v4/);
+  assert.match(saveStep, /path: ~\/Library\/Caches\/Homebrew/);
+  assert.match(saveStep, /key: \$\{\{ steps\.homebrew-cache-restore\.outputs\.cache-primary-key \}\}/);
+  assert.ok(job.indexOf('Restore Homebrew downloads') < job.indexOf('Install macOS engine dependencies'));
+  assert.ok(job.indexOf('Install macOS engine dependencies') < job.indexOf('Save Homebrew downloads'));
   assert.match(installStep, /^        timeout-minutes: 15$/m);
+  const testBrewfile = readFileSync(new URL('./Brewfile.macos-tests', import.meta.url), 'utf8');
+  assert.deepEqual(
+    [...testBrewfile.matchAll(/^brew "([^"]+)"$/gm)].map((match) => match[1]),
+    ['bash', 'coreutils', 'findutils', 'grep', 'gnu-sed', 'util-linux', 'flock', 'jq', 'git'],
+  );
+  assert.doesNotMatch(testBrewfile, /gawk|gnu-tar|gh|node@22/);
   for (const step of [
     'Run portable-shim contract test',
     'Run hostinfo tests',
