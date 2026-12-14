@@ -5,16 +5,28 @@ teammate_claim_jq() {
 }
 
 teammate_open_pr_census_fetch() {
-  local repo="$1" owner="${1%%/*}" state_file authors author found
+  local repo="$1" owner="${1%%/*}" state_file authors authors_json page_json page_count page=1 url pages_json
+  local -a pages=()
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
   state_file="$(hand_priority_state_file)" || return 1
   authors="$(teammate_claim_jq -er --arg owner "$owner" '(.teammate_pr_authors // []) as $authors | if ($authors | type) != "array" or any($authors[]; type != "string" or . == "") then error("invalid teammate author list") else ([$owner] + $authors | map(ascii_downcase) | unique | .[]) end' "$state_file")" || return 1
-  while IFS= read -r author; do
-    [[ -n "$author" ]] || continue
-    found="$(gh pr list --repo "$repo" --state open --author "$author" --limit 1000 --json number,body,author)" || return 1
-    teammate_claim_jq -ce 'if type == "array" and all(.[]; (.number | type) == "number" and ((.body // "") | type) == "string" and ((.author.login // "") | type) == "string") then . else error("invalid open PR census") end' <<<"$found" >/dev/null || return 1
-    printf '%s\n' "$found"
-  done <<<"$authors" | teammate_claim_jq -sc 'add // [] | unique_by(.number)'
+  authors_json="$(printf '%s\n' "$authors" | teammate_claim_jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
+  while :; do
+    url="repos/$repo/pulls?state=open&per_page=100"
+    (( page == 1 )) || url+="&page=$page"
+    page_json="$(gh api "$url")" || return 1
+    teammate_claim_jq -e 'type == "array" and all(.[]; (.number | type) == "number" and ((.body // "") | type) == "string" and ((.user.login // "") | type) == "string")' <<<"$page_json" >/dev/null || return 1
+    pages+=("$page_json")
+    page_count="$(teammate_claim_jq -er 'length' <<<"$page_json")" || return 1
+    (( page_count < 100 )) && break
+    page=$((page + 1))
+  done
+  pages_json="$(printf '%s\n' "${pages[@]}" | teammate_claim_jq -sc 'add // []')" || return 1
+  teammate_claim_jq -ce --argjson authors "$authors_json" '
+    map({number, body:(.body // ""), author:{login:(.user.login // "")}})
+    | map(select(.author.login | ascii_downcase as $login | $authors | index($login)))
+    | unique_by(.number)
+  ' <<<"$pages_json"
 }
 
 teammate_open_pr_census() {
