@@ -1,0 +1,9 @@
+{
+  "engine/mac-autopilot/release_queue.py": [
+    "engine/mac-autopilot/node_health.test.sh",
+    "engine/mac-autopilot/station-health.test.sh"
+  ],
+  "engine/related-tests.d/release-queue.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}
