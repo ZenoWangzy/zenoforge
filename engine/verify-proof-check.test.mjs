@@ -160,7 +160,7 @@ test('comment-only changes need no proof while a code line still does', () => {
   git('init', '--quiet', '--initial-branch=main');
   git('config', 'user.name', 'Proof Gate Test');
   git('config', 'user.email', 'proof-gate-test@example.invalid');
-  source('export function login() { return true; }\n// original note\n');
+  source('export function login() { return true; } // original inline note\n// original note\n');
   git('add', 'feature.mjs');
   git('commit', '--quiet', '-m', 'base');
   git('branch', 'origin/main', 'HEAD');
@@ -172,14 +172,14 @@ test('comment-only changes need no proof while a code line still does', () => {
     '--repo', dir,
   ], { cwd: process.cwd(), encoding: 'utf8', env });
 
-  source('export function login() { return true; }\n// edited note\n');
+  source('export function login() { return true; } // edited inline note\n// edited note\n');
   git('add', 'feature.mjs');
   git('commit', '--quiet', '-m', 'edit comment');
   const commentOnly = run(git('rev-parse', 'HEAD'));
   assert.equal(commentOnly.status, 0);
   assert.equal(JSON.parse(commentOnly.stdout).status, 'not-required');
 
-  source('export function login() { return true; }\n// edited note\nexport function chat() { return true; }\n');
+  source('export function login() { return true; } // edited inline note\n// edited note\nexport function chat() { return true; }\n');
   git('add', 'feature.mjs');
   git('commit', '--quiet', '-m', 'add code');
   const withCode = run(git('rev-parse', 'HEAD'));

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { sourceCommentKind, sourceCommentScan } from './source-comments.mjs';
+import { ratchetComments, sourceCommentKind } from './source-comments.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const MIN_SHA_PREFIX = 7;
@@ -176,52 +176,40 @@ function gitOutput(args, cwd) {
   return out.stdout;
 }
 
-function parseChangedLines(patch) {
-  const removed = [], added = [];
-  let oldLine = null, newLine = null;
+function countChangedLines(patch) {
+  let changed = 0, inHunk = false;
   for (const line of patch.split('\n')) {
-    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-    } else if (oldLine !== null && line.startsWith('-')) {
-      removed.push(oldLine);
-      oldLine += 1;
-    } else if (oldLine !== null && line.startsWith('+')) {
-      added.push(newLine);
-      newLine += 1;
-    } else if (oldLine !== null && line.startsWith(' ')) {
-      oldLine += 1;
-      newLine += 1;
-    }
+    if (/^@@ /.test(line)) inHunk = true;
+    else if (inHunk && (line.startsWith('-') || line.startsWith('+'))) changed += 1;
   }
-  return { removed, added };
+  return changed;
 }
 
-function changedLinesAreComments(kind, source, changedLines) {
-  if (changedLines.length === 0) return true;
+function codeLinesWithoutComments(kind, source) {
   let comments;
   try {
-    comments = sourceCommentScan(kind, source).comments;
+    comments = ratchetComments(kind, source);
   } catch {
-    return false;
-  }
-  const commentSegments = new Map();
-  for (const comment of comments) {
-    for (const [offset, segment] of comment.text.split(/\r?\n/).entries()) {
-      const line = comment.line + offset;
-      commentSegments.set(line, [...(commentSegments.get(line) ?? []), segment.trim()]);
-    }
+    return null;
   }
   const lines = source.split(/\r?\n/);
-  return changedLines.every((lineNumber) => {
-    const line = lines[lineNumber - 1];
-    const trimmed = line?.trim();
-    if (trimmed === undefined) return false;
-    if (trimmed === '') return true;
-    if (trimmed.startsWith('#!')) return false;
-    return commentSegments.get(lineNumber)?.includes(trimmed) ?? false;
-  });
+  const commentRanges = new Map();
+  for (const comment of comments) {
+    for (const [offset, segment] of comment.text.split(/\r?\n/).entries()) {
+      const lineNumber = comment.line + offset;
+      const start = offset === 0 ? comment.column : 0;
+      const line = lines[lineNumber - 1];
+      if (line === undefined || start < 0 || line.slice(start, start + segment.length) !== segment) return null;
+      commentRanges.set(lineNumber, [...(commentRanges.get(lineNumber) ?? []), [start, start + segment.length]]);
+    }
+  }
+  return lines.map((line, index) => {
+    let code = line;
+    for (const [start, end] of (commentRanges.get(index + 1) ?? []).sort((a, b) => b[0] - a[0])) {
+      code = code.slice(0, start) + code.slice(end);
+    }
+    return code;
+  }).filter((line) => line.trim() !== '');
 }
 
 function parseRawDiff(raw) {
@@ -251,6 +239,10 @@ function splitDiffSections(diff, expectedCount) {
   for (let match = marker.exec(diff); match; match = marker.exec(diff)) starts.push(match.index);
   if (starts.length !== expectedCount) return null;
   return starts.map((start, index) => diff.slice(start, starts[index + 1] ?? diff.length));
+}
+
+function sameLines(left, right) {
+  return left.length === right.length && left.every((line, index) => line === right[index]);
 }
 
 function readGitObjects(shas, cwd) {
@@ -302,13 +294,15 @@ function isCommentOnlyDiff(base, head, repo) {
   for (const [index, { status, path, oldSha, newSha }] of changedFiles.entries()) {
     const kind = sourceCommentKind(path);
     if (!kind) return false;
-    const changedLines = parseChangedLines(sections[index]);
+    const fileChangedLineCount = countChangedLines(sections[index]);
     const oldSource = status === 'A' ? '' : objects.get(oldSha);
     const newSource = status === 'D' ? '' : objects.get(newSha);
     if (oldSource === undefined || newSource === undefined) return false;
-    if (!changedLinesAreComments(kind, oldSource, changedLines.removed)) return false;
-    if (!changedLinesAreComments(kind, newSource, changedLines.added)) return false;
-    changedLineCount += changedLines.removed.length + changedLines.added.length;
+    if (fileChangedLineCount === 0) return false;
+    const oldCode = codeLinesWithoutComments(kind, oldSource);
+    const newCode = codeLinesWithoutComments(kind, newSource);
+    if (oldCode === null || newCode === null || !sameLines(oldCode, newCode)) return false;
+    changedLineCount += fileChangedLineCount;
   }
   return changedLineCount > 0;
 }
