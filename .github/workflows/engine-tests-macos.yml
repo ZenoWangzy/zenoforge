@@ -77,7 +77,7 @@ jobs:
         id: homebrew-kegs
         run: |
           set -euo pipefail
-          dependencies="$(brew deps --include-build bash coreutils)"
+          dependencies="$(brew deps --include-build --union bash coreutils)"
           printf 'Homebrew dependencies for bash and coreutils:\n%s\n' "$dependencies"
           formulas="$(printf '%s\n' bash coreutils "$dependencies" | sort -u | sed '/^$/d')"
           dependency_hash="$(printf '%s\n' "$formulas" | shasum -a 256 | cut -d ' ' -f 1)"

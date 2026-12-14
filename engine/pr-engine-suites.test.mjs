@@ -99,7 +99,7 @@ test('macOS dependency cache restores installed kegs and links warm runs', () =>
   assert.match(job, /^    timeout-minutes: 50$/m);
   assert.match(job, /^      HOMEBREW_NO_AUTO_UPDATE: "1"$/m);
   assert.match(job, /^      HOMEBREW_NO_INSTALL_CLEANUP: "1"$/m);
-  assert.match(dependencyStep, /brew deps --include-build bash coreutils/);
+  assert.match(dependencyStep, /brew deps --include-build --union bash coreutils/);
   assert.match(dependencyStep, /brew --cellar/);
   assert.match(dependencyStep, /brew --prefix/);
   assert.match(dependencyStep, /%s\/opt\/%s/);
