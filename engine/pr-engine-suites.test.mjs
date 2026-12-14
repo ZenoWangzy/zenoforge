@@ -78,6 +78,15 @@ test('main pushes select from the last verified head and run all shards when sel
   assert.match(script, /\[0,1,2,3,4,5,6,7\]/);
 });
 
+test('main pushes do not add a baseline-only ratchet commit after engine tests', () => {
+  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
+  assert.match(suites, /github\.event_name == 'pull_request' && matrix\.shard == 0/);
+  assert.match(suites, /node tools\/comment-ratchet\.mjs --tighten/);
+  assert.match(suites, /bash tools\/size-ratchet\.sh --tighten/);
+  assert.doesNotMatch(workflow, /^  tighten-ratchet-baselines:$/m);
+  assert.doesNotMatch(workflow, /git push origin HEAD:main/);
+});
+
 test('main push runs use exact-SHA groups so a newer push cannot replace a pending run', () => {
   const concurrency = workflow.match(/\nconcurrency:\n([\s\S]*?)(?=\njobs:)/)?.[1];
   assert.match(concurrency, /github\.event_name }}-\$\{\{ github\.event\.pull_request\.number \|\| github\.sha/);
