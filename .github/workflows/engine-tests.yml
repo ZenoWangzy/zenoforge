@@ -57,6 +57,7 @@ jobs:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
       actions: read
+      checks: read
       contents: read
       pull-requests: read
     # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
@@ -69,6 +70,8 @@ jobs:
       shards: ${{ steps.select.outputs.shards }}
       full_suite: ${{ steps.select.outputs.full_suite }}
       update_branch_reuse: ${{ steps.select.outputs.update_branch_reuse }}
+      batch_squash: ${{ steps.batch_squash_check.outputs.batch_squash }}
+      skip_suites: ${{ steps.batch_squash_check.outputs.skip_suites }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,13 +93,22 @@ jobs:
           fi
       - name: Check main-only jobs have a PR-side check or a reason
         run: node engine/workflow-pr-skip-lint.mjs
+      - id: batch_squash_check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Check batch squash suite reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message || '' }}
+        run: node tools/main-push-batch-squash.mjs
       - id: select
+        if: steps.batch_squash_check.outputs.skip_suites != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           HEAD_REF: ${{ github.head_ref }}
+          BATCH_SQUASH: ${{ steps.batch_squash_check.outputs.batch_squash }}
           GH_TOKEN: ${{ github.token }}
           ZF_PUBLIC_TEXT_DENYLIST: ''
         run: |
@@ -110,6 +122,8 @@ jobs:
               printf 'suites=[]\nshard_count=0\nshards=[]\nfull_suite=false\nupdate_branch_reuse=true\n' >> "$GITHUB_OUTPUT"
               exit 0
             fi
+          elif [[ "$BATCH_SQUASH" == true ]]; then
+            full_suite=true
           else
             if verified_runs="$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/actions/workflows/engine-tests.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1" 2>/dev/null)"; then
               base_sha="$(node engine/main-ci-selection-base.mjs "$HEAD_SHA" <<< "$verified_runs" 2>/dev/null || true)"
@@ -182,7 +196,7 @@ jobs:
           if-no-files-found: ignore
   suites:
     needs: select
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || (needs.select.outputs.suites != '[]' && github.event.pull_request.draft == false)))) }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && needs.select.outputs.skip_suites != 'true' && (github.event_name != 'pull_request' || (needs.select.outputs.suites != '[]' && github.event.pull_request.draft == false)))) }}
     # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.ZF_LINUX_RUNNER || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     # Max healthy run: 47917226818 (shard 1, 74m); 1.5x rounded up = 111m.
