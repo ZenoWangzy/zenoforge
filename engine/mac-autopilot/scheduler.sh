@@ -631,7 +631,7 @@ run_refill_intake_dispatch_phases() {
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
-  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used
+  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used measure_snapshot=""
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   tick_cgroup_begin
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
@@ -645,6 +645,7 @@ refill_tick() {
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
+  measure_snapshot="$(gh_measure_snapshot 2>/dev/null)" || measure_snapshot=""
   tick_gh_calls_begin; TICK_LOCK_WAIT=$REFILL_INITIAL_WAIT_SECS
   tick_roadmap_cache_begin
   MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
@@ -672,6 +673,7 @@ refill_tick() {
     fi
   fi
   local gh_calls; gh_calls="$(tick_gh_calls_summary)"
+  log_gh_service_unreachable "$measure_snapshot"
   tick_phases_say "kind=refill secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT" "" "$TICK_CGROUP_START_USEC"
   tick_roadmap_cache_end
   rm -f -- "$GH_TICK_CALLS_FILE" 2>/dev/null || :
@@ -686,7 +688,7 @@ refill_tick() {
 }
 
 main() {
-  local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false
+  local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false measure_snapshot=""
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   acquire_scheduler_lock || { scheduler_log_append "$LOG" "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK"; return 75; } # loop.sh retries soon
   if ! state_schema_ok; then
@@ -694,7 +696,9 @@ main() {
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
-  tick_gh_calls_begin; tick_cgroup_begin
+  measure_snapshot="$(gh_measure_snapshot 2>/dev/null)" || measure_snapshot=""
+  tick_gh_calls_begin
+  tick_cgroup_begin
   tick_roadmap_cache_begin
   # No lock yield here: a refill that took the lock in this window held it for its first phases, then queued behind the tick's opening
   # (harvest_workers and the phases after it hold the lock for minutes). 9 of the 37 refills that started within 12s of a tick start were killed.
@@ -783,6 +787,7 @@ main() {
   phase_mark cleanup_tick
   cleanup_tick
   gh_calls="$(tick_gh_calls_summary)"
+  log_gh_service_unreachable "$measure_snapshot"
   tick_phases_say "kind=full secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT" "" "$TICK_CGROUP_START_USEC"
   tick_roadmap_cache_end
   rm -f -- "$GH_TICK_CALLS_FILE" 2>/dev/null || :
