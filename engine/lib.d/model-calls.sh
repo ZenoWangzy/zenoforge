@@ -393,7 +393,7 @@ premium_call_provider_outage_kind() {
 
 codex_usage_limit_text_for_matching() {
   local text="$1" apostrophe="'"
-  printf '%s' "${text//’/$apostrophe}"
+  printf '%s' "${text//’/"$apostrophe"}"
 }
 
 

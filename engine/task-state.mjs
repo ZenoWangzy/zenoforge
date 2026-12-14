@@ -241,10 +241,11 @@ function latestTaskEvents(root, id) {
   return latest;
 }
 
-export function formatTaskResume(root) {
-  const tasks = listActiveTasks(root);
-  if (!tasks.length) return 'No active tasks.';
-  return tasks.map((task) => {
+export function formatTaskResume(root, taskIds) {
+  const wantedIds = taskIds === null ? null : new Set(taskIds.filter(Boolean));
+  const allTasks = listActiveTasks(root);
+  const tasks = allTasks.filter((task) => wantedIds === null || wantedIds.has(task.id));
+  const sections = tasks.map((task) => {
     const { handoff, decision } = latestTaskEvents(root, task.id);
     return [
       `Active task: ${task.id}`,
@@ -257,13 +258,21 @@ export function formatTaskResume(root) {
       `  latest handoff: ${handoff ? `from=${handoff.from}; to=${handoff.to}; reason=${handoff.reason}; next step=${handoff.next_step}` : 'none'}`,
       `  latest decision: ${decision ? `decision=${decision.decision}; by=${decision.by}; why=${decision.why}` : 'none'}`,
     ].join('\n');
-  }).join('\n\n');
+  });
+  const unrelatedCount = allTasks.length - tasks.length;
+  if (tasks.length && unrelatedCount) sections.push(`Other active tasks: ${unrelatedCount}.`);
+  if (sections.length) return sections.join('\n\n');
+  return wantedIds === null ? 'No active tasks.' : '';
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    const [operation, root] = process.argv.slice(2);
-    if (operation === 'resume') process.stdout.write(`${formatTaskResume(root)}\n`);
+    const [operation, root, ...ids] = process.argv.slice(2);
+    if (operation === 'resume') {
+      const taskIds = ids.length ? ids : null;
+      const resume = formatTaskResume(root, taskIds);
+      if (resume) process.stdout.write(`${resume}\n`);
+    }
     else {
       const input = JSON.parse(readFileSync(0, 'utf8'));
       if (operation === 'write-transition') process.stdout.write(`${JSON.stringify(writeTransitionRecords(root, input))}\n`);

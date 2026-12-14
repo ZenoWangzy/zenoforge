@@ -1,7 +1,8 @@
 
 declare -gA PR_BRANCH_WRITER_CACHE=()
+BRANCH_OWNERSHIP_POLICY_VERSION=2
 pr_branch_ownership_policy() {
-  local state teammates factory_email factory_login owner repo
+  local state teammates factory_email factory_login worker_email owner repo
   state="$(hand_priority_state_file)" || return 1
   teammates="$(jqf -ce 'if type=="object" and ((.teammate_pr_authors // []) | type)=="array" and all((.teammate_pr_authors // [])[]; type=="string") then ((.teammate_pr_authors // []) | map(ascii_downcase)) else error("invalid teammate_pr_authors") end' "$state")" || return 1
   factory_email="${ZF_AGENT_GIT_USER_EMAIL:-$(git -C "$ROOT" config user.email 2>/dev/null || true)}"
@@ -14,52 +15,75 @@ pr_branch_ownership_policy() {
   fi
   [[ -n "$factory_login" ]] || factory_login="${ZF_AGENT_GIT_USER_NAME:-$(git -C "$ROOT" config user.name 2>/dev/null || true)}"
   factory_login="${factory_login,,}"
+  worker_email="$(git -C "$ROOT" config user.email 2>/dev/null || true)"
+  worker_email="${worker_email,,}"
   repo="${GH_REPO:-}"
   owner=""
   [[ "$repo" != */* ]] || owner="${repo%%/*}"
-  jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" \
-    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase)}'
+  jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" --arg worker "$worker_email" \
+    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase),worker_email:$worker,owner_author:"commits"}'
 }
 pr_branch_ownership_status() {
-  local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login pr_doc="${3:-}" author live_owner head commits current_head commit_rows commit_count status
+  local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login worker_email pr_doc="${3:-}" author live_owner head head_ref commits current_head commit_rows commit_count status
   policy="$(pr_branch_ownership_policy)" || return 1
   teammates="$(jqf -c '.teammates' <<<"$policy")" || return 1
   owner="$(jqf -r '.owner // empty' <<<"$policy")" || return 1
   factory_email="$(jqf -r '.factory_email // empty' <<<"$policy")" || return 1
   factory_login="$(jqf -r '.factory_login // empty' <<<"$policy")" || return 1
+  worker_email="$(jqf -r '.worker_email // empty' <<<"$policy")" || return 1
   [[ -n "$pr_doc" ]] || pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
   head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
+  head_ref="$(jqf -r '.head.ref // empty' <<<"$pr_doc")" || return 1
   author="$(jqf -r '.user.login // empty' <<<"$pr_doc")" || return 1
   live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")" || return 1
   [[ "$head" =~ $SHA_RE && -n "$author" && -n "$live_owner" ]] || return 1
   [[ -z "$expected" || "$head" == "$expected" ]] || return 1
   [[ -z "$owner" || "${owner,,}" == "${live_owner,,}" ]] || return 1
   owner="${live_owner,,}"
-  if [[ "${author,,}" == "$owner" ]] \
-    || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+  if jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
     printf 'teammate-owned\t%s\n' "$head"
     return 0
   fi
   commits="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/commits?per_page=100" 2>/dev/null)" || return 1
-  commit_rows="$(jqf -cs 'add // [] | map({login:(.author.login // ""),email:(.commit.author.email // "")}) | .[]' <<<"$commits")" || return 1
+  commit_rows="$(jqf -cs 'add // [] | map({sha:(.sha // ""),login:(.author.login // ""),committer_login:(.committer.login // ""),email:(.commit.author.email // ""),message:(.commit.message // ""),parent_shas:(.parents // [] | map(.sha // ""))}) | .[]' <<<"$commits")" || return 1
   commit_count="$(jqf -s 'length' <<<"$commit_rows")" || return 1; [[ "$commit_count" =~ ^[0-9]+$ ]] && (( commit_count > 0 && commit_count < 250 )) || return 1
   pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
   current_head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
   [[ "$current_head" == "$head" ]] || return 1
-  status="$(jqf -sr --argjson teammates "$teammates" --arg owner "$owner" --arg factory_email "$factory_email" --arg factory_login "$factory_login" '
+  status="$(jqf -sr --argjson teammates "$teammates" --arg owner "$owner" --arg factory_email "$factory_email" --arg factory_login "$factory_login" --arg worker_email "$worker_email" --arg head_ref "$head_ref" '
     def commit_login:
       ((.login // "") | ascii_downcase) as $login
       | if $login != "" then $login else
           ((.email // "") | ascii_downcase | split("@")[0] | if contains("+") then split("+")[-1] else . end)
         end;
+    def factory_authored:
+      ((.email // "") | ascii_downcase) as $email
+      | $email == $factory_email or ($worker_email != "" and $email == $worker_email)
+        or ($factory_login != "" and (commit_login == $factory_login));
+    def update_branch_merge($owned_heads):
+      . as $commit
+      | ($commit.message // "") as $message
+      | ($message | capture("^Merge branch \u0027(?<base>[^\u0027]+)\u0027 into (?<head>.+)$")? // {}) as $merge
+      | ($commit.parent_shas // []) as $parents
+      | ($head_ref != "") and (($commit.committer_login // "") | ascii_downcase) == "web-flow"
+        and ($merge.base // "") != "" and ($merge.head // "") == $head_ref
+        and ($parents | length) == 2 and $parents[0] != ""
+        and (($owned_heads | index($parents[0])) != null);
     . as $commits
-    | ([range(0; length) as $i | select(
-        (($commits[$i].email // "") | ascii_downcase) == $factory_email
-        or ($factory_login != "" and ($commits[$i] | commit_login) == $factory_login)
-      ) | $i] | last // -1) as $last_factory
-    | [range($last_factory + 1; length) as $i | ($commits[$i] | commit_login)] as $later_logins
-    | if any($later_logins[]; . as $login | $login == $owner or (($teammates | index($login)) != null)) then "teammate-owned"
-      elif any($later_logins[]; . != $factory_login) then "unknown"
+    | (reduce range(0; ($commits | length)) as $i (
+        {owned_heads:[],later_logins:[]};
+        . as $previous
+        | $commits[$i] as $commit
+        | if ($commit | factory_authored) then
+            .later_logins = []
+            | if $commit.sha != "" then .owned_heads += [$commit.sha] else . end
+          elif ($commit | update_branch_merge($previous.owned_heads)) then
+            .later_logins = []
+            | if $commit.sha != "" then .owned_heads += [$commit.sha] else . end
+          else .later_logins += [($commit | commit_login)] end
+      )) as $ownership
+    | if any($ownership.later_logins[]; . as $login | $login == $owner or (($teammates | index($login)) != null)) then "teammate-owned"
+      elif any($ownership.later_logins[]; . != $factory_login) then "unknown"
       else "factory-owned" end
   ' <<<"$commit_rows")" || return 1
   [[ "$status" == teammate-owned || "$status" == factory-owned ]] || return 1
@@ -70,7 +94,7 @@ pr_branch_writer_gate() {
   [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { say "branch ownership unavailable PR#${pr:-unknown}; branch write refused"; return 1; }
   [[ "$expected" =~ $SHA_RE ]] || expected=""
   policy="$(pr_branch_ownership_policy)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
-  policy_hash="$(printf '%s\n' "$policy" | sha256sum | awk '{print $1}')" || return 1
+  policy_hash="$(printf '%s\n%s\n' "$BRANCH_OWNERSHIP_POLICY_VERSION" "$policy" | sha256sum | awk '{print $1}')" || return 1
   pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
   head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")"; author="$(jqf -r '.user.login // empty' <<<"$pr_doc")"; live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")"
   owner="$(jqf -r '.owner // empty' <<<"$policy")"; teammates="$(jqf -c '.teammates' <<<"$policy")"
@@ -78,7 +102,7 @@ pr_branch_writer_gate() {
     && ( -z "$owner" || "${owner,,}" == "${live_owner,,}" ) ]] \
     || { say "branch ownership unavailable PR#$pr expected=${expected:-unknown} actual=${head:-unknown}; branch write refused"; return 1; }
   expected="$head"
-  if [[ "${author,,}" == "${live_owner,,}" ]] || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+  if jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
     status=teammate-owned
   elif [[ -n "$id" && "$(unit_field "$id" '.branch_writer_checked_head // empty')" == "$expected" \
       && "$(unit_field "$id" '.branch_writer_checked_policy // empty')" == "$policy_hash" ]]; then

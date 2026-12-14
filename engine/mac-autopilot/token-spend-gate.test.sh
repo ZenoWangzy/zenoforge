@@ -27,6 +27,17 @@ SCHED_LOCK_HELD=true
 
 fail() { echo "token-spend-gate.test.sh: $*" >&2; exit 1; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
+legacy_history_budget_unit() {
+  jq -cn --arg sha "$1" --arg at "$2" --argjson legacy "$3" '{stage:"repair",review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],
+    history:([{stage:"review-request-changes",result:$sha,at:$at}] + $legacy + [{stage:"write-start",work_type:"repair",at:$at},{stage:"repair-no-push",result:("head "+$sha+" unchanged after repair"),at:$at}])}'
+}
+legacy_history_budget_result() {
+  NOW_EPOCH="$2" TICKET_WALL_BUDGET_SECONDS=14400 TICKET_ROUND_BUDGET=3 ticket_budget_reason "$1"
+}
+legacy_history_refill_fixture() {
+  jq -cn --arg at "$1" --argjson legacy "$2" '{units:[{id:"legacy-history-refill",stage:"repair-pending",spend_runs:[{fresh_tokens:1200000}],
+    history:([{stage:"token-park",result:"soft: x",at:$at}] + $legacy + [{stage:"supervisor-requeue",result:"arbiter requeue",at:$at}])}]}'
+}
 cancel_unit_runs() { :; }
 # The budget-recut path: the route and the PR close are stubbed and logged. ROUTE_RC=1 refuses the route, so the unit falls back to its park.
 calls="$fixture/calls"; : > "$calls"; ROUTE_RC=1
@@ -56,6 +67,32 @@ INBOX="$fixture/inbox"; : > "$INBOX"
 SCHEDULER_AGENT_LIB="$fixture/agent-lib.sh"
 printf 'supervisor_inbox_append_once() { grep -Fqx "$1" %q.keys 2>/dev/null || { echo "$1" >> %q.keys; echo "$2" >> %q; }; }\n' "$INBOX" "$INBOX" "$INBOX" > "$SCHEDULER_AGENT_LIB"
 [[ "$TOKEN_PARK_SOFT_TOKENS:$TOKEN_PARK_HARD_TOKENS" == 1200000:2400000 ]] || fail "config defaults must be 1200000 and 2400000"
+
+legacy_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+legacy_now="$(date +%s)"
+legacy_budget_base="$(legacy_history_budget_unit 1111111111111111111111111111111111111111 "$legacy_at" '[]')"
+legacy_budget_with_old_history="$(legacy_history_budget_unit 1111111111111111111111111111111111111111 "$legacy_at" "[{\"at\":\"$legacy_at\",\"event\":\"legacy history\",\"result\":\"legacy event\"}]")"
+legacy_errors_before="$(grep -c 'jqf error' "$LOG" || true)"
+if legacy_budget_base_result="$(legacy_history_budget_result "$legacy_budget_base" "$legacy_now")"; then :; else fail "legacy-history-stop-loss-budget baseline failed"; fi
+if legacy_budget_result="$(legacy_history_budget_result "$legacy_budget_with_old_history" "$legacy_now")"; then :; else fail "legacy-history-stop-loss-budget failed on a missing stage: $(grep 'jqf error' "$LOG" | tail -n 1)"; fi
+legacy_errors_after="$(grep -c 'jqf error' "$LOG" || true)"
+[[ "$legacy_errors_after" == "$legacy_errors_before" ]] || fail "legacy-history-stop-loss-budget emitted a jq error: $(grep 'jqf error' "$LOG" | tail -n 1)"
+[[ -z "$legacy_budget_base_result" && "$legacy_budget_result" == "$legacy_budget_base_result" ]] \
+  || fail "legacy-history-stop-loss-budget changed the budget result ($legacy_budget_base_result -> $legacy_budget_result)"
+
+legacy_refill_base="$(legacy_history_refill_fixture "$legacy_at" '[]')"
+printf '%s\n' "$legacy_refill_base" > "$UNITS"
+legacy_errors_before="$(grep -c 'jqf error' "$LOG" || true)"
+if token_spend_gate legacy-history-refill "$(jq -c '.units[0]' "$UNITS")"; then :; else fail "legacy-history-stop-loss-refill baseline was blocked"; fi
+legacy_refill_base_result="$(field legacy-history-refill '.history[-1].result')"
+legacy_refill_with_old_history="$(legacy_history_refill_fixture "$legacy_at" "[{\"at\":\"$legacy_at\",\"event\":\"legacy history\",\"result\":\"legacy event\"}]")"
+printf '%s\n' "$legacy_refill_with_old_history" > "$UNITS"
+if token_spend_gate legacy-history-refill "$(jq -c '.units[0]' "$UNITS")"; then :; else fail "legacy-history-stop-loss-refill was blocked"; fi
+legacy_refill_result="$(field legacy-history-refill '.history[-1].result')"
+legacy_errors_after="$(grep -c 'jqf error' "$LOG" || true)"
+[[ "$legacy_errors_after" == "$legacy_errors_before" ]] || fail "legacy-history-stop-loss-refill emitted a jq error: $(grep 'jqf error' "$LOG" | tail -n 1)"
+[[ "$legacy_refill_base_result" == "$legacy_refill_result" && "$legacy_refill_result" == 'once, after supervisor-requeue;'* ]] \
+  || fail "legacy-history-stop-loss-refill changed the ruling result ($legacy_refill_base_result -> $legacy_refill_result)"
 
 # ---- 1. every phase is recorded, and the total equals the dashboard's ----
 codex_run() { # file input cached output
@@ -151,7 +188,8 @@ soft_unit() { # id fresh-a fresh-b
 }
 echo "{\"units\":[$(soft_unit issue-2 700000 550000)]}" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"
 [[ "$(token_spend_verdict "$(soft_unit issue-2 700000 499999)")" == ok ]] || fail "1199999 is under the soft line"
-token_spend_gate issue-2 "$(jq -c '.units[0]' "$UNITS")" && fail "1.25M must park" || true
+[[ "$(token_spend_verdict "$(soft_unit issue-2 700000 499999)" 1199999)" == ok ]] || fail "cached 1199999 stays under the soft line"
+token_spend_gate issue-2 "$(jq -c '.units[0]' "$UNITS")" '' 1250000 && fail "1.25M must park" || true
 [[ "$(field issue-2 .stage)" == supervisor-review ]] || fail "soft park goes to supervisor-review: $(field issue-2 .stage)"
 [[ "$(field issue-2 '[.history[] | select(.stage == "token-park")] | length')" == 1 ]] || fail "one token-park event"
 [[ "$(field issue-2 .token_park.class)" == report-gate-loop ]] || fail "class stored: $(field issue-2 .token_park.class)"
@@ -199,7 +237,7 @@ dispatch_supervisor_arbiters
 [[ "$(jq '[.workers[] | select(.unit=="issue-3")] | length' "$WORKERS")" == 0 ]] || fail "a hard-parked unit gets no arbiter run"
 # Hard line also on a unit that never soft-parked (no refill yet).
 jq -cn --argjson a "$(run a.log 2026-11-05T10:00:00Z implement 2400000)" '{units:[{id:"issue-4",stage:"repair-pending",spend_runs:[$a],history:[]}]}' > "$UNITS"
-token_spend_gate issue-4 "$(jq -c '.units[0]' "$UNITS")" && fail "exactly the hard line parks" || true
+token_spend_gate issue-4 "$(jq -c '.units[0]' "$UNITS")" '' 2400000 && fail "exactly the hard line parks" || true
 [[ "$(field issue-4 .parked_reason)" == token-hard-park ]] || fail "straight to the hard park"
 
 # A unit over the hard line leaves the park through the budget-recut path: issue to needs-recut, PR closed, unit closed, no OWNER comment.
@@ -262,7 +300,7 @@ PR_HEAD=""; ROUTE_RC=1
 
 # ---- 6. the gate sits in dispatch, ahead of the stop-loss budget ----
 grep -q 'token_spend_gate "$id" "$u" check-only' "$script_dir/scheduler.d/dispatch-queue.sh" || fail "refill must not dispatch past a token line"
-[[ "$(grep -n 'token_spend_gate "\$id" "\$u" ||' "$script_dir/scheduler.d/dispatch-queue.sh" | cut -d: -f1)" -lt "$(grep -n 'budget="$(ticket_budget_reason' "$script_dir/scheduler.d/dispatch-queue.sh" | cut -d: -f1)" ]] \
+[[ "$(grep -n 'dstep token_gate token_spend_gate "\$id" "\$u"' "$script_dir/scheduler.d/dispatch-queue.sh" | head -1 | cut -d: -f1)" -lt "$(grep -n 'budget="$(ticket_budget_reason' "$script_dir/scheduler.d/dispatch-queue.sh" | cut -d: -f1)" ]] \
   || fail "the token gate runs before the stop-loss budget"
 
 # ---- 7. the metric counts parks in 24 h ----

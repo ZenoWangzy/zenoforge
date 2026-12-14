@@ -28,7 +28,7 @@ effective_write_starts_since_ruling() { # unit-json ruling-stages-json → billa
   jqf -c --argjson ruling_stages "$2" '
     def empty_findings_noop($index; $history; $records):
       ([$history | to_entries[]
-        | select(.key < $index and (.value.stage | startswith("review-")))] | last // null) as $review
+        | select(.key < $index and ((.value.stage // "") | if type == "string" then startswith("review-") else false end))] | last // null) as $review
       | if $review == null or $review.value.stage != "review-request-changes" then false
         else
           ([$history | to_entries[]
@@ -261,7 +261,7 @@ unit_fresh_tokens() { jqf -r '(.spend_runs // []) as $runs
 
 token_spend_verdict() {
   local total
-  total="$(unit_fresh_tokens "$1")"
+  if (( $# > 1 )); then total="$2"; else total="$(unit_fresh_tokens "$1")"; fi
   [[ "$total" =~ ^[0-9]+$ ]] || { echo unknown; return 0; }
   if (( total >= TOKEN_PARK_HARD_TOKENS )); then echo hard
   elif (( total >= TOKEN_PARK_SOFT_TOKENS )); then
@@ -308,7 +308,8 @@ token_park_context() { # unit-json → the arbiter prompt block for a unit parke
 
 token_spend_park() { # id unit-json soft|hard
   local id="$1" u="$2" level="$3" total class rec note ev="" repeat
-  total="$(unit_fresh_tokens "$u")"; class="$(token_park_class "$u")"
+  if (( $# > 3 )); then total="$4"; else total="$(unit_fresh_tokens "$u")"; fi
+  class="$(token_park_class "$u")"
   note="$level token line: $total lifetime fresh tokens (class $class)"
   # The table is built inside the filter from the unit's own records: a unit with many runs must not ride on a command line.
   rec="(.spend_runs // []) as \$r | {level:$(js "$level"), class:$(js "$class"), fresh_tokens:$total, at:$(js "$STAMP"), runs:[\$r | sort_by(.start)[] | {start, phase, backend, minutes, fresh_tokens}]}"
@@ -367,19 +368,25 @@ token_hard_park_recent() { # unit-json → 0 when any unit of its issue (ledger 
 
 token_spend_gate() { # id unit-json [check-only] → 0 when the unit may dispatch, 1 when it is held (parked, or the full tick decides)
   local id="$1" u="$2" verdict ruling
-  verdict="$(token_spend_verdict "$u")"
+  if (( $# > 3 )); then verdict="$(token_spend_verdict "$u" "$4")"; else verdict="$(token_spend_verdict "$u")"; fi
   [[ "$verdict" != ok ]] || return 0
   [[ "${3:-}" != check-only ]] || return 1
   case "$verdict" in
     refill)
       ruling="$(jqf -r '(.history // []) as $h | ([$h | to_entries[] | select(.value.stage == "token-park") | .key] | max // -1) as $p
-        | [$h[($p + 1):][] | select((.stage | test("^(supervisor|advisor|arbiter)-")) and (.stage | IN("supervisor-escalated", "supervisor-arbiter") | not)) | .stage] | last // "released"' <<<"$u")"
+        | [$h[($p + 1):][] | (.stage // "") as $stage
+          | select(($stage | type) == "string" and ($stage | test("^(supervisor|advisor|arbiter)-")) and ($stage | IN("supervisor-escalated", "supervisor-arbiter") | not))
+          | $stage] | last // "released"' <<<"$u")"
       set_unit "$id" "$(hist token-refill "once, after $ruling; the hard line stays $TOKEN_PARK_HARD_TOKENS") | del(.token_park)" || return 1
       say "token refill unit=$id after $ruling"
       return 0 ;;
-    soft) token_spend_park "$id" "$u" soft || :; return 1 ;;
+    soft)
+      if (( $# > 3 )); then token_spend_park "$id" "$u" soft "$4" || :; else token_spend_park "$id" "$u" soft || :; fi
+      return 1 ;;
     unknown) token_spend_unknown "$id" "$u" || :; return 1 ;;
-    *) token_spend_park "$id" "$u" hard || :; return 1 ;;
+    *)
+      if (( $# > 3 )); then token_spend_park "$id" "$u" hard "$4" || :; else token_spend_park "$id" "$u" hard || :; fi
+      return 1 ;;
   esac
 }
 
@@ -486,7 +493,7 @@ dispatch_issue_snapshot() {
     && declare -F scheduler_scope_lib >/dev/null 2>&1; then
     DISPATCH_TEAMMATE_CLAIMS="$(
       scheduler_scope_lib teammate-claims || exit 1
-      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${SCHEDULER_LIB_REPO:-${GH_REPO:-${ZF_REPO:-}}}}"
     )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
   fi
   LIVE_WORKER_CACHE_UNTIL=0

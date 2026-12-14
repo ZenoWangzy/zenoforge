@@ -53,6 +53,7 @@ export HOME="$test_root/home" AGENT_HOME="$test_root/agent-home"
 export ZF_WORKER_HOST=local
 mkdir -p "$test_root/config-root" "$test_root/lib.d"
 cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs" && jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$script_dir/../model-policy.default.json" > "$test_root/config-root/model-policy.default.json"
+cp "$script_dir/../matt-skills.sh" "$script_dir/../proc.sh" "$test_root/"
 cp "$script_dir/../lib.d/worker-remote-handoff.sh" "$test_root/lib.d/worker-remote-handoff.sh"
 cp "$script_dir/../lib.d/model-policy.sh" "$script_dir/../lib.d/model-routing.sh" \
   "$script_dir/../lib.d/model-policy-restrictions.sh" "$test_root/lib.d/"
@@ -1078,7 +1079,7 @@ printf 'PASS worker TERM stops backend session and does not count a round\n'
 
 make_fake_remote() {
   local remote=$1
-  mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
+  mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/agent-home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
   cat > "$remote/bin/unshare" <<'EOF'
 #!/usr/bin/env bash
 exit 73
@@ -1103,7 +1104,8 @@ if [[ -n ${ZF_TEST_REMOTE_TRANSFER_DELAY:-} && $* == *'tar -xf -'* ]]; then slee
 if [[ -n ${ZF_TEST_REMOTE_PREPARE_DELAY:-} && $* == *remote-prepare* ]]; then sleep "$ZF_TEST_REMOTE_PREPARE_DELAY"; fi
 remote=${ZF_TEST_REMOTE_ROOT:?}
 cd "$remote"
-export HOME="$remote/home" PATH="$remote/bin:/usr/bin:/bin"
+unset AGENT_HOME ZF_HOME
+export HOME="$remote/home" AGENT_HOME="$remote/agent-home" PATH="$remote/bin:/usr/bin:/bin"
 export ZF_WORKER_REMOTE_PROC_ROOT="$remote/proc" ZF_TEST_REMOTE_ROOT="$remote"
 export FAKE_REMOTE_CODEX_MODE="${ZF_TEST_REMOTE_CODEX_MODE:-success}"
 unset ZCODE_BIN ZF_ZCODE_BIN   # a real ssh sends no caller env: the remote side resolves its own zcode
@@ -1204,13 +1206,17 @@ EOF
 seed_origin="$test_root/seed-origin.git"
 seed_source="$test_root/seed-source"
 seed_remote_root="$test_root/seed-remote/root"
-mkdir -p "$seed_remote_root" "$seed_source"
+mkdir -p "$seed_remote_root" "$seed_source/tools"
+cp -p \
+  "$script_dir/../../tools/configure-enforced-rules-merge.sh" \
+  "$script_dir/../../tools/merge-enforced-rules.py" \
+  "$seed_source/tools/"
 git init --bare -q --initial-branch=main "$seed_origin"
 git init -q --initial-branch=main "$seed_source"
 git -C "$seed_source" config user.name test
 git -C "$seed_source" config user.email test@example.invalid
 printf 'first seed\n' > "$seed_source/content"
-git -C "$seed_source" add content
+git -C "$seed_source" add content tools
 git -C "$seed_source" commit -qm 'first seed'
 git -C "$seed_source" remote add origin "$seed_origin"
 git -C "$seed_source" push -qu origin main
@@ -1230,6 +1236,8 @@ PY
 seed_staging=$(prepare_seed_job seed-one "$seed_remote_root/seed-one")
 python3 "$script_dir/worker-remote.py" remote-prepare "$seed_staging" "$seed_remote_root/seed-one"
 [[ $(git -C "$seed_remote_root/seed-one" show -s --format=%s HEAD) == 'first seed' ]] || fail 'fresh remote seed clone missed the origin commit'
+merge_driver=$(git -C "$seed_remote_root/seed-one" config --local --get merge.rule-rows.driver)
+[[ "$merge_driver" == *"merge-enforced-rules.py"*"%O %A %B" ]] || fail 'fresh remote clone lacks the enforced-rules merge driver'
 seed_mirror=$(find "$seed_remote_root/.mirrors" -maxdepth 1 -type d -name '*.git' -print -quit 2>/dev/null || true)
 [[ -n $seed_mirror ]] || fail 'remote prepare did not create a per-origin mirror'
 printf 'second seed\n' >> "$seed_source/content"
@@ -1248,7 +1256,14 @@ mkdir -p "$remote_scratch/tmp" "$remote_scratch/luna" "$remote_worktree" "$remot
 make_fake_remote "$remote_root"
 init_worker_repo "$remote_worktree"
 git -C "$remote_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
-printf 'remote sync brief\n' > "$remote_prompt"
+mkdir -p "$remote_agent_home/task-state/issue-3642" "$remote_agent_home/task-state/issue-9999"
+cat > "$remote_agent_home/task-state/issue-3642/task.json" <<'EOF'
+{"schema_version":1,"record_type":"task","id":"issue-3642","goal":"remote resume arrives","done_when":"remote prompt contains the transferred state","owner":"worker-3642","stage":"implement","blocker":"none","next_step":"verify remote input"}
+EOF
+cat > "$remote_agent_home/task-state/issue-9999/task.json" <<'EOF'
+{"schema_version":1,"record_type":"task","id":"issue-9999","goal":"unrelated task must stay local","done_when":"unrelated work is done","owner":"worker-9999","stage":"implement","blocker":"none","next_step":"continue unrelated work"}
+EOF
+printf 'Issue: #3642\nremote sync brief\n' > "$remote_prompt"
 remote_timeout=0
 timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env ZF_WORKER_HOST=unreachable HOME="$remote_home" AGENT_HOME="$remote_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
@@ -1263,6 +1278,18 @@ remote_dir="$remote_scratch/luna/remote-sync"
 assert_file_contains "$remote_dir/events.jsonl" 'remote.event'
 assert_file_contains "$remote_dir/last.md" 'remote last message'
 [[ $(cat "$remote_dir/rc") == 0 && -s "$remote_dir/codex.pid" ]] || fail 'remote run did not sync rc and codex.pid'
+if grep -Eq 'matt-skills\.sh: No such file or directory|proc\.sh: No such file or directory' \
+  "$remote_scratch/luna/remote-sync/backend-run.stderr.log"; then
+  fail 'remote luna runtime is missing a required engine file'
+fi
+remote_task_root="$remote_root/roots/remote-sync/.git/zf-worker-scratch/tmp/remote-sync"
+cmp -s "$remote_scratch/tmp/remote-sync/task-resume.md" "$remote_task_root/task-resume.md" \
+  || fail 'remote luna did not consume the transferred task resume'
+assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'goal: remote resume arrives'
+assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'Issue: #3642'
+assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'remote sync brief'
+! grep -Fq 'unrelated task must stay local' "$remote_task_root/prompt-with-task-resume.md" \
+  || fail 'remote luna received unrelated task state'
 assert_file_contains "$remote_root/systemctl.log" 'set-property --runtime zf-remote.slice CPUWeight=20'
 printf 'PASS remote run syncs events, last.md, rc and codex.pid\n'
 
@@ -1700,7 +1727,7 @@ os.environ.pop("ZF_FACTORY_NAME", None)
 missing_scratch = root / "missing-identity-scratch"
 os.environ["WORKER_SCRATCH_ROOT"] = str(missing_scratch)
 try:
-    remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna")
+    remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna", "")
 except ValueError as error:
     assert "factory identity" in str(error)
 else:
@@ -1732,7 +1759,7 @@ os.environ["ZF_FACTORY_NAME"] = "beta"
 run_output = root / "run-scratch"
 os.environ["WORKER_SCRATCH_ROOT"] = str(run_output)
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-    assert remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna") == 75
+    assert remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna", "") == 75
 assert "factory=beta" in (run_output / "luna/same-ticket/placement.log").read_text()
 PY
 
@@ -1749,7 +1776,7 @@ chmod +x "$fallback_bin/python3"
 fallback_rc=0
 fallback_output="$(env PATH="$fallback_bin:/usr/bin:/bin" WORKER_SCRATCH_ROOT="$fallback_root" \
   ZF_WORKER_HOST=worker-a ZF_FACTORY_NAME=alpha bash -c \
-  'set -uo pipefail; source "$1"; worker_remote_handoff luna "$WORKER_SCRATCH_ROOT/luna/fallback-ticket" fallback-ticket /tmp /dev/null ""' \
+  'set -uo pipefail; source "$1"; worker_remote_handoff luna "$WORKER_SCRATCH_ROOT/luna/fallback-ticket" fallback-ticket /tmp /dev/null "" ""' \
   _ "$script_dir/../lib.d/worker-remote-handoff.sh" 2>&1)" || fallback_rc=$?
 [[ "$fallback_rc" == 1 && "$fallback_output" == *'factory=alpha'* ]] \
   || fail "remote fallback did not retain the selected factory identity: $fallback_output"

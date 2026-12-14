@@ -140,13 +140,15 @@ printf 'ok - rule_entry reblock returns units to dependency wait\n'
   export AUTOPI_TEST_LIBRARY_ONLY=true MAC_AUTOPILOT_ROOT="$test_env_root/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root/sup" MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/sup/autopi"
   mkdir -p "$test_env_root/repo" "$test_env_root/sup/autopi/alerts"
   cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$test_env_root/sup/autopi/config.json"
-  echo '{"units":[{"id":"issue-10","stage":"supervisor-review","blocked_on":3,"task":"t","branch":"b","history":[]},{"id":"issue-11","stage":"supervisor-review","lane":"direct-main","branch":"agent/issue-11","history":[{"stage":"repair-delivered"}]},{"id":"issue-12","stage":"implement-pending","task":"t","branch":"b","history":[]}]}' > "$test_env_root/sup/autopi/units.json"
+  echo '{"units":[{"id":"issue-10","stage":"supervisor-review","blocked_on":3,"dep_dead_proved":3,"task":"t","branch":"b","history":[{"stage":"dep-dead-proved"}]},{"id":"issue-11","stage":"supervisor-review","lane":"direct-main","branch":"agent/issue-11","history":[{"stage":"repair-delivered"}]},{"id":"issue-12","stage":"implement-pending","task":"t","branch":"b","history":[]}]}' > "$test_env_root/sup/autopi/units.json"
   echo '{"workers":[]}' > "$test_env_root/sup/autopi/workers.json"
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
   rule_entry issue-10 reroute u "dependency dead" ""
   [ "$(jq -r '.units[]|select(.id=="issue-10")|.stage+"|"+(has("blocked_on")|tostring)+"|"+.history[-1].stage' "$UNITS")" = "implement-pending|false|supervisor-reroute" ] || { echo "FAIL: reroute" >&2; exit 1; }
+  dep_dead_ruled "$(jq -c '.units[]|select(.id=="issue-10")' "$UNITS")" 3 || { echo "FAIL: a hold.sh --rule reroute did not count as a supervisor ruling for dep_dead_ruled" >&2; exit 1; }
   rule_entry issue-11 requeue u "" ""
   [ "$(jq -r '.units[]|select(.id=="issue-11")|.stage+"|"+.history[-1].stage' "$UNITS")" = "repair-pending|supervisor-requeue" ] || { echo "FAIL: requeue did not move delivered supervisor-review work to repair" >&2; exit 1; }
+  [ "$(jq -r '.units[]|select(.id=="issue-11")|.history[-1].decision.owner' "$UNITS")" = supervisor ] || { echo "FAIL: requeue history has no supervisor decision" >&2; exit 1; }
   rc=0; rule_entry issue-12 requeue u "" "" > "$test_env_root/requeue.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--reroute' "$test_env_root/requeue.out" || { echo "FAIL: non-supervisor requeue did not name --reroute" >&2; exit 1; }
   [ "$(jq -r '.units[]|select(.id=="issue-12")|.stage+"|"+(.history|length|tostring)' "$UNITS")" = "implement-pending|0" ] || { echo "FAIL: refused requeue changed the unit" >&2; exit 1; }
@@ -386,6 +388,7 @@ printf 'ok - hold.sh --rule usage names report-only requeue wording\n'
   [ "$(unit_body_blockers "$(jq -c '.units[0]' "$UNITS")")" = 5388 ] || { echo "FAIL: reblock did not restore the body blocker" >&2; exit 1; }
 )
 printf 'ok - reroute keeps a dropped body blocker off the unit until reblock names it\n'
+bash "$SCRIPT_DIR/hold-rule-redo-from-main.test.sh"
 # A worker report that blocks on a dropped dependency does not park the unit; one on any other dependency still parks.
 (
   export AUTOPI_TEST_LIBRARY_ONLY=true MAC_AUTOPILOT_ROOT="$test_env_root/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root/sup" MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/sup/autopi"
@@ -791,13 +794,13 @@ hold_rule: #$n state is unreadable; --ready refused
 hold_rule: #$n is closed; --ready needs an open issue
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
 rule: waiver needs --size-waiver <max_lines>
-rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit
+rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit
 rule: GitHub GraphQL backoff is active
 rule: could not read units for $id
 rule: could not read archived units for $id
 rule: no unit $id
 rule: could not read unit $id
-rule: --size-waiver alone needs an implement or *-pending unit; $id is in $stage, use --requeue
+rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $id is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
 rule: $id has no blocker; pass --blocked-on N
 rule: $id has no issue to recut
@@ -808,6 +811,7 @@ rule: $id is in $stage; use --reroute to move it
 rule: supersede-handoff requires an issuecomment URL
 rule: $id has no PR head to supersede the handoff snapshot
 rule: could not read the current head of PR #$pr
+rule: $id has $result lifetime fresh tokens against hard token line $TOKEN_PARK_HARD_TOKENS; requeue refused; use hold.sh --rule $id --recut --comment <id>
 rule: PR #$pr has no valid current head""".splitlines())
 
 observed = set()
@@ -830,8 +834,8 @@ rule: $1 is closed; use --recut to route its issue to recut
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
 rule: no unit $1
 rule: waiver needs --size-waiver <max_lines>
-rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit
-rule: --size-waiver alone needs an implement or *-pending unit; $1 is in $stage, use --requeue
+rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit
+rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $1 is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
 rule: $1 has no blocker; pass --blocked-on N
 rule: $1 has no issue to recut

@@ -30,6 +30,7 @@ PR_NUMBER=''
 PR_AUTHOR=''
 PR_OWNER='fixture-org'
 PR_HEAD=''
+PR_BRANCH=''
 
 fail() { printf 'pr-branch-ownership.test.sh: %s\n' "$*" >&2; exit 1; }
 tick_prs_changed() { :; }
@@ -44,14 +45,16 @@ gh() {
     return 0
   fi
   if [[ "$*" == *"/pulls/$PR_NUMBER"* ]]; then
-    jq -cn --arg author "$PR_AUTHOR" --arg owner "$PR_OWNER" --arg head "$PR_HEAD" \
-      '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}'
+    jq -cn --arg author "$PR_AUTHOR" --arg owner "$PR_OWNER" --arg head "$PR_HEAD" --arg branch "$PR_BRANCH" \
+      '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head,ref:$branch}}'
     return 0
   fi
   return 97
 }
 set_case() {
   PR_NUMBER="$1" PR_AUTHOR="$2" PR_HEAD="$3" PR_OWNER=fixture-org
+  PR_BRANCH="agent/issue-$PR_NUMBER"
+  PR_BRANCH_WRITER_CACHE=()
   printf '%s\n' "$4" > "$PR_COMMITS"
   jq -cn --arg id "issue-$PR_NUMBER" --argjson pr "$PR_NUMBER" --arg head "$PR_HEAD" \
     '{units:[{id:$id,pr:$pr,branch:($id|"agent/" + .),lane:"pr",stage:"ready-to-merge",approved_sha:$head,history:[]}]}' > "$UNITS"
@@ -65,6 +68,64 @@ blocked_update() {
   [[ "$(grep -Fc "teammate-owned PR#$PR_NUMBER head=$PR_HEAD" "$LOG" || true)" == 1 ]] \
     || fail "PR#$PR_NUMBER did not log teammate-owned once for its head"
 }
+web_flow_update_commits() {
+  jq -cn --arg branch "$PR_BRANCH" --arg head "$PR_HEAD" '
+    [
+      {sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",author:{login:"factory-bot"},committer:{login:"factory-bot"},commit:{author:{email:"zenoforge-agent@users.noreply.github.com"},message:"factory change"},parents:[]},
+      {sha:$head,author:{login:"fixture-org"},committer:{login:"web-flow"},commit:{message:("Merge branch \u0027main\u0027 into " + $branch)},parents:[{sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{sha:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
+    ]'
+}
+owner_push_commits() {
+  jq -cn --arg head "$PR_HEAD" '
+    [
+      {sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",author:{login:"factory-bot"},commit:{author:{email:"zenoforge-agent@users.noreply.github.com"}},parents:[]},
+      {sha:$head,author:{login:"fixture-org"},committer:{login:"fixture-org"},commit:{author:{email:"fixture-org@users.noreply.github.com"},message:"owner push"},parents:[{sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}
+    ]'
+}
+owner_then_web_flow_update_commits() {
+  jq -cn --arg branch "$PR_BRANCH" --arg head "$PR_HEAD" '
+    [
+      {sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",author:{login:"factory-bot"},commit:{author:{email:"zenoforge-agent@users.noreply.github.com"}},parents:[]},
+      {sha:"cccccccccccccccccccccccccccccccccccccccc",author:{login:"fixture-org"},committer:{login:"fixture-org"},commit:{author:{email:"fixture-org@users.noreply.github.com"},message:"owner push"},parents:[{sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},
+      {sha:$head,author:{login:"fixture-org"},committer:{login:"web-flow"},commit:{message:("Merge branch \u0027main\u0027 into " + $branch)},parents:[{sha:"cccccccccccccccccccccccccccccccccccccccc"},{sha:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
+    ]'
+}
+case_web_flow_update_after_factory_is_factory_owned() {
+  set_case 520 fixture-org dddddddddddddddddddddddddddddddddddddddd '[]'
+  web_flow_update_commits > "$PR_COMMITS"
+  ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a web-flow update-branch merge after a factory head was treated as teammate-owned'
+  [[ "$(grep -Fc 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'a web-flow update-branch merge after a factory head did not reach the update-branch API'
+}
+case_owner_push_after_factory_remains_teammate_owned() {
+  set_case 521 fixture-org eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee '[]'
+  owner_push_commits > "$PR_COMMITS"
+  blocked_update
+}
+case_web_flow_update_after_owner_push_remains_teammate_owned() {
+  set_case 522 fixture-org ffffffffffffffffffffffffffffffffffffffff '[]'
+  owner_then_web_flow_update_commits > "$PR_COMMITS"
+  blocked_update
+}
+case_stale_teammate_unit_rechecks_web_flow_update() {
+  set_case 523 fixture-org dddddddddddddddddddddddddddddddddddddddd '[]'
+  web_flow_update_commits > "$PR_COMMITS"
+  old_policy_hash="$(pr_branch_ownership_policy | sha256sum | awk '{print $1}')"
+  jq --arg head "$PR_HEAD" --arg policy "$old_policy_hash" \
+    '.units[0].branch_writer_checked_head=$head | .units[0].branch_writer_checked_policy=$policy | .units[0].branch_writer_teammate_owned=true' \
+    "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
+  PR_BRANCH_WRITER_CACHE=()
+  pr_branch_writer_gate issue-523 "$PR_NUMBER" "$PR_HEAD" \
+    || fail 'a cached teammate-owned unit was not rechecked against the web-flow update-branch merge'
+  [[ "$(jqf -r '.units[0].branch_writer_teammate_owned | tostring' "$UNITS")" == false ]] \
+    || fail 'a rechecked web-flow update-branch merge stayed teammate-owned in the unit'
+  grep -Fq "/pulls/$PR_NUMBER/commits?per_page=100" "$GH_CALLS" \
+    || fail 'a cached teammate-owned unit did not fetch its commits on recheck'
+}
+
+case_web_flow_update_after_factory_is_factory_owned
+case_owner_push_after_factory_remains_teammate_owned
+case_web_flow_update_after_owner_push_remains_teammate_owned
+case_stale_teammate_unit_rechecks_web_flow_update
 
 set_case 501 teammate-a aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '[]'
 blocked_update
@@ -88,6 +149,23 @@ set_case 503 factory-bot cccccccccccccccccccccccccccccccccccccccc \
   '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
 ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a plain factory PR stopped updating its branch'
 [[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'a plain factory PR did not reach update-branch'
+
+set_case 517 fixture-org 1717171717171717171717171717171717171717 \
+  '[{"author":null,"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}},{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
+ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a factory PR opened under the repository owner account was treated as teammate-owned'
+[[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'an owner-account factory PR did not reach update-branch'
+
+set_case 518 fixture-org 1818181818181818181818181818181818181818 \
+  '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}},{"author":{"login":"fixture-org"},"commit":{"author":{"email":"fixture-org@users.noreply.github.com"}}}]'
+blocked_update
+
+[[ -d "$fixture/repo/.git" ]] || git init -q "$fixture/repo"
+git -C "$fixture/repo" config user.email Worker-Identity@example.test
+set_case 519 fixture-org 1919191919191919191919191919191919191919 \
+  '[{"author":null,"commit":{"author":{"email":"worker-identity@example.test"}}}]'
+ci_update_branch "$PR_NUMBER" "$PR_HEAD" || fail 'a PR made of commits under the target clone Git identity was not factory-owned'
+[[ "$(grep -c 'update-branch' "$GH_WRITES")" == 1 ]] || fail 'a clone-identity factory PR did not reach update-branch'
+git -C "$fixture/repo" config --unset user.email
 
 rule_repo="$fixture/rule-update"
 mkdir -p "$rule_repo/docs"
@@ -135,7 +213,8 @@ PR_AUTHOR=teammate-a PR_HEAD=9999999999999999999999999999999999999999
 if ci_update_branch "$PR_NUMBER" ffffffffffffffffffffffffffffffffffffffff; then fail 'a cached factory head allowed an update after the PR moved to a teammate head'; fi
 [[ ! -s "$GH_WRITES" ]] || fail 'a stale cached factory head reached update-branch'
 
-set_case 504 fixture-org dddddddddddddddddddddddddddddddddddddddd '[]'
+set_case 504 fixture-org dddddddddddddddddddddddddddddddddddddddd \
+  '[{"author":{"login":"fixture-org"},"commit":{"author":{"email":"fixture-org@users.noreply.github.com"}}}]'
 blocked_update
 
 large_commits="$(jq -cn --arg email zenoforge-agent@users.noreply.github.com '[range(0;250) | {author:{login:"factory-bot"},commit:{author:{email:$email}}}]')"

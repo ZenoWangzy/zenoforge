@@ -32,6 +32,7 @@ RUNTIME_FILES = (
     "bin/worker_remote_login.py",
     "bin/worker_remote_admission.py",
     "config.sh",
+    "matt-skills.sh", "proc.sh",
     "lib.d/codex-mcp.sh",
     "lib.d/worker-remote-handoff.sh",
     "lib.d/worker-output-cap.sh",
@@ -349,7 +350,8 @@ def repository_info(cwd):
     return top, relative, branch, origin_url, head, base_branch, base_ref
 
 
-def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="luna", factory="default"):
+def make_payload(top, cwd, prompt, schema, key, target, archive_path,
+                 backend, factory, task_resume_file):
     _, relative, branch, origin, head, base_branch, base_ref = repository_info(cwd)
     factory = validate_factory_name(factory)
     engine = Path(__file__).resolve().parent.parent
@@ -414,6 +416,8 @@ def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="l
         archive.add(Path(prompt).resolve(strict=True), arcname="prompt.md")
         if schema:
             archive.add(Path(schema).resolve(strict=True), arcname="schema.json")
+        if task_resume_file:
+            archive.add(Path(task_resume_file).resolve(strict=True), arcname="task-resume.md")
         archive.add(Path(__file__).resolve(), arcname="worker-remote.py")
         for relative_file in RUNTIME_FILES:
             source = engine / relative_file
@@ -498,6 +502,14 @@ def remote_prepare(staging, target):
             dest = target / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(raw, dest)
+    merge_installer = target / "tools" / "configure-enforced-rules-merge.sh"
+    if merge_installer.is_file():
+        subprocess.run(
+            ["bash", str(merge_installer), str(target)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
     return 0
 
 
@@ -543,6 +555,8 @@ def remote_run(staging):
         "WORKER_OUTPUT_CAP_KB": job["output_cap_kb"],
         "ZF_WORKER_GATE_HEARTBEAT_FILE": str(out / "test-gate-heartbeat"),
     })
+    if (staging / "task-resume.md").is_file():
+        env["ZF_LUNA_TASK_RESUME_FILE"] = str(staging / "task-resume.md")
     if job["search"]:
         env["CODEX_SEARCH"] = "1"
     else:
@@ -708,7 +722,7 @@ def cleanup_remote_staging(host, staging):
         pass
 
 
-def command_run(host, key, cwd, prompt, schema, backend="luna"):
+def command_run(host, key, cwd, prompt, schema, backend, task_resume_file):
     validate_key(key)
     validate_backend(backend)
     factory = factory_identity()
@@ -747,7 +761,8 @@ def command_run(host, key, cwd, prompt, schema, backend="luna"):
     with tempfile.TemporaryDirectory(prefix="zf-worker-remote-") as temp:
         archive_path = Path(temp) / "payload.tar"
         top = Path(git_output(cwd, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
-        manifest = make_payload(top, cwd, prompt, schema, key, target, archive_path, backend, factory)
+        manifest = make_payload(top, cwd, prompt, schema, key, target, archive_path,
+                                backend, factory, task_resume_file)
         transfer = (f"umask 077; mkdir -p -- {shlex.quote(staging)}; "
                     f"tar -xf - --no-same-owner --no-same-permissions -C {shlex.quote(staging)}")
         try:
@@ -817,12 +832,14 @@ def main(argv):
         return remote_run(argv[2])
     if len(argv) == 5 and argv[1] == "remote-sync":
         return remote_sync(argv[2], int(argv[3]), int(argv[4]))
-    if len(argv) in (7, 8) and argv[1] == "run":
+    if len(argv) in (7, 8, 9) and argv[1] == "run":
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, request_stop)
-        return command_run(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7] if len(argv) == 8 else "luna")
+        backend = argv[7] if len(argv) >= 8 else "luna"
+        task_resume_file = argv[8] if len(argv) == 9 else ""
+        return command_run(argv[2], argv[3], argv[4], argv[5], argv[6], backend, task_resume_file)
     print("usage: worker-remote.py choose [luna|zc] | probe <host> [luna|zc] |"
-          " run <host> <key> <cwd> <prompt> <schema> [luna|zc]", file=sys.stderr)
+          " run <host> <key> <cwd> <prompt> <schema> [luna|zc] [task-resume-file]", file=sys.stderr)
     return 64
 
 

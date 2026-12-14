@@ -104,7 +104,7 @@ reconcile_orphan_prs() {
       if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else
         slow_call_yield reconcile_orphan_prs orphan_pr_census_collect || return 1
         [[ -n "$ORPHAN_PRS" ]] || continue
-        prs="$ORPHAN_PRS"; TICK_PRS="$prs"
+        prs="$ORPHAN_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate
       fi
       jqf_optional_file "$A/release-blockers.json" -e --argjson p "$prn" 'any(.blockers[]?; . == $p)' >/dev/null 2>&1 || continue
     fi
@@ -131,7 +131,7 @@ reconcile_orphan_prs() {
       if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else
         slow_call_yield reconcile_orphan_prs orphan_pr_census_collect || return 1
         [[ -n "$ORPHAN_PRS" ]] || continue
-        prs="$ORPHAN_PRS"; TICK_PRS="$prs"
+        prs="$ORPHAN_PRS"; TICK_PRS="$prs"; tick_prs_helper_cache_invalidate
       fi
       jqf -e --argjson p "$prn" --arg branch "$branch" --arg draft "$draft" \
         'any(.[]; .number==$p and .headRefName==$branch and ((.isDraft // false) | tostring)==$draft)' <<<"$prs" >/dev/null || continue

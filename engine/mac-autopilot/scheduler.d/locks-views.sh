@@ -191,9 +191,9 @@ refill_acquire_scheduler_lock() {
   return "$rc"
 }
 reacquire_scheduler_lock_timed() { # the seconds waiting here go to tick-phases lock_wait=
-  local t0=$SECONDS rc=0
+  local t0=$SECONDS rc=0 resume_phase="${SCHED_LOCK_HOLDER_PHASE:-}"
   phase_mark lock_wait # a full tick has no deadline here: a kill in this wait must not be blamed on the phase before it
-  acquire_scheduler_lock_wait || rc=1
+  if acquire_scheduler_lock_wait; then [[ -z "$resume_phase" ]] || phase_mark "$resume_phase"; else rc=1; fi
   TICK_LOCK_WAIT=$((TICK_LOCK_WAIT + SECONDS - t0))
   return "$rc"
 }
@@ -281,22 +281,73 @@ views_lock_acquire() {
   printf -v cleanup 'views_lock_release %q %q' "$lock" "$owner"
   chain_exit_trap "$cleanup"
 }
+views_wall_snapshot() {
+  VIEWS_WALL_MS="$(python3 -c 'import time; print(time.monotonic_ns() // 1000000)')"
+}
+views_cpu_snapshot() {
+  local own_user own_sys child_user child_sys token minutes rest seconds whole fraction timing_file
+  timing_file="${TMPDIR:-/tmp}/zf-views-times-${BASHPID}-${RANDOM}"
+  times > "$timing_file"
+  {
+    read -r own_user own_sys
+    read -r child_user child_sys
+  } < "$timing_file"
+  rm -f -- "$timing_file"
+  VIEWS_CPU_MS=0
+  for token in "$own_user" "$own_sys" "$child_user" "$child_sys"; do
+    minutes="${token%%m*}"
+    rest="${token#*m}"
+    seconds="${rest%s}"
+    whole="${seconds%%.*}"
+    fraction="${seconds#*.}"
+    [[ "$fraction" != "$seconds" ]] || fraction=0
+    fraction="${fraction}000"
+    fraction="${fraction:0:3}"
+    VIEWS_CPU_MS=$((VIEWS_CPU_MS + 10#$minutes * 60000 + 10#$whole * 1000 + 10#$fraction))
+  done
+}
 views_step() {
-  local lock="$1" mode="$2" rc=0
-  shift 2
-  views_lock_acquire "$lock" "$mode" || return $?
-  [[ "$VIEWS_STEP_SKIPPED" == true ]] && return 0
-  "$@" || rc=$?
-  views_lock_release "$lock" "$BASHPID"
+  local lock="$1" mode="$2" step="$3" rc=0 status=complete acquired=false
+  shift 3
+  views_wall_snapshot
+  local start_wall=$VIEWS_WALL_MS
+  views_cpu_snapshot
+  local start_cpu=$VIEWS_CPU_MS
+  printf 'views-step step=%s event=start\n' "$step"
+  views_lock_acquire "$lock" "$mode" || rc=$?
+  if (( rc != 0 )); then
+    status=failed
+  elif [[ "$VIEWS_STEP_SKIPPED" == true ]]; then
+    status=skipped
+  else
+    acquired=true
+    "$@" || { rc=$?; status=failed; }
+  fi
+  [[ "$acquired" == true ]] && views_lock_release "$lock" "$BASHPID"
+  views_wall_snapshot
+  local end_wall=$VIEWS_WALL_MS
+  views_cpu_snapshot
+  local end_cpu=$VIEWS_CPU_MS
+  local wall_ms=$((end_wall - start_wall))
+  local cpu_ms=$((end_cpu - start_cpu))
+  (( wall_ms < 0 )) && wall_ms=0
+  (( cpu_ms < 0 )) && cpu_ms=0
+  printf 'views-step step=%s status=%s rc=%s wall_s=%d.%03d cpu_s=%d.%03d\n' \
+    "$step" "$status" "$rc" "$((wall_ms / 1000))" "$((wall_ms % 1000))" "$((cpu_ms / 1000))" "$((cpu_ms % 1000))"
   return "$rc"
 }
 views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
   local mode="${1:-dashboard}" health_lock="${HEALTH_VIEWS_LOCK:-${VIEWS_LOCK}.health}" dashboard_rc=0 health_rc=0
   if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$mode"; return $?; fi
-  views_step "$VIEWS_LOCK" "$mode" run_views dashboard || dashboard_rc=$?
+  if [[ "$mode" == health ]]; then
+    views_step "$health_lock" health health run_views health || health_rc=$?
+    [[ "$VIEWS_STEP_SKIPPED" == true ]] && { say 'views step skipped: health lock is held'; return 0; }
+    return "$health_rc"
+  fi
+  views_step "$VIEWS_LOCK" "$mode" dashboard run_views dashboard || dashboard_rc=$?
   [[ "$VIEWS_STEP_SKIPPED" == true ]] && say 'views step skipped: dashboard lock is held'
   [[ "$mode" == full ]] || return "$dashboard_rc"
-  views_step "$health_lock" health run_views health || health_rc=$?
+  views_step "$health_lock" health health run_views health || health_rc=$?
   [[ "$VIEWS_STEP_SKIPPED" == true ]] && { say 'views step skipped: health lock is held'; return "$dashboard_rc"; }
   (( dashboard_rc == 0 )) || return "$dashboard_rc"
   return "$health_rc"
@@ -418,10 +469,10 @@ rule_entry_apply() {
   local issue stage rc waiver="${6:-}" author="${7:-}" reason patch="" pr pr_state
   [[ "$2" != waiver || -n "$waiver" ]] || { echo "rule: waiver needs --size-waiver <max_lines>" >&2; return 64; }
   if [[ -n "$waiver" ]]; then # size waiver ($6 max_lines, $7 comment author): rides the requeue's single unit write, one size-waiver event before supervisor-requeue
-    [[ "$2" == requeue || "$2" == waiver ]] || { echo "rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit" >&2; return 64; }
+    [[ "$2" == requeue || "$2" == waiver ]] || { echo "rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit" >&2; return 64; }
     if [[ "$2" == waiver ]]; then # waiver alone: the unit keeps its stage and its work; only the size limit moves
       stage="$(unit_field "$1" .stage)"
-      [[ "$stage" == implement* || "$stage" == *-pending ]] || { echo "rule: --size-waiver alone needs an implement or *-pending unit; $1 is in $stage, use --requeue" >&2; return 1; }
+      [[ "$stage" == implement* || "$stage" == *-pending || "$stage" == blocked* ]] || { echo "rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $1 is in $stage, use --requeue" >&2; return 1; }
     fi
     size_waiver_range_check "$waiver" || return 1
     [[ -n "$author" ]] || { echo "rule: --size-waiver needs the ruling comment author" >&2; return 1; }
@@ -454,13 +505,13 @@ rule_entry_apply() {
       fi
       set_unit "$1" "$(hist supervisor-close "supervisor ruling $3: ${4:-see ruling}") | .stage=\"closed\" | .note=$(js "supervisor ruling: ${4:-see ruling}") | del(.parked_reason)" ;;
     reroute) [[ "$(unit_field "$1" .stage)" != closed ]] || { closed_unit_refusal "$1"; return 1; }
-      supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" null ;; # releases blocked_on and moves the unit back to its work stage, parked or not
+      supervisor_requeue_unit "$1" reroute "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: reroute' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;; # releases blocked_on and moves the unit back to its work stage, parked or not
     *) if [[ "$2" == requeue ]]; then
          stage="$(unit_field "$1" .stage)"
          case "$stage" in
-           parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" null ;;
+           parked|supervisor-review) SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)" ;;
            closed) rc=0; closed_unit_route "$1" || rc=$?
-             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" null; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
+             if [[ "$rc" == 0 || "$rc" == 3 ]]; then SUPERVISOR_REQUEUE_PATCH="$patch" supervisor_requeue_unit "$1" requeue "supervisor ruling $3: ${4:-see ruling}" "$(decision_entry 'Supervisor ruling: requeue' "supervisor ruling via hold.sh --rule: $3" "$3" '[]' supervisor)"; else closed_unit_refusal "$1" "$rc"; return 1; fi ;; # the stop-loss ruling reopens the issue and releases its hold, the recut route (rc 3) requeues a recut-closed unit; rc 2 never requeues
            *) echo "rule: $1 is in $stage; use --reroute to move it" >&2; return 1 ;;
          esac
        elif [[ "$2" == approve && "$(unit_field "$1" .stage)" =~ ^(parked|supervisor-review)$ ]]; then # row 983: lands like the arbiter's APPROVE
@@ -476,7 +527,7 @@ rule_entry_decide() {
   RULE_ENTRY_REFUSAL_TEXT=""
   [[ "$action" =~ ^(requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver)$ && -n "$id" ]] || { RULE_ENTRY_REFUSAL_TEXT="usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]"; return 64; }
   [[ "$action" != waiver || -n "$waiver" ]] || { RULE_ENTRY_REFUSAL_TEXT="rule: waiver needs --size-waiver <max_lines>"; return 64; }
-  if [[ -n "$waiver" && "$action" != requeue && "$action" != waiver ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit"; return 64; fi
+  if [[ -n "$waiver" && "$action" != requeue && "$action" != waiver ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit"; return 64; fi
   if gh_rate_limit_active graphql >/dev/null 2>&1; then RULE_ENTRY_REFUSAL_TEXT="rule: GitHub GraphQL backoff is active"; return 75; fi
   snapshot="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0] // empty' "$UNITS" 2>/dev/null)" || { RULE_ENTRY_REFUSAL_TEXT="rule: could not read units for $id"; return 75; }
   if [[ -z "$snapshot" && ( -e "$UNITS_ARCHIVE" || -L "$UNITS_ARCHIVE" ) ]]; then
@@ -487,7 +538,7 @@ rule_entry_decide() {
   local RULE_ENTRY_UNIT_ID="$id" RULE_ENTRY_UNIT_SNAPSHOT="$snapshot"
   stage="$(unit_field "$id" .stage)" || { RULE_ENTRY_REFUSAL_TEXT="rule: could not read unit $id"; return 75; }
   if [[ -n "$waiver" ]]; then
-    if [[ "$action" == waiver && ! ( "$stage" == implement* || "$stage" == *-pending ) ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver alone needs an implement or *-pending unit; $id is in $stage, use --requeue"; return 1; fi
+    if [[ "$action" == waiver && ! ( "$stage" == implement* || "$stage" == *-pending || "$stage" == blocked* ) ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $id is in $stage, use --requeue"; return 1; fi
     result="$(size_waiver_range_check "$waiver" 2>&1)" || { RULE_ENTRY_REFUSAL_TEXT="$result"; return 1; }
     [[ -n "$author" ]] || { RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver needs the ruling comment author"; return 1; }
   fi
@@ -517,6 +568,10 @@ rule_entry_decide() {
       fi
       ;;
     requeue)
+      if result="$(supervisor_requeue_hard_tokens "$snapshot")"; then
+        RULE_ENTRY_REFUSAL_TEXT="rule: $id has $result lifetime fresh tokens against hard token line $TOKEN_PARK_HARD_TOKENS; requeue refused; use hold.sh --rule $id --recut --comment <id>"
+        return 1
+      fi
       case "$stage" in
         parked|supervisor-review) ;;
         closed)

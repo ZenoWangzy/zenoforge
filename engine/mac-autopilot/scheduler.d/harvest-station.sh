@@ -111,7 +111,7 @@ hs_candidates() {
   while read -r w; do
     if harvest_worker_alive "$w" && [[ "$1" != true ]]; then continue; fi
     printf '%s:%s\n' "$(jqf -r .pid <<<"$w")" "$(jqf -r .unit <<<"$w")"
-  done < <(jqf -c '.[]' <<<"${2:-[]}" 2>/dev/null)
+  done < <(jqf -c 'sort_by(if .type == "review" or .type == "rereview" then 0 else 1 end) | .[]' <<<"${2:-[]}" 2>/dev/null)
 }
 harvest_station_pass() {
   local key live_due=false last live_every="${AUTOPI_HARVEST_LIVE_SECONDS:-900}" workers_snapshot worker_snapshot unit harvest_this
@@ -219,6 +219,7 @@ report_only_pr_requeue_harvest() {
     and (($h[$r].result // "") | ascii_downcase | test("report[ -]only"))
   ' <<<"$unit_json" >/dev/null 2>&1 || return 1
   current_head="$(jqf -r --argjson pr "$pr" '[.[] | select(.number==$pr) | .headRefOid][0] // empty' <<<"${TICK_PRS:-[]}" 2>/dev/null || true)"
+  [[ "$current_head" =~ $sha_re ]] || current_head="$(pr_view "$pr" headRefOid 2>/dev/null || true)"
   [[ "$current_head" == "$head" ]] || return 1
   report_only_requeue_handled=true
   gate_report_name="$report_name"; gate_report_path="$report_path"
@@ -229,7 +230,7 @@ report_only_pr_requeue_harvest() {
   set_unit "$unit" ".implementation_report=$(js "$gate_report_name")" || { to_supervisor "$unit" "could not save report-only requeue report $gate_report_name"; return 0; }
   reason="$(decision_log_gate_reason "$unit_json" "$gate_report_path")"
   [[ -n "$reason" ]] || reason="$(how_why_gate_reason "$unit_json" "$gate_report_path")"
-  [[ -n "$reason" ]] || reason="$(incident_report_gate_reason "$unit_json" "$gate_report_path")"
+  [[ -n "$reason" ]] || reason="$(incident_report_gate_reason "$unit_json" "$gate_report_path" "$(jqf -r '.workdir // empty' <<<"$worker")" "$head")"
   if [[ -n "$reason" ]]; then
     to_supervisor "$unit" "report-only requeue report $gate_report_name failed the report gate: $reason"
     return 0

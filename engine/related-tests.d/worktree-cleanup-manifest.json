@@ -1,0 +1,4 @@
+{
+  "engine/lib.d/worktree-cleanup-manifest.sh": ["engine/execution-admission.test.sh", "engine/worktree-cleanup-manifest.test.sh"],
+  "engine/worktree-lifecycle.sh": ["engine/worktree-cleanup-manifest.test.sh"]
+}

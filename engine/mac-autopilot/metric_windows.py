@@ -22,7 +22,7 @@ SNAPSHOT_METRICS = frozenset(("supervisor.stop_loss_same_failure_parked", "super
     "host.prereqs_missing", "host.stale_worktrees", "intake.closed_units_open_issues", "engine.follow_lag_hours",
     "workorders.over_standard", "ci.held_ready_pct", "flow.wip_age_stage_p90_hours", "flow.wait_stage_p90_hours",
     "flow.wait_stage_units", "release.hours_waiting", "release.hotpatch_blockers", "pipeline.orphan_prs",
-    "mechanism.silent", "advisor.last_answer_age_hours"))
+    "mechanism.silent", "advisor.last_answer_age_hours", "production.monitor_broken_streak"))
 
 
 def _has_samples(metric, result):

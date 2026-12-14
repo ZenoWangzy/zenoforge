@@ -352,7 +352,7 @@ dep_cycle_visit() {
   while :; do
     stack_top=$(( ${#DEP_CYCLE_STACK[@]} - 1 ))
     w="${DEP_CYCLE_STACK[$stack_top]}"
-    unset "DEP_CYCLE_STACK[$stack_top]"
+    unset 'DEP_CYCLE_STACK[$stack_top]'
     DEP_CYCLE_ONSTACK["$w"]=0
     component+=("$w")
     [[ "$w" == "$v" ]] && break
@@ -508,7 +508,7 @@ release_dependency_blocks_pass() {
     fi
     decision="${DEP_CYCLE_HANDOFFS[$issue]:-}"
     if [[ -n "$decision" ]]; then
-      unset "DEP_CYCLE_HANDOFFS[$issue]"
+      unset 'DEP_CYCLE_HANDOFFS[$issue]'
       dep_now to_supervisor "$id" "$decision"
       continue
     fi
@@ -709,7 +709,7 @@ dep_blocker_forget() { # dynamic local map: keep mutual-cycle checks current as 
   if (( count > 1 )); then
     DEP_BLOCKED_PAIR_COUNTS["$key"]=$((count - 1))
   else
-    unset "DEP_BLOCKED_PAIR_COUNTS[$key]"
+    unset 'DEP_BLOCKED_PAIR_COUNTS[$key]'
   fi
 }
 unblock_unit() { # unit reason [released-issue kind why]: the triple lands in .released_deps so the review prompt can say the scheduler released it (review-rules.sh)

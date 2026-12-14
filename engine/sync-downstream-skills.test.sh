@@ -28,6 +28,15 @@ make_release() {
   printf 'name: solve\n' > "$release/.agents/skills/solve/SKILL.md"
   printf 'repo: https://example.invalid/plugins\npath: pstack/\nsha: %s\n' "$pstack_pin" > "$release/engine/vendor/pstack/UPSTREAM"
   printf '{"name":"pstack","version":"0.1.0","description":"pstack fixture"}\n' > "$release/engine/vendor/pstack/plugin.json"
+  cp "$SCRIPT_DIR/../tools/sync-downstream-skills-files.sh" "$release/tools/"
+  mkdir -p "$release/engine/vendor/pstack/agents"
+  cat > "$release/engine/vendor/pstack/agents/poteto-agent.md" <<'EOF'
+---
+name: poteto-agent
+model: cursor-opus-fixture
+---
+pstack agent fixture
+EOF
   printf 'name: shared\n' > "$release/engine/vendor/pstack/skills/shared/SKILL.md"
   cat > "$release/engine/vendor/pstack/skills/unique-pstack/SKILL.md" <<'EOF'
 ---
@@ -61,6 +70,7 @@ export PATH="$test_root/bin:$PATH"
 printf 'keep this user skill\n' > "$CODEX_HOME/skills/clash"
 printf '{"model":"overlay-model","effortLevel":"high"}\n' > "$overlay_dir/matt-skills/shared.json"
 printf '{"model":"pstack-overlay"}\n' > "$overlay_dir/pstack/unique-pstack.json"
+printf '{"poteto-agent":"haiku"}\n' > "$overlay_dir/pstack/agent-models.json"
 
 matt_one=0123456789012345678901234567890123456789
 pstack_one=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -68,6 +78,11 @@ matt_two=1234567890123456789012345678901234567890
 pstack_two=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 make_release "$release_one" "$matt_one" "$pstack_one" first-pin
 make_release "$release_two" "$matt_two" "$pstack_two" second-pin
+override_fixture="$test_root/agent-overrides/agents"
+mkdir -p "$override_fixture"
+cp "$release_one/engine/vendor/pstack/agents/poteto-agent.md" "$override_fixture/poteto-agent.md"
+bash "$SCRIPT_DIR/../tools/sync-downstream-skills-files.sh" apply-agent-model-overrides "$override_fixture" "$overlay_dir/pstack/agent-models.json" >/dev/null
+grep -Fqx 'model: haiku' "$override_fixture/poteto-agent.md" || fail 'agent override helper did not apply its map'
 mkdir -p "$release_one/.agents/skills/removed"
 printf 'name: removed\n' > "$release_one/.agents/skills/removed/SKILL.md"
 ln -s "$release_one" "$engine_live"
@@ -91,6 +106,7 @@ jq -e --arg matt "$matt_one" --arg pstack "$pstack_one" '[.plugins[] | {(.name):
 grep -Fqx 'model: "overlay-model"' "$marketplace/plugins/matt-skills/skills/shared/SKILL.md" || fail 'private frontmatter overlay was not applied'
 grep -Fqx 'effortLevel: "high"' "$marketplace/plugins/matt-skills/skills/shared/SKILL.md" || fail 'additional frontmatter patch was not applied'
 grep -Fqx 'model: "pstack-overlay"' "$marketplace/plugins/pstack/skills/unique-pstack/SKILL.md" || fail 'pstack frontmatter overlay was not applied'
+grep -Fqx 'model: haiku' "$marketplace/plugins/pstack/agents/poteto-agent.md" || fail 'poteto-agent override was not applied'
 grep -Fqx 'first-pin' "$marketplace/plugins/matt-skills/skills/shared/SKILL.md" || fail 'source skill body was not copied'
 ! grep -Fq 'overlay-model' "$engine_live/.agents/skills/shared/SKILL.md" || fail 'Matt overlay changed the live source skill'
 ! grep -Fq 'pstack-overlay' "$engine_live/engine/vendor/pstack/skills/unique-pstack/SKILL.md" || fail 'pstack overlay changed the live source skill'
@@ -121,6 +137,37 @@ jq -e --arg matt "$matt_two" --arg pstack "$pstack_two" '[.plugins[] | {(.name):
 grep -Fqx 'second-pin' "$marketplace/plugins/matt-skills/skills/shared/SKILL.md" || fail 'plugin contents did not follow the next pin'
 [[ "$(tail -n 1 "$CLAUDE_CONFIG_DIR/skills/shared/SKILL.md")" == second-pin ]] || fail 'skill links did not follow the live release'
 [[ ! -L "$CODEX_HOME/skills/removed" ]] || fail 'a removed pin skill left a dangling link'
+bash "$engine_live/tools/sync-downstream-skills.sh" >/dev/null
+diff -qr "$engine_live/engine/vendor/pstack/agents" "$marketplace/plugins/pstack/agents" >/dev/null || fail 'no-map pstack agent mirror differs from the vendor tree'
+
+stale_bin="$test_root/stale-bin"
+mkdir -p "$stale_bin"
+cat > "$stale_bin/claude" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$ZF_CLAUDE_LOG"
+if [[ "$*" == 'plugin list --json' ]]; then
+  count=0
+  [[ -f "$ZF_CLAUDE_LIST_COUNT_FILE" ]] && read -r count < "$ZF_CLAUDE_LIST_COUNT_FILE"
+  count=$((count + 1))
+  printf '%s\n' "$count" > "$ZF_CLAUDE_LIST_COUNT_FILE"
+  if (( count % 2 == 1 )); then
+    printf '[{"id":"matt-skills@zenoforge-shared"},{"id":"pstack@zenoforge-shared"}]\n'
+  else
+    printf '[{"id":"matt-skills@zenoforge-shared"},{"id":"pstack@local","version":"0.15.48"},{"id":"pstack@zenoforge-shared","version":"%s"}]\n' "$ZF_TEST_PSTACK_PIN"
+  fi
+fi
+EOF
+chmod +x "$stale_bin/claude"
+export ZF_CLAUDE_LIST_COUNT_FILE="$test_root/claude-list-count"
+export ZF_TEST_PSTACK_PIN="$pstack_two"
+rm -f "$ZF_CLAUDE_LIST_COUNT_FILE"
+if output="$(PATH="$stale_bin:$PATH" bash "$engine_live/tools/sync-downstream-skills.sh" 2>&1)"; then
+  fail 'sync accepted a stale installed pstack plugin'
+else
+  rc=$?
+fi
+[[ $rc == 1 && "$output" == *'pstack@local'* && "$output" == *'0.15.48'* ]] || fail "stale pstack was not identified: $output"
+[[ "$(cat "$ZF_CLAUDE_LIST_COUNT_FILE")" == 2 ]] || fail 'sync did not re-read the installed plugin list after updates'
 
 source_repo="$test_env_root/source"
 consumer="$test_env_root/consumer"

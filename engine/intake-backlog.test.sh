@@ -3,6 +3,13 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
+assertion_failed() {
+  local line=$1
+  printf '%s:%s: assertion failed: %s\n' "${BASH_SOURCE[1]##*/}" "$line" \
+    "$(sed -n "${line}p" "${BASH_SOURCE[1]}")" >&2
+  exit 1
+}
+
 test_root="$(mktemp -d)"
 trap 'rm -rf -- "$test_root" "$test_env_root"' EXIT
 mkdir -p "$test_root/bin" "$test_root/config"
@@ -120,24 +127,24 @@ export ZF_TS_JUDGE_SCRIPT="$test_root/ts-judge.sh"
 
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/report.json" --limit 3 --concurrency 2 --dry-stub
 report="$(cat "$test_root/report.json")"
-[[ "$(jq -r '.scanned' <<< "$report")" == 3 ]]
-[[ "$(jq -r '.priority_counts["priority:top"] // 0' <<< "$report")" == 0 ]]
-[[ "$(jq -r '.priority_counts["priority:high"] // 0' <<< "$report")" == 0 ]]
-[[ "$(jq -r '.priority_counts["priority:normal"]' <<< "$report")" == 2 ]]
-[[ "$(jq -r '.priority_counts["priority:low"]' <<< "$report")" == 1 ]]
-[[ "$(jq -r '.issues[] | select(.number == 11) | .overlay' <<< "$report")" == default-tier ]]
-[[ "$(jq -r '.issues[] | select(.number == 12) | .overlay' <<< "$report")" == default-tier ]]
-[[ "$(jq -r '.issues[] | select(.number == 13) | .low_confidence' <<< "$report")" == true ]]
-[[ "$(jq -r '.route_counts["101"]' <<< "$report")" == 1 ]]
-[[ "$(jq -r '.route_counts["102"]' <<< "$report")" == 1 ]]
-[[ "$(jq -r '.route_counts["none-fits"]' <<< "$report")" == 1 ]]
-[[ "$(jq -r '.duplicate_candidates[0].issue' <<< "$report")" == 12 ]]
-[[ "$(jq -r '.duplicate_candidates[0].candidates[0].number' <<< "$report")" == 11 ]]
-[[ "$(jq -r '.stale_candidates[0].issue' <<< "$report")" == 13 ]]
-[[ "$(jq -r '.low_confidence_count' <<< "$report")" == 1 ]]
-[[ "$(grep -F 'issue list' "$INTAKE_BACKLOG_GH_LOG")" == *'--json number,title,body,labels'* ]]
-[[ "$(grep -E '^(issue edit|label create)' "$INTAKE_BACKLOG_GH_LOG" 2>/dev/null || true)" == '' ]]
-[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 3 ]]
+[[ "$(jq -r '.scanned' <<< "$report")" == 3 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.priority_counts["priority:top"] // 0' <<< "$report")" == 0 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.priority_counts["priority:high"] // 0' <<< "$report")" == 0 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.priority_counts["priority:normal"]' <<< "$report")" == 2 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.priority_counts["priority:low"]' <<< "$report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.issues[] | select(.number == 11) | .overlay' <<< "$report")" == default-tier ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.issues[] | select(.number == 12) | .overlay' <<< "$report")" == default-tier ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.issues[] | select(.number == 13) | .low_confidence' <<< "$report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.route_counts["101"]' <<< "$report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.route_counts["102"]' <<< "$report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.route_counts["none-fits"]' <<< "$report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.duplicate_candidates[0].issue' <<< "$report")" == 12 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.duplicate_candidates[0].candidates[0].number' <<< "$report")" == 11 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stale_candidates[0].issue' <<< "$report")" == 13 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.low_confidence_count' <<< "$report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'issue list' "$INTAKE_BACKLOG_GH_LOG")" == *'--json number,title,body,labels'* ]] || assertion_failed "$LINENO"
+[[ "$(grep -E '^(issue edit|label create)' "$INTAKE_BACKLOG_GH_LOG" 2>/dev/null || true)" == '' ]] || assertion_failed "$LINENO"
+[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 3 ]] || assertion_failed "$LINENO"
 
 export INTAKE_BACKLOG_JUDGE_FALLBACK=credits-exhausted
 : > "$INTAKE_BACKLOG_JUDGE_LOG"
@@ -154,11 +161,11 @@ credits_report="$(cat "$test_root/credits-exhausted.json")"
     "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" >&2
   exit 1
 }
-[[ "$(jq -r '.partial' <<< "$credits_report")" == true ]]
-[[ "$(jq -r '.stop_reason' <<< "$credits_report")" == credits-exhausted ]]
-[[ "$(jq -r '.scanned' <<< "$credits_report")" == 1 ]]
-[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 1 ]]
-[[ "$(grep -F 'intake-backlog: report=' "$test_root/credits-exhausted.out")" == *'partial=true stop_reason=credits-exhausted'* ]]
+[[ "$(jq -r '.partial' <<< "$credits_report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stop_reason' <<< "$credits_report")" == credits-exhausted ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.scanned' <<< "$credits_report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'intake-backlog: report=' "$test_root/credits-exhausted.out")" == *'partial=true stop_reason=credits-exhausted'* ]] || assertion_failed "$LINENO"
 
 export INTAKE_BACKLOG_JUDGE_FALLBACK=request-failed
 : > "$INTAKE_BACKLOG_JUDGE_LOG"
@@ -168,20 +175,20 @@ bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/al
   > "$test_root/all-fallbacks.out" 2> "$test_root/all-fallbacks.err"
 all_fallbacks_rc=$?
 set -e
-[[ "$all_fallbacks_rc" == 1 ]]
-[[ "$(jq -r '.scanned' "$test_root/all-fallbacks.json")" == 3 ]]
+[[ "$all_fallbacks_rc" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.scanned' "$test_root/all-fallbacks.json")" == 3 ]] || assertion_failed "$LINENO"
 grep -Fx 'intake-backlog: no judge answered (3 fallbacks: request-failed=3)' "$test_root/all-fallbacks.err" >/dev/null
-[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 3 ]]
+[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 3 ]] || assertion_failed "$LINENO"
 unset INTAKE_BACKLOG_JUDGE_FALLBACK
 
 : > "$INTAKE_BACKLOG_JUDGE_LOG"
 : > "$INTAKE_BACKLOG_EVENTS"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/skip-labelled.json" --limit 3 --concurrency 2 --dry-stub --skip-labelled
 skip_report="$(cat "$test_root/skip-labelled.json")"
-[[ "$(jq -r '.scanned' <<< "$skip_report")" == 2 ]]
-[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$skip_report")" == '12,13' ]]
-[[ "$(grep -F 'intake-priority 11' "$INTAKE_BACKLOG_JUDGE_LOG" || true)" == '' ]]
-[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 2 ]]
+[[ "$(jq -r '.scanned' <<< "$skip_report")" == 2 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$skip_report")" == '12,13' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'intake-priority 11' "$INTAKE_BACKLOG_JUDGE_LOG" || true)" == '' ]] || assertion_failed "$LINENO"
+[[ "$(wc -l < "$INTAKE_BACKLOG_JUDGE_LOG")" == 2 ]] || assertion_failed "$LINENO"
 
 jq -n '{intake_priority:{enabled:true,fallback_model:null}}' > "$ZF_CONFIG_ROOT/night.json"
 export TYPESAFE_API_KEY=fixture-key
@@ -190,11 +197,11 @@ export INTAKE_BACKLOG_PARENT_BACKOFF=102
 : > "$INTAKE_BACKLOG_EVENTS"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/parent-backoff.json" --limit 3 --concurrency 1 --apply
 parent_backoff_report="$(cat "$test_root/parent-backoff.json")"
-[[ "$(grep -Fc 'parent-backoff:102' "$INTAKE_BACKLOG_EVENTS" || true)" == 1 ]]
-[[ "$(jq -r '.partial' <<< "$parent_backoff_report")" == true ]]
-[[ "$(jq -r '.stop_reason' <<< "$parent_backoff_report")" == rate-limit ]]
-[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$parent_backoff_report")" == '11,12' ]]
-[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
+[[ "$(grep -Fc 'parent-backoff:102' "$INTAKE_BACKLOG_EVENTS" || true)" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.partial' <<< "$parent_backoff_report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stop_reason' <<< "$parent_backoff_report")" == rate-limit ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$parent_backoff_report")" == '11,12' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
 unset INTAKE_BACKLOG_PARENT_BACKOFF
 
 export INTAKE_BACKLOG_RATE_LIMIT_NUMBER=12
@@ -202,12 +209,12 @@ export INTAKE_BACKLOG_RATE_LIMIT_NUMBER=12
 : > "$INTAKE_BACKLOG_EVENTS"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/rate-limit.json" --limit 3 --concurrency 1 --apply
 rate_report="$(cat "$test_root/rate-limit.json")"
-[[ "$(jq -r '.partial' <<< "$rate_report")" == true ]]
-[[ "$(jq -r '.stop_reason' <<< "$rate_report")" == rate-limit ]]
-[[ "$(jq -r '.scanned' <<< "$rate_report")" == 2 ]]
-[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$rate_report")" == '11,12' ]]
-[[ "$(awk '$0 == "labels:11" { applied=NR } $0 == "judge:12" { judged=NR } END { print (applied > 0 && judged > applied) ? "true" : "false" }' "$INTAKE_BACKLOG_EVENTS")" == true ]]
-[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
+[[ "$(jq -r '.partial' <<< "$rate_report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stop_reason' <<< "$rate_report")" == rate-limit ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.scanned' <<< "$rate_report")" == 2 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$rate_report")" == '11,12' ]] || assertion_failed "$LINENO"
+[[ "$(awk '$0 == "labels:11" { applied=NR } $0 == "judge:12" { judged=NR } END { print (applied > 0 && judged > applied) ? "true" : "false" }' "$INTAKE_BACKLOG_EVENTS")" == true ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
 
 unset INTAKE_BACKLOG_RATE_LIMIT_NUMBER
 export INTAKE_BACKLOG_ROUTE_RATE_LIMIT_PARENT=102
@@ -216,13 +223,13 @@ rm -f -- "$AGENT_HOME/gh-rate-limit-until.rest"
 : > "$INTAKE_BACKLOG_JUDGE_LOG"
 : > "$INTAKE_BACKLOG_EVENTS"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/rate-limit-route.json" --limit 3 --concurrency 1 --apply
-[[ "$(grep -Fc 'route-rate-limit:102' "$INTAKE_BACKLOG_EVENTS" || true)" == 1 ]]
+[[ "$(grep -Fc 'route-rate-limit:102' "$INTAKE_BACKLOG_EVENTS" || true)" == 1 ]] || assertion_failed "$LINENO"
 route_rate_report="$(cat "$test_root/rate-limit-route.json")"
-[[ "$(jq -r '.partial' <<< "$route_rate_report")" == true ]]
-[[ "$(jq -r '.stop_reason' <<< "$route_rate_report")" == rate-limit ]]
-[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$route_rate_report")" == '11,12' ]]
-[[ "$(grep -F 'labels:12' "$INTAKE_BACKLOG_EVENTS" || true)" != '' ]]
-[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
+[[ "$(jq -r '.partial' <<< "$route_rate_report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stop_reason' <<< "$route_rate_report")" == rate-limit ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$route_rate_report")" == '11,12' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'labels:12' "$INTAKE_BACKLOG_EVENTS" || true)" != '' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
 
 unset INTAKE_BACKLOG_ROUTE_RATE_LIMIT_PARENT
 export INTAKE_BACKLOG_RATE_CORE_REMAINING=1499
@@ -233,13 +240,13 @@ rm -rf -- "$AGENT_HOME/state"/gh-budget-minute-*
 : > "$INTAKE_BACKLOG_GH_LOG"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/rate-floor.json" --limit 3 --concurrency 1 --apply --rate-floor 1500
 floor_report="$(cat "$test_root/rate-floor.json")"
-[[ "$(jq -r '.partial' <<< "$floor_report")" == true ]]
-[[ "$(jq -r '.stop_reason' <<< "$floor_report")" == rate-limit ]]
-[[ "$(jq -r '.scanned' <<< "$floor_report")" == 1 ]]
-[[ "$(jq -r '[.issues[].number] | join(",")' <<< "$floor_report")" == '11' ]]
-[[ "$(grep -F 'judge:11' "$INTAKE_BACKLOG_EVENTS" || true)" != '' ]]
-[[ "$(grep -F 'labels:11' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
-[[ "$(grep -F 'api rate_limit' "$INTAKE_BACKLOG_GH_LOG" || true)" != '' ]]
+[[ "$(jq -r '.partial' <<< "$floor_report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stop_reason' <<< "$floor_report")" == rate-limit ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.scanned' <<< "$floor_report")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '[.issues[].number] | join(",")' <<< "$floor_report")" == '11' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'judge:11' "$INTAKE_BACKLOG_EVENTS" || true)" != '' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'labels:11' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'api rate_limit' "$INTAKE_BACKLOG_GH_LOG" || true)" != '' ]] || assertion_failed "$LINENO"
 unset INTAKE_BACKLOG_RATE_CORE_REMAINING
 rm -f -- "$AGENT_HOME/state/gh-budget.latest.json" "$AGENT_HOME/state/gh-budget.last-attempt"
 rm -rf -- "$AGENT_HOME/state"/gh-budget-minute-*
@@ -250,13 +257,13 @@ export INTAKE_BACKLOG_DELAY_SEARCH='alpha release in:title'
 : > "$INTAKE_BACKLOG_EVENTS"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/rate-limit-judge.json" --limit 3 --concurrency 2 --apply
 judge_rate_report="$(cat "$test_root/rate-limit-judge.json")"
-[[ "$(jq -r '.partial' <<< "$judge_rate_report")" == true ]]
-[[ "$(jq -r '.stop_reason' <<< "$judge_rate_report")" == rate-limit ]]
-[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$judge_rate_report")" == '11,12' ]]
-[[ "$(grep -F 'judge:12' "$INTAKE_BACKLOG_EVENTS" || true)" != '' ]]
-[[ "$(grep -F 'labels:12' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
-[[ "$(grep -F 'labels:11' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
-[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
+[[ "$(jq -r '.partial' <<< "$judge_rate_report")" == true ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '.stop_reason' <<< "$judge_rate_report")" == rate-limit ]] || assertion_failed "$LINENO"
+[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$judge_rate_report")" == '11,12' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'judge:12' "$INTAKE_BACKLOG_EVENTS" || true)" != '' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'labels:12' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'labels:11' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
+[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]] || assertion_failed "$LINENO"
 unset TYPESAFE_API_KEY INTAKE_BACKLOG_RATE_LIMIT_SEARCH INTAKE_BACKLOG_DELAY_SEARCH
 
 # Body "Blocked by: #N" lines become native blockedBy edges on a live run: 11 is a self
@@ -273,9 +280,9 @@ export TYPESAFE_API_KEY=fixture-key
 : > "$INTAKE_BACKLOG_GH_LOG"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/blocked-by.json" --limit 3 --concurrency 1 --apply \
   > "$test_root/blocked-by.out"
-[[ "$(grep -c -- '--method POST repos/fixture/repo/issues/12/dependencies/blocked_by -F issue_id=10013' "$INTAKE_BACKLOG_GH_LOG")" == 1 ]]
-[[ "$(grep -c 'dependencies/blocked_by -F' "$INTAKE_BACKLOG_GH_LOG")" == 1 ]]
-[[ "$(grep -c 'issues/5/' "$INTAKE_BACKLOG_GH_LOG")" == 0 ]]
+[[ "$(grep -c -- '--method POST repos/fixture/repo/issues/12/dependencies/blocked_by -F issue_id=10013' "$INTAKE_BACKLOG_GH_LOG")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(grep -c 'dependencies/blocked_by -F' "$INTAKE_BACKLOG_GH_LOG")" == 1 ]] || assertion_failed "$LINENO"
+[[ "$(grep -c 'issues/5/' "$INTAKE_BACKLOG_GH_LOG")" == 0 ]] || assertion_failed "$LINENO"
 grep -Fq 'blocked_by_edges=1' "$test_root/blocked-by.out"
 cp "$test_root/issues.orig.json" "$INTAKE_BACKLOG_ISSUES"
 unset TYPESAFE_API_KEY
@@ -294,5 +301,5 @@ set +e
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/refused.json" --limit 3 >/dev/null 2>&1
 refused_rc=$?
 set -e
-[[ "$refused_rc" == 78 ]]
+[[ "$refused_rc" == 78 ]] || assertion_failed "$LINENO"
 printf 'intake-backlog.test.sh rc=0\n'

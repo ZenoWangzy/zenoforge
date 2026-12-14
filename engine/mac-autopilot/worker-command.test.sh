@@ -347,6 +347,12 @@ build_codex_command repair gpt-6-luna max implement-1 'cold' 'self-fix failure' 
 [[ "$CODEX_MODE" == fresh && "$CODEX_PATH_REASON" == stored-service-tier-priority ]] \
   || fail 'codex self-fix did not cold-start away from stored priority tier'
 TEST_SELF_FIX=false
+cp "$CODEX_HOME/config.toml" "$test_env_root/config.saved"
+{ printf 'service_tier = "fast"  # fresh threads run priority too\n'; cat "$test_env_root/config.saved"; } > "$CODEX_HOME/config.toml"
+build_codex_command repair gpt-6-luna max implement-1 'cold' 'new failure' || fail 'codex repair of a priority thread under a fast config was refused'
+[[ "$CODEX_MODE" == resume && "$CODEX_PATH_REASON" == same-provider-model ]] \
+  || fail "codex repair cold-started a priority thread although a fresh thread runs priority too ($CODEX_MODE/$CODEX_PATH_REASON)"
+cp "$test_env_root/config.saved" "$CODEX_HOME/config.toml"
 printf '%s\n' '{"units":[{"id":"implement-1"},{"id":"review-1"}]}' > "$UNITS"
 printf '%s\n' '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"default"}}}' > "$codex_session_file"
 build_codex_command repair gpt-6-luna max implement-1 'cold' 'new failure' || fail 'codex repair at 12M raw was refused'

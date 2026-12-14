@@ -74,6 +74,7 @@ recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare 
   return 1
 }
 implement_report_sections() {
+  local unit="${1:-${u:-}}" criteria row unit_key rc
   cat <<'EOF'
 报告必须包含以下章节（标题行只写章节名，例如单独一行 `## how`，说明写在标题下一行）：
 ## how
@@ -83,6 +84,33 @@ implement_report_sections() {
 ## decision-log
 非空，记录本次实现采取的决定。
 EOF
+  [[ -n "$unit" ]] || return 0
+  if incident_labels_match_json "$unit" "${INCIDENT_LABELS:-$INCIDENT_DEFAULT_LABELS_JSON}"; then
+    cat <<'EOF'
+## root-cause
+指出系统首次出错的位置，并引用原始日志行和仓库 file:line。
+## recurrence-guard
+kind: <architecture|state|script|lint|test>
+escape-test: <package>/<test>（kind=test 时填写并注册；其他 kind 可删除此行）
+写明 guard file:line；测试类型的 guard 要注册对应的 escape test。
+## prior-art
+研究成熟方案，说明采用的方案并给出直接 http(s) 来源；提到升级时附上 Escalation reference。
+EOF
+  fi
+  unit_key="$(jqf -r '.id // .issue // empty' <<<"$unit")"
+  criteria="$(jqf -r '.task // empty' <<<"$unit" | python3 "$(dirname -- "${BASH_SOURCE[0]}")/acceptance-criteria-coverage.py" --criteria-markdown 2>/dev/null)" || {
+    rc=$?
+    say "implement_report_sections unit=$unit_key rc=$rc acceptance-criteria-coverage.py"
+    return 0
+  }
+  [[ "$criteria" == *'- [ ] '* ]] || return 0
+  printf '%s\n' '## acceptance-criteria coverage' \
+    '本 issue 有验收标准，self-check 会逐条核对这一节：保留下面的表头，每条标准一行，第一列逐字照抄，第二列写实现它的生产代码 file:line（不能是测试文件）。' \
+    '| Acceptance criterion | Production call site (file:line) |' '| --- | --- |'
+  while IFS= read -r row; do
+    [[ "$row" == '- [ ] '* ]] || continue
+    row="${row#- \[ \] }"; printf '| %s | |\n' "${row//|/\\|}"
+  done <<<"$criteria"
 }
 feature_verification_prompt() { # lane brief → product feature evidence instructions
   local verify_command proof_command=''
@@ -107,8 +135,11 @@ declare -gA DISPATCH_CAP_TRIED=() TICK_FOOTPRINT_CAP_TRIED=()
 # so the next change for that unit was judged "same gate" and never logged.
 declare -gA DISPATCH_WHY_TOUCHED=()
 dispatch_why() { # unit gate [detail]
-  [[ -n "${1:-}" && -n "${2:-}" && "${DISPATCH_WHY_LAST[$1]:-}" != "$2" ]] || return 0
-  DISPATCH_WHY_LAST[$1]="$2"; DISPATCH_WHY_TOUCHED[$1]="$2"; DISPATCH_WHY_DIRTY=true
+  local why_key="${2:-}"
+  [[ -n "${1:-}" && -n "${2:-}" ]] || return 0
+  [[ "$2" != footprint-error || -z "${3:-}" ]] || why_key+=" detail=$3"
+  [[ "${DISPATCH_WHY_LAST[$1]:-}" != "$why_key" ]] || return 0
+  DISPATCH_WHY_LAST[$1]="$why_key"; DISPATCH_WHY_TOUCHED[$1]="$why_key"; DISPATCH_WHY_DIRTY=true
   say "dispatch why unit=$1 gate=$2${3:+ detail=$3}"
   if declare -F factory_dispatch_record_gate >/dev/null; then
     factory_dispatch_record_gate "$1" "$2" || say "factory dispatch event append failed unit=$1 gate=$2"
@@ -154,7 +185,7 @@ dispatch_cap_tried_save() { # persist this epoch's cap slots; clear it once ever
 }
 dispatch_why_clear() { # unit: it started, so its next skip is news again
   [[ -n "${1:-}" && -n "${DISPATCH_WHY_LAST[$1]:-}" ]] || return 0
-  unset "DISPATCH_WHY_LAST[$1]"; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
+  unset 'DISPATCH_WHY_LAST[$1]'; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
 }
 dispatch_why_load() {
   local unit gate
@@ -173,18 +204,40 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     while IFS=$'\t' read -r unit gate; do [[ -n "$unit" && -n "$gate" ]] && merged[$unit]="$gate"; done < "$A/.dispatch-why"
   fi
   for unit in "${!DISPATCH_WHY_TOUCHED[@]}"; do
-    if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset "merged[$unit]"; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
+    if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset 'merged[$unit]'; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
   done
   for unit in "${!merged[@]}"; do
-    [[ -n "${live_ids[$unit]+x}" ]] || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset 'merged[$unit]'; DISPATCH_WHY_DIRTY=true; }
   done
   for unit in "${!DISPATCH_WHY_LAST[@]}"; do
-    [[ -n "${live_ids[$unit]+x}" ]] || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset 'DISPATCH_WHY_LAST[$unit]'; DISPATCH_WHY_DIRTY=true; }
   done
   [[ "$DISPATCH_WHY_DIRTY" == true ]] || return 0
   for unit in "${!merged[@]}"; do printf '%s\t%s\n' "$unit" "${merged[$unit]}"; done > "$A/.dispatch-why.tmp" \
     && mv -f -- "$A/.dispatch-why.tmp" "$A/.dispatch-why" || :
   DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
+}
+dispatch_order_row_stream() {
+  jqf -rsj '
+    map([
+      (.id | tostring),
+      (.stage | tostring),
+      (if .issue == null or .issue == false then "" else (.issue | tostring) end),
+      (if .branch == null or .branch == false then "" else (.branch | tostring) end),
+      (if .pr == null or .pr == false then "" else (.pr | tostring) end),
+      (if .dep_wait_delivery == null or .dep_wait_delivery == false then "" else (.dep_wait_delivery | tostring) end),
+      ((.hold_handoff_waiting // false) | tostring),
+      ((.supervisor_owned // false) | tostring),
+      (if .advisor_pid == null or .advisor_pid == false or .advisor_pid == "" then "" else (.advisor_pid | tostring) end),
+      ((.self_fix_pending // false) | tostring),
+      (if .title == null or .title == false then "" else (.title | tostring) end),
+      (if .lane == null or .lane == false then "" else (.lane | tostring) end),
+      (try ((.spend_runs // []) as $runs
+        | if all($runs[]; if (.fresh_tokens | type) == "number" then .fresh_tokens >= 0 and .fresh_tokens == (.fresh_tokens | floor) else false end)
+          then (([$runs[].fresh_tokens] | add // 0) | tostring) else "unknown" end) catch "unknown"),
+      tojson
+    ]) | .[] | .[] | . + "\u0000"
+  ' <<<"$1"
 }
 dispatch_pending_pass() {
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
@@ -196,12 +249,12 @@ dispatch_pending_pass() {
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
   local TICK_DAGGER_PATH_MAP=''
-  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
+  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix self_check_output self_check_route_rc rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
   local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started TICK_FOOTPRINT_TEAMMATE_PR_ROWS='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_batch_limit="${2:-0}" dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then dispatch_selection_limit=$((dispatch_candidate_limit + 1)); fi
-  local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=() TICK_DISPATCH_URGENT=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
+  local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=() TICK_DISPATCH_URGENT=() TICK_DISPATCH_FRESH_TOKENS=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
   local -A dispatch_step_cpu=(); local dispatch_step_cpu_at=""; cpu_snapshot && dispatch_step_cpu_at=$CPU_SAMPLE_MS || :
   # Probe at a fresh waiter's age; rows with a priority waiter keep the existing per-unit decision path.
   if [[ -r "${LUNA_PROC_MEMINFO:-/proc/meminfo}" ]] \
@@ -221,6 +274,8 @@ dispatch_pending_pass() {
   migrate_direct_main_units_to_pr || { say 'dispatch held unit=all reason=legacy-lane-migration-failed'; return 1; }
   revalidate_secs=$((SECONDS - pending_started))
   local TICK_FOOTPRINT_MAIN # rows are memoised against this main; leaving the pass drops the key, so a later phase never reuses them
+  local TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS='' TICK_FOOTPRINT_LOCAL_ACTIVE_ROWS_LOADED=false
+  local TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]' TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED=false
   local -A TICK_FOOTPRINT_SCOPE_MEMO=()
   local -A TICK_SIZE_RECHECK_MEMO=() # size rechecks of one unit at one head share their read within this pass only
   local TICK_SIZE_RECHECK_PASS=true
@@ -263,17 +318,34 @@ dispatch_pending_pass() {
   dmark order
   loop_started=$SECONDS
   # Footprint only orders: pass 1 starts what no live owner overlaps and defers the rest; pass 2 starts the deferred while a slot is free.
-  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids
+  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid dispatch_title dispatch_lane dispatch_fresh_tokens
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
-  while read -r u; do
+  dispatch_order_metadata_file="$A/.dispatch-order-metadata.$BASHPID"
+  : > "$dispatch_order_metadata_file"
+  if [[ -n "$ordered" ]]; then dispatch_order_row_stream "$ordered" > "$dispatch_order_metadata_file" || { rm -f -- "$dispatch_order_metadata_file"; return 1; }; fi
+  while IFS= read -r -d '' id \
+    && IFS= read -r -d '' stage \
+    && IFS= read -r -d '' issue \
+    && IFS= read -r -d '' branch \
+    && IFS= read -r -d '' dispatch_pr \
+    && IFS= read -r -d '' dep_wait_delivery \
+    && IFS= read -r -d '' handoff_waiting \
+    && IFS= read -r -d '' supervisor_owned \
+    && IFS= read -r -d '' advisor_pid \
+    && IFS= read -r -d '' self_fix \
+    && IFS= read -r -d '' dispatch_title \
+    && IFS= read -r -d '' dispatch_lane \
+    && IFS= read -r -d '' dispatch_fresh_tokens \
+    && IFS= read -r -d '' u; do
     [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
+    title="$dispatch_title"; lane="$dispatch_lane"; pr_num="$dispatch_pr"
+    TICK_DISPATCH_FRESH_TOKENS["$id"]="$dispatch_fresh_tokens"
     dmark "after_$dispatch_step_last" # the previous row's skip, park or escalate path after its last step
     dmark live_workers
     paused_midrun dispatch && break
     [[ "$TICK_FOOTPRINT_CAP_HIT" != true ]] || break # footprint_room said why
-    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; if [[ "$dispatch_pass" == 1 ]]; then if [[ -n "${TICK_DISPATCH_URGENT[$id]:-}" ]]; then TICK_FOOTPRINT_DEFER=false; else TICK_FOOTPRINT_DEFER=true; fi; fi; issue="$(jqf -r '.issue // empty' <<<"$u")"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$issue"; then dispatch_skip aged-pr-reserved; continue; fi
-    branch="$(jqf -r '.branch // empty' <<<"$u")"
+    why_unit="$id"; if [[ "$dispatch_pass" == 1 ]]; then if [[ -n "${TICK_DISPATCH_URGENT[$id]:-}" ]]; then TICK_FOOTPRINT_DEFER=false; else TICK_FOOTPRINT_DEFER=true; fi; fi; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$dispatch_pr" "$issue"; then dispatch_skip aged-pr-reserved; continue; fi
     # The kill counts from the refill's start, and one start can take a minute under load. 90 matches the merge pass stop.
     if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then
       refill_elapsed=$((SECONDS - dispatch_refill_started))
@@ -297,7 +369,7 @@ dispatch_pending_pass() {
       || "$stage" == review-pending || "$stage" == rereview-pending ]] || { dispatch_skip refill-stage; continue; }
     dmark row_head
     # Every path that frees a marked unit ends here, so the marker is enforced once, ahead of anything that can change the stage.
-    if [[ "$stage" == *-pending && -n "$(jqf -r '.dep_wait_delivery // empty' <<<"$u")" ]]; then
+    if [[ "$stage" == *-pending && -n "$dep_wait_delivery" ]]; then
       if marked_dep="$(dep_marker_open "$u")"; then
         if [[ "$local_refill" != true ]]; then
           park_blocked "$id" "$marked_dep" dep-marker
@@ -308,7 +380,7 @@ dispatch_pending_pass() {
       set_unit "$id" 'del(.dep_wait_delivery, .unpark_condition)' # satisfied: a later cache read must not park on it again
     fi
     dmark dep_marker
-    dispatch_candidate_runnable "$u" "$id" handoff || { dispatch_why "$id" hold-handoff; continue; }
+    dispatch_candidate_runnable "$u" "$id" handoff "$handoff_waiting" || { dispatch_why "$id" hold-handoff; continue; }
     # A run that ended blocked-on with no commit starts again only once its blocker clears: a hold handoff or requeue that frees it earlier
     # sends it back to blocked-external, where release_dependency_blocks frees it on delivery or routes a dead blocker (dead_blocker_resolve, dep_dead_sweep).
     if [[ "$stage" == implement-pending || "$stage" == repair-pending ]] && blocked_dep="$(unit_blocked_run_dep "$u")" \
@@ -321,8 +393,8 @@ dispatch_pending_pass() {
       dispatch_skip blocked-run; continue
     fi
     # supervisor-owned 热修单元只计数：评审/修复/复审都由热修 supervisor 会话自己派，这里不派任何 worker。
-    dispatch_candidate_runnable "$u" "$id" supervisor || { dispatch_skip supervisor-owned; continue; }
-    dispatch_candidate_runnable "$u" "$id" advisor || { dispatch_skip advisor-running; continue; }
+    dispatch_candidate_runnable "$u" "$id" supervisor "$supervisor_owned" || { dispatch_skip supervisor-owned; continue; }
+    dispatch_candidate_runnable "$u" "$id" advisor "$advisor_pid" || { dispatch_skip advisor-running; continue; }
     dmark row_gates
     # 慢拍：容量空出（如拍内有 worker 退出）时逐单元补一次 census；满载时不取。
     # refill 不在这里取 census：PR 车道候选先过 room_for（容量、足迹、优先级），
@@ -334,13 +406,29 @@ dispatch_pending_pass() {
     # 止损预算（#4363）：第 4 轮（implement 加 repair）或超 4h 墙钟不再派发——
     # 原票经 hold.sh（on-hold 的唯一写入口，带 24h 过期的 durable hold 记录）自动搁置并评论附原因，
     # 单元转 supervisor（#4369 terra 裁决）；裁决后重新给满额度。
-    self_fix="$(jqf -r '.self_fix_pending // false' <<<"$u")"
+    if [[ ( "$stage" == review-pending || "$stage" == rereview-pending ) \
+      && "$(jqf -r '.self_check_status // empty' <<<"$u")" == red \
+      && "$(jqf -r '.self_check_return_stage // empty' <<<"$u")" =~ ^(review-pending|rereview-pending)$ ]]; then
+      [[ "$pr_num" =~ ^[1-9][0-9]*$ ]] || { dispatch_skip review-target; continue; }
+      dcapture target review_target unit_review_target "$id" "$pr_num" "$lane" "$branch" || { dispatch_skip review-target; continue; }
+      read -r pr_head sha <<<"$target"
+      [[ "$sha" =~ $SHA_RE ]] || { dispatch_skip review-target; continue; }
+      dcapture wt clone ensure_clone "$id" || { say "self-check-before-review unit=$id: clone unavailable"; continue; }
+      dstep checkout checkout_pr_head "$wt" "$pr_num" "$sha" "$pr_head" "$branch" \
+        || { recover_local_ahead_head "$id" "$wt" "$pr_head" "$branch" || say "self-check-before-review unit=$id: PR head $sha unavailable"; continue; }
+      self_check_route_rc=0
+      self_check_before_review "$id" "$sha" "$wt" "$u" || self_check_route_rc=$?
+      case "$self_check_route_rc" in
+        1|2|3|4) continue ;;
+        *) say "dispatch held unit=$id reason=self-check-before-review-route-failed"; continue ;;
+      esac
+    fi
     if [[ "$stage" == implement-pending || "$stage" == repair-pending || "$self_fix" == true ]]; then
       # Lifetime fresh tokens: parks at the soft line (one arbiter decision, one refill) and for good at the hard line; no ruling lifts the hard line.
       if [[ "$local_refill" == true ]]; then
-        dstep token_gate token_spend_gate "$id" "$u" check-only || { dispatch_skip token-gate-refill; continue; }
+        dstep token_gate token_spend_gate "$id" "$u" check-only "${TICK_DISPATCH_FRESH_TOKENS[$id]}" || { dispatch_skip token-gate-refill; continue; }
       else
-        dstep token_gate token_spend_gate "$id" "$u" || continue
+        dstep token_gate token_spend_gate "$id" "$u" '' "${TICK_DISPATCH_FRESH_TOKENS[$id]}" || continue
       fi
       budget_started=$SECONDS
       budget="$(ticket_budget_reason "$u")"
@@ -436,8 +524,7 @@ dispatch_pending_pass() {
       continue
     fi
     dmark loop_breaker
-    title="$(jqf -r '.title // ""' <<<"$u")"; pr_num="$(jqf -r '.pr // empty' <<<"$u")"
-    issue="$(jqf -r '.issue // empty' <<<"$u")"; lane="$(jqf -r '.lane // empty' <<<"$u")"; if [[ "$stage" == implement-pending ]] && dispatch_close_merged_pending_unit "$id" "$issue"; then dispatch_skip merged-issue; continue; fi
+    if [[ "$stage" == implement-pending ]] && dispatch_close_merged_pending_unit "$id" "$issue"; then dispatch_skip merged-issue; continue; fi
     key="${pr_num:-$id}"; subject="$(subject_of "$pr_num" "$issue")"
     dmark row_fields
     case "$stage" in
@@ -754,9 +841,10 @@ $deliver"
         dispatch_if_room "$id" "implement" "implement" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt" "$sha" "$wt" "" "$prompt" "$u" false "$PICK_PROVIDER" "$PICK_HARD" "$PICK_REASON" "$PICK_ROUTE_PROVIDER" || dispatch_rc=$?
         dmark dispatch
-        if (( dispatch_rc == 0 )); then unset "TICK_FOOTPRINT_CAP_TRIED[$id]" "DISPATCH_CAP_TRIED[$id]"; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
+        if (( dispatch_rc == 0 )); then unset 'TICK_FOOTPRINT_CAP_TRIED[$id]' 'DISPATCH_CAP_TRIED[$id]'; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
-  done <<<"$ordered"
+  done < "$dispatch_order_metadata_file"
+  rm -f -- "$dispatch_order_metadata_file"
   (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
   defer_ids="$(printf '%s\n' "${!TICK_FOOTPRINT_DEFERRED[@]}" | jqf -R . | jqf -sc .)" || break
   ordered="$(jqf -c --argjson ids "$defer_ids" 'select(.id as $i | $ids | index($i))' <<<"$ordered")" || true

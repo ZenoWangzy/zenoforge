@@ -189,6 +189,23 @@ slice_budget_case() (
   box_has_room 0 || fail 'memory.high=max must not refuse'
 )
 slice_budget_case
+slice_shmem_refusal_reason_case() (
+  local mem="$root/shmem-meminfo" psi="$root/shmem-psi" sl="$root/shmem-slice"
+  mkdir -p "$sl"
+  printf '%s\n' "$((3072 * 1048576))" > "$sl/memory.high"
+  printf '%s\n' "$((2600 * 1048576))" > "$sl/memory.current"
+  printf 'anon %s\nfile 0\nshmem %s\n' "$((2000 * 1048576))" "$((513 * 1048576))" > "$sl/memory.stat"
+  printf 'MemAvailable: 6144000 kB\n' > "$mem"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_WORKER_SLICE_DIR="$sl" LUNA_WORKER_PEAK_MB=800
+  export LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo 0; }
+  if box_has_room 0; then fail 'a 472MB worker-slice remainder with 513MB shmem was admitted'; fi
+  [[ "$BOX_ROOM_WHY" == *'slice shmem 513MB'* ]] || fail "slice-room refusal omitted shmem: $BOX_ROOM_WHY"
+)
+slice_shmem_refusal_reason_case
 growth_gap_case() (
   local gate_home="$root/growth-agent" scopes="$root/growth-scopes" scope
   scope="$scopes/luna-growth.scope"
@@ -567,20 +584,23 @@ env PATH="$local_root/probe-bin:$local_root/bin:/usr/bin:/bin" HOME="$local_root
   || fail "remote probe refused a writable run root: $(cat "$local_root/probe.err")"
 grep -Fq 'worker-host: admitted' "$local_root/probe.err" || fail 'remote probe did not admit a writable run root'
 echo 'ok - remote probe admits a writable run root'
-python3 - "$bin/worker-remote.py" "$local_root/worktree" "$local_root/prompt" "$local_root/worker-remote-runtime.tar" <<'PY'
+printf 'Active task: issue-596\n' >"$local_root/task-resume"
+python3 - "$bin/worker-remote.py" "$local_root/worktree" "$local_root/prompt" "$local_root/worker-remote-runtime.tar" "$local_root/task-resume" <<'PY'
 import pathlib
 import runpy
 import sys
 import tarfile
 
-script, repo, prompt, archive = sys.argv[1:]
+script, repo, prompt, archive, task_resume = sys.argv[1:]
 worker_remote = runpy.run_path(script)
-worker_remote['make_payload'](pathlib.Path(repo), pathlib.Path(repo), prompt, '', 'namespace', 'main', pathlib.Path(archive))
+worker_remote['make_payload'](pathlib.Path(repo), pathlib.Path(repo), prompt, '', 'namespace', 'main', pathlib.Path(archive), 'luna', 'default', task_resume)
 with tarfile.open(archive) as payload:
     for relative in ('bin/worker-pid-namespace', 'bin/worker-pid-namespace-init.py'):
         member = 'runtime/engine/' + relative
         info = payload.getmember(member)
         if not info.mode & 0o111:
             raise SystemExit(f'{member} is not executable in the remote runtime bundle')
+    if payload.extractfile('task-resume.md').read() != b'Active task: issue-596\n':
+        raise SystemExit('task resume was not preserved in the remote payload')
 print('ok - remote runtime includes the PID namespace launcher and init')
 PY
