@@ -17,7 +17,7 @@ hold_rule_scheduler_path() {
 
 
 hold_rule_decide() {
-  local target="${1:-}" action="${2:-}" comment_id="${3:-}" blocker="${4:-}" waiver="${5:-}" check_only="${6:-false}" author="${7:-}" unit n comment owner current_author sched issue_state state_name rc scheduler_output
+  local target="${1:-}" action="${2:-}" comment_id="${3:-}" blocker="${4:-}" waiver="${5:-}" check_only="${6:-false}" author="${7:-}" unit n comment owner current_author sched issue_state state_name rc scheduler_output projected_release=false
   HOLD_RULE_REFUSAL_TEXT=""
   [[ "$target" =~ ^[1-9][0-9]*$ ]] && target="issue-$target"
   [[ "$target" =~ ^(issue|pr)-([1-9][0-9]*)$ && "$action" =~ ^(requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver)$ ]] || { HOLD_RULE_REFUSAL_TEXT="hold_rule: invalid target or action"; return 64; }
@@ -57,6 +57,10 @@ hold_rule_decide() {
     HOLD_RULE_STATE=""
     HOLD_RULE_ALLOW_RELEASE=0
   fi
+  if [[ "$action" == requeue && -n "$waiver" && "$HOLD_RULE_ALLOW_RELEASE" == 1 ]] \
+    && jq -e '.hold.holder == "supervisor"' <<< "$HOLD_RULE_STATE" >/dev/null; then
+    projected_release=true
+  fi
   if [[ "$check_only" == true ]]; then
     current_author="$(gh api user --jq .login 2>/dev/null)" || { HOLD_RULE_REFUSAL_TEXT="hold_rule: authenticated author could not be read"; return 75; }
     [[ -n "$current_author" ]] || { HOLD_RULE_REFUSAL_TEXT="hold_rule: authenticated author could not be read"; return 75; }
@@ -94,7 +98,7 @@ hold_rule_decide() {
     [[ "$issue_state" == OPEN ]] || { HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is closed; --ready needs an open issue"; return 1; }
   fi
   sched="$(hold_rule_scheduler_path)"
-  scheduler_output="$(bash "$sched" --rule-check "$unit" "$action" "$HOLD_RULE_HTML_URL" "$HOLD_RULE_BODY" "$blocker" "$waiver" "$HOLD_RULE_AUTHOR" 2>&1)" || {
+  scheduler_output="$(bash "$sched" --rule-check "$unit" "$action" "$HOLD_RULE_HTML_URL" "$HOLD_RULE_BODY" "$blocker" "$waiver" "$HOLD_RULE_AUTHOR" "$projected_release" 2>&1)" || {
     rc=$?
     HOLD_RULE_REFUSAL_TEXT="${scheduler_output#would refuse: }"
     [[ "$rc" == 75 ]] && return 75

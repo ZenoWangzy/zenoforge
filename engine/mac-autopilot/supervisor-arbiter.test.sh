@@ -460,14 +460,14 @@ REJECTED: park'
 # flight it only records the ruling, as before.
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-7638",issue:7638,pr:7701,lane:"pr",stage:"parked",parked_reason:"supervisor-budget",unpark_condition:"a supervisor decision",
   reviewed_sha:$sha,reviewed_pr_head:$sha,history:[{stage:"review-request-changes",result:"F2",at:"2026-11-22T05:07:24Z"}]}]}')"
-rule_entry pr-7638 approve 7075514567 || fail "the approve ruling must land"
+rule_entry pr-7638 approve 7075514567 "" "" "" "" apply false || fail "the approve ruling must land"
 jq -e --arg sha "$SHA1" '.units[0] | .stage == "ready-to-merge" and .approved_sha == $sha and (has("parked_reason") | not) and .history[-1].stage == "supervisor-approve"' "$UNITS" >/dev/null \
   || fail "an approve ruling on a parked unit must reach ready-to-merge at the reviewed head: $(jq -c '.units[0]' "$UNITS")"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-7639",pr:7639,lane:"pr",stage:"supervisor-review",main_red:true,reviewed_sha:$sha,reviewed_pr_head:$sha,history:[]}]}')"
-rule_entry pr-7639 approve 7075514568 || :
+rule_entry pr-7639 approve 7075514568 "" "" "" "" apply false || :
 [[ "$(field pr-7639 .stage)" == parked ]] || fail "an approve ruling must keep the main-red guard, got $(field pr-7639 .stage)"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-7640",pr:7640,lane:"pr",stage:"repair",reviewed_sha:$sha,reviewed_pr_head:$sha,history:[]}]}')"
-rule_entry pr-7640 approve 7075514569 || fail "an approve ruling on a unit in flight must still record"
+rule_entry pr-7640 approve 7075514569 "" "" "" "" apply false || fail "an approve ruling on a unit in flight must still record"
 [[ "$(field pr-7640 .stage)" == repair && "$(field pr-7640 '.history[-1].stage')" == supervisor-approve ]] \
   || fail "an approve ruling on a unit in flight must only record: $(jq -c '.units[0]' "$UNITS")"
 
@@ -1281,7 +1281,7 @@ units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"arbiter-vm-reroute",issue:94
   history:[{stage:"pr-opened",result:"PR#99411",at:"2026-11-21T17:20:00Z"},{stage:"verdict-missing",result:"review-99411-1.md",at:"2026-11-21T17:26:00Z"},
            {stage:"supervisor-escalated",result:"review report review-99411-2.md has no single VERDICT line (twice)",at:"2026-11-21T18:22:00Z"},
            {stage:"supervisor-requeue",result:"rerun the review on the current head",at:"2026-11-21T18:43:00Z"}]}]}')"
-rule_entry arbiter-vm-reroute reroute 6737000001 "rerun the review on the current head" || fail "the reroute ruling must land"
+rule_entry arbiter-vm-reroute reroute 6737000001 "rerun the review on the current head" "" "" "" apply false || fail "the reroute ruling must land"
 [[ "$(field arbiter-vm-reroute .stage)" == review-pending ]] || fail "a reroute on a no-verdict escalation must return the unit to review, got $(field arbiter-vm-reroute .stage)"
 [[ "$(field arbiter-vm-reroute .task)" == "original task" ]] || fail "a reroute to review must not append the ruling to .task, got $(field arbiter-vm-reroute .task)"
 jq -e '.units[] | select(.id=="arbiter-vm-reroute") | .reviewed_sha == null and .reviewed_pr_head == null and .history[-1].stage == "supervisor-reroute"' "$UNITS" >/dev/null \
@@ -1293,7 +1293,7 @@ units "$(jq -cn '{units:[{id:"arbiter-vm-other",issue:9412,pr:99412,lane:"pr",br
   history:[{stage:"pr-opened",result:"PR#99412",at:"2026-11-21T17:20:00Z"},
            {stage:"supervisor-escalated",result:"repair breaker: three repairs without a new head",at:"2026-11-21T18:22:00Z"},
            {stage:"supervisor-requeue",result:"resume the repair",at:"2026-11-21T18:43:00Z"}]}]}')"
-rule_entry arbiter-vm-other reroute 6737000002 "resume the implement round" || fail "the reroute ruling must land"
+rule_entry arbiter-vm-other reroute 6737000002 "resume the implement round" "" "" "" apply false || fail "the reroute ruling must land"
 [[ "$(field arbiter-vm-other .stage)" == implement-pending ]] || fail "an escalation for another reason keeps the task+branch route, got $(field arbiter-vm-other .stage)"
 [[ "$(field arbiter-vm-other .task)" == *"supervisor ruling 6737000002"* ]] || fail "the task+branch route must still append the ruling, got $(field arbiter-vm-other .task)"
 
@@ -1302,7 +1302,7 @@ printf '%s\n' '{"state":"ready-for-agent"}' > "$issue_states/9413.json"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"arbiter-vm-review",issue:9413,pr:99413,lane:"pr",branch:"agent/issue-9413",stage:"supervisor-review",reviewed_sha:$sha,reviewed_pr_head:$sha,
   history:[{stage:"pr-opened",result:"PR#99413",at:"2026-11-21T17:20:00Z"},{stage:"verdict-missing",result:"review-99413-1.md",at:"2026-11-21T17:26:00Z"},
            {stage:"supervisor-escalated",result:"review report review-99413-2.md has no single VERDICT line (twice)",at:"2026-11-21T18:22:00Z"}]}]}')"
-rule_entry arbiter-vm-review requeue 6737000003 "rerun the review" || fail "the requeue ruling must land"
+rule_entry arbiter-vm-review requeue 6737000003 "rerun the review" "" "" "" apply false || fail "the requeue ruling must land"
 [[ "$(field arbiter-vm-review .stage)" == review-pending ]] || fail "a requeue on the escalated no-verdict unit must return it to review, got $(field arbiter-vm-review .stage)"
 jq -e '.units[] | select(.id=="arbiter-vm-review") | .reviewed_sha == null and .reviewed_pr_head == null and .history[-1].stage == "supervisor-requeue"' "$UNITS" >/dev/null \
   || fail "the requeue must clear the reviewed pair and record its verdict: $(jq -c '.units[0]' "$UNITS")"
