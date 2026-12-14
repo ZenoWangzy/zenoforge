@@ -70,6 +70,11 @@ macos_brew_install="$(grep -E '^[[:space:]]*run: brew install ' "$root/.github/w
 if grep -Eq '(^|[[:space:]])python([0-9]+)?(@[0-9][^[:space:]]*)?([[:space:]]|$)' <<< "$macos_brew_install"; then
   fail "clean-host-install must not install Python with Homebrew on macOS"
 fi
+clean_host_python="$(sed -n '/name: Pack and install from an empty home/,/name: Initialize from the clean home/p' "$root/.github/workflows/clean-host-install.yml")"
+grep -Fq 'python3 --version' <<< "$clean_host_python" \
+  || fail "clean-host-install must report the runner Python version on macOS"
+grep -Fq "python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 9))'" <<< "$clean_host_python" \
+  || fail "clean-host-install must require runner Python 3.9 or newer on macOS"
 
 cli_tests_self_trigger='.github/workflows/cli-tests.yml'
 comment_ratchet_self_trigger='.github/workflows/comment-ratchet.yml'
