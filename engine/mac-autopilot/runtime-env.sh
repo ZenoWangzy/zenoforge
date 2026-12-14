@@ -22,6 +22,9 @@ else
   ZF_FACTORY_CONFIGURED=0
   export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 fi
+ZF_AGENT_GIT_USER_NAME="${ZF_AGENT_GIT_USER_NAME:-zenoforge-agent}"
+ZF_AGENT_GIT_USER_EMAIL="${ZF_AGENT_GIT_USER_EMAIL:-zenoforge-agent@users.noreply.github.com}"
+export ZF_AGENT_GIT_USER_NAME ZF_AGENT_GIT_USER_EMAIL
 if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
   _ap_factory_checkout="$(zf_factory_checkout)" || return $?
   if [[ -n "$_ap_repo_dir_was_set" && "$_ap_repo_dir_value" != "$_ap_factory_checkout" ]]; then
