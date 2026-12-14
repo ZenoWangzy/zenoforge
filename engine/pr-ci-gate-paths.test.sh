@@ -66,6 +66,10 @@ grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<
 clean_host_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/.github/workflows/clean-host-install.yml")"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$clean_host_concurrency" \
   || fail "clean-host-install must cancel superseded pull request runs"
+macos_brew_install="$(grep -E '^[[:space:]]*run: brew install ' "$root/.github/workflows/clean-host-install.yml" || true)"
+if grep -Eq '(^|[[:space:]])python([0-9]+)?(@[0-9][^[:space:]]*)?([[:space:]]|$)' <<< "$macos_brew_install"; then
+  fail "clean-host-install must not install Python with Homebrew on macOS"
+fi
 
 cli_tests_self_trigger='.github/workflows/cli-tests.yml'
 comment_ratchet_self_trigger='.github/workflows/comment-ratchet.yml'
