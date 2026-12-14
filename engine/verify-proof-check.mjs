@@ -351,36 +351,28 @@ export function runCli(argv = process.argv.slice(2)) {
     throw new Error('cannot read plan ' + args.plan + ': ' + error.message);
   }
   const proofText = existsSync(args.proof) ? readFileSync(args.proof, 'utf8') : null;
-  const functional = checkProof(plan, proofText, args.head);
+  let proofResult = checkProof(plan, proofText, args.head);
   let budgetPath;
+  let budgetError;
   try {
     budgetPath = resolvePerformanceBudgetPath();
   } catch (error) {
-    const output = functional.status === 'ok'
-      ? result('invalid', functional.features, ['performance budget file could not be resolved: ' + error.message])
-      : functional;
-    process.stdout.write(JSON.stringify(proofResultForDiff(output, plan, diffContext)) + '\n');
-    return;
+    budgetError = error;
   }
-  if (!budgetPath) {
+  if (budgetError && proofResult.status === 'ok') {
+    proofResult = result('invalid', proofResult.features, ['performance budget file could not be resolved: ' + budgetError.message]);
+  } else if (!budgetError && !budgetPath) {
     console.error('verify-proof-check: no performance budget file; performance checks skipped');
-    process.stdout.write(JSON.stringify(proofResultForDiff(functional, plan, diffContext)) + '\n');
-    return;
+  } else if (!budgetError && budgetPath && proofResult.status === 'ok') {
+    let budgetText;
+    try {
+      budgetText = readFileSync(budgetPath, 'utf8');
+    } catch (error) {
+      proofResult = result('invalid', proofResult.features, ['performance budget file could not be read: ' + error.message]);
+    }
+    if (budgetText !== undefined) proofResult = checkProof(plan, proofText, args.head, budgetText);
   }
-  if (functional.status !== 'ok') {
-    process.stdout.write(JSON.stringify(proofResultForDiff(functional, plan, diffContext)) + '\n');
-    return;
-  }
-  let budgetText;
-  try {
-    budgetText = readFileSync(budgetPath, 'utf8');
-  } catch (error) {
-    const output = result('invalid', functional.features, ['performance budget file could not be read: ' + error.message]);
-    process.stdout.write(JSON.stringify(proofResultForDiff(output, plan, diffContext)) + '\n');
-    return;
-  }
-  const proof = checkProof(plan, proofText, args.head, budgetText);
-  process.stdout.write(JSON.stringify(proofResultForDiff(proof, plan, diffContext)) + '\n');
+  process.stdout.write(JSON.stringify(proofResultForDiff(proofResult, plan, diffContext)) + '\n');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(SCRIPT_PATH)) {
