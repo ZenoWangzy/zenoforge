@@ -183,7 +183,9 @@ cat > "$stub" <<'S'
 # worker <key> <cwd> <prompt-file>
 key=$1; cwd=$2; n="$cwd/notes/p1"
 [[ -f $3 ]] || exit 2
+[[ -z ${MC_CALL_LOG:-} ]] || printf '%s\n' "${STUB_RC:-0}" >> "$MC_CALL_LOG"
 [[ ${STUB_RC:-0} != hang ]] || { echo $$ > "$HANG_PID"; exec sleep 60; }   # a worker stuck at its gate
+[[ ${STUB_RC:-0} != 75-empty ]] || exit 75
 [[ ${STUB_RC:-0} != 75 ]] || { printf '%s\n' 'worker: queued at the capacity gate for 1800s: no backend process started (codex.pid absent; see gate-wait)' >&2; exit 75; }
 [[ ${STUB_RC:-0} == 0 ]] || { rm -f "$n/tok.md"; exit "$STUB_RC"; }
 sed -i 's#~/.old/bin/tool#~/.new/bin/tool#' "$n/tok.md"                      # small token fix: applied
@@ -231,15 +233,26 @@ mkdir -p "$state/backups"; touch "$state/backups/memory-20200101T000000Z.tar.gz"
 mkdir "$fx/before"; cp "$mem"/*.md "$fx/before/"
 
 queued_rc=0
-MC_STATE="$fx/queue-state" STUB_RC=75 WORKER_SCRATCH_ROOT="$fx/queue-workers" python3 "$mc" > "$fx/queued.out" 2>&1 || queued_rc=$?
+MC_STATE="$fx/queue-state" STUB_RC=75 MC_CALL_LOG="$fx/queue-worker-calls.log" WORKER_SCRATCH_ROOT="$fx/queue-workers" python3 "$mc" > "$fx/queued.out" 2>&1 || queued_rc=$?
 [[ $queued_rc == 0 ]] || fail "capacity-gate skip must exit successfully: rc=$queued_rc output=$(cat "$fx/queued.out")"
+[[ ! -e "$fx/queue-state/checked.json" ]] || fail 'a queued run must not mark notes checked'
 queue_log=$(cat "$fx/queue-state"/????-??-??.md)
 grep -qF 'worker: rc=75 backend=unknown' <<<"$queue_log" || fail "capacity-gate skip must flush the run head: $queue_log"
 grep -qF 'skipped: `all` — worker: queued at the capacity gate for 1800s: no backend process started (codex.pid absent; see gate-wait)' <<<"$queue_log" || fail "capacity-gate skip must log the worker note: $queue_log"
-[[ ! -e "$fx/queue-workers" ]] || fail "capacity-gate skip started a backend"
+[[ -f "$fx/queue-worker-calls.log" ]] || fail 'capacity-gate run did not call the worker'
+queue_worker_calls=$(cat "$fx/queue-worker-calls.log")
+[[ "$queue_worker_calls" == 75 ]] || fail "capacity-gate run must call the worker once: $queue_worker_calls"
+
+empty_queued_rc=0
+MC_STATE="$fx/empty-queue-state" STUB_RC=75-empty WORKER_SCRATCH_ROOT="$fx/empty-queue-workers" python3 "$mc" > "$fx/empty-queued.out" 2>&1 || empty_queued_rc=$?
+[[ $empty_queued_rc == 0 ]] || fail "empty capacity-gate skip must exit successfully: rc=$empty_queued_rc output=$(cat "$fx/empty-queued.out")"
+empty_queue_log=$(cat "$fx/empty-queue-state"/????-??-??.md)
+grep -qF 'skipped: `all` — queued at the capacity gate' <<<"$empty_queue_log" || fail "empty capacity-gate output needs a log reason: $empty_queue_log"
 
 # worker failure: nothing applied, nonzero rc
-STUB_RC=1 python3 "$mc" && fail "failed worker must give nonzero rc"
+worker_failure_rc=0
+STUB_RC=1 python3 "$mc" || worker_failure_rc=$?
+[[ $worker_failure_rc == 1 ]] || fail "failed worker must return rc=1: got $worker_failure_rc"
 grep -q '.new/bin' "$mem/tok.md" && fail "failed worker changed a note"
 [[ ! -e "$state/checked.json" ]] || fail "failed worker marked notes checked"
 

@@ -390,7 +390,7 @@ def main():
             pass
         head = f'backup: {bk}\nselected: {len(sel)} of {len(paths)} notes\nworker: rc={rc} backend={backend or "unknown"}' + (' queue/work min={}/{}'.format(*t) if (t := worker_times(f'memcheck-{stamp}')) else '') + (f' note={tail!r}' if tail else '')
         if rc == 75:
-            log('skipped', 'all', tail)
+            log('skipped', 'all', tail or 'queued at the capacity gate')
             flush(head)
             return 0
         if rc != 0:
