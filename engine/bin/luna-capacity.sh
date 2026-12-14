@@ -12,24 +12,37 @@ fi
 LUNA_GATE_HOME="${LUNA_GATE_HOME:-${HOME:-}/.zenoforge}"
 LUNA_MEMORY_SHED_FILE="${LUNA_MEMORY_SHED_FILE:-$LUNA_GATE_HOME/state/memory-shed.timestamp}"
 LUNA_GATE_LAST_SOURCE="${LUNA_GATE_LAST_SOURCE:-$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)}"
+if [[ -n ${LUNA_WORKER_TMPDIR:-} ]]; then luna_gate_stamp_dir=$LUNA_WORKER_TMPDIR
+elif [[ -n ${root:-} && -n ${key:-} ]]; then luna_gate_stamp_dir="$root/tmp/$key"
+else luna_gate_stamp_dir="${TMPDIR:-/tmp}"; fi
+LUNA_GATE_RELOAD_STAMP="${LUNA_GATE_RELOAD_STAMP:-$luna_gate_stamp_dir/luna-gate-reload.$BASHPID}"
+LUNA_GATE_ENV_STAMP="${LUNA_GATE_ENV_STAMP:-$luna_gate_stamp_dir/luna-gate-env.$BASHPID}"
+_luna_gate_reload_source="${_luna_gate_reload_source:-$LUNA_GATE_LAST_SOURCE}"
+_luna_gate_env_loaded="${_luna_gate_env_loaded:-0}"
+_luna_gate_env_present="${_luna_gate_env_present:-0}"
+_luna_gate_env_source="${_luna_gate_env_source:-}"
+[[ -e "$LUNA_GATE_RELOAD_STAMP" ]] || : > "$LUNA_GATE_RELOAD_STAMP"
+[[ -e "$LUNA_GATE_ENV_STAMP" ]] || : > "$LUNA_GATE_ENV_STAMP"
 LUNA_CPU_BUSY_FILE="$LUNA_GATE_HOME/locks/luna-host-cpu.sample"
 LUNA_CPU_BUSY_LOCK="$LUNA_GATE_HOME/locks/luna-host-cpu.lock"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/proc.sh"
 
-_luna_gate_env_mtime="${_luna_gate_env_mtime:-}"
 luna_reload_gate_env() {
-  local env_file="${LUNA_ENV_FILE:-$LUNA_GATE_HOME/engine.env}" file_mtime line name
+  local env_file="${LUNA_ENV_FILE:-$LUNA_GATE_HOME/engine.env}" line name
   local -a env_lines=()
   if [[ ! -f "$env_file" || ! -r "$env_file" ]]; then
-    if [[ -n "$_luna_gate_env_mtime" ]]; then
-      unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
+    if [[ $_luna_gate_env_loaded != 1 || $_luna_gate_env_present == 1 || $env_file != "$_luna_gate_env_source" ]]; then
+      [[ $_luna_gate_env_present != 1 ]] || unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
+      _luna_gate_env_present=0
+      _luna_gate_env_source=$env_file
+      _luna_gate_env_loaded=1
+      : > "$LUNA_GATE_ENV_STAMP"
     fi
-    _luna_gate_env_mtime=""
     return 0
   fi
-  file_mtime=$(stat -c '%y' -- "$env_file" 2>/dev/null) || return 0
-  [[ -n "$file_mtime" && "$file_mtime" != "$_luna_gate_env_mtime" ]] || return 0
-  mapfile -t env_lines < "$env_file" 2>/dev/null || return 0
+  if [[ $_luna_gate_env_loaded == 1 && $_luna_gate_env_present == 1 && $env_file == "$_luna_gate_env_source" && ! $env_file -nt $LUNA_GATE_ENV_STAMP ]]; then return 0; fi
+  : > "$LUNA_GATE_ENV_STAMP"
+  mapfile -t env_lines < "$env_file" 2>/dev/null || { _luna_gate_env_loaded=0; return 0; }
   unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
   for line in "${env_lines[@]}"; do
     [[ "$line" =~ ^(LUNA_[A-Z0-9_]+)=([A-Za-z0-9_.:%-]*)$ ]] || continue
@@ -37,7 +50,9 @@ luna_reload_gate_env() {
     printf -v "$name" '%s' "${BASH_REMATCH[2]}"
     export "$name"
   done
-  _luna_gate_env_mtime="$file_mtime"
+  _luna_gate_env_present=1
+  _luna_gate_env_source=$env_file
+  _luna_gate_env_loaded=1
 }
 
 luna_reload_live_gate() {
@@ -45,8 +60,13 @@ luna_reload_live_gate() {
   local old_cap="${LUNA_RUNS_HARD_CAP:-}" old_why="${BOX_ROOM_WHY:-}" old_ahead="${LUNA_WAIT_AHEAD:-}"
   local -a old_functions=()
   local -A saved_functions=()
+  [[ -f "$live_file" && -r "$live_file" ]] || return 0
+  if [[ -n "$_luna_gate_reload_source" && "$live_file" -ef "$_luna_gate_reload_source" && ! "$live_file" -nt "$LUNA_GATE_RELOAD_STAMP" ]]; then return 0; fi
   resolved="$(readlink -f -- "$live_file" 2>/dev/null)" || return 0
-  [[ -f "$resolved" && -r "$resolved" && "$resolved" != "${LUNA_GATE_LAST_SOURCE:-}" ]] || return 0
+  [[ -n "$resolved" ]] || return 0
+  _luna_gate_reload_source=$resolved
+  : > "$LUNA_GATE_RELOAD_STAMP"
+  [[ -f "$resolved" && -r "$resolved" ]] || return 0
   bash -n "$resolved" 2>/dev/null || return 0
 
   source_file="${LUNA_GATE_LAST_SOURCE:-}"
