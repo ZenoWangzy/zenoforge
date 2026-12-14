@@ -241,8 +241,10 @@ supervisor_budget_recut pr-650 "cap triage: too large" null "cap triage could no
   scheduler_route_to_recut() { printf '%s\n' "$1" >> "$route_calls"; }
   closed_unit_issue_route() { return 0; }
   supervisor_budget_recut issue-653 "evidence-only stash" null "cap triage failed" "recut" supervisor-cap-triage-park supervisor-cap-triage-recut true
-  [[ "$(field issue-653 .stage)" == closed && "$(cat "$route_calls")" == 653 ]] \
-    || fail "evidence-only stash on pushed clean work must allow RECUT"
+  [[ "$(field issue-653 .stage)" == blocked-external \
+    && "$(field issue-653 '.size_recut_pending // false')" == true \
+    && "$(cat "$route_calls")" == 653 ]] \
+    || fail "evidence-only stash on pushed clean work must route to RECUT and keep the unit pending"
   supervisor_budget_recut issue-654 "untracked ordinary stash" null "cap triage failed" "recut" supervisor-cap-triage-park supervisor-cap-triage-recut true
   [[ "$(field issue-654 .stage)" == implement-pending && "$(field issue-654 .recut_refused_head)" == "$(git -C "$WT_ROOT/wt-issue-654" rev-parse HEAD)" \
     && "$(cat "$route_calls")" == 653 ]] || fail "an untracked non-evidence stash on pushed clean work must still refuse RECUT"
