@@ -6680,7 +6680,9 @@ grep -Eq '^issue edit 4281 --repo [^ ]+ .*--remove-label ready-for-agent .*--add
        echo "scheduler.log: $(grep -E 'intake|m5|live-event' "$TF/supervisor/autopi/scheduler.log" || true)" >&2
        tail -c 1500 "$TF/tick.out" >&2
        exit 1; }
-grep -Fq 'issue comment 4281 --repo example-maintainer/example-repo --body M5 生效即验收' "$TF/actions" \
+grep -Fq 'issue comment 4281 --repo example-maintainer/example-repo' "$TF/actions" \
+  && grep -Fq 'M5 生效即验收' "$TF/actions" \
+  && grep -Fq '补写该验收项和登记机制后，重新加 ready-for-agent 标签。' "$TF/actions" \
   || { echo 'not ok - scheduler.test.sh: M5 return did not explain the missing live-event item' >&2; exit 1; }
 grep -Fq 'intake issue #4281 -> needs-info (M5 live-event missing)' "$TF/supervisor/autopi/scheduler.log" \
   || { echo 'not ok - scheduler.test.sh: M5 return was not logged' >&2; exit 1; }
