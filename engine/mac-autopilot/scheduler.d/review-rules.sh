@@ -35,7 +35,7 @@ incident_worker_prompt() { # worker type unit JSON prompt → prompt with the sh
 incident_escalation_stated() { # prior-art section on stdin → success when it says an escalation happened; negated mentions ("no escalation was needed") do not count
   local apos="'" aux='(was|were|is|are|be|been|has|have|had|did|does)' before after
   # Negators may be followed only by a short closed filler list, so "was not sure and escalated" still counts as an escalation.
-  before="(^|[^[:alpha:]])(no|not|never|without|nothing)([[:space:]]+(further|other|additional|formal|any|an|a|the|need|needed|to|be|have|required))*[[:space:]]+escalat[[:alpha:]]*"
+  before="(^|[^[:alpha:]])(no|not|never|without|nothing)([[:space:]]+(further|other|additional|formal|any|an|a|the|need|needed|to|be|have|required))*[[:space:]]+escalat[[:alpha:]]*|(无需|不需要|不必|没有|无|未)[[:space:]]*escalat[[:alpha:]]*"
   after="escalat[[:alpha:]]*[:,]?([[:space:]]+reference)?[:,]?([[:space:]]+$aux)*(([[:space:]]+(not|never|unnecessary|unneeded|moot|none|n/a))|[[:space:]]+[[:alpha:]]+n${apos}t)([^[:alpha:]/]|$)"
   tr '[:upper:]' '[:lower:]' | sed -E "s/$before//g; s#$after#  #g" | grep -Eq '(^|[^[:alpha:]])escalat(e|ed|es|ion|ions|ing)([^[:alpha:]]|$)'
 }

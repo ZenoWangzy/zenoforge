@@ -43,12 +43,20 @@ quick_land_engine_artifact_preflight() {
 # Commits that arrived meanwhile and share no file with this change or with the suites it ran are replayed under it,
 # as a merge queue does; a shared file or a conflict keeps the refusal. The suites ran on the earlier base: main CI
 # covers a semantic clash.
-quick_land_push() { # <the --test commands>; a rejected push replays onto the moved main (at most 3 times)
+quick_land_push() {
   # Main moved while the suites ran (2026-11-20: four 20-minute lands lost). A main commit on a file of this change refuses;
   # one on a suite this land ran replays and runs only those suites again (985 and the paused-tick fix lost 20-40 min runs
   # to suite-only overlap); the rest of the green result stands, as in a merge queue.
-  local base left=3 theirs cmd word rerun
-  until git push -q origin HEAD:main 2>/dev/null; do
+  local base left=3 theirs cmd word rerun push_status
+  while true; do
+    if push_status="$(git push --porcelain origin HEAD:main)"; then return 0; fi
+    case "$push_status" in
+      *'(fetch first)'*|*'(non-fast-forward)'*) ;;
+      *)
+        if [[ -n "$push_status" ]]; then printf '%s\n' "$push_status" >&2; fi
+        return 1
+        ;;
+    esac
     (( left-- > 0 )) || return 1
     base="$(git rev-parse HEAD~1)"
     git fetch -q origin main || return 1
@@ -221,7 +229,7 @@ quick_land_main() {
   fi
   quick_land_run_tests ${tests[@]+"${tests[@]}"} || { echo "quick-land: not landed, branch $branch kept at $(git rev-parse --short HEAD)" >&2; return 1; }
   # shellcheck disable=SC2048,SC2086 # words on purpose: each test path becomes one argument
-  quick_land_push ${tests[@]+"${tests[@]}"} || { echo "quick-land: push to main failed (main moved on a file this change or its suites touch, or kept moving); branch $branch kept" >&2; return 1; }
+  quick_land_push ${tests[@]+"${tests[@]}"} || { echo "quick-land: push to main failed; branch $branch kept" >&2; return 1; }
   git fetch -q origin main
   git switch -q --detach origin/main
   git branch -q -D "$branch"

@@ -1,3 +1,12 @@
+CG_CPU_SAMPLE_USEC=unknown
+CG_CPU_DELTA=unknown
+CG_CPU_DELTA_USEC=""
+CG_CPU_STAT_PATH=""
+TICK_CGROUP_START_USEC=unknown
+TICK_CGROUP_PHASE_USEC=0
+TICK_CGROUP_PHASE_UNKNOWN=false
+TICK_CGROUP_ACTIVE=false
+
 cpu_snapshot_read() {
   local part minutes seconds fraction first second third fourth
   CPU_SAMPLE_MS=""
@@ -35,4 +44,85 @@ cpu_delta() {
   [[ "${1:-}" =~ ^[0-9]+$ && "${2:-}" =~ ^[0-9]+$ ]] && (( $2 >= $1 )) || return 0
   local ms=$(( $2 - $1 ))
   printf -v CPU_DELTA '%d.%03d' $((ms / 1000)) $((ms % 1000))
+}
+
+cgroup_cpu_stat_path() {
+  CG_CPU_STAT_PATH="${ZF_SCHED_CGROUP_CPU_STAT:-}"
+  [[ -n "$CG_CPU_STAT_PATH" ]] && return 0
+  [[ -r /proc/self/cgroup ]] || return 1
+  local line cg_path
+  while IFS= read -r line; do
+    [[ "$line" == 0::* ]] || continue
+    cg_path="${line#0::}"
+    cg_path="${cg_path#/}"
+    if [[ -n "$cg_path" ]]; then CG_CPU_STAT_PATH="/sys/fs/cgroup/$cg_path/cpu.stat"; else CG_CPU_STAT_PATH=/sys/fs/cgroup/cpu.stat; fi
+    return 0
+  done 2>/dev/null < /proc/self/cgroup || return 1
+  return 1
+}
+
+cgroup_cpu_snapshot() {
+  CG_CPU_SAMPLE_USEC=unknown
+  local line
+  cgroup_cpu_stat_path || return 0
+  [[ -r "$CG_CPU_STAT_PATH" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^usage_usec[[:space:]]+([0-9]+)$ ]]; then
+      CG_CPU_SAMPLE_USEC="${BASH_REMATCH[1]}"
+      return 0
+    fi
+  done 2>/dev/null < "$CG_CPU_STAT_PATH" || :
+  return 0
+}
+
+cgroup_cpu_delta() {
+  CG_CPU_DELTA=unknown
+  CG_CPU_DELTA_USEC=""
+  [[ "$1" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] || return 0
+  local before=$((10#$1)) after=$((10#$2)) usec ms
+  (( after >= before )) || return 0
+  usec=$((after - before))
+  ms=$((usec / 1000))
+  CG_CPU_DELTA_USEC=$usec
+  printf -v CG_CPU_DELTA '%d.%03d' $((ms / 1000)) $((ms % 1000))
+}
+
+tick_cgroup_begin() {
+  cgroup_cpu_snapshot
+  TICK_CGROUP_START_USEC=$CG_CPU_SAMPLE_USEC
+  TICK_CGROUP_PHASE_USEC=0
+  TICK_CGROUP_PHASE_UNKNOWN=false
+  TICK_CGROUP_ACTIVE=true
+}
+
+tick_cgroup_phase_add() {
+  [[ "$TICK_CGROUP_ACTIVE" == true ]] || return 0
+  if [[ "$CG_CPU_DELTA_USEC" =~ ^[0-9]+$ && "$TICK_CGROUP_PHASE_UNKNOWN" == false ]]; then
+    TICK_CGROUP_PHASE_USEC=$((TICK_CGROUP_PHASE_USEC + CG_CPU_DELTA_USEC))
+  else
+    TICK_CGROUP_PHASE_UNKNOWN=true
+  fi
+}
+
+tick_cgroup_fields() {
+  local start_usec="$1" phase_usec="$2" phase_unknown="$3" tick_usec tick_value unphased
+  cgroup_cpu_snapshot
+  cgroup_cpu_delta "$start_usec" "$CG_CPU_SAMPLE_USEC"
+  tick_usec="$CG_CPU_DELTA_USEC"
+  tick_value="$CG_CPU_DELTA"
+  if [[ ! "$tick_usec" =~ ^[0-9]+$ ]]; then
+    printf 'cg_tick=unknown cg_unphased=unknown'
+    return 0
+  fi
+  if [[ "$phase_unknown" != false || ! "$phase_usec" =~ ^[0-9]+$ ]]; then
+    printf 'cg_tick=%ss cg_unphased=unknown' "$tick_value"
+    return 0
+  fi
+  unphased=$((tick_usec - phase_usec))
+  if (( unphased < 0 )); then
+    printf 'cg_tick=%ss cg_unphased=unknown' "$tick_value"
+    return 0
+  fi
+  cgroup_cpu_delta 0 "$unphased"
+  printf 'cg_tick=%ss cg_unphased=%ss' "$tick_value" "$CG_CPU_DELTA"
 }

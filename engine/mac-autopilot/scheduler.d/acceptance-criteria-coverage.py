@@ -1,5 +1,6 @@
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,8 @@ ANY_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 TABLE_SEPARATOR = re.compile(r"^:?-{3,}:?$")
 CITATION = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-][A-Za-z0-9_./-]*):([1-9][0-9]*)(?![0-9])")
+ABSOLUTE_CITATION = re.compile(r"(?<![A-Za-z0-9_.-])(/[A-Za-z0-9_./-]+):([1-9][0-9]*)(?![0-9])")
+AUTOPILOT_WORKTREE_PREFIX = re.compile(r"/autopilot-wt/wt-[^/]+/")
 NON_PRODUCTION_SUFFIXES = {".adoc", ".csv", ".json", ".lock", ".md", ".markdown", ".mdx", ".pdf", ".rst", ".snap", ".svg", ".txt", ".toml", ".xml", ".yaml", ".yml"}
 NON_PRODUCTION_PARTS = {"doc", "docs", "spec", "specs", "test", "tests", "__test__", "__tests__", "fixture", "fixtures"}
 TEST_NAME = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
@@ -226,6 +229,28 @@ def candidate_line_count(repo, head, path):
     return len(result.stdout.splitlines())
 
 
+def normalize_callsite_paths(callsites, repo):
+    repo_root = os.path.abspath(repo)
+
+    def normalize_callsite_match(match):
+        absolute_path, line = match.groups()
+        worktree_prefix = AUTOPILOT_WORKTREE_PREFIX.search(absolute_path)
+        if worktree_prefix is not None:
+            path = absolute_path[worktree_prefix.end() :]
+        else:
+            try:
+                if os.path.commonpath((repo_root, absolute_path)) != repo_root:
+                    return match.group(0)
+                path = os.path.relpath(absolute_path, repo_root)
+            except ValueError:
+                return match.group(0)
+        if os.path.isabs(path) or ".." in PurePosixPath(path).parts:
+            return match.group(0)
+        return f"{path}:{line}"
+
+    return ABSOLUTE_CITATION.sub(normalize_callsite_match, callsites)
+
+
 def check(repo, base, head, report_path, task):
     criteria = acceptance_criteria(task)
     if not criteria:
@@ -252,7 +277,7 @@ def check(repo, base, head, report_path, task):
             failed = True
             continue
         for _, callsites in matches:
-            citations = CITATION.findall(callsites)
+            citations = CITATION.findall(normalize_callsite_paths(callsites, repo))
             if not citations:
                 print(f"acceptance-criteria coverage check failed: report row for criterion \"{criterion}\" has no production call site (file:line)")
                 failed = True

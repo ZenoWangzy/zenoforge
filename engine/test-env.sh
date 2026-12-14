@@ -148,6 +148,7 @@ copy_agent_library() {
     [[ "$rel" == */* ]] && mkdir -p -- "$dest/${rel%/*}"
     cp -a -- "$src/$rel" "$dest/$rel"
   done
+  chmod -R u+w -- "$dest"
 }
 
 test_issue_rest_payload() {

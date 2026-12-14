@@ -5,7 +5,7 @@ factory_control_action_cli() {
   shift
   script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/factory_control_action.py"
   python3 "$script" "$operation" --runtime "${A:-${MAC_AUTOPILOT_RUNTIME_DIR:-}}" \
-    --agent-home "$AGENT_HOME" --repo "${REPO:-${ZF_REPO:-}}" "$@"
+    --agent-home "$AGENT_HOME" --repo "${REPO:-${SCHEDULER_LIB_REPO:-${ZF_REPO:-}}}" "$@"
 }
 
 factory_control_record_action() { factory_control_action_cli record "$@"; }
@@ -26,7 +26,7 @@ factory_dispatch_eligible_at() {
 }
 
 factory_dispatch_decision_row() {
-  local issue="$1" unit="$2" eligible_at="$3" decided_at="$4" result="$5" refusal="$6" blocker="$7" worker_id="$8" started_at="$9" repo="${REPO:-${ZF_REPO:-}}"
+  local issue="$1" unit="$2" eligible_at="$3" decided_at="$4" result="$5" refusal="$6" blocker="$7" worker_id="$8" started_at="$9" repo="${REPO:-${SCHEDULER_LIB_REPO:-${ZF_REPO:-}}}"
   jq -cn --arg repo "$repo" --arg issue "$issue" --arg unit "$unit" --arg eligible "$eligible_at" \
     --arg decided "$decided_at" --arg result "$result" --arg refusal "$refusal" --arg blocker "$blocker" \
     --arg worker "$worker_id" --arg started "$started_at" \
@@ -77,7 +77,7 @@ factory_dispatch_record_gate() {
 }
 
 factory_stage_transition_row() {
-  local unit_json="$1" from="$2" to="$3" reason="$4" actor="$5" at="${6:-}" eligible_override="${7:-}" repo="${REPO:-${ZF_REPO:-}}"
+  local unit_json="$1" from="$2" to="$3" reason="$4" actor="$5" at="${6:-}" eligible_override="${7:-}" repo="${REPO:-${SCHEDULER_LIB_REPO:-${ZF_REPO:-}}}"
   local issue unit blocker eligible_at stage_row decision_row rows=""
   [[ "$from" != "$to" ]] || return 0
   issue="$(jq -r '.issue // empty | tostring' <<<"$unit_json")" || return 1

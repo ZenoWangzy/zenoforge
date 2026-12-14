@@ -407,7 +407,7 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   rounds="$(repair_rounds_since_ruling "$2")"
   [[ "$rounds" =~ ^[0-9]+$ ]] && (( rounds >= 2 )) || return 0
   starts="$(effective_write_starts_since_ruling "$2" '["supervisor-arbiter","supervisor-arbiter-round","supervisor-requeue","supervisor-approve","advisor-ruling","review-approve"]')" || return 1
-  hard_attempts="$(jqf -r --argjson starts "$starts" '[ $starts[] | select(.work_type == "repair" and .hard_escalation == true) ] | length')"
+  hard_attempts="$(jqf -nr --argjson starts "$starts" '[ $starts[] | select(.work_type == "repair" and .hard_escalation == true) ] | length')"
   if [[ "$(jqf -r '.hard_escalated // false' <<<"$2")" != true || "$hard_attempts" == 0 ]]; then
     if ! jqf -e 'any((.history // [])[]?; .stage | IN("advisor-ruling","supervisor-arbiter","supervisor-arbiter-round"))' <<<"$2" >/dev/null; then
       to_supervisor "$1" "repair cap: two failed repair rounds without a plan; give concrete execution steps before the hard tier" \
@@ -493,7 +493,7 @@ dispatch_issue_snapshot() {
     && declare -F scheduler_scope_lib >/dev/null 2>&1; then
     DISPATCH_TEAMMATE_CLAIMS="$(
       scheduler_scope_lib teammate-claims || exit 1
-      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${SCHEDULER_LIB_REPO:-${GH_REPO:-${ZF_REPO:-}}}}"
     )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
   fi
   LIVE_WORKER_CACHE_UNTIL=0

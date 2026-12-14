@@ -133,4 +133,36 @@ jq -e '.units[0] | .stage == "supervisor-review" and any(.history[]; .stage == "
   || fail "gate-failing report-only requeue did not escalate: $(jq -c '.units[0]' "$UNITS")"
 [[ "$(wc -l < "$report_only_reruns")" == 1 ]] || fail 'gate-failing report-only requeue attempted a CI rerun'
 
+report_only_repair_absent_tick_pr() {
+  local started=2026-11-11T14:01:00Z report=report-only-repair.md
+  printf '%s\n' '## how' 'Rewrote the report for #742.' '' '## why' 'The report needed the required sections for #742.' '' \
+    '## decision-log' 'Tried: checked the report headings.' 'Failure: the prior report was incomplete.' \
+    'Choice: keep the code and rewrite the report only.' 'Verification: report gates pass for the existing head.' > "$sup/$report"
+  jq -cn --arg unit issue-report-only-repair --argjson pr "$report_only_pr" --arg head "$report_only_head" --arg started "$started" --arg report "$report" \
+    '{units:[{id:$unit,pr:$pr,branch:"agent/report-only",lane:"pr",stage:"repair",implementation_report:$report,ci_rerun_sha:$head,
+      history:[{stage:"repair-no-push",result:("head "+$head+" unchanged after repair")},
+        {stage:"repair-no-push",result:("head "+$head+" unchanged after repair")},
+        {stage:"supervisor-requeue",result:"Supervisor ruling (head): requeue for the report only."},
+        {stage:"write-start",work_type:"repair",at:$started,pr_head:$head}]}]}' > "$UNITS"
+  jq -cn --argjson pid "$(dead_pid)" --arg unit issue-report-only-repair --arg report "$report" --arg started "$started" --arg head "$report_only_head" \
+    '{workers:[{pid:$pid,pid_start:1,process_group:$pid,claim_owner:"o",unit:$unit,type:"repair",provider:"codex",log:"report-only-repair.log",report:$report,
+      started:$started,mode:"resume",sha:$head,pr_head:$head,workdir:"",token_usage_start:{input_tokens:0,cached_input_tokens:0,output_tokens:0}}]}' > "$WORKERS"
+  printf '%s\n' 'repair report' > "$sup/report-only-repair.log"
+  TICK_PRS='[]'
+  pr_view() {
+    [[ "$1" == "$report_only_pr" && "$2" == headRefOid ]] || fail "report-only repair requested unexpected PR field: $*"
+    printf '%s\n' "$report_only_head"
+  }
+  REPAIR_BREAKER_RUNS=2 harvest_workers || :
+  jq -e '.units[0] | .stage == "review-pending" and
+    ([.history[] | select(.stage == "report-only-requeue-delivered")] | length) == 1 and
+    ([.history[] | select(.stage == "repair-no-push")] | length) == 2 and
+    all(.history[]; .stage != "repair-breaker")' "$UNITS" >/dev/null \
+    || fail "report-only repair did not reach review without counting toward repair_breaker: $(jq -c '.units[0]' "$UNITS")"
+  grep -q 'report-only requeue unit=issue-report-only-repair PR#742 passed the report gate' "$LOG" \
+    || fail 'report-only repair was not delivered by the report-only harvest path'
+  printf '%s\n' 'report_only_repair_absent_tick_pr: PASS'
+}
+report_only_repair_absent_tick_pr
+
 echo 'claude-implement-harvest.test.sh: PASS'

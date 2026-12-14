@@ -22,6 +22,48 @@ for name in busy busy_child indirect; do
   (( 10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]} > 0 )) || { echo "zero CPU for $name" >&2; exit 1; }
 done
 
+ZF_SCHED_CGROUP_CPU_STAT="$A/cgroup.cpu.stat"
+printf 'usage_usec 1000000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"
+measured_cgroup() { printf 'usage_usec 1300000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"; }
+measured_cgroup_step() { printf 'usage_usec 1600000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"; }
+no_op_phase() { :; }
+TICK_PHASE_DETAILS=""
+phase measured_cgroup
+[[ "$TICK_PHASE_DETAILS" =~ measured_cgroup:[0-9]+s/0gh/cpu=[0-9]+\.[0-9]{3}s/cg=0\.300s ]] \
+  || { echo "missing cgroup CPU delta: $TICK_PHASE_DETAILS" >&2; exit 1; }
+
+printf 'usage_usec 1000000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"
+TICK_PHASE_DETAILS=""
+tick_cgroup_begin
+phase measured_cgroup
+step_timed measured_step measured_cgroup_step
+printf 'usage_usec 1800000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"
+tick_phases_say 'kind=full' '' "$TICK_CGROUP_START_USEC"
+phase_line="$(grep -F 'tick-phases kind=full' "$A/scheduler.log" | tail -1)"
+[[ "$phase_line" == *'cg_tick=0.800s'* && "$phase_line" == *'cg_unphased=0.200s'* \
+   && "$phase_line" == *'measured_cgroup:'*'/cg=0.300s,measured_step:'*'/cg=0.300s'* ]] \
+  || { echo "wrong cgroup tick summary: $phase_line" >&2; exit 1; }
+
+ZF_SCHED_CGROUP_CPU_STAT="$A/missing-cgroup.cpu.stat"
+TICK_PHASE_DETAILS=""
+tick_cgroup_begin
+phase no_op_phase
+tick_phases_say 'kind=full' '' "$TICK_CGROUP_START_USEC"
+phase_line="$(grep -F 'tick-phases kind=full' "$A/scheduler.log" | tail -1)"
+[[ ! -e "$ZF_SCHED_CGROUP_CPU_STAT" && "$phase_line" == *'/cg=unknown'* && "$phase_line" == *'cg_tick=unknown cg_unphased=unknown'* ]] \
+  || { echo "unavailable cgroup CPU was not recorded as unknown: $phase_line" >&2; exit 1; }
+
+ZF_SCHED_CGROUP_CPU_STAT="$A/cgroup.cpu.stat"
+printf 'usage_usec 2000000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"
+source "$here/scheduler.d/tick-steps.sh"
+tick_step_lock_run() { TICK_STEP_LOCK_RESULT=acquired; shift; "$@"; }
+measured_detached() { printf 'usage_usec 2300000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"; }
+tick_step_execute() { phase measured_detached; printf 'usage_usec 2500000\n' > "$ZF_SCHED_CGROUP_CPU_STAT"; }
+TICK_PHASE_DETAILS=""
+tick_step_run measured_detached
+grep -Eq 'tick-phases kind=detached .*cg_tick=0\.500s cg_unphased=0\.200s .*phases=.*measured_detached:[0-9]+s/0gh/cpu=[0-9]+\.[0-9]{3}s/cg=0\.300s' "$A/scheduler.log" \
+  || { cat "$A/scheduler.log" >&2; echo 'detached tick-phases omitted cgroup CPU'; exit 1; }
+
 cpu_snapshot_portable
 portable_before=$CPU_SAMPLE_MS
 busy
@@ -57,7 +99,7 @@ end = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 rows = [
     "[2026-11-29T10:59:59Z] tick-phases kind=full phases=old:4s/0gh/cpu=100.000s",
     "[2026-11-29T10:55:00Z] tick-phases kind=full secs=600 phases=gamma:1s/0gh/cpu=0.500s",
-    "[2026-11-29T11:10:00Z] tick-phases kind=full phases=alpha:5s/1gh/cpu=3.000s,beta:5s/0gh/cpu=4.000s",
+    "[2026-11-29T11:10:00Z] tick-phases kind=full phases=alpha:5s/1gh/cpu=3.000s/cg=0.200s,beta:5s/0gh/cpu=4.000s/cg=unknown",
     "[2026-11-29T11:20:00Z] dispatch-station done phases=alpha:2s/0gh/cpu=2.000s",
     "[2026-11-29T11:25:00Z] harvest-station done phases=gamma:1s/0gh/cpu=1.000s",
     "[2026-11-29T11:30:00Z] tick-phases kind=refill phases=legacy:3s/0gh",

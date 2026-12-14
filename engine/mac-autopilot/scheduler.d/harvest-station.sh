@@ -285,6 +285,7 @@ report_only_pr_requeue_harvest() {
     and (($h[$r].result // "") | ascii_downcase | test("report[ -]only"))
   ' <<<"$unit_json" >/dev/null 2>&1 || return 1
   current_head="$(jqf -r --argjson pr "$pr" '[.[] | select(.number==$pr) | .headRefOid][0] // empty' <<<"${TICK_PRS:-[]}" 2>/dev/null || true)"
+  [[ "$current_head" =~ $sha_re ]] || current_head="$(pr_view "$pr" headRefOid 2>/dev/null || true)"
   [[ "$current_head" == "$head" ]] || return 1
   report_only_requeue_handled=true
   gate_report_name="$report_name"; gate_report_path="$report_path"

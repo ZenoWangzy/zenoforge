@@ -1,0 +1,7 @@
+{
+  ".gitattributes": ["engine/practices-index.test.mjs"],
+  "tools/configure-enforced-rules-merge.sh": ["engine/practices-index.test.mjs", "engine/mac-autopilot/scheduler.d/stale-local-branch.test.sh"],
+  "tools/merge-enforced-rules.py": ["engine/practices-index.test.mjs"],
+  "engine/mac-autopilot/scheduler.d/clones.sh": ["engine/mac-autopilot/scheduler.d/stale-local-branch.test.sh"],
+  "engine/bin/worker-remote.py": ["engine/bin/worker.test.sh"]
+}
