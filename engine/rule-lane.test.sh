@@ -160,7 +160,11 @@ git -C "$repo" add .zenoforge/state/target-rule.json
 git -C "$repo" commit -q -m 'fixture: change a fixture-target target rule'
 target_head="$(git -C "$repo" rev-parse HEAD)"
 git -C "$repo" checkout --detach -q "$target_base"
-if (cd -- "$repo" && ZF_AGENT_NAME=unit:agent/issue-probe ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$script_dir" \
+unselected_factory_home="$tmp/unselected-factory-home"
+mkdir -p "$unselected_factory_home"
+printf '{"schema_version":1,"factories":[]}\n' > "$unselected_factory_home/factories.json"
+if (cd -- "$repo" && env -u ZF_REPO -u ZF_GH_REPO AGENT_HOME="$unselected_factory_home" \
+  ZF_AGENT_NAME=unit:agent/issue-probe ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$script_dir" \
   ZF_CONFIG_ROOT="$repo/.zenoforge" bash "$rule_lane" "$target_base" "$target_head") > "$log" 2>&1; then
   fail 'unit change to a target-rule file was accepted'
 else
@@ -210,6 +214,51 @@ grep -Fq 'rule-lane: decision=unit-reject refused=rule-files actor=unit:agent/is
   || { cat "$log" >&2; fail 'base and head manifest paths were not both protected'; }
 grep -Fq '.zenoforge/state/rule-files.json' "$log" || fail 'target manifest change was not protected'
 grep -Fq '.zenoforge/state/target-rule.json' "$log" || fail 'removed target manifest entry was not protected from the base'
+
+test_rule_lane_uses_configured_target_repository_with_origin_git() {
+  local factory_state="$tmp/factory-state" factory_config="$tmp/factories.json" configured_base configured_head status
+  mkdir -p "$factory_state"
+  jq -n --arg state "$factory_state" \
+    '{schema_version:1,factories:[{name:"vecta-fixture",target_repository:"ZenoWangzy/vecta",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$state,control_record:($state+"/PAUSE")}]}' \
+    > "$factory_config"
+  git -C "$repo" reset --hard -q "$base"
+  git -C "$repo" clean -fdq
+  git -C "$repo" remote remove pin-source
+  git init --bare -q "$tmp/origin.git"
+  git -C "$repo" remote set-url origin "$tmp/origin.git"
+  mkdir -p "$repo/.zenoforge/state"
+  cat > "$repo/.zenoforge/state/rule-files.json" <<'JSON'
+{
+  "schema": "vecta-rule-files/v1",
+  "files": {
+    ".zenoforge/state/rule-files.json": "target manifest",
+    ".zenoforge/state/vecta-rule.json": "target rule"
+  }
+}
+JSON
+  printf '{"rule":"base"}\n' > "$repo/.zenoforge/state/vecta-rule.json"
+  git -C "$repo" add .zenoforge
+  git -C "$repo" commit -q -m 'fixture: configured VectA target manifest'
+  configured_base="$(git -C "$repo" rev-parse HEAD)"
+  printf '{"rule":"edited"}\n' > "$repo/.zenoforge/state/vecta-rule.json"
+  git -C "$repo" add .zenoforge/state/vecta-rule.json
+  git -C "$repo" commit -q -m 'fixture: edit VectA target rule'
+  configured_head="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$repo" checkout --detach -q "$configured_base"
+  if (cd -- "$repo" && ZF_AGENT_NAME=unit:agent/issue-probe ZF_FACTORY_NAME=vecta-fixture \
+    ZF_FACTORY_CONFIG_FILE="$factory_config" ZF_HOST_ID=fixture-host ZF_REPO=ZenoWangzy/zenoforge \
+    ZF_GH_REPO=ZenoWangzy/zenoforge ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$script_dir" \
+    ZF_CONFIG_ROOT="$repo/.zenoforge" bash "$rule_lane" "$configured_base" "$configured_head") > "$log" 2>&1; then
+    status=0
+  else
+    status=$?
+  fi
+  [[ "$status" == 1 ]] || { cat "$log" >&2; fail "configured target identity with origin.git exited $status instead of 1"; }
+  grep -Fq 'rule-lane: decision=unit-reject refused=rule-files actor=unit:agent/issue-probe touched=1 files=.zenoforge/state/vecta-rule.json' "$log" \
+    || { cat "$log" >&2; fail 'configured target identity with origin.git did not print the unit rejection decision'; }
+}
+
+test_rule_lane_uses_configured_target_repository_with_origin_git
 
 # A vendored pack (ZF_PACK_REL) is protected under its prefix, a trailing-slash key covers a directory,
 # and the rest of the scheduler stays open to units.

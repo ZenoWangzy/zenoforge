@@ -24,6 +24,51 @@ test('write then read round-trips a task and lists only active tasks', () => {
   assert.equal(getTask(root, 'missing-1'), null);
 });
 
+test('issue and unit terminal transitions leave only open work active', () => {
+  const root = join(fresh(), 'task-state');
+  const backupRoot = join(fresh(), 'task-state-backup');
+  writeTaskRecord(root, task({ id: 'issue-open', stage: 'ready-for-agent' }));
+  for (const [index, stage] of ['concluded', 'duplicate', 'released', 'wontfix'].entries()) {
+    writeTransitionRecords(root, issueTransitionRecords({
+      issue: 3665 + index, stage, reason: 'transition', before: { state: 'ready-for-agent' }, after: { state: stage },
+    }));
+  }
+  for (const stage of ['closed', 'landed', 'merged']) {
+    writeTransitionRecords(root, unitTransitionRecords({
+      unit: { id: `unit-${stage}`, stage }, from_stage: 'review-pending', old_owner: 'worker', old_history: 0,
+    }));
+  }
+
+  const archive = () => spawnSync(process.execPath, [modulePath, 'archive-finished', root, backupRoot], { encoding: 'utf8' });
+  const archiveResult = archive();
+  assert.equal(archiveResult.status, 0, archiveResult.stderr);
+  assert.deepEqual(JSON.parse(archiveResult.stdout), [
+    'issue-3665', 'issue-3666', 'issue-3667', 'issue-3668', 'unit-closed', 'unit-landed', 'unit-merged',
+  ]);
+
+  assert.deepEqual(listActiveTasks(root).map((record) => record.id), ['issue-open']);
+
+  const archived = readdirSync(join(root, 'archive')).find((name) => name.startsWith('issue-3665-'));
+  const backedUp = readdirSync(backupRoot).find((name) => name.startsWith('issue-3665-'));
+  assert.ok(archived);
+  assert.ok(backedUp);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(root, 'archive', archived, 'task.json'), 'utf8')),
+    JSON.parse(readFileSync(join(backupRoot, backedUp, 'task.json'), 'utf8')),
+  );
+
+  writeTransitionRecords(root, issueTransitionRecords({
+    issue: 3669, stage: 'concluded', reason: 'transition', before: { state: 'ready-for-agent' }, after: { state: 'concluded' },
+  }));
+  assert.deepEqual(listActiveTasks(root).map((record) => record.id), ['issue-open']);
+  const nextArchive = archive();
+  assert.equal(nextArchive.status, 0, nextArchive.stderr);
+  assert.deepEqual(JSON.parse(nextArchive.stdout), ['issue-3669']);
+  const repeatedArchive = archive();
+  assert.equal(repeatedArchive.status, 0, repeatedArchive.stderr);
+  assert.deepEqual(JSON.parse(repeatedArchive.stdout), []);
+});
+
 test('reader ignores an unknown extra field', () => {
   const root = join(fresh(), 'task-state');
   writeTaskRecord(root, task());
