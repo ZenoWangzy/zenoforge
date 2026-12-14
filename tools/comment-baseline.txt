@@ -420,8 +420,6 @@
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
 75	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 29	engine/mac-autopilot/scheduler.d/dispatch.sh
-1	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
-8	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
 29	engine/mac-autopilot/scheduler.d/evals-arbiter.sh
 15	engine/mac-autopilot/scheduler.d/existing-walk-station.sh
 22	engine/mac-autopilot/scheduler.d/existing-walk-station.test.sh
