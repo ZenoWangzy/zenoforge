@@ -516,8 +516,6 @@ EOT
   jq -e '.units[0].history[-1].stage == "supervisor-approve"' "$fixture_runtime/units.json" >/dev/null || { echo 'FAIL: supervisor approve still refused after supersede-handoff' >&2; exit 1; }
 )
 printf 'ok - supersede-handoff clears the snapshot, records the ruling and current head, and leaves the rescued ref intact\n'
-# hold.sh --rule --ready (test/repo#42 shape): a tracker parent with a closed recut unit and an owner ruling moves to ready-for-agent
-# with its from-state recorded. needs-advisor and needs-triage move too; ready-for-agent, another hold, and a closed issue are refused.
 (
   fixture_engine="$test_env_root/ready-engine"
   fixture_runtime="$test_env_root/ready-autopi"
@@ -563,12 +561,16 @@ EOT2
   jq -e '.units[0].history[-1].stage == "supervisor-ready" and .units[0].stage == "closed"' "$fixture_runtime/units.json" >/dev/null || { echo "FAIL: --ready did not record the ruling in unit history" >&2; exit 1; }
   grep -Fq -- 'ready-for-agent' "$READY_CALLS" || { echo "FAIL: --ready did not write the ready-for-agent label" >&2; exit 1; }
   printf 'ok - hold --rule --ready moves a tracker parent to ready-for-agent with its from-state recorded\n'
-  for from in needs-advisor needs-triage; do
+  for from in needs-advisor needs-triage needs-info; do
     reset "{\"state\":\"$from\"}" OPEN
     hold_rule 42 ready 9 >/dev/null 2>&1 || { echo "FAIL: --ready refused $from" >&2; exit 1; }
     jq -e --arg from "$from" '.state == "ready-for-agent" and .state_changed_from == $from' "$AGENT_HOME/state/42.json" >/dev/null || { echo "FAIL: --ready did not record $from" >&2; exit 1; }
+    if [ "$from" = needs-info ]; then
+      jq -e '.units[0].history[-1].result | contains("issuecomment-9")' "$fixture_runtime/units.json" >/dev/null || { echo 'FAIL: --ready did not record the needs-info ruling comment id' >&2; exit 1; }
+      printf 'ok - hold --rule --ready exits needs-info with the ruling comment id recorded\n'
+    fi
   done
-  for case in '{"state":"ready-for-agent"}|OPEN' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}|OPEN' '{"state":"tracker"}|CLOSED' '{"state":"needs-info"}|OPEN' '{"state":"tracker"}|FAIL'; do
+  for case in '{"state":"ready-for-agent"}|OPEN' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}|OPEN' '{"state":"tracker"}|CLOSED' '{"state":"tracker"}|FAIL'; do
     reset "${case%|*}" "${case##*|}"
     state_before="$(cat "$AGENT_HOME/state/42.json")"; units_before="$(cat "$fixture_runtime/units.json")"
     rc=0; hold_rule 42 ready 9 >/dev/null 2> "$test_env_root/ready-refused.err" || rc=$?
@@ -804,7 +806,7 @@ hold_rule: ruling author is not the repository owner
 hold_rule: GitHub comment lookup failed for comment $comment_id
 hold_rule: GitHub comment response was unreadable
 hold_rule: ruling comment is not on #$n
-hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor or needs-triage
+hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor, needs-info or needs-triage
 hold_rule: #$n state is unreadable; --ready refused
 hold_rule: #$n is closed; --ready needs an open issue
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
