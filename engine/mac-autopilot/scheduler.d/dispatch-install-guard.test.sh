@@ -52,7 +52,7 @@ coord_scheduler_live_worker() { return 1; }
 coord_renew() { return 0; }
 captured_launch=()
 launch_count=0
-worker_scope_launch() { launch_count=$((launch_count + 1)); captured_launch=("$@"); WORKER_SCOPE_PID=$$; WORKER_SCOPE_PID_START=1; WORKER_SCOPE_LAUNCHER_PID=$$; }
+worker_scope_launch() { launch_count=$((launch_count + 1)); captured_launch=("$@"); WORKER_SCOPE_PID=$$; WORKER_SCOPE_PID_START=1; WORKER_SCOPE_LAUNCHER_PID=$$; [[ -z "${DISPATCH_LOCK_PROBE:-}" ]] || : > "$DISPATCH_LOCK_PROBE"; }
 # dispatch() reads WORKER_SCOPE_MODE after the launch; only the live tick's worker_scope_prepare sets it.
 WORKER_SCOPE_MODE=''
 
@@ -311,5 +311,31 @@ dispatch_start implement fixture-model high fixture-tracker tracker.log report.m
 [[ ! -s "$path_issue_reads_file" ]] || fail 'dispatcher read issue path after identifying a tracker parent'
 [[ $(grep -Fc 'dispatch skipped unit=fixture-tracker reason=tracker-parent issue=#777002' "$LOG") == 1 ]] \
   || fail 'dispatcher did not log exactly one tracker-parent skip'
+
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+SCHED_LOCK="$fixture/worker-ledger.lock"
+SCHED_LOCK_HELD=false
+HARVEST_STATION_ACTIVE=true
+HS_LOCK_WAIT=0; HS_LOCK_HOLD=0; HS_HOLD_FROM=0
+LOCK_HOLD_US=0
+HARVEST_STATION_DEADLINE=$((SECONDS + 2))
+DISPATCH_LOCK_PROBE="$fixture/worker-launch-started"
+stuck_worker_stop() { :; }
+mkdir "$SCHED_LOCK"
+printf '%s\n' "$$" > "$SCHED_LOCK/pid"
+( dispatch_rc=0; dispatch_start implement fixture-model high fixture-pr locked-worker.log report.md prompt "" "$ROOT" "" "" codex || dispatch_rc=$?; printf '%s\n' "$HS_LOCK_WAIT" > "$fixture/worker-lock-wait"; exit "$dispatch_rc" ) > "$fixture/locked-dispatch.out" 2>&1 & locked_dispatch_pid=$!
+for _ in $(seq 100); do [[ -e "$DISPATCH_LOCK_PROBE" ]] && break; command sleep 0.01; done
+if [[ ! -e "$DISPATCH_LOCK_PROBE" ]]; then rm -rf "$SCHED_LOCK"; wait "$locked_dispatch_pid" || :; fail 'locked dispatch did not launch its worker'; fi
+dispatch_rc=0
+wait "$locked_dispatch_pid" || dispatch_rc=$?
+rm -rf "$SCHED_LOCK"
+! jqf -e '.workers[] | select(.log == "locked-worker.log")' "$WORKERS" >/dev/null \
+  || fail 'dispatch wrote its worker ledger row while the scheduler lock was held'
+[[ "$dispatch_rc" != 0 ]] || fail 'dispatch finished despite the held scheduler lock'
+[[ "$(cat "$fixture/worker-lock-wait")" =~ ^[0-9]+$ ]] && (( $(cat "$fixture/worker-lock-wait") > 0 )) \
+  || fail 'dispatch did not wait for the held scheduler lock before its worker write'
+HARVEST_STATION_ACTIVE=false
+SCHED_LOCK_HELD=true
+unset DISPATCH_LOCK_PROBE
 
 echo "dispatch-install-guard.test.sh: pass (worker PATH starts at $engine_dir/bin/install-guard)"
