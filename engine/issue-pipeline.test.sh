@@ -611,7 +611,7 @@ eval "$ROUTE_FN"
 NIGHT="$AGENT_HOME/night"
 REPO=test/repo
 INFRA="${FASTLANE_EXTERNAL_INFRA:-example-org/example-infra}"
-REPO_DIR="$MODEL_POLICY_TEST_REPO"
+REPO_DIR="${FASTLANE_EXTERNAL_REPO:-$MODEL_POLICY_TEST_REPO}"
 mkdir -p "$NIGHT"
 pipeline_system_issue_matches() { return 0; }
 land_engine_pr_ci_gate() {
@@ -633,6 +633,7 @@ gh() {
     "repo view") printf "main\n" ;;
     "pr view")
       local paths checks state merge='null' merged_at='null'
+      local head="${FASTLANE_EXTERNAL_PR_HEAD:-0123456789abcdef0123456789abcdef01234567}"
       state="${FASTLANE_EXTERNAL_STATE:-OPEN}"
       case "${FASTLANE_EXTERNAL_MODE:-green}" in
         product) paths='[{"path":"cihost/agent/Dockerfile"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
@@ -641,17 +642,19 @@ gh() {
           checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
         pending) paths='[{"path":"scripts/sync-cihost-nexus-images.sh"}]'; checks='[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}]' ;;
         red) paths='[{"path":"scripts/sync-cihost-nexus-images.sh"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]' ;;
+        budget-open|budget-merged) paths='[{"path":"AGENTS.md"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
         *) paths='[{"path":"scripts/sync-cihost-nexus-images.sh"},{"path":"scripts/test_build_cihost_images_contract.py"},{"path":"scripts/test_sync_cihost_nexus_images_contract.py"}]'; checks='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]' ;;
       esac
       if [ "$state" = MERGED ]; then
         merge="{\"oid\":\"$FASTLANE_EXTERNAL_MERGE_SHA\"}"
         merged_at='"2026-10-12T00:00:00Z"'
       fi
-      jq -cn --arg state "$state" --arg body "Refs $REPO#$FASTLANE_EXTERNAL_ISSUE" \
+      jq -cn --arg state "$state" --arg body "Refs $REPO#$FASTLANE_EXTERNAL_ISSUE" --arg head "$head" \
         --argjson files "$paths" --argjson checks "$checks" --argjson merge "$merge" \
         --argjson mergedAt "$merged_at" \
-        '{number:991113,state:$state,baseRefName:"main",headRefName:("agent/issue-" + (env.FASTLANE_EXTERNAL_ISSUE // "991016")),headRefOid:"0123456789abcdef0123456789abcdef01234567",mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",isDraft:false,mergedAt:$mergedAt,mergeCommit:$merge,body:$body,changedFiles:($files|length),files:$files,statusCheckRollup:$checks}'
+        '{number:991113,state:$state,baseRefName:"main",headRefName:("agent/issue-" + (env.FASTLANE_EXTERNAL_ISSUE // "991016")),headRefOid:$head,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",isDraft:false,mergedAt:$mergedAt,mergeCommit:$merge,body:$body,changedFiles:($files|length),files:$files,statusCheckRollup:$checks}'
       ;;
+    "api --paginate") printf '%s\n' '[{"filename":"AGENTS.md"}]' ;;
     "pr merge")
       printf "merge:%s:%s\n" "${FASTLANE_EXTERNAL_MODE:-green}" "$*" >> "$FASTLANE_EXTERNAL_LOG"
       FASTLANE_EXTERNAL_STATE=MERGED
@@ -659,16 +662,22 @@ gh() {
       ;;
   esac
 }
-for mode in green pending red product product-after-merge manual-merged; do
+external_modes=("${@:3}")
+if ((${#external_modes[@]} == 0)); then
+  external_modes=(green pending red product product-after-merge manual-merged)
+fi
+for mode in "${external_modes[@]}"; do
   FASTLANE_EXTERNAL_ISSUE=991016
   FASTLANE_EXTERNAL_STATE=OPEN
   FASTLANE_EXTERNAL_MODE="$mode"
   if [ "$mode" = manual-merged ]; then FASTLANE_EXTERNAL_STATE=MERGED; FASTLANE_EXTERNAL_MODE=green; fi
+  if [ "$mode" = budget-merged ]; then FASTLANE_EXTERNAL_STATE=MERGED; fi
   export FASTLANE_EXTERNAL_ISSUE FASTLANE_EXTERNAL_STATE FASTLANE_EXTERNAL_MODE
   FASTLANE_EXTERNAL_MERGE_SHA=abcdef0123456789abcdef0123456789abcdef01
   export FASTLANE_EXTERNAL_MERGE_SHA
   printf "STATUS: DONE\nUpdated PR: https://github.com/%s/pull/991113\n" "$INFRA" > "$NIGHT/hand-$FASTLANE_EXTERNAL_ISSUE.report"
   status=0
+  if [[ "$mode" == budget-open || "$mode" == budget-merged ]]; then cd "$REPO_DIR"; fi
   pipeline_system_hand_report_conclusion "$FASTLANE_EXTERNAL_ISSUE" \
     '{"number":991016,"title":"External factory work","body":"pipeline-system","comments":[],"labels":[{"name":"pipeline-system"},{"name":"on-hold"}],"state":"OPEN"}' || status=$?
   printf "status:%s:%s\n" "$mode" "$status" >> "$FASTLANE_EXTERNAL_LOG"
@@ -720,6 +729,49 @@ assert_contains "engine external PR with failed or cancelled CI returns to hand 
   "$(cat "$FASTLANE_EXTERNAL_ENGINE_LOG")" 'status:green:1'
 assert_eq "engine external PR failed at the shared gate is not merged" '' \
   "$(grep '^merge:green:' "$FASTLANE_EXTERNAL_ENGINE_LOG" || true)"
+FASTLANE_EXTERNAL_BUDGET_REPO="$FASTLANE_EXTERNAL_HOME/budget-repo"
+FASTLANE_EXTERNAL_BUDGET_ORIGIN="$FASTLANE_EXTERNAL_HOME/budget-origin.git"
+git init --bare -q "$FASTLANE_EXTERNAL_BUDGET_ORIGIN"
+git init -q -b main "$FASTLANE_EXTERNAL_BUDGET_REPO"
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" config user.name 'Issue Pipeline Test'
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" config user.email issue-pipeline-test@example.invalid
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" remote add origin "$FASTLANE_EXTERNAL_BUDGET_ORIGIN"
+printf 'x' > "$FASTLANE_EXTERNAL_BUDGET_REPO/CLAUDE.md"
+head -c 8191 /dev/zero > "$FASTLANE_EXTERNAL_BUDGET_REPO/AGENTS.md"
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" add CLAUDE.md AGENTS.md
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" commit -qm 'fixture: within the always-loaded budget'
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" push -q origin main
+head -c 8192 /dev/zero > "$FASTLANE_EXTERNAL_BUDGET_REPO/AGENTS.md"
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" add AGENTS.md
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" commit -qm 'fixture: exceed the always-loaded budget'
+git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" push -q origin HEAD:refs/pull/991113/head
+FASTLANE_EXTERNAL_BUDGET_HEAD="$(git -C "$FASTLANE_EXTERNAL_BUDGET_REPO" rev-parse HEAD)"
+FASTLANE_EXTERNAL_BUDGET_LOG="$FASTLANE_EXTERNAL_HOME/budget.log"
+FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge \
+  FASTLANE_EXTERNAL_REPO="$FASTLANE_EXTERNAL_BUDGET_REPO" \
+  FASTLANE_EXTERNAL_PR_HEAD="$FASTLANE_EXTERNAL_BUDGET_HEAD" \
+  AGENT_HOME="$FASTLANE_EXTERNAL_HOME/budget-agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_BUDGET_LOG" \
+  bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" budget-open 2>&1)"
+assert_contains 'over-budget AGENTS.md is refused by issue-pipeline admission' \
+  "$FASTLANE_EXTERNAL_OUTPUT" 'CLAUDE.md + AGENTS.md is 8193 bytes, budget 8192 bytes'
+assert_contains 'over-budget AGENTS.md returns the external PR to hand repair' \
+  "$FASTLANE_EXTERNAL_OUTPUT" 'failed shared budget admission; dispatching hand repair'
+assert_contains 'over-budget AGENTS.md never reaches the issue-pipeline merge' \
+  "$(cat "$FASTLANE_EXTERNAL_BUDGET_LOG")" 'status:budget-open:1'
+assert_eq 'over-budget engine PR never reaches the merge command' '' \
+  "$(grep '^merge:budget-open:' "$FASTLANE_EXTERNAL_BUDGET_LOG" || true)"
+FASTLANE_EXTERNAL_MERGED_LOG="$FASTLANE_EXTERNAL_HOME/budget-merged.log"
+FASTLANE_EXTERNAL_OUTPUT="$(FASTLANE_EXTERNAL_INFRA=ZenoWangzy/zenoforge \
+  FASTLANE_EXTERNAL_REPO="$FASTLANE_EXTERNAL_BUDGET_REPO" \
+  FASTLANE_EXTERNAL_PR_HEAD="$FASTLANE_EXTERNAL_BUDGET_HEAD" \
+  AGENT_HOME="$FASTLANE_EXTERNAL_HOME/budget-merged-agent" FASTLANE_EXTERNAL_LOG="$FASTLANE_EXTERNAL_MERGED_LOG" \
+  bash "$FASTLANE_EXTERNAL_HOME/run.sh" "$SCRIPT_DIR" "$ROUTE_PIPELINE_SYSTEM_CANDIDATES_FN" budget-merged 2>&1)"
+assert_contains 'already-merged engine PR skips prompt budget admission' \
+  "$(cat "$FASTLANE_EXTERNAL_MERGED_LOG")" 'status:budget-merged:0'
+assert_contains 'already-merged AGENTS.md PR returns to the product lane' \
+  "$(cat "$FASTLANE_EXTERNAL_MERGED_LOG")" 'product:991016'
+assert_eq 'already-merged engine PR completes without a budget refusal' false \
+  "$(grep -Fq 'failed shared budget admission' <<< "$FASTLANE_EXTERNAL_OUTPUT" && echo true || echo false)"
 rm -rf "$FASTLANE_EXTERNAL_HOME"
 rm -rf "$FASTLANE_HOME"
 

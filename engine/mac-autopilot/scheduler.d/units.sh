@@ -722,12 +722,13 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
 # Dead parks use the budget-recut route once per 24h; an arbitration-budget PR park gets one repair requeue and never requeues again.
 DEAD_PARK_EXIT_PER_TICK="${DEAD_PARK_EXIT_PER_TICK:-3}"
 dead_park_exit() {
-  local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at
+  local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at recut_refusal decision
   prs="$(tick_prs)" || return 0 # without the census a PR's session-owned label cannot be read
   while IFS=$'\t' read -r id class; do
     (( n < DEAD_PARK_EXIT_PER_TICK )) || break
     issue="$(unit_field "$id" '.issue // empty')"
     pr="$(unit_field "$id" '.pr // empty')"
+    issue_state=""
     if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
       issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" || continue
       jqf -e 'type == "object"' <<<"$issue_state" >/dev/null 2>&1 || continue
@@ -764,6 +765,22 @@ dead_park_exit() {
         continue
       fi
     fi
+    recut_refusal=""
+    if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
+      u="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0]' "$UNITS")"
+      if jqf -e '.guarded == true' <<<"$issue_state" >/dev/null 2>&1; then
+        recut_refusal="ticket is guarded"
+      elif jqf -e '(.recut_refused_at // "") != ""' <<<"$issue_state" >/dev/null 2>&1 \
+          && jqf -e 'any((.history // [])[]; .stage == "size-recut" and ((.result // "") | test("[0-9]+ lines exceed [0-9]+")))' <<<"$u" >/dev/null 2>&1; then
+        recut_refusal="recut already refused the size estimate"
+      fi
+    fi
+    if [[ -n "$recut_refusal" ]]; then
+      set_unit "$id" "$(hist dead-park-exit "$class park cannot recut: $recut_refusal; parked for a supervisor ruling")" || continue
+      decision="$(decision_entry 'Park dead-park exit after recut refusal' "issue #$issue: $recut_refusal" "unit $id class $class" '["Send the refused ticket back to recut"]' supervisor)"
+      supervisor_budget_park "$id" "dead park exit ($class): $recut_refusal" "$decision" "recut refused; supervisor decision required" supervisor-budget-park
+      continue
+    fi
     set_unit "$id" "$(hist dead-park-exit "$class park has no automatic exit; sent to recut")" || continue
     say "dead park exit unit=$id class=$class"
     supervisor_budget_recut "$id" "dead park exit ($class)" null "dead park exit could not complete the recut route" "dead park exit recut" \
@@ -774,23 +791,24 @@ dead_park_exit() {
 supervisor_needs_info_comment_body() (
   REPO_DIR="$ROOT"
   source "$SCHEDULER_AGENT_LIB" || return 1
-  printf '%s\n%s' "$BOT_DISCLAIMER" "工厂 supervisor 需要澄清：$1"
+  printf '%s\n%s\n\n%s' "$BOT_DISCLAIMER" "工厂 supervisor 需要澄清：$1" '请直接回复此 issue 补充缺少的信息；流水线读取回复后会恢复处理。'
 )
 
 supervisor_needs_info() { # id question evidence —— needs-info：给提需求的人发一个澄清问题并打标签（唯一回到人的出口）
-  local id="$1" question="$2" evidence="$3" issue pr decision posted=no
+  local id="$1" question="$2" evidence="$3" issue pr decision posted=no expected_from
   local comment_body
   issue="$(unit_field "$id" '.issue // empty')"; pr="$(unit_field "$id" '.pr // empty')"
   comment_body="$(supervisor_needs_info_comment_body "$question")" || comment_body=""
   if [[ "$issue" =~ ^[0-9]+$ ]]; then
-    if ! scheduler_issue_transition_allowed "$issue" needs-info supervisor-needs-info; then
+    expected_from="$(scheduler_issue_needs_info_state "$issue")" || expected_from=""
+    if [[ -z "$expected_from" ]] || ! scheduler_issue_transition_allowed "$issue" needs-info supervisor-needs-info; then
       decision="$(decision_entry 'Needs-info transition unavailable' "issue #$issue cannot transition to needs-info from its current state" "$evidence" '["Post the question without the needs-info label"]' supervisor)"
       set_unit "$id" "$(hist supervisor-park "needs-info transition unavailable for issue #$issue" "$decision") | .stage=\"parked\" | .note=$(js "needs-info question not posted: issue #$issue cannot transition to needs-info") | $(park_fields needs-info-unavailable 'the issue can move to needs-info')"
       say "supervisor needs-info unit=$id not posted=issue #$issue transition unavailable"
       return 0
     fi
     if [[ -n "$comment_body" ]] && gh issue comment "$issue" --body "$comment_body" >/dev/null 2>&1; then
-      if ! scheduler_issue_transition "$issue" needs-info supervisor-needs-info; then
+      if ! scheduler_issue_needs_info_transition_after_comment "$issue" supervisor-needs-info . "" "" "$expected_from"; then
         posted="issue #$issue (question posted; needs-info transition failed)"
       else
         posted="issue #$issue"

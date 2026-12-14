@@ -757,11 +757,16 @@ write_workers 3
 red_history() { # first-result second-result [extra-first-event]
   jq -cn --arg a "$1" --arg b "$2" --argjson extra "${3:-[]}" '$extra + [{stage:"self-check-red",result:$a,at:"2026-11-08T10:00:00Z"},{stage:"repair-no-push",at:"2026-11-08T10:30:00Z"},{stage:"self-check-red",result:$b,at:"2026-11-08T11:00:00Z"}]'
 }
-stop_loss_case() { # id history pr-or-empty stage → runs one dispatch pass at the stop-loss
-  jq -n --arg id "$1" --argjson h "$2" --arg pr "$3" --arg stage "$4" \
-    '{units:[({id:$id,issue:($id | ltrimstr("issue-") | tonumber),stage:$stage,task:"fixture task text",branch:("agent/" + $id),lane:"pr",title:"fixture stop-loss",history:$h} + (if $pr == "" then {} else {pr:($pr | tonumber),review_report:"review-fixture.md"} end))]}' > "$UNITS"
+stop_loss_case() {
+  jq -n --arg id "$1" --argjson h "$2" --arg pr "$3" --arg stage "$4" --argjson extra "$5" \
+    '{units:[({id:$id,issue:($id | ltrimstr("issue-") | tonumber),stage:$stage,task:"fixture task text",branch:("agent/" + $id),lane:"pr",title:"fixture stop-loss",history:$h} + (if $pr == "" then {} else {pr:($pr | tonumber),review_report:"review-fixture.md"} end) + $extra)]}' > "$UNITS"
   stop_loss_calls=0; : > "$LOG"; SECONDS=0
   dispatch_pending false
+}
+environment_red_history() {
+  local output="$SUP/self-check-$1.log"
+  printf '%s\n' "$2" > "$output"
+  jq -cn --arg output "$output" --arg reason "$3" '[{stage:"self-check-red",result:$output,reason:$reason,at:"2026-11-08T10:00:00Z"}]'
 }
 case_stage() { jq -r --arg id "$1" '.units[] | select(.id == $id) | .stage' "$UNITS"; }
 case_events() { jq -r --arg id "$1" '[.units[] | select(.id == $id) | .history[].stage] | join(",")' "$UNITS"; }
@@ -769,16 +774,16 @@ same_a='self-check failed at 4f9a2c1d: 12 tests, 3 failed (core/budget)'
 same_b='self-check failed at 77be0e3a: 15 tests, 3 failed (core/budget)'
 head_one=2222222222222222222222222222222222222222
 tick_pr_head() { printf '%s\n' "$head_one"; }
-stop_loss_case issue-4911 "$(red_history "$same_a" "$same_b")" '' implement-pending
+stop_loss_case issue-4911 "$(red_history "$same_a" "$same_b")" '' implement-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4911)" == closed ]] || fail "a repeated failure was not recut (calls=$stop_loss_calls stage=$(case_stage issue-4911))"
 [[ "$(case_events issue-4911)" == *supervisor-budget-recut,supervisor-cap-default ]] || fail "recut and cap-default events missing: $(case_events issue-4911)"
 [[ "$(case_events issue-4911)" != *supervisor-escalated* && "$(case_events issue-4911)" != *supervisor-review* ]] || fail "a repeated failure reached the arbiter: $(case_events issue-4911)"
 jq -e '.units[0].history[-1].result | contains("stop-loss same failure")' "$UNITS" >/dev/null || fail "the cap-default event does not name the stop-loss same failure"
 # Same again after a recut was already spent: park (an open PR is never closed by this route).
-stop_loss_case issue-4912 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-budget-recut","result":"earlier","at":"2026-11-07T10:00:00Z"}]')" '' implement-pending
+stop_loss_case issue-4912 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-budget-recut","result":"earlier","at":"2026-11-07T10:00:00Z"}]')" '' implement-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4912)" == parked && "$(case_events issue-4912)" == *supervisor-budget-park,supervisor-cap-default ]] \
   || fail "a repeat after a spent recut was not parked (calls=$stop_loss_calls stage=$(case_stage issue-4912) events=$(case_events issue-4912))"
-stop_loss_case issue-4913 "$(red_history "$same_a" "$same_b")" 513 repair-pending
+stop_loss_case issue-4913 "$(red_history "$same_a" "$same_b")" 513 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4913)" == parked ]] || fail "a repeated failure on a PR unit was not parked (calls=$stop_loss_calls stage=$(case_stage issue-4913))"
 [[ "$(jq -r '.units[0].parked_reason' "$UNITS")" == "stop-loss same failure: $same_b" && "$(jq -r '.units[0].stop_loss_park_head' "$UNITS")" == "$head_one" ]] \
   || fail "the park reason or the PR head it waits on is wrong: $(jq -c '.units[0] | [.parked_reason, .unpark_condition, .stop_loss_park_head]' "$UNITS")"
@@ -817,7 +822,7 @@ main_red_failed_checks() { return 1; }
 rebases=0; ci_update_branch() { rebases=$((rebases + 1)); rebased_to="$1 $2"; return 0; }
 m1=6666666666666666666666666666666666666666 m2=7777777777777777777777777777777777777777 m3=8888888888888888888888888888888888888888
 park_now=$(date +%s); NOW_EPOCH=$park_now; MAIN_HEAD=$m1
-stop_loss_case issue-4918 "$(red_history "$same_a" "$same_b")" 518 repair-pending
+stop_loss_case issue-4918 "$(red_history "$same_a" "$same_b")" 518 repair-pending '{}'
 [[ "$(case_stage issue-4918)" == parked && "$(jq -r '.units[0].stop_loss_park_epoch' "$UNITS")" == "$park_now" && "$(jq -r '.units[0].stop_loss_park_main' "$UNITS")" == "$m1" ]] \
   || fail "the park did not record its time and main: $(jq -c '.units[0] | [.stage,.stop_loss_park_epoch,.stop_loss_park_main]' "$UNITS")"
 NOW_EPOCH=$((park_now + 86401)); MAIN_HEAD=$m1; stop_loss_unpark_sweep
@@ -838,10 +843,90 @@ NOW_EPOCH=$((park_now + 10 * 86400)); MAIN_HEAD=$m3; stop_loss_unpark_sweep
 [[ "$(case_stage issue-4918)" == parked && "$rebases" == 1 ]] || fail "the second park lifted on a timer (rebases=$rebases)"
 NOW_EPOCH=$(date +%s); MAIN_HEAD=""
 
+environment_history="$(environment_red_history issue-4930 'target check failed: target missing' target)"
+target_log="$(jq -r '.[0].result' <<<"$environment_history")"
+[[ "$(self_check_failure_class "$target_log")" == 'target missing' ]] || fail 'self-check target-missing output was not classified as an environment failure'
+stop_loss_case issue-4930 "$environment_history" 530 repair-pending '{}'
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4930)" == parked ]] \
+  || fail "a target-missing self-check red started a fresh repair segment (calls=$stop_loss_calls stage=$(case_stage issue-4930))"
+jq -e '.units[0] | .parked_reason == "self-check environment failure: target missing" and .unpark_condition == "self-check environment failure: target missing" and ([.history[] | select(.stage == "supervisor-requeue")] | length == 0)' "$UNITS" >/dev/null \
+  || fail "the target-missing park lost its condition or refilled the budget: $(jq -c '.units[0]' "$UNITS")"
+
+target_not_found_history="$(environment_red_history issue-4939 'target check failed: target not found' target)"
+target_not_found_log="$(jq -r '.[0].result' <<<"$target_not_found_history")"
+[[ "$(self_check_failure_class "$target_not_found_log")" == 'target missing' ]] \
+  || fail 'self-check target-not-found output was not classified as an environment failure'
+stop_loss_case issue-4939 "$target_not_found_history" 539 repair-pending '{}'
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4939)" == parked ]] \
+  || fail "a target-not-found self-check red started a fresh repair segment (calls=$stop_loss_calls stage=$(case_stage issue-4939))"
+
+code_history="$(jq -cn --argjson old "$environment_history" '$old + [{stage:"self-check-red",result:"Pipeline suites",reason:"test failure",at:"2026-11-08T11:00:00Z"}]')"
+stop_loss_case issue-4933 "$code_history" 533 repair-pending '{}'
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4933)" == repair-pending \
+    && "$(jq -r '.units[0].history[-1] | .stage + " " + (.result // "")' "$UNITS")" == 'supervisor-requeue scheduler fresh-signal requeue: self-check-red Pipeline suites' ]] \
+  || fail "a code-class latest red did not preserve the fresh requeue after an older environment red (calls=$stop_loss_calls stage=$(case_stage issue-4933))"
+
+recovered_history="$(jq -cn --argjson old "$environment_history" '$old + [{stage:"self-check-pass",result:"self-check passed",at:"2026-11-08T10:30:00Z"},{stage:"ci-test-red",result:"Pipeline suites",at:"2026-11-08T11:00:00Z"}]')"
+stop_loss_case issue-4937 "$recovered_history" 537 repair-pending '{}'
+[[ "$stop_loss_calls" == 0 && "$(case_stage issue-4937)" == repair-pending \
+    && "$(jq -r '.units[0].history[-1] | .stage + " " + (.result // "")' "$UNITS")" == 'supervisor-requeue scheduler fresh-signal requeue: ci-test-red Pipeline suites' ]] \
+  || fail "an environment red superseded by a passing self-check blocked a later code red (calls=$stop_loss_calls stage=$(case_stage issue-4937))"
+
+environment_history="$(environment_red_history issue-4931 'proof environment unavailable: browser runner is unavailable' proof)"
+stop_loss_case issue-4931 "$environment_history" 531 repair-pending '{}'
+[[ "$(case_stage issue-4931)" == parked ]] || fail "a proof-environment red did not park: $(case_stage issue-4931)"
+head_one=9999999999999999999999999999999999999999
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4931)" == repair-pending && "$(case_events issue-4931)" == *,supervisor-requeue ]] \
+  || fail "a changed PR head did not release the proof-environment park: $(case_stage issue-4931) $(case_events issue-4931)"
+
+environment_history="$(environment_red_history issue-4938 'target check failed: target missing' target)"
+stop_loss_case issue-4938 "$environment_history" 538 repair-pending '{"self_check_sha":"2222222222222222222222222222222222222222"}'
+[[ "$(case_stage issue-4938)" == parked ]] || fail 'a target-missing red with a prior failed head did not park'
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4938)" == repair-pending && "$(case_events issue-4938)" == *,supervisor-requeue ]] \
+  || fail 'a PR head that changed before parking did not release the target-missing park'
+
+environment_history="$(environment_red_history issue-4932 'incident report check failed: incident implementation report is unavailable' 'incident report')"
+park_now=$(date +%s); NOW_EPOCH=$park_now; MAIN_HEAD=$m1
+stop_loss_case issue-4932 "$environment_history" 532 repair-pending '{"implementation_report":"report-4932.md","self_check_report_hash":""}'
+[[ "$(case_stage issue-4932)" == parked ]] || fail "an unavailable implementation report did not park: $(case_stage issue-4932)"
+jq -c --argjson epoch "$park_now" --arg main "$m1" '.units[0].stop_loss_park_epoch=$epoch | .units[0].stop_loss_park_main=$main' "$UNITS" > "$UNITS.new" && mv "$UNITS.new" "$UNITS"
+NOW_EPOCH=$((park_now + 86401)); MAIN_HEAD=$m2; rebases=0
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4932)" == parked && "$rebases" == 0 ]] \
+  || fail "the 24 h main-advance retry released an environment park (stage=$(case_stage issue-4932) rebases=$rebases)"
+printf '%s\n' 'restored implementation report' > "$SUP/report-4932.md"
+stop_loss_unpark_sweep
+[[ "$(case_stage issue-4932)" == repair-pending && "$(case_events issue-4932)" == *,supervisor-requeue ]] \
+  || fail "a restored implementation report did not release its park: $(case_stage issue-4932) $(case_events issue-4932)"
+NOW_EPOCH=$(date +%s); MAIN_HEAD=""
+
+environment_history="$(environment_red_history issue-4935 'self-check failed: browser unavailable' browser)"
+jq -n --arg output "$(jq -r '.[0].result' <<<"$environment_history")" \
+  '{units:[{id:"issue-4935",pr:535,stage:"supervisor-review",task:"repair fixture",branch:"agent/issue-4935",history:[
+    {stage:"write-start",work_type:"repair",at:"2026-11-08T08:00:00Z"},
+    {stage:"self-check-red",result:$output,reason:"browser unavailable",at:"2026-11-08T10:00:00Z"},
+    {stage:"supervisor-escalated",result:"repair cap",at:"2026-11-08T11:00:00Z"}]}]}' > "$UNITS"
+supervisor_requeue_unit issue-4935 requeue 'resume the repair' '{"decision":"generic requeue"}'
+[[ "$(case_stage issue-4935)" == parked ]] \
+  || fail "a generic arbiter ruling refilled the repair cap after a browser-environment red (stage=$(case_stage issue-4935))"
+jq -e '.units[0] | .parked_reason == "self-check environment failure: browser unavailable" and ([.history[] | select(.stage == "supervisor-requeue")] | length == 0)' "$UNITS" >/dev/null \
+  || fail 'the arbiter environment park lost its condition or recorded a requeue'
+
+jq -n --arg output "$(jq -r '.[0].result' <<<"$environment_history")" \
+  '{units:[{id:"issue-4936",pr:536,stage:"supervisor-review",task:"repair fixture",branch:"agent/issue-4936",history:[
+    {stage:"write-start",work_type:"repair",at:"2026-11-08T08:00:00Z"},
+    {stage:"self-check-red",result:$output,reason:"browser unavailable",at:"2026-11-08T10:00:00Z"},
+    {stage:"supervisor-escalated",result:"repair cap",at:"2026-11-08T11:00:00Z"}]}]}' > "$UNITS"
+supervisor_requeue_unit issue-4936 requeue 'repair the missing browser in the self-check environment' '{"decision":"environment repair"}'
+jq -e '.units[0] | .stage == "implement-pending" and .history[-1].stage == "supervisor-requeue" and .history[-1].result == "repair the missing browser in the self-check environment"' "$UNITS" >/dev/null \
+  || fail 'an environment-specific arbiter repair ruling did not release the browser-environment park'
+
 # A first-time red is a fresh signal now: the scheduler requeues it once (see below). A ruling between the reds, or a cap default already given: as before.
-stop_loss_case issue-4915 "$(red_history "$same_a" "$same_b" '[]' | jq -c '.[0:2] + [{stage:"supervisor-requeue",at:"2026-11-08T10:45:00Z"}] + .[2:]')" 150 repair-pending
+stop_loss_case issue-4915 "$(red_history "$same_a" "$same_b" '[]' | jq -c '.[0:2] + [{stage:"supervisor-requeue",at:"2026-11-08T10:45:00Z"}] + .[2:]')" 150 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_events issue-4915)" == *,supervisor-requeue,self-check-red,supervisor-requeue ]] || fail "a red from before a ruling counted as an earlier round (calls=$stop_loss_calls $(case_events issue-4915))"
-stop_loss_case issue-4916 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-cap-default","result":"branch=park: earlier","at":"2026-11-07T10:00:00Z"}]')" 160 repair-pending
+stop_loss_case issue-4916 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-cap-default","result":"branch=park: earlier","at":"2026-11-07T10:00:00Z"}]')" 160 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(case_stage issue-4916)" == repair-pending ]] || fail "a unit that already had its cap default must still go to the supervisor (calls=$stop_loss_calls)"
 
 fresh_prefix='scheduler fresh-signal requeue: '
@@ -853,37 +938,37 @@ sched_rework="{\"stage\":\"supervisor-requeue\",\"result\":\"${fresh_prefix}revi
 conflict='{"stage":"merge-conflict","result":"main moved","at":"2026-11-08T11:00:00Z"}'
 sched_conflict="{\"stage\":\"supervisor-requeue\",\"result\":\"${fresh_prefix}merge-conflict\",\"at\":\"2026-11-08T11:30:00Z\"}"
 rm -f "$MAC_AUTOPILOT_RUNTIME_DIR/node-health.json"
-stop_loss_case issue-4921 "[$rework]" 521 repair-pending
+stop_loss_case issue-4921 "[$rework]" 521 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4921)" == repair-pending ]] || fail "a fresh signal was not requeued in place (calls=$stop_loss_calls stage=$(case_stage issue-4921))"
 [[ "$(fresh_events issue-4921 | tail -1)" == "supervisor-requeue ${fresh_prefix}review-request-changes" ]] || fail "the requeue event does not name the signal: $(fresh_events issue-4921)"
 [[ "$(case_events issue-4921)" != *supervisor-review* && "$(case_events issue-4921)" != *supervisor-escalated* && "$(case_events issue-4921)" != *supervisor-arbiter* ]] || fail "a fresh signal reached the arbiter: $(case_events issue-4921)"
 # Repeated review requests already in the ruling window are not fresh; they use the existing supervisor stop-loss route.
-stop_loss_case issue-4934 "[$rework,$rework,$rework]" 534 repair-pending
+stop_loss_case issue-4934 "[$rework,$rework,$rework]" 534 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(fresh_events issue-4934 | grep -c "$fresh_prefix")" == 0 ]] \
   || fail "repeated review requests were requeued as fresh (calls=$stop_loss_calls stage=$(case_stage issue-4934) events=$(case_events issue-4934))"
-stop_loss_case issue-4922 "$(red_history 'Pipeline suites' 'Pipeline suites' | jq -c '.[0:1]')" '' implement-pending
+stop_loss_case issue-4922 "$(red_history 'Pipeline suites' 'Pipeline suites' | jq -c '.[0:1]')" '' implement-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4922 | tail -1)" == "supervisor-requeue ${fresh_prefix}self-check-red Pipeline suites" ]] || fail "a first-time red was not requeued with its check named: $(fresh_events issue-4922)"
 # Same signal again after the requeue: the same-failure route (park, an open PR is never closed by it), no second requeue and no arbiter.
-stop_loss_case issue-4923 "[$rework,$sched_rework,$rework]" 523 repair-pending
+stop_loss_case issue-4923 "[$rework,$sched_rework,$rework]" 523 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4923)" == parked && "$(jq -r '.units[0].parked_reason' "$UNITS")" == 'stop-loss same failure: review-request-changes' ]] \
   || fail "the same signal after a requeue did not take the same-failure route (calls=$stop_loss_calls stage=$(case_stage issue-4923) $(jq -c '.units[0] | [.parked_reason]' "$UNITS"))"
 [[ "$(fresh_events issue-4923 | grep -c "$fresh_prefix")" == 1 ]] || fail "a repeated signal was requeued again: $(fresh_events issue-4923)"
-stop_loss_case issue-4924 "$(red_history 'Pipeline suites' 'Pipeline suites' | jq -c --argjson s "{\"stage\":\"supervisor-requeue\",\"result\":\"${fresh_prefix}self-check-red Pipeline suites\",\"at\":\"2026-11-08T10:45:00Z\"}" '.[0:2] + [$s] + .[2:]')" 524 repair-pending
+stop_loss_case issue-4924 "$(red_history 'Pipeline suites' 'Pipeline suites' | jq -c --argjson s "{\"stage\":\"supervisor-requeue\",\"result\":\"${fresh_prefix}self-check-red Pipeline suites\",\"at\":\"2026-11-08T10:45:00Z\"}" '.[0:2] + [$s] + .[2:]')" 524 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4924)" == parked && "$(jq -r '.units[0].parked_reason' "$UNITS")" == 'stop-loss same failure: Pipeline suites' ]] \
   || fail "a red repeating the requeued one did not take the same-failure route (calls=$stop_loss_calls stage=$(case_stage issue-4924))"
 # A different fresh signal requeues once more; the third requeue-worthy stop-loss since the ruling goes to the arbiter.
-stop_loss_case issue-4925 "[$rework,$sched_rework,$conflict]" 525 repair-pending
+stop_loss_case issue-4925 "[$rework,$sched_rework,$conflict]" 525 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4925 | tail -1)" == "supervisor-requeue ${fresh_prefix}merge-conflict" ]] || fail "a different fresh signal was not requeued: $(fresh_events issue-4925)"
-stop_loss_case issue-4926 "[$rework,$sched_rework,$conflict,$sched_conflict,{\"stage\":\"ci-test-red\",\"result\":\"Other suite\",\"at\":\"2026-11-08T12:00:00Z\"}]" 526 repair-pending
+stop_loss_case issue-4926 "[$rework,$sched_rework,$conflict,$sched_conflict,{\"stage\":\"ci-test-red\",\"result\":\"Other suite\",\"at\":\"2026-11-08T12:00:00Z\"}]" 526 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(fresh_events issue-4926 | grep -c "$fresh_prefix")" == 2 ]] || fail "a third stop-loss was not left to the arbiter (calls=$stop_loss_calls $(fresh_events issue-4926))"
 # A real ruling in between starts the count over.
-stop_loss_case issue-4927 "[$rework,$sched_rework,$conflict,$sched_conflict,{\"stage\":\"supervisor-requeue\",\"result\":\"arbiter\",\"at\":\"2026-11-08T11:45:00Z\"},$rework]" 527 repair-pending
+stop_loss_case issue-4927 "[$rework,$sched_rework,$conflict,$sched_conflict,{\"stage\":\"supervisor-requeue\",\"result\":\"arbiter\",\"at\":\"2026-11-08T11:45:00Z\"},$rework]" 527 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4927 | tail -1)" == "supervisor-requeue ${fresh_prefix}review-request-changes" ]] || fail "an arbiter ruling did not restart the fresh-requeue count (calls=$stop_loss_calls)"
 # A front that is not a fresh signal, and a wall budget, stay with the arbiter.
-stop_loss_case issue-4928 '[{"stage":"repair-no-push","result":"head unchanged","at":"2026-11-08T10:00:00Z"}]' 528 repair-pending
+stop_loss_case issue-4928 '[{"stage":"repair-no-push","result":"head unchanged","at":"2026-11-08T10:00:00Z"}]' 528 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(fresh_events issue-4928 | grep -c "$fresh_prefix")" == 0 ]] || fail "a non-fresh front was requeued by the scheduler (calls=$stop_loss_calls)"
 ticket_budget_reason() { printf 'wall 300min of 240min after 3 rounds\n'; }
-stop_loss_case issue-4929 "[$rework]" 529 repair-pending
+stop_loss_case issue-4929 "[$rework]" 529 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(fresh_events issue-4929 | grep -c "$fresh_prefix")" == 0 ]] || fail "a wall-budget stop-loss was requeued by the scheduler (calls=$stop_loss_calls)"
 ticket_budget_reason() { printf 'rounds 3 of 3\n'; }
 
@@ -908,7 +993,7 @@ history="$(alternating_failure_history merge-conflict 5)"
 unit="$(jq -cn --argjson history "$history" '{id:"issue-4952",stage:"repair-pending",history:$history}')"
 [[ "$(ticket_budget_reason "$unit")" == 'merge-conflict rounds 3 of 3' ]] || fail 'alternating conflict/test-red rounds did not hit the conflict bound'
 [[ "$(stop_loss_same_failure "$unit")" == 'merge-conflict rounds 3 of 3' ]] || fail 'the conflict bound did not enter the stop-loss route'
-stop_loss_case issue-4952 "$history" '' repair-pending
+stop_loss_case issue-4952 "$history" '' repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(case_stage issue-4952)" == closed ]] || fail "the alternating failure loop was not stopped at its bound (calls=$stop_loss_calls stage=$(case_stage issue-4952))"
 history="$(alternating_failure_history ci-test-red 5)"
 unit="$(jq -cn --argjson history "$history" '{id:"issue-4953",stage:"repair-pending",history:$history}')"
@@ -918,16 +1003,16 @@ eval "$ticket_budget_stub"
 # Delivery rate: under 50% on the scorecard (the last 6 decided outcomes within 7 days; null below 6) sends fresh signals back to the arbiter; 50% or null requeues.
 fresh_rate() { printf '{"metrics":[{"id":"supervisor.fresh_requeue_delivery_24h","value":%s}]}\n' "$1" > "$MAC_AUTOPILOT_RUNTIME_DIR/node-health.json"; }
 fresh_rate 33.3
-stop_loss_case issue-4931 "[$rework]" 531 repair-pending
+stop_loss_case issue-4931 "[$rework]" 531 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(fresh_events issue-4931 | grep -c "$fresh_prefix")" == 0 ]] || fail "a delivery rate of 33.3% still requeued in the scheduler (calls=$stop_loss_calls)"
 fresh_rate 16.7   # measured 2026-11-13: 1 of the last 6 decided outcomes delivered; the gate must be closed
-stop_loss_case issue-4940 "[$rework]" 540 repair-pending
+stop_loss_case issue-4940 "[$rework]" 540 repair-pending '{}'
 [[ "$stop_loss_calls" == 1 && "$(fresh_events issue-4940 | grep -c "$fresh_prefix")" == 0 ]] || fail "a 1-of-6 delivery rate (16.7%) still requeued in the scheduler (calls=$stop_loss_calls)"
 fresh_rate 50
-stop_loss_case issue-4932 "[$rework]" 532 repair-pending
+stop_loss_case issue-4932 "[$rework]" 532 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4932 | grep -c "$fresh_prefix")" == 1 ]] || fail "a delivery rate of 50% did not requeue (calls=$stop_loss_calls)"
 fresh_rate null
-stop_loss_case issue-4933 "[$rework]" 533 repair-pending
+stop_loss_case issue-4933 "[$rework]" 533 repair-pending '{}'
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4933 | grep -c "$fresh_prefix")" == 1 ]] || fail "no rate (under 6 outcomes) did not requeue (calls=$stop_loss_calls)"
 jq -n '[{state:"CHANGES_REQUESTED",submitted_at:"2026-11-11T01:00:00Z",user:{login:"human-reviewer",type:"User"},body:"take approach B instead",html_url:"https://example.test/r1"},
   {state:"COMMENTED",submitted_at:"2026-11-11T02:00:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot noise",html_url:"https://example.test/r2"},
