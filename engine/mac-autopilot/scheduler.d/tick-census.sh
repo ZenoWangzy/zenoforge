@@ -115,7 +115,9 @@ tick_pr_cli_list() {
     ((i+=1))
   done
   [[ "$state" == open && -n "$fields" ]] || return 1
-  if [[ -z "$repo" || "$repo" == "${REPO:-}" ]]; then rows="$(tick_prs)" || return 1; else rows="$(tick_prs_rest_snapshot "$repo")" || return 1; fi
+  local default_repo="${REPO:-${SCHEDULER_LIB_REPO:-}}"
+  if [[ -z "$default_repo" && -n "$repo" ]] && scheduler_lib_context; then default_repo="${SCHEDULER_LIB_REPO:-}"; fi
+  if [[ -z "$repo" || ( -n "$default_repo" && "$repo" == "$default_repo" ) ]]; then rows="$(tick_prs)" || return 1; else rows="$(tick_prs_rest_snapshot "$repo")" || return 1; fi
   rows="$(jqf --arg head "$head" --arg base "$base" --arg limit "$limit" --arg fields "$fields" '
     map(select(($head == "" or .headRefName == $head) and ($base == "" or .baseRefName == $base)))
     | if ($limit | test("^[0-9]+$")) then .[:($limit | tonumber)] else . end

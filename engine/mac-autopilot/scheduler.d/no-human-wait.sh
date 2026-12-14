@@ -22,7 +22,9 @@ cap_set_unit() { # id verb decision-text report-path jq_update_expression
 supervisor_arbiter_owner_ruling_pending() { # unit-json → 0 when an owner ruling came after the unit's last supervisor-arbiter run
   jqf -e '(.history // []) as $h
     | ([$h | to_entries[] | select(.value.stage == "supervisor-arbiter") | .key] | last // -1) as $last
-    | any($h[$last + 1:][]?; .stage == "supervisor-requeue" and ((.result // "") | test("^supervisor ruling [0-9]+: ")))' <<<"$1" >/dev/null
+    | any($h[$last + 1:][]?;
+      (.stage == "supervisor-requeue" and ((.result // "") | test("^supervisor ruling [0-9]+: ")))
+      or (.stage == "supervisor-arbiter-round" and ((.result // "") | startswith("supervisor ruling"))))' <<<"$1" >/dev/null
 }
 supervisor_arbiter_account_usage() {
   local id="$1" tokens="$2" report_json
