@@ -172,6 +172,40 @@ jq -n '{units:[{id:"issue-prompt-pr-repair",issue:908,pr:908,repair_hint:"fixtur
 dispatch_pending false >/dev/null
 [[ "$captured_type" == repair ]] && worker_prompt_is_ci_only "$captured_prompt" \
   || { echo 'not ok - pr repair prompt does not enforce static checks and PR CI receipts' >&2; exit 1; }
+dispatch_ruling_prompt() {
+  printf '{"units":[%s]}\n' "$1" > "$UNITS"
+  dispatch_pending false >/dev/null
+  [[ "$captured_type" == repair ]] || { echo 'not ok - ruling fixture did not dispatch a repair' >&2; exit 1; }
+}
+test_name=repair_dispatch_includes_latest_supervisor_ruling_since_write_start
+ruling_body="supervisor ruling 3769: merge origin/main into the PR branch and push. $(head -c 2100 /dev/zero | tr '\0' x) RULING-TAIL-SENTINEL"
+ruling_unit="$(jq -cn --arg ruling "$ruling_body" '{id:"issue-prompt-ruled-repair",issue:911,pr:911,repair_hint:"old red signal",task:"repair the ruled unit",review_report:"review-911.md",branch:"agent/issue-prompt-ruled-repair",stage:"repair-pending",lane:"pr",title:"ruled repair fixture",history:[
+  {stage:"write-start",at:"2026-12-14T01:00:00Z"},
+  {stage:"supervisor-requeue",result:$ruling,decision:{owner:"supervisor"}}
+]}')"
+dispatch_ruling_prompt "$ruling_unit"
+[[ "$captured_prompt" == *'主管裁定指令（优先执行'* \
+  && "$captured_prompt" == *'merge origin/main into the PR branch and push'* \
+  && "$captured_prompt" == *'merge origin/main into the PR branch and push'*'old red signal'* \
+  && "$captured_prompt" != *RULING-TAIL-SENTINEL* ]] \
+  || { echo "not ok - $test_name did not prioritize and bound the ledger ruling" >&2; exit 1; }
+test_name=repair_dispatch_uses_decision_when_ruling_result_is_empty
+decision_unit="$(jq -cn '{id:"issue-prompt-decision-repair",issue:912,pr:912,task:"repair the ruled unit",review_report:"review-912.md",branch:"agent/issue-prompt-decision-repair",stage:"repair-pending",lane:"pr",title:"decision fixture",history:[
+  {stage:"write-start",at:"2026-12-14T01:00:00Z"},
+  {stage:"supervisor-reroute",decision:{decision:"Supervisor ruling: reroute",why:"merge main, resolve the conflict, and publish the branch",owner:"supervisor"}}
+]}')"
+dispatch_ruling_prompt "$decision_unit"
+[[ "$captured_prompt" == *'merge main, resolve the conflict, and publish the branch'* ]] \
+  || { echo "not ok - $test_name omitted the decision stored in ledger history" >&2; exit 1; }
+test_name=repair_dispatch_skips_supervisor_ruling_before_last_write_start
+stale_unit="$(jq -cn '{id:"issue-prompt-stale-ruling",issue:913,pr:913,task:"repair the ruled unit",review_report:"review-913.md",branch:"agent/issue-prompt-stale-ruling",stage:"repair-pending",lane:"pr",title:"stale fixture",history:[
+  {stage:"supervisor-requeue",result:"supervisor ruling 3769: obsolete direction",decision:{owner:"supervisor"}},
+  {stage:"write-start",at:"2026-12-14T01:00:00Z"},
+  {stage:"review-request-changes",result:"new failure"}
+]}')"
+dispatch_ruling_prompt "$stale_unit"
+[[ "$captured_prompt" != *'obsolete direction'* && "$captured_prompt" != *'主管裁定指令（优先执行'* ]] \
+  || { echo "not ok - $test_name repeated an obsolete ruling" >&2; exit 1; }
 git -C "$ROOT" branch -f agent/issue-prompt-pr-rebase HEAD
 jq -n --arg head "$(git -C "$ROOT" rev-parse --verify HEAD)" '{units:[{id:"issue-prompt-pr-rebase",issue:910,pr:910,task:"pr rebase repair",branch:"agent/issue-prompt-pr-rebase",stage:"repair-pending",lane:"pr",title:"prompt fixture",history:[{stage:"merge-conflict"}],repair_hint:"Rebase this PR branch onto origin/main, resolve conflicts preserving both sides.",merge_rebase_pending:true,merge_rebase_head:$head}]}' > "$UNITS"
 dispatch_pending false >/dev/null

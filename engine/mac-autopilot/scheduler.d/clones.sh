@@ -136,7 +136,7 @@ ensure_clone_impl() { # id [branch] [require_remote] [branch-head-sha] [base-bra
     clone_dirty_recovery "$id" "$dir" "$want" || recovery=$?
     (( recovery != 1 )) || return 1
     if (( recovery == 0 )); then
-      git -C "$dir" stash push -u -q -m "autopilot: kept before redispatch $STAMP" || return 1
+      git -C "$dir" stash push -u -q -m "autopilot: kept before redispatch $STAMP" -- . ':(exclude,top).zenoforge/evidence/' || return 1
     fi
   fi
   if [[ -n "$base_branch" ]]; then
