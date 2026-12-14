@@ -1,4 +1,5 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
+source "$_AGENT_LIB_DIR/lib.d/scheduler-log.sh"
 source "$_AGENT_LIB_DIR/lib.d/efficiency-metrics.sh"
 
 # 2026-09-15 00:14:51 PDT, zf-triage-1203.service: the two labels above
@@ -678,7 +679,7 @@ issue_transition_rollback_snapshot() {
 }
 issue_transition_clear_ready_for_human() { guarded_write gh issue edit "$1" --repo "$REPO" --remove-label ready-for-human; }
 issue_transition() (
-  local n="${1:-}" to="${2:-}" reason="${3:-}" patch="${4:-.}" skip_label_write="${5:-0}" intake_json="${6:-}" source_issue="${7:-}" open_issue="${8:-0}" expected_hold="${9:-}" lock_mode="${10:-}" f before from live_from add_label label restore_status=0 transition_lock_fd release_hold_overlay=0
+  local n="${1:-}" to="${2:-}" reason="${3:-}" patch="${4:-.}" skip_label_write="${5:-0}" intake_json="${6:-}" source_issue="${7:-}" open_issue="${8:-0}" expected_hold="${9:-}" lock_mode="${10:-}" expected_from="${11:-}" f before from live_from add_label label restore_status=0 transition_lock_fd release_hold_overlay=0
   local had_state=0 requeue_epoch started_epoch merged_epoch merged_at reason_file requeue_transition=0 hold_json write_kind="label write" task_state_snapshot=""
   local -a add_labels=() edit_args=() api_args=() issue_labels=()
   coord_assert_write_scope issue_transition || return $?; [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "issue_transition: valid issue number required" >&2; return 64; }
@@ -715,6 +716,14 @@ issue_transition() (
   fi
   if ! from="$(jq -r '.state // "untracked"' <<< "$before" 2>/dev/null)"; then
     echo "issue_transition: invalid state JSON for #$n" >&2
+    return 1
+  fi
+  if [ -n "$expected_from" ] && [ "$from" != "$expected_from" ]; then
+    echo "issue_transition: state changed while the needs-info question was posted for #$n (expected=$expected_from actual=$from)" >&2
+    return 1
+  fi
+  if [ "$to" = needs-info ] && [ "$from" != needs-info ] && [ "${FUNCNAME[1]:-}" != _issue_needs_info_transition_after_comment ]; then
+    echo "issue_transition: needs-info requires a posted question; use issue_needs_info_transition for #$n" >&2
     return 1
   fi
   if [ "$from" = awaiting-release ] && [ "$to" = awaiting-release ] && [ "$reason" = release-ready-for-human-clear ]; then
@@ -918,6 +927,83 @@ issue_transition() (
   return 0
 )
 
+issue_needs_info_log() {
+  local n="$1" rule="$2" runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:-$PWD}/.scratch-supervisor/autopi}" line
+  line="[$(date -u +%FT%TZ)] needs-info-attempt issue=#$n rule=$rule"
+  if ! mkdir -p -- "$runtime_dir"; then
+    echo "issue_needs_info_log: could not create scheduler log directory for #$n (rule=$rule)" >&2
+    return 1
+  fi
+  scheduler_log_append "$runtime_dir/scheduler.log" "$line" || {
+    echo "issue_needs_info_log: could not append scheduler log for #$n (rule=$rule)" >&2
+    return 1
+  }
+}
+
+issue_needs_info_comment_once() {
+  local n="$1" body="$2" body_file comments_json
+  body_file="$(jq_arg_file "$body")" || return 1
+  comments_json="$(gh issue view "$n" --repo "$REPO" --json comments)" || {
+    rm -f -- "$body_file"
+    echo "issue_needs_info_transition: could not inspect comments before posting for #$n" >&2
+    return 1
+  }
+  if ! jq -e 'type == "object" and (.comments | type) == "array"' <<< "$comments_json" >/dev/null 2>&1; then
+    rm -f -- "$body_file"
+    echo "issue_needs_info_transition: comment response was unreadable for #$n" >&2
+    return 1
+  fi
+  if jq -e --rawfile expected "$body_file" 'any(.comments[]?; (((.body // "") | sub("\\n+$"; "")) == ($expected | sub("\\n+$"; ""))))' \
+    <<< "$comments_json" >/dev/null; then
+    rm -f -- "$body_file"
+    return 0
+  fi
+  rm -f -- "$body_file"
+  guarded_issue_comment "$n" "$body"
+}
+
+_issue_needs_info_transition_after_comment() (
+  [[ $# == 6 ]] || { echo "_issue_needs_info_transition_after_comment: expected issue, rule, patch, issue snapshot, expected hold, and prior state" >&2; return 64; }
+  case "${FUNCNAME[1]:-}" in
+    issue_needs_info_transition|needs_info_advisor_asks_transition|hold_sweep|scheduler_issue_needs_info_transition_after_comment) ;;
+    *) echo "_issue_needs_info_transition_after_comment: caller cannot attest to a posted needs-info comment for #${1:-unknown}" >&2; return 1 ;;
+  esac
+  local n="$1" rule="$2" patch="$3" issue_json="$4" expected_hold="$5" expected_from="$6" transition_lock_fd before_state current_from
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "issue_needs_info_transition: valid issue number required" >&2; return 64; }
+  [[ "$rule" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "issue_needs_info_transition: invalid rule name for #$n" >&2; return 64; }
+  issue_transition_state_is_valid "$expected_from" || { echo "issue_needs_info_transition: invalid prior state for #$n" >&2; return 64; }
+  state_lock_take "$n" transition_lock_fd || { echo "issue_needs_info_transition: could not lock prior state for #$n" >&2; return 1; }
+  before_state="$(state_read "$n")" || { echo "issue_needs_info_transition: could not read prior state for #$n" >&2; return 1; }
+  current_from="$(jq -r '.state // "untracked"' <<< "$before_state")" || return 1
+  if [ "$current_from" != "$expected_from" ]; then
+    echo "issue_needs_info_transition: state changed while the needs-info question was posted for #$n (expected=$expected_from actual=$current_from)" >&2
+    return 1
+  fi
+  issue_needs_info_log "$n" "$rule" || return 1
+  issue_transition "$n" needs-info "$rule" "$patch" 0 "$issue_json" "" 0 "$expected_hold" __issue_transition_lock_held "$expected_from"
+)
+
+issue_needs_info_transition() (
+  [[ $# == 7 ]] || { echo "issue_needs_info_transition: expected issue, rule, reason, resolution, patch, issue snapshot, and expected hold" >&2; return 64; }
+  local n="$1" rule="$2" reason_text="$3" resolution_text="$4" patch="$5" issue_json="$6" expected_hold="$7" before_state expected_from transition_lock_fd comment_body episode_at marker
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "issue_needs_info_transition: valid issue number required" >&2; return 64; }
+  [[ "$rule" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "issue_needs_info_transition: invalid rule name for #$n" >&2; return 64; }
+  [[ -n "$reason_text" && -n "$resolution_text" ]] || { echo "issue_needs_info_transition: reason and resolution are required for #$n" >&2; return 64; }
+  state_lock_take "$n" transition_lock_fd || { echo "issue_needs_info_transition: could not lock prior state for #$n" >&2; return 1; }
+  before_state="$(state_read "$n")" || { echo "issue_needs_info_transition: could not read prior state for #$n" >&2; return 1; }
+  expected_from="$(jq -r '.state // "untracked"' <<< "$before_state")" || return 1
+  episode_at="$(jq -r '.state_changed_at // ""' <<< "$before_state")" || return 1
+  marker="<!-- zf-needs-info-entry issue=#$n rule=$rule from=$expected_from at=$episode_at -->"
+  comment_body="$BOT_DISCLAIMER
+
+$reason_text
+
+$resolution_text
+
+$marker"
+  issue_needs_info_comment_once "$n" "$comment_body" || { echo "issue_needs_info_transition: question comment failed for #$n (rule=$rule)" >&2; return 1; }
+  _issue_needs_info_transition_after_comment "$n" "$rule" "$patch" "$issue_json" "$expected_hold" "$expected_from"
+)
 
 # Reconcile GitHub-side closes that bypassed pipeline close callers. The
 # snapshot is the authority for close reason and labels; issue_transition

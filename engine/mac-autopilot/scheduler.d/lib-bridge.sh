@@ -60,6 +60,27 @@ scheduler_issue_transition() ( # issue stage reason：通过 lib.sh 的唯一 st
   [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
   issue_transition "$@"
 )
+scheduler_issue_needs_info_transition() (
+  local preserved_gh=""
+  declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
+  REPO_DIR="$ROOT"
+  source "$SCHEDULER_AGENT_LIB" || return 1
+  [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
+  issue_needs_info_transition "$@"
+)
+scheduler_issue_needs_info_transition_after_comment() (
+  local preserved_gh=""
+  declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
+  REPO_DIR="$ROOT"
+  source "$SCHEDULER_AGENT_LIB" || return 1
+  [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
+  _issue_needs_info_transition_after_comment "$@"
+)
+scheduler_issue_needs_info_state() (
+  REPO_DIR="$ROOT"
+  source "$SCHEDULER_AGENT_LIB" || return 1
+  jqf -r '.state // "untracked"' <<< "$(state_read "$1")"
+)
 scheduler_issue_complete_aged_release() (
   local preserved_gh=""
   declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
