@@ -6,6 +6,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_SRC="$SCRIPT_DIR/issue-pipeline.sh"
+ADVISOR_PIPELINE_SRC="$SCRIPT_DIR/issue-pipeline-advisor.sh"
 ISSUE_PIPELINE_TEST_AGENT_HOME="$(mktemp -d)"
 export AGENT_HOME="$ISSUE_PIPELINE_TEST_AGENT_HOME"
 trap 'rm -rf -- "$ISSUE_PIPELINE_TEST_AGENT_HOME" "$test_env_root"' EXIT
@@ -15,6 +16,7 @@ jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRI
 source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
 export TEAMMATE_PR_CENSUS='[]'
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
+source "$SCRIPT_DIR/issue-pipeline-advisor.sh"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p' "$PIPELINE_SRC")"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$PIPELINE_SRC")"
 # Most scheduler cases exercise state transitions only; checks-blocked restores the real guard.
@@ -124,7 +126,6 @@ if [[ "${1:-}" == "--advisor-runner-only" ]]; then
   ADVISOR_RUNTIME_MAX_SEC=60
   agent_memory_floor_allows() { return 0; }
   guarded_write() { printf '<%s>\n' "$@" >> "$AGENT_HOME/advisor-runner-dispatch.args"; }
-  eval "$(sed -n '/^dispatch_advisor_batch() {/,/^}/p' "$PIPELINE_SRC")"
   dispatch_advisor_batch 1
   assert_eq 'advisor dispatch uses the configured product runner' yes \
     "$(grep -Fx "<$runner_target/scripts/ops/advisor-batch.sh>" "$AGENT_HOME/advisor-runner-dispatch.args" >/dev/null && echo yes || echo no)"
@@ -189,7 +190,7 @@ for dispatch_gate in \
   'ensure_issue_roadmap_parent_for_dispatch "$next_verdict" needs-advisor' \
   'ensure_issue_roadmap_parent_for_dispatch "$n" awaiting-release'; do
   assert_eq "pipeline dispatch route has roadmap gate: $dispatch_gate" true \
-    "$(grep -Fq -- "$dispatch_gate" "$PIPELINE_SRC" && echo true || echo false)"
+    "$(grep -Fq -- "$dispatch_gate" "$PIPELINE_SRC" "$ADVISOR_PIPELINE_SRC" && echo true || echo false)"
 done
 
 assert_contains() {
@@ -1744,7 +1745,7 @@ assert_cond "recovery implement gate precedes attempt bump" "$(awk '
   inside && /state_bump_attempts "\$n"/ { if (gate && gate < NR) found=1; inside=0 }
   END { print found ? 1 : 0 }
 ' "$PIPELINE_SRC")"
-assert_cond "advisor batch and release dispatches have memory gates" "$(grep -qF '{ agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0' "$PIPELINE_SRC" \
+assert_cond "advisor batch and release dispatches have memory gates" "$(grep -qF '{ agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0' "$ADVISOR_PIPELINE_SRC" \
   && grep -qF 'if ! agent_memory_floor_allows release; then' "$PIPELINE_SRC" && echo 1 || echo 0)"
 assert_cond "advisor polls gate before dispatch and slot decrement" "$(awk '
   /^advisor_dispatch_pending_job_pool\(\) \{/ { inside=1 }
@@ -2312,11 +2313,12 @@ run_batch_admission_case() (
   ZF_ENGINE_DIR="$SCRIPT_DIR" UNIT_PREFIX_TRANSIENT=zf
   DRY_RUN=0
   NEEDS_ADVISOR_IDS=910101
+  ADVISOR_QUEUE_SNAPSHOT='[{"number":910101,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]}]'
   RELEASE_RUNTIME_MAX_SEC=60
   ADVISOR_RUNTIME_MAX_SEC=60
   TRIAGE_RUNTIME_MAX_SEC=60
   IMPLEMENT_RUNTIME_MAX_SEC=60
-  eval "$(sed -n '/^dispatch_release_batch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p' "$PIPELINE_SRC")"
+  eval "$(sed -n '/^dispatch_release_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p' "$PIPELINE_SRC")"
   systemctl() { return 3; }
   hand_agent_issue_is_live_owned() { return 1; }
   issue_spend_budget_status() { printf 'clear\t0\t0\n'; }
@@ -3045,13 +3047,14 @@ EOF
 chmod +x "$ENV_PROXY_FAKE_BIN/systemctl"
 ENV_PROXY_CAPTURE="$AGENT_HOME/env-proxy-systemd-run.log"
 : > "$ENV_PROXY_CAPTURE"
-eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_advisor_batch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
+eval "$(sed -n '/^dispatch() {/,/^}/p; /^dispatch_triage_batch() {/,/^}/p' "$PIPELINE_SRC")"
 run_advisor_route_failure_case() (
   AGENT_HOME="$(mktemp -d)"
   trap 'rm -rf -- "$AGENT_HOME"' EXIT  # subshell trap: this ( ) body has its own EXIT, the test-env cleanup stays
   ADVISOR_RUNTIME_MAX_SEC=60 UNIT_PREFIX_TRANSIENT=zf ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$AGENT_HOME" ZF_CONFIG_ROOT="$AGENT_HOME"
   ZF_ADVISOR_BATCH_UNIT_ENV=()
   NEEDS_ADVISOR_IDS="7044 7045"
+  ADVISOR_QUEUE_SNAPSHOT='[{"number":7044,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]},{"number":7045,"labels":[{"name":"needs-advisor"},{"name":"priority:normal"}]}]'
   printf '#!/usr/bin/env bash\n' > "$AGENT_HOME/runner.sh"; chmod +x "$AGENT_HOME/runner.sh"
   zf_advisor_batch_runner() { printf '%s\n' "$AGENT_HOME/runner.sh"; }
   pipeline_advisor_issue_skip_inflight() { return 1; }
@@ -3108,7 +3111,7 @@ assert_eq "the three inline issue-pipeline systemd-run sites carry NO_PROXY and 
   "$(grep -c -- '-E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY' "$PIPELINE_SRC")"
 assert_eq 'the stage and triage-batch systemd-run sites import TYPESAFE_ENV_FILE' 2 \
   "$(grep -c -- '-E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE' "$PIPELINE_SRC")"
-assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$PIPELINE_SRC")"
+assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$ADVISOR_PIPELINE_SRC")"
 assert_eq 'the shared unit environment carries the proxies and the provider job directory' yes \
   "$(source "$SCRIPT_DIR/config.sh"; grep -q -- '-E NO_PROXY -E NODE_USE_ENV_PROXY .*-E ZF_WEB_ADVISOR_PROVIDER_JOB_DIR' <<< "${ZF_ADVISOR_BATCH_UNIT_ENV[*]}" && echo yes || echo no)"
 assert_eq 'the single-ticket advisor dispatch passes the provider job directory' 1 \

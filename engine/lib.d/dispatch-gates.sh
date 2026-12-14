@@ -209,6 +209,16 @@ triage_priority_missing() {
   jq -e 'all(.labels[]?; ((.name? // .) // "") | startswith("priority:") | not)' <<< "$1" >/dev/null 2>&1
 }
 
+advisor_issue_priority_pending() {
+  local number="$1" issue
+  issue="$(jq -c --argjson number "$number" 'first(.[] | select(.number == $number))' <<<"${ADVISOR_QUEUE_SNAPSHOT:-[]}")" || issue=""
+  if [[ -z "$issue" ]] || triage_priority_missing "$issue"; then
+    echo "issue-pipeline: #$number priority classification pending; advisor dispatch waits for intake judge" >&2
+    return 0
+  fi
+  return 1
+}
+
 triage_ready_snapshot_is_stale() {
   local issue_json="$1" state_path="$2"
   jq -e 'any(.labels[]?; .name == "ready-for-agent")' <<< "$issue_json" >/dev/null 2>&1 \
