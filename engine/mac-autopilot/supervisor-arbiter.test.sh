@@ -122,6 +122,8 @@ register_supervisor_worker() {
     '.workers += [{pid:$pid,unit:$unit,type:"supervise",report:$report,log:$log,started:$started,provider:$provider,cap_triage:$cap_triage,harvested:false}]'
 }
 
+HARVEST_REPLY_SEQUENCE=0
+
 test_supervisor_worker_harvested_twice_applies_action_once() (
   local id=arbiter-harvest-once issue=6398 pid=99999991 started=2026-12-14T12:55:49Z report=supervise-arbiter-harvest-once.md worker first_status=0 before_gh after_gh before_actions after_actions first_harvested
   units "$(jq -cn --arg id "$id" --arg report "$report" --arg started "$started" --argjson issue "$issue" \
@@ -407,7 +409,8 @@ echo '{"units":[]}' > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"
 # ---- 回收：六个动作逐个断言对外效果 ----
 harvest_with_reply() { # unit report-body → 用一个已死 worker 回收
   local unit="$1" reply="$2" started
-  local report="supervise-$unit-reply.md"
+  HARVEST_REPLY_SEQUENCE=$((HARVEST_REPLY_SEQUENCE + 1))
+  local report="supervise-$unit-reply-$HARVEST_REPLY_SEQUENCE.md"
   printf '%s\n' "$reply" > "$sup/$report"; set_unit "$unit" "$(hist supervisor-arbiter 'dispatched to profile terra') | .supervise_report=$(js "$report")"
   started="$(field "$unit" '.history[-1].at')"
   register_supervisor_worker 99999999 "$unit" "$report" "supervise-$unit.worker.log" "$started" "" false

@@ -775,19 +775,20 @@ supervisor_record_jev_comparison() { # worker-json terra-action → shadow compa
   printf '%s\n' "$input" | node "${ZF_ENGINE_DIR:-$ROOT/engine}/ts-judge.mjs" record f12 >/dev/null 2>&1 || true
 }
 supervisor_arbiter_claim_worker() {
-  local pid="$1" id="$2" current rc=0 own_lock=false
+  local pid="$1" id="$2" report="$3" current rc=0 own_lock=false
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
     if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi
     own_lock=true
   fi
   current="$(jqf -c --argjson pid "$pid" --arg unit "$id" \
-    '[.workers[] | select(.pid==$pid and .unit==$unit and .type=="supervise")][0] // null' "$WORKERS")" || rc=1
+    --arg report "$report" \
+    '[.workers[] | select(.pid==$pid and .unit==$unit and .type=="supervise" and .report==$report)][0] // null' "$WORKERS")" || rc=1
   if (( rc == 0 )); then
     if [[ "$current" == null ]] || jqf -e '.harvested == true' <<<"$current" >/dev/null; then
       rc=2
     else
-      workers_update --argjson pid "$pid" --arg unit "$id" --arg finished "$STAMP" \
-        '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' || rc=1
+      workers_update --argjson pid "$pid" --arg unit "$id" --arg report "$report" --arg finished "$STAMP" \
+        '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .report==$report and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' || rc=1
     fi
   fi
   if [[ "$own_lock" == true ]]; then
@@ -817,7 +818,7 @@ supervisor_arbiter_log_newer_ruling() {
 harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or final cap-triage report
   local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider started claim_rc=0 newer_ruling
   unit="$(jqf -r .unit <<<"$w")"; pid="$(jqf -r .pid <<<"$w")"; report="$(jqf -r .report <<<"$w")"; log="$SUP/$(jqf -r .log <<<"$w")"; provider="$(jqf -r '.provider // empty' <<<"$w")"; started="$(jqf -r '.started // empty' <<<"$w")"
-  supervisor_arbiter_claim_worker "$pid" "$unit" || claim_rc=$?
+  supervisor_arbiter_claim_worker "$pid" "$unit" "$report" || claim_rc=$?
   case "$claim_rc" in
     0) ;;
     2) say "supervisor arbitration unit=$unit: worker already harvested or no longer tracked pid=$pid"; return 0 ;;
