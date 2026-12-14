@@ -405,13 +405,13 @@ hold_sweep_refusal_active() { # A deferred expiry comment retries before stale r
   updated="$(jq -r '.updatedAt // empty' <<< "$issue_json" 2>/dev/null)" || return 1
   [ -n "$updated" ] || return 1
   jq -e --arg updated "$updated" --argjson now "$now_epoch" --argjson ttl "$ttl" \
-    '.hold_sweep_refusal.reason != "expiry-comment-pending" and .hold_sweep_refusal.updated_at == $updated and ($now - (.hold_sweep_refusal.at // 0)) < $ttl' \
+    '.hold_sweep_refusal.reason != "expiry-comment-pending" and ((.hold_sweep_refusal.pending_comment // "") == "") and .hold_sweep_refusal.updated_at == $updated and ($now - (.hold_sweep_refusal.at // 0)) < $ttl' \
     <<< "$state_json" >/dev/null 2>&1
 }
 
 
 hold_sweep_refusal_remember() {
-  local n="$1" issue_json="$2" now_epoch="$3" reason="$4" pending_comment="${5:-}" updated reason_file
+  local n="$1" issue_json="$2" now_epoch="$3" reason="$4" pending_comment="$5" updated reason_file
   updated="$(jq -r '.updatedAt // empty' <<< "$issue_json" 2>/dev/null)" || return 0; [ -n "$updated" ] || return 0
   reason_file="$(jq_arg_file "$reason")" || return 0
   state_merge "$n" "$(jq -nr --arg updated "$updated" --rawfile reason "$reason_file" --arg pending "$pending_comment" --argjson at "$now_epoch" \
@@ -433,6 +433,50 @@ hold_sweep_expiry_marker() {
   gh_tick_attempt_timeout_sec >/dev/null || { hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" expiry-comment-pending "$body"; return 2; }
   [ -z "$pending" ] || state_merge "$n" 'del(.hold_sweep_refusal)' || return 1
   guarded_issue_comment "$n" "$body" || { echo "hold_sweep: could not record expiry for #$n; leaving hold untouched" >&2; return 1; }
+}
+
+hold_sweep_expiry_refusal_comment() {
+  local n="$1" issue_json="$2" now_epoch="$3" action="$4" result="$5" refusal_reason="$6" state_json state_name expires_at marker body comments
+  state_json="$(state_read "$n")" || { hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" expiry-refusal-pending ""; return 1; }
+  state_name="$(jq -r '.state // "unknown"' <<< "$state_json")" || { hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" expiry-refusal-pending ""; return 1; }
+  expires_at="$(jq -r '.hold.expires_at // "unknown"' <<< "$state_json")" || { hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" expiry-refusal-pending ""; return 1; }
+  marker="$(hold_marker expiry-refused "issue=$n expires=$expires_at action=$action state=$state_name result=$result reason=$refusal_reason")" || { hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" expiry-refusal-pending ""; return 1; }
+  comments="$(hold_sweep_comments "$n" "$issue_json")" || { echo "hold_sweep: could not inspect #$n to correct the expiry notice" >&2; hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" expiry-refusal-pending ""; return 1; }
+  hold_comment_has_marker "$comments" "$marker" && return 0 || :
+  body="$BOT_DISCLAIMER
+This sweep did not complete expired-hold $action. Current issue state: $state_name. Result: $result; reason: $refusal_reason.
+$marker"
+  guarded_issue_comment "$n" "$body" || { echo "hold_sweep: could not correct the expiry notice for #$n" >&2; hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" "$body"; return 1; }
+}
+
+hold_sweep_requeue_issue() {
+  local n="$1" issue_json="$2" now_epoch="$3" reason="$4" context="$5" hold_id="$6" transition_reason="$7" patch="$8" old_worktree="$9" expected_hold="${10}" status=0 result refusal_reason message correction_status=0
+  scheduler_requeue_issue "$n" "$reason" "$issue_json" "$context" "$hold_id" "$transition_reason" "$patch" "$old_worktree" "$expected_hold" || status=$?
+  result="${SCHEDULER_REQUEUE_RESULT:-failed}"
+  [[ "$result" != hold-changed ]] || return 1
+  if [[ "$status" == 0 ]]; then
+    case "$result" in
+      requeued|held) return 0 ;;
+    esac
+  fi
+  if [[ "$status" != 0 ]]; then
+    refusal_reason=scheduler-requeue-failed
+  else
+    case "$result" in
+      owned|closed) refusal_reason="scheduler-requeue-$result" ;;
+      *) refusal_reason=scheduler-requeue-failed ;;
+    esac
+  fi
+  message='could not complete hold requeue'
+  [[ "$reason" != 'hold expired;'* ]] || message='could not release expired hold'
+  echo "hold_sweep: scheduler requeue returned $result (status=$status); $message for #$n" >&2
+  if [[ "$reason" == 'hold expired;'* ]]; then
+    hold_sweep_expiry_refusal_comment "$n" "$issue_json" "$now_epoch" scheduler-requeue "$result" "$refusal_reason" || correction_status=$?
+  fi
+  if [[ "$correction_status" == 0 ]]; then
+    hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" "$refusal_reason" ""
+  fi
+  return 1
 }
 
 hold_sweep() {
@@ -589,7 +633,7 @@ hold_sweep() {
           failure=1
         fi
         echo "hold_sweep: #$n is ownerless; no exact durable hold record, leaving on-hold unchanged" >&2
-        hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" ownerless
+        hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" ownerless ""
         continue
       elif [ "$status" -ne 0 ]; then
         echo "hold_sweep: could not restore durable hold record for #$n" >&2
@@ -617,7 +661,7 @@ hold_sweep() {
       kind="$(jq -r '.kind // empty' <<< "$hold_json")"
       case "$kind" in
         external-deliverable|ops-acceptance-after-release|pipeline-system-fastlane|guarded-recut-repeat|hand-dispatch|supervisor-hand|blocked-on-resolution)
-          scheduler_requeue_issue "$n" "hold owner $dead_owner is inactive" "$issue_json" "" "" "" . "" "$hold_json" || failure=1
+          hold_sweep_requeue_issue "$n" "$issue_json" "$now_epoch" "hold owner $dead_owner is inactive" "" "" "" . "" "$hold_json" || failure=1
           continue ;;
       esac
       stage="$(jq -r '.stage_before // empty' <<< "$hold_json")"
@@ -634,7 +678,7 @@ Reply to the existing needs-info question; the pipeline will resume after it rea
 $marker"
       else
         body="$BOT_DISCLAIMER
-Hold released because hand agent $dead_owner is inactive: no active systemd unit or report newer than 3 hours. Resuming at stage $stage.
+Hold released because hand agent $dead_owner is inactive: no active systemd unit or report newer than 3 hours. Attempting to resume at stage $stage.
 $marker"
       fi
       if ! hold_comment_has_marker "$comments_json" "$marker" || { [ "$stage" = needs-info ] && ! hold_comment_has_marker_text "$comments_json" "$marker" 'Reply to the existing needs-info question'; }; then
@@ -646,7 +690,7 @@ $marker"
       fi
       handoff_patch='.'
       if [ "$stage" = ready-for-agent ]; then
-        scheduler_requeue_issue "$n" "hold owner $dead_owner is inactive" "$issue_json" "" "hold-$hold_created_at" "" . "" "$hold_json" || failure=1
+        hold_sweep_requeue_issue "$n" "$issue_json" "$now_epoch" "hold owner $dead_owner is inactive" "" "hold-$hold_created_at" "" . "" "$hold_json" || failure=1
         continue
       fi
       if [ "$stage" = needs-info ]; then
@@ -729,7 +773,7 @@ $marker"
     fi
     case "$kind" in
       external-deliverable|ops-acceptance-after-release|pipeline-system-fastlane|guarded-recut-repeat|hand-dispatch|supervisor-hand|blocked-on-resolution)
-        scheduler_requeue_issue "$n" "hold expired; $release_condition" "$issue_json" "" "" "" . "" "$hold_json" || failure=1
+        hold_sweep_requeue_issue "$n" "$issue_json" "$now_epoch" "hold expired; $release_condition" "" "" "" . "" "$hold_json" || failure=1
         continue ;;
     esac
     stage="$(jq -r '.stage_before // empty' <<< "$hold_json")"
@@ -739,12 +783,12 @@ $marker"
     marker="$(hold_marker expired "issue=$n expires=$expires_at")"
     if [ "$stage" = needs-info ]; then
       body="$BOT_DISCLAIMER
-Hold expired. Holder: $holder. Release condition was not met: $release_condition. Resuming at stage $stage.
+Hold expired. Holder: $holder. Release condition was not met: $release_condition. Attempting to resume at stage $stage.
 Reply to the existing needs-info question; the pipeline will resume after it reads your reply.
 $marker"
     else
       body="$BOT_DISCLAIMER
-Hold expired. Holder: $holder. Release condition was not met: $release_condition. Resuming at stage $stage.
+Hold expired. Holder: $holder. Release condition was not met: $release_condition. Attempting to resume at stage $stage.
 $marker"
     fi
     comment_status=0
@@ -754,19 +798,21 @@ $marker"
     handoff_patch='(.attempt_budget.attempts // .attempts // 0) as $budget_attempts | .attempt_budget = ((.attempt_budget // {}) + {attempts:$budget_attempts}) | .attempts = 0 | if .pipeline_system.enabled == true then if ((.pipeline_system.resume_artifact_sha // "") | test("^[0-9a-f]{40,64}$")) then .pipeline_system.resume_artifact_attempt = .attempts else del(.pipeline_system.resume_artifact_sha, .pipeline_system.resume_artifact_attempt) end else . end'
     if [ "$stage" = ready-for-agent ]; then
       hold_created_at="$(jq -r '.created_at // .expires_at' <<< "$hold_json")"
-      scheduler_requeue_issue "$n" "hold expired; $release_condition" "$issue_json" "" "hold-$hold_created_at" "" "$handoff_patch" "" "$hold_json" || failure=1
+      hold_sweep_requeue_issue "$n" "$issue_json" "$now_epoch" "hold expired; $release_condition" "" "hold-$hold_created_at" "" "$handoff_patch" "" "$hold_json" || failure=1
       continue
     fi
     if [ "$stage" = needs-info ]; then
       if ! _issue_needs_info_transition_after_comment "$n" hold-expired "$handoff_patch" "" "$hold_json" on-hold; then
         echo "hold_sweep: could not release expired hold for #$n" >&2
-        hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" release-failed
+        hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" release-failed ""
         failure=1
         continue
       fi
     elif ! issue_transition "$n" "$stage" hold-expired "$handoff_patch" 0 "" "" 0 "$hold_json"; then
       echo "hold_sweep: could not release expired hold for #$n" >&2
-      hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" release-failed
+      if hold_sweep_expiry_refusal_comment "$n" "$issue_json" "$now_epoch" hold-release failed issue-transition-failed; then
+        hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" release-failed ""
+      fi
       failure=1
       continue
     fi
@@ -902,6 +948,7 @@ scheduler_requeue_issue() {
   SCHEDULER_REQUEUE_RESULT=failed
   state="$(state_read "$n")" || return 1
   if [ -n "$expected_hold" ] && ! jq -e --argjson expected "$expected_hold" '.state == "on-hold" and (.hold | del(.aging_window)) == ($expected | del(.aging_window))' <<< "$state" >/dev/null; then
+    SCHEDULER_REQUEUE_RESULT=hold-changed
     echo "scheduler_requeue_issue: hold for #$n changed before handoff; retry from the current hold" >&2
     return 1
   fi
