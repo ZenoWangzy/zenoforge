@@ -117,7 +117,7 @@ test('macOS dependency cache restores installed kegs and links warm runs', () =>
   assert.match(job, /^    timeout-minutes: 50$/m);
   assert.match(job, /^      HOMEBREW_NO_AUTO_UPDATE: "1"$/m);
   assert.match(job, /^      HOMEBREW_NO_INSTALL_CLEANUP: "1"$/m);
-  assert.match(dependencyStep, /brew deps --include-build --union bash coreutils/);
+  assert.match(dependencyStep, /brew deps --include-build --union bash coreutils flock/);
   assert.match(dependencyStep, /brew --cellar/);
   assert.match(dependencyStep, /brew --prefix/);
   assert.match(dependencyStep, /%s\/opt\/%s/);
@@ -129,7 +129,7 @@ test('macOS dependency cache restores installed kegs and links warm runs', () =>
   assert.match(restoreStep, /steps\.homebrew-kegs\.outputs\.dependency-hash/);
   assert.match(restoreStep, /^          key: .*runner\.os.*matrix\.os.*hashFiles\('engine\/Brewfile\.macos-tests'\)/m);
   assert.match(installStep, /HOMEBREW_CACHE_HIT: \$\{\{ steps\.homebrew-cache-restore\.outputs\.cache-hit \}\}/);
-  assert.match(installStep, /if \[\[ "\$HOMEBREW_CACHE_HIT" == true \]\]; then\s+brew link --overwrite bash coreutils\s+else\s+brew bundle --no-upgrade --file=engine\/Brewfile\.macos-tests/);
+  assert.match(installStep, /if \[\[ "\$HOMEBREW_CACHE_HIT" == true \]\]; then\s+brew link --overwrite bash coreutils flock\s+else\s+brew bundle --no-upgrade --file=engine\/Brewfile\.macos-tests/);
   assert.match(saveStep, /uses: actions\/cache\/save@v4/);
   assert.match(saveStep, /^        if: success\(\) && steps\.homebrew-cache-restore\.outputs\.cache-hit != 'true'$/m);
   assert.match(saveStep, /path: \$\{\{ steps\.homebrew-kegs\.outputs\.paths \}\}/);
@@ -142,9 +142,9 @@ test('macOS dependency cache restores installed kegs and links warm runs', () =>
   const testBrewfile = readFileSync(new URL('./Brewfile.macos-tests', import.meta.url), 'utf8');
   assert.deepEqual(
     [...testBrewfile.matchAll(/^brew "([^"]+)"$/gm)].map((match) => match[1]),
-    ['bash', 'coreutils', 'jq', 'git'],
+    ['bash', 'coreutils', 'flock', 'jq', 'git'],
   );
-  assert.doesNotMatch(testBrewfile, /findutils|grep|gnu-sed|gawk|gnu-tar|util-linux|flock|gh|node@22/);
+  assert.doesNotMatch(testBrewfile, /findutils|grep|gnu-sed|gawk|gnu-tar|util-linux|gh|node@22/);
   for (const step of [
     'Run portable-shim contract test',
     'Run hostinfo tests',

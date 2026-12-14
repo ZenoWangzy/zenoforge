@@ -1,4 +1,5 @@
 brew "bash"
 brew "coreutils"
+brew "flock"
 brew "jq"
 brew "git"

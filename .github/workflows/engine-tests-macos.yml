@@ -77,9 +77,9 @@ jobs:
         id: homebrew-kegs
         run: |
           set -euo pipefail
-          dependencies="$(brew deps --include-build --union bash coreutils)"
-          printf 'Homebrew dependencies for bash and coreutils:\n%s\n' "$dependencies"
-          formulas="$(printf '%s\n' bash coreutils "$dependencies" | sort -u | sed '/^$/d')"
+          dependencies="$(brew deps --include-build --union bash coreutils flock)"
+          printf 'Homebrew dependencies for bash, coreutils and flock:\n%s\n' "$dependencies"
+          formulas="$(printf '%s\n' bash coreutils flock "$dependencies" | sort -u | sed '/^$/d')"
           dependency_hash="$(printf '%s\n' "$formulas" | shasum -a 256 | cut -d ' ' -f 1)"
           cellar="$(brew --cellar)"
           prefix="$(brew --prefix)"
@@ -109,7 +109,7 @@ jobs:
           HOMEBREW_CACHE_HIT: ${{ steps.homebrew-cache-restore.outputs.cache-hit }}
         run: |
           if [[ "$HOMEBREW_CACHE_HIT" == true ]]; then
-            brew link --overwrite bash coreutils
+            brew link --overwrite bash coreutils flock
           else
             brew bundle --no-upgrade --file=engine/Brewfile.macos-tests
           fi
