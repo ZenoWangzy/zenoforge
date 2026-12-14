@@ -149,11 +149,13 @@ jobs:
           if [[ "$full_suite" == true ]]; then
             printf 'suites=[]\nshard_count=8\nshards=[0,1,2,3,4,5,6,7]\nfull_suite=true\n' >> "$GITHUB_OUTPUT"
           else
+            max_shards=2
+            if [[ "$EVENT_NAME" == pull_request && "$HEAD_REF" == batch/* ]]; then max_shards=8; fi
             if [[ -f engine/pr-suite-selection.mjs ]]; then
-              selection="$(node engine/pr-suite-selection.mjs <<< "$suite_list")"
+              selection="$(node engine/pr-suite-selection.mjs --max-shards "$max_shards" <<< "$suite_list")"
             else
               git show "origin/$BASE_REF:engine/pr-suite-selection.mjs" > "$RUNNER_TEMP/pr-suite-selection.mjs"
-              selection="$(node "$RUNNER_TEMP/pr-suite-selection.mjs" <<< "$suite_list")"
+              selection="$(node "$RUNNER_TEMP/pr-suite-selection.mjs" --max-shards "$max_shards" <<< "$suite_list")"
             fi
             mapfile -t selection <<< "$selection"
             printf 'suites=%s\n' "${selection[0]}" >> "$GITHUB_OUTPUT"
