@@ -28,16 +28,27 @@ commit() { echo "$1" > "$tmp/work/f"; g -C "$tmp/work" add -A; g -C "$tmp/work" 
 c1=$(commit one)
 g -C "$tmp/origin.git" symbolic-ref HEAD refs/heads/main
 g clone -q "$tmp/origin.git" "$tmp/clone"
-mkdir -p "$tmp/clone/engine"
+mkdir -p "$tmp/clone/engine/bin"
+cp "$repo/engine/bin/zf-live-hotfix" "$tmp/clone/engine/bin/zf-live-hotfix"
 cat > "$tmp/clone/engine/engine-sync.sh" <<'SYNC'
 #!/usr/bin/env bash
 [[ "${ZF_PIN_PATH:-}" == 1 && "$ZF_REPO_DIR" == "$ZF_STATE_HOME/engine-pin-configs/"* ]] || exit 97
 echo converge >> "$PIN_CALLS"
+if [[ "${SYNC_HOTFIX_SCENARIO:-0}" == 1 ]]; then
+  candidate="$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE"
+  mkdir -p "$candidate/engine/lib"
+  printf 'zenoforge_sha=%s\n' "$ZF_BUILD_ENGINE" > "$candidate/BUILD-INFO"
+  cp "$HOTFIX_SCENARIO_GOOD_BASE" "$candidate/engine/lib/good.sh"
+  cp "$HOTFIX_SCENARIO_BAD_PIN" "$candidate/engine/lib/held.sh"
+  if ! bash "$HOTFIX_TOOL" reapply-to "$candidate/engine"; then exit 1; fi
+  ln -sfn "engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/engine-live"
+  exit 0
+fi
 exit "${SYNC_RC:-0}"
 SYNC
 cp "$repo/engine/engine-pin.sh" "$tmp/clone/engine/engine-pin.sh"
 chmod +x "$tmp/clone/engine/engine-sync.sh"
-export ZF_AUTO_PIN_HOME=$tmp/home ZF_STATE_HOME=$tmp/zenoforge-state AGENT_HOME=$tmp/agent ZF_AUTO_PIN_CLONE=$tmp/clone ZF_AUTO_PIN_TOOL_CLONE=$tmp/missing-tool-clone ZF_AUTO_PIN_IDLE_SECS=0 ZF_AUTO_PIN_RETRY_SECS=0.2 ZF_AUTO_PIN_RATE_SECS=0.1
+export ZF_AUTO_PIN_HOME=$tmp/home ZF_STATE_HOME=$tmp/zenoforge-state ZF_HOTFIX_STATE=$tmp/zenoforge-state/hotfix-live AGENT_HOME=$tmp/agent ZF_AUTO_PIN_CLONE=$tmp/clone ZF_AUTO_PIN_TOOL_CLONE=$tmp/missing-tool-clone ZF_AUTO_PIN_IDLE_SECS=0 ZF_AUTO_PIN_RETRY_SECS=0.2 ZF_AUTO_PIN_RATE_SECS=0.1 ZF_AUTO_PIN_PR_REFRESH_SECS=0
 export GH_KEY_CACHE_DIR=$tmp/gh-key-cache
 export ZF_AUTO_PIN_PSI_FILE=$tmp/cpu-pressure ZF_AUTO_PIN_LOAD_WAIT_SECS=900
 printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
@@ -46,7 +57,15 @@ export PIN_ARGS=$tmp/pin-args
 export PIN_SELECTOR_CALLS=$tmp/pin-selectors
 mkdir -p "$tmp/bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/systemctl"; chmod +x "$tmp/bin/systemctl"
+cat > "$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+[[ "$1 $2" == 'pr list' ]] || exit 97
+cat "$GH_OPEN_PRS_FILE"
+GH
+chmod +x "$tmp/bin/gh"
 PATH="$tmp/bin:$PATH"; export PATH
+export GH_OPEN_PRS_FILE=$tmp/open-prs.json
+printf '[]\n' > "$GH_OPEN_PRS_FILE"
 mkdir -p "$ZF_AUTO_PIN_HOME/auto-pin-logs" "$AGENT_HOME/engine-versions/$c1/engine"
 printf 'zenoforge_sha=%s\n' "$c1" > "$AGENT_HOME/engine-versions/$c1/BUILD-INFO"
 ln -s "engine-versions/$c1/engine" "$AGENT_HOME/engine-live"
@@ -155,6 +174,67 @@ auto_pin_pass > "$tmp/converge-succeeded.out"
 [[ $(grep -Fxc "$converge_engine|$ZF_STATE_HOME/engine-pin-configs/$c_converge|$ZF_STATE_HOME/engine-pin-configs/$c_converge|1" "$TIMER_CALLS") == 1 ]] || fail 'successful convergence did not reconcile timers'
 c4=$c_converge
 export ZF_AUTO_PIN_TOOL_CLONE=$tmp/missing-tool-clone SYNC_RC=0
+
+hotfix_state=$ZF_HOTFIX_STATE
+mkdir -p "$hotfix_state/src"
+bad_base="$tmp/hotfix-bad-base.sh"; bad_fix="$tmp/hotfix-bad-fix.sh"; bad_pin="$tmp/hotfix-bad-pin.sh"
+good_base="$tmp/hotfix-good-base.sh"; good_fix="$tmp/hotfix-good-fix.sh"
+printf 'echo bad-base\n' > "$bad_base"
+printf 'echo bad-fix\n' > "$bad_fix"
+printf 'echo pinned\n' > "$bad_pin"
+printf 'echo good-base\n' > "$good_base"
+printf 'echo good-fix\n' > "$good_fix"
+bad_base_sha=$(sha256sum < "$bad_base" | cut -c1-64)
+bad_fix_sha=$(sha256sum < "$bad_fix" | cut -c1-64)
+good_base_sha=$(sha256sum < "$good_base" | cut -c1-64)
+good_fix_sha=$(sha256sum < "$good_fix" | cut -c1-64)
+cp "$bad_fix" "$hotfix_state/src/$bad_fix_sha"
+cp "$good_base" "$hotfix_state/src/$good_base_sha"
+cp "$good_fix" "$hotfix_state/src/$good_fix_sha"
+printf '2026-12-13T02:42:00Z\tpr3641\t%s\tlib/good.sh\t%s\t%s\n' \
+  "$AGENT_HOME/engine-versions/$c4/engine" "$good_base_sha" "$good_fix_sha" > "$hotfix_state/ledger.tsv"
+printf '2026-12-13T02:42:01Z\tpr3642\t%s\tlib/held.sh\t%s\t%s\n' \
+  "$AGENT_HOME/engine-versions/$c4/engine" "$bad_base_sha" "$bad_fix_sha" >> "$hotfix_state/ledger.tsv"
+export HOTFIX_TOOL=$repo/engine/bin/zf-live-hotfix HOTFIX_SCENARIO_GOOD_BASE=$good_base HOTFIX_SCENARIO_BAD_PIN=$bad_pin SYNC_HOTFIX_SCENARIO=1
+c_hotfix_park=$(commit hotfix-row-park)
+auto_pin_pass > "$tmp/hotfix-row-park.out"
+hotfix_park_log=$logdir/${c_hotfix_park:0:12}.log
+[[ $(last) == "$c_hotfix_park" ]] || fail 'a blocked hotfix row kept the pin pending'
+grep -Fq "HOTFIX-ROW-PARKED key=pr3642 path=lib/held.sh" "$hotfix_park_log" || fail 'the parked hotfix row was not logged with its key and path'
+jq -e 'select(.key == "pr3642" and .path == "lib/held.sh" and (.repair_command | contains("unpark") and contains("reapply")))' \
+  "$hotfix_state/parked.jsonl" >/dev/null || fail 'the park file omitted the row identity or repair command'
+[[ "$(cat "$AGENT_HOME/engine-versions/$c_hotfix_park/engine/lib/held.sh")" == 'echo pinned' ]] \
+  || fail 'the candidate changed the parked hotfix path'
+[[ "$(cat "$AGENT_HOME/engine-versions/$c_hotfix_park/engine/lib/good.sh")" == 'echo good-fix' ]] \
+  || fail 'a parked row blocked a later hotfix from reapplying'
+[[ "$(readlink -e "$AGENT_HOME/engine-live")" == "$AGENT_HOME/engine-versions/$c_hotfix_park/engine" ]] \
+  || fail 'the pin did not make the candidate engine live'
+c4=$c_hotfix_park
+unset SYNC_HOTFIX_SCENARIO HOTFIX_TOOL
+rm -f "$hotfix_state/ledger.tsv" "$hotfix_state/parked.jsonl"
+
+stale_at=$(date -u -d '13 hours ago' +%FT%TZ)
+older_at=$(date -u -d '14 hours ago' +%FT%TZ)
+recent_at=$(date -u -d '11 hours ago' +%FT%TZ)
+printf '%s\tpr3641\t%s\tlib/held.sh\t%s\t%s\n' \
+  "$stale_at" "$AGENT_HOME/engine-versions/$c4/engine" "$good_base_sha" "$good_fix_sha" > "$hotfix_state/ledger.tsv"
+printf '%s\tpr3641\t%s\tlib/other-held.sh\t%s\t%s\n' \
+  "$older_at" "$AGENT_HOME/engine-versions/$c4/engine" "$good_base_sha" "$good_fix_sha" >> "$hotfix_state/ledger.tsv"
+printf '%s\tpr3642\t%s\tlib/recent.sh\t%s\t%s\n' \
+  "$recent_at" "$AGENT_HOME/engine-versions/$c4/engine" "$good_base_sha" "$good_fix_sha" >> "$hotfix_state/ledger.tsv"
+printf '[]\n' > "$GH_OPEN_PRS_FILE"
+auto_pin_pass > "$tmp/hotfix-closed-pr.out"
+[[ ! -e "$logdir/hotfix-pr-age.log" ]] || fail 'a closed PR produced an aged-hotfix alert'
+printf '[{"number":3641},{"number":3642}]\n' > "$GH_OPEN_PRS_FILE"
+auto_pin_pass > "$tmp/hotfix-open-pr-aged.out"
+auto_pin_pass > /dev/null
+hotfix_stale_log=$logdir/hotfix-pr-age.log
+[[ $(last) == "$c4" ]] || fail 'an idle pass moved auto-pin state while checking aged PR rows'
+[[ $(grep -Fc 'HOTFIX-OPEN-PR-OVER-12H key=pr3641 ' "$hotfix_stale_log") == 1 ]] \
+  || fail 'an open PR with an aged hotfix row did not produce one auto-pin alert'
+! grep -Fq 'HOTFIX-OPEN-PR-OVER-12H key=pr3642' "$hotfix_stale_log" || fail 'a hotfix row younger than 12 hours produced an alert'
+rm -f "$hotfix_state/ledger.tsv"
+printf '[]\n' > "$GH_OPEN_PRS_FILE"
 
 : > "$PIN_CALLS"; c5=$(commit five); echo 1 > "$PIN_RC"
 auto_pin_pass > "$tmp/out" & pass=$!

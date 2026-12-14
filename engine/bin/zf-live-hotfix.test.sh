@@ -32,6 +32,19 @@ hotfix() {
   hotfix_at "$link" "$state" "$@"
 }
 
+assert_ledger_copies() {
+  local at key dir rel base fix extra digest
+  while IFS=$'\t' read -r at key dir rel base fix extra; do
+    [[ -n "$key" ]] || continue
+    for digest in "$base" "$fix"; do
+      [[ -f "$state/src/$digest" ]] \
+        || { echo "FAIL: ledger row $key $rel is missing src/$digest" >&2; return 1; }
+      [[ "$(sha256sum < "$state/src/$digest" | cut -c1-64)" == "$digest" ]] \
+        || { echo "FAIL: ledger row $key $rel has an invalid src/$digest" >&2; return 1; }
+    done
+  done < "$state/ledger.tsv"
+}
+
 hotfix install k1 lib/a.sh "$tmp/fix.sh" "$tmp/base.sh" > "$tmp/install.out"
 [[ "$(cat "$root/engine-versions/v1/engine/lib/a.sh")" == 'echo fix' ]] \
   || { echo 'FAIL: install did not put the fix in engine-live' >&2; exit 1; }
@@ -43,6 +56,30 @@ hotfix install k1 lib/a.sh "$tmp/fix.sh" "$tmp/base.sh" > "$tmp/install.out"
   || { echo 'FAIL: install did not retain the source copy' >&2; exit 1; }
 [[ "$(awk -F '\t' 'NF != 6 { exit 1 } END { print NR }' "$state/ledger.tsv")" == 1 ]] \
   || { echo 'FAIL: install did not append the six-column ledger row' >&2; exit 1; }
+assert_ledger_copies
+
+retire_root="$tmp/retire-agent"
+retire_state="$tmp/retire-state"
+retire_base="$tmp/retire-base.sh"
+retire_fix="$tmp/retire-fix.sh"
+mkdir -p "$retire_root/engine-versions/v1/engine/lib" "$retire_root/engine-versions/v2/engine/lib" "$retire_state/src"
+printf 'echo old\n' > "$retire_base"
+printf 'echo new\n' > "$retire_fix"
+retire_base_sha=$(sha256sum < "$retire_base" | cut -c1-64)
+retire_fix_sha=$(sha256sum < "$retire_fix" | cut -c1-64)
+cp "$retire_base" "$retire_state/src/$retire_base_sha"
+cp "$retire_fix" "$retire_root/engine-versions/v2/engine/lib/retired.sh"
+printf '2026-12-13T02:42:00Z\tk-retire\t%s\tlib/retired.sh\t%s\t%s\n' \
+  "$retire_root/engine-versions/v1/engine" "$retire_base_sha" "$retire_fix_sha" > "$retire_state/ledger.tsv"
+ZF_HOTFIX_STATE="$retire_state" bash "$here/zf-live-hotfix" reapply-to "$retire_root/engine-versions/v2/engine" > "$tmp/retire.out"
+[[ -f "$retire_state/src/$retire_fix_sha" && "$(sha256sum < "$retire_state/src/$retire_fix_sha" | cut -c1-64)" == "$retire_fix_sha" ]] \
+  || { echo 'FAIL: retirement row did not retain its fix copy' >&2; exit 1; }
+
+touch -m -d '@1' -- "$state/src/$base_sha" "$state/src/$fix_sha"
+hotfix install k1 lib/a.sh "$tmp/fix.sh" "$tmp/base.sh" > "$tmp/reinstall.out"
+[[ "$(stat -c %Y "$state/src/$base_sha")" == 1 && "$(stat -c %Y "$state/src/$fix_sha")" == 1 ]] \
+  || { echo 'FAIL: install rewrote existing content-addressed copies' >&2; exit 1; }
+assert_ledger_copies
 
 mkdir -p "$root/engine-versions/v2/engine/lib"
 printf 'echo base\n' > "$root/engine-versions/v2/engine/lib/a.sh"
