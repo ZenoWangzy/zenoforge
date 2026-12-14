@@ -352,9 +352,18 @@ supervisor_requeue_hard_tokens() {
 }
 
 supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute 落地：选一个工作环节放回去
-  local id="$1" action="$2" guidance="$3" decision="$4" u target="" unit_patch="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch pr pr_state branch new_branch redo_task redo_from_main=false
+  local id="$1" action="$2" guidance="$3" decision="$4" u target="" unit_patch="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch pr pr_state branch new_branch redo_task redo_from_main=false environment_class environment_patch=""
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed before requeue"; return $?; }
+  environment_class="$(stop_loss_self_check_environment_class "$u" 2>/dev/null || true)"
+  if [[ -n "$environment_class" ]] && ! stop_loss_environment_fix_named "$environment_class" "$guidance" \
+    && ! stop_loss_environment_condition_changed "$u" "$environment_class"; then
+    stop_loss_environment_hold "$id" "$(jqf -r '.stage // empty' <<<"$u")" "$u" "$environment_class" \
+      || { supervisor_requeue_retry "$id" "could not persist environment failure park: $environment_class"; return $?; }
+    say "supervisor arbitration unit=$id: requeue held by self-check environment failure class=$environment_class"
+    return 0
+  fi
+  [[ -z "$environment_class" ]] || environment_patch=' | del(.parked_reason,.unpark_condition,.parked_from_stage,.stop_loss_park_head,.stop_loss_park_epoch,.stop_loss_park_main,.stop_loss_wait)'
   pr="$(jqf -r '.pr // empty' <<<"$u")"
   if [[ "$pr" =~ ^[0-9]+$ ]]; then
     pr_state="$(tick_pr_state "$pr")" || { supervisor_requeue_retry "$id" "PR #$pr state is unreadable for requeue"; return $?; }
@@ -455,7 +464,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
   fi
   [[ "$redo_from_main" != true ]] || history_patch+=" | $(hist supervisor-redo-from-main "PR #$pr 已关闭未合并，从当前 main 重做：$new_branch")"
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch$environment_patch | del(.supervisor_cap_verdict,.hold_wait)" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元

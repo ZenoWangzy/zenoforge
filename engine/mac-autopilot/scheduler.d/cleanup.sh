@@ -647,6 +647,46 @@ cleanup_stale_clones() {
     clone_pool_sweep_advance "$queue_dir" "$batch_index" "$batch_count" || :
   fi
 }
+system_tmp_held_paths() {
+  local sys_tmp="$1" target relative
+  while IFS= read -r -d '' target; do
+    relative="${target#"$sys_tmp"/}"
+    relative="${relative%%/*}"
+    [[ -n "$relative" ]] && printf '%s\0' "$sys_tmp/$relative"
+  done < <(find /proc -mindepth 2 -maxdepth 3 -type l \
+    \( -path '/proc/[0-9]*/cwd' -o -path '/proc/[0-9]*/fd/*' \) \
+    -lname "$sys_tmp/*" -printf '%l\0' 2>/dev/null)
+  return 0
+}
+cleanup_system_tmpfs_root() {
+  local sys_tmp="$1" fs_type="$2" policy="$3" never_reap_held entry held_path tmp_idle_minutes
+  local -a entries=() excluded_names=( ! -name 'claude-*' )
+  local -A holders=()
+  case "$policy" in
+    system-tmp) never_reap_held=false ;;
+    system-shm) never_reap_held=true; excluded_names+=( ! -name 'PostgreSQL.*' ) ;;
+    *) return 2 ;;
+  esac
+  [[ "$sys_tmp" == / ]] || sys_tmp="${sys_tmp%/}"
+  [[ -d "$sys_tmp" ]] || return 0
+  if [[ -z "$fs_type" ]]; then fs_type="$(stat -f -c %T "$sys_tmp" 2>/dev/null)" || return 0; fi
+  [[ "$fs_type" == tmpfs ]] || return 0
+  while IFS= read -r -d '' entry; do entries+=("$entry"); done < <(
+    find "$sys_tmp" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +30 \
+      "${excluded_names[@]}" -print0 2>/dev/null
+  )
+  ((${#entries[@]})) || return 0
+  while IFS= read -r -d '' held_path; do holders["$held_path"]=1; done < <(system_tmp_held_paths "$sys_tmp")
+  for entry in "${entries[@]}"; do
+    if [[ -n "${holders[$entry]:-}" ]]; then
+      if [[ "$never_reap_held" == true ]]; then continue; fi
+      tmp_idle_minutes=360
+    else
+      tmp_idle_minutes=30
+    fi
+    if [[ -z "$(find "$entry" -mmin "-$tmp_idle_minutes" -print -quit 2>/dev/null)" ]]; then remove_readonly_tree "$entry"; fi
+  done
+}
 
 cleanup_tick() {
   local id wt n_total b track r block_reason
@@ -715,14 +755,8 @@ cleanup_tick() {
       remove_readonly_tree "$tmp_entry" 2>/dev/null
     done < <(find "$AP_TMPDIR" -mindepth 1 -maxdepth 1 -mmin +1440 -print0 2>/dev/null)
   fi
-  # worker 常把日志、构建直接写到 /tmp（不走 TMPDIR）：WSL 的 /tmp 是 3.9G tmpfs，10-21 18:4x 再次写满（L72）。
-  # 只收本用户、里外都 6 小时没写过的顶层条目；Claude Code 自己的 claude-* 不动，在跑的构建有新写入不会被收。
-  local sys_tmp="${AP_SYSTEM_TMP:-/tmp}" e
-  if [[ "${AP_SYSTEM_TMP_FS:-$(stat -f -c %T "$sys_tmp" 2>/dev/null)}" == tmpfs ]]; then
-    while IFS= read -r -d '' e; do
-      [[ -z "$(find "$e" -mmin -360 -print -quit 2>/dev/null)" ]] && remove_readonly_tree "$e"
-    done < <(find "$sys_tmp" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +360 ! -name 'claude-*' -print0 2>/dev/null)
-  fi
+  cleanup_system_tmpfs_root "${AP_SYSTEM_TMP:-/tmp}" "${AP_SYSTEM_TMP_FS:-}" system-tmp
+  cleanup_system_tmpfs_root "${AP_SYSTEM_SHM:-/dev/shm}" "${AP_SYSTEM_SHM_FS:-}" system-shm
   # 本地分支只在"曾跟踪的远端分支已删除（[gone]）"时清理；从未 push 的本地分支不动。每小时一次。
   if (( SECONDS < CLEANUP_DEADLINE )) && { [[ ! -f "$A/.branch-gc" ]] || [[ -n "$(find "$A/.branch-gc" -mmin +60 2>/dev/null)" ]]; }; then
     touch "$A/.branch-gc"

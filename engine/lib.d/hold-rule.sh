@@ -3,10 +3,10 @@
 # hold_rule N|issue-N|pr-N requeue|approve|arbiter|recut|ready COMMENT: a supervisor ruling. Records supervisor-<action> in the
 # unit history (refills the stop-loss/arbitration budgets; a parked unit is moved by scheduler.sh --rule) and releases a
 # scheduler-stop-loss hold, or a supervisor/head hold on the allowlist below, if the issue has one. COMMENT must be an owner comment on the issue (or the PR for pr-N).
-# A fifth argument (hold.sh --requeue --size-waiver N, or hold.sh --waiver --size-waiver N for an implement or *-pending unit) sets the unit's .size_waiver with the comment author and first line as the reason; the waiver alone keeps the stage and the hold.
+# A fifth argument (hold.sh --requeue --size-waiver N, or hold.sh --waiver --size-waiver N for an implement, *-pending or blocked* unit) sets the unit's .size_waiver with the comment author and first line as the reason; the waiver alone keeps the stage and the hold.
 # 2026-11-17 (issue-4354): close sets the unit closed with a supervisor-close event and leaves the GitHub issue, its labels and its open PR alone; rule_entry refuses an open PR.
 hold_rule_usage() {
-  printf '%s\n' 'hold.sh --rule: invalid arguments; usage: --rule <issue|issue-N|pr-N> --requeue|--reroute|--approve|--arbiter|--recut|--reblock|--supersede-handoff|--ready|--close --comment <id> [--blocked-on <N>]|--waiver --comment <id> --size-waiver <max_lines>; decide only with --check [--author <login>] and no --comment; --size-waiver is allowed only with --requeue or alone as --waiver; --reroute keeps an existing waiver; --ready requires an open tracker, needs-advisor or needs-triage issue; report only on an unchanged PR head must say "report only" or "report-only".' >&2
+  printf '%s\n' 'hold.sh --rule: invalid arguments; usage: --rule <issue|issue-N|pr-N> --requeue|--reroute|--approve|--arbiter|--recut|--reblock|--supersede-handoff|--ready|--close --comment <id> [--blocked-on <N>]|--waiver --comment <id> --size-waiver <max_lines>; decide only with --check [--author <login>] and no --comment; --size-waiver is allowed only with --requeue or alone as --waiver; --reroute keeps an existing waiver; --ready requires an open tracker, needs-advisor, needs-info or needs-triage issue; report only on an unchanged PR head must say "report only" or "report-only".' >&2
   return 64
 }
 
@@ -37,11 +37,18 @@ hold_rule_decide() {
   if [[ "$unit" == issue-* && "$action" != waiver ]]; then
     HOLD_RULE_STATE="$(state_read "$n")" || { HOLD_RULE_REFUSAL_TEXT="hold_rule: initial state read failed for #$n"; return 75; }
     jq -e 'type == "object"' <<< "$HOLD_RULE_STATE" >/dev/null 2>&1 || { HOLD_RULE_REFUSAL_TEXT="hold_rule: initial state is unreadable for #$n"; return 75; }
-    if ! jq -e '.state != "on-hold" or .hold.holder == "scheduler-stop-loss"' <<< "$HOLD_RULE_STATE" >/dev/null; then
-      if ! jq -e '.hold | (.holder == "supervisor" and (.kind | IN("production-access", "guarded-recut-repeat", "manual", "recut-loop"))) or (.holder == "head" and .kind == "manual")' <<< "$HOLD_RULE_STATE" >/dev/null; then
-        HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is held by someone other than scheduler-stop-loss"
-        return 1
-      fi
+    if ! jq -e --arg action "$action" '
+      .state != "on-hold"
+      or (.hold.holder == "scheduler-stop-loss" and ($action != "recut" or .hold.kind == "stop-loss"))
+      or (.hold.holder == "supervisor" and
+        (if $action == "recut" then (.hold.kind | IN("guarded-recut-repeat", "recut-loop"))
+         else (.hold.kind | IN("production-access", "guarded-recut-repeat", "manual", "recut-loop")) end))
+      or ($action != "recut" and .hold.holder == "head" and .hold.kind == "manual")
+    ' <<< "$HOLD_RULE_STATE" >/dev/null; then
+      HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is held by someone other than scheduler-stop-loss"
+      return 1
+    fi
+    if jq -e '.state == "on-hold" and .hold.holder != "scheduler-stop-loss"' <<< "$HOLD_RULE_STATE" >/dev/null; then
       HOLD_RULE_ALLOW_RELEASE=1
     else
       HOLD_RULE_ALLOW_RELEASE=0
@@ -80,8 +87,8 @@ hold_rule_decide() {
   if [[ "$action" == ready ]]; then
     state_name="$(jq -r '.state // "untracked"' <<< "$HOLD_RULE_STATE")"
     case "$state_name" in
-      tracker|needs-advisor|needs-triage) ;;
-      *) HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor or needs-triage"; return 1 ;;
+      tracker|needs-advisor|needs-info|needs-triage) ;;
+      *) HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor, needs-info or needs-triage"; return 1 ;;
     esac
     issue_state="$(issue_rest_state "$n" "$REPO")" || { HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n state is unreadable; --ready refused"; return 75; }
     [[ "$issue_state" == OPEN ]] || { HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is closed; --ready needs an open issue"; return 1; }
@@ -105,7 +112,7 @@ hold_rule_apply() {
   if [[ "$allow_release" == 1 ]]; then
     release_patch=".hold_release_rulings = ((.hold_release_rulings // []) + [$(jq -c --argjson c "$comment_id" '{holder:.hold.holder,kind:.hold.kind,reason:.hold.release_condition,comment_id:$c,released_at:(now|todate)}' <<< "$state")])" || { echo "hold_rule: could not prepare the hold-release record for #$n" >&2; return 1; }
   fi
-  if [[ ( "$action" == recut || "$allow_release" == 1 ) && -n "$state" ]] && jq -e '.state == "on-hold"' <<< "$state" >/dev/null; then
+  if [[ "$allow_release" == 1 && -n "$state" ]] && jq -e '.state == "on-hold"' <<< "$state" >/dev/null; then
     state_requeue "$n" release-hold hold-requeue "$release_patch" "$(jq -c .hold <<< "$state")" || { echo "hold_rule: pre-ruling hold release failed for #$n; --$action was not run" >&2; return 1; }
     state=""
   fi

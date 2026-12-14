@@ -11,9 +11,11 @@ const macosJobBody = (job) => {
   return match?.[1];
 };
 
-function select(count) {
+function select(count, maxShards) {
   const input = Array.from({ length: count }, (_, i) => `engine/suite-${i}.test.sh`);
-  const output = execFileSync(process.execPath, [selector], { input: input.join('\n'), encoding: 'utf8' }).trim().split('\n');
+  const args = [selector];
+  if (maxShards !== undefined) args.push('--max-shards', String(maxShards));
+  const output = execFileSync(process.execPath, args, { input: input.join('\n'), encoding: 'utf8' }).trim().split('\n');
   return { input, suites: JSON.parse(output[0]), count: Number(output[1]), shards: JSON.parse(output[2]) };
 }
 
@@ -26,6 +28,22 @@ test('PR selections retain every suite and start at most two suite jobs', () => 
     assert.equal(result.count, expectedShards);
     assert.deepEqual(result.shards, Array.from({ length: expectedShards }, (_, i) => i));
   }
+});
+
+test('batch selections scale to eight shards at twelve suites per shard', () => {
+  for (const [size, expectedShards] of [[0, 1], [1, 1], [12, 1], [13, 2], [24, 2], [25, 3], [96, 8], [200, 8]]) {
+    const result = select(size, 8);
+    assert.deepEqual(result.suites, result.input);
+    assert.equal(result.count, expectedShards);
+    assert.deepEqual(result.shards, Array.from({ length: expectedShards }, (_, i) => i));
+  }
+});
+
+test('batch pull requests pass the eight-shard cap to the selector', () => {
+  const script = workflow.match(/      - id: select\n[\s\S]*?        run: \|\n([\s\S]*?)(?=\n      - if: always\(\))/)?.[1];
+  assert.match(script, /max_shards=2\n\s+if \[\[ "\$EVENT_NAME" == pull_request && "\$HEAD_REF" == batch\/\* \]\]; then max_shards=8; fi/);
+  assert.match(script, /node engine\/pr-suite-selection\.mjs --max-shards "\$max_shards" <<< "\$suite_list"/);
+  assert.match(script, /node "\$RUNNER_TEMP\/pr-suite-selection\.mjs" --max-shards "\$max_shards" <<< "\$suite_list"/);
 });
 
 test('main pushes select from the last verified head and run all shards when selection inputs change', () => {
@@ -204,8 +222,9 @@ test('heavy Linux jobs follow vars.ZF_LINUX_RUNNER, fork PRs always stay on the 
   assert.equal(evaluate(jobs[3][0], push, set, 'macos-15-intel'), 'macos-15-intel');
 });
 
-test('only pull_request selections skip tests that merely mention a changed file name', () => {
-  assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request \]\]; then focus_direct=1; fi/);
+test('only non-batch pull_request selections skip tests that merely mention a changed file name', () => {
+  assert.match(workflow, /HEAD_REF: \$\{\{ github\.head_ref \}\}/);
+  assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request && "\$HEAD_REF" != batch\/\* \]\]; then focus_direct=1; fi/);
   assert.match(workflow, /ZF_FOCUS_DIRECT="\$focus_direct" node engine\/focused-test-paths\.mjs --range/);
   assert.match(workflow, /focus_direct=0\n/);
 });

@@ -424,7 +424,11 @@ hold_sweep_expiry_marker() {
   pending="$(jq -r '.hold_sweep_refusal.pending_comment // empty' <<< "$state_json")"
   if [ "$pending" = "$body" ] && [ "$(jq -r '.hold_sweep_refusal.updated_at // empty' <<< "$state_json")" = "$(jq -r '.updatedAt // empty' <<< "$issue_json")" ]; then :; else
     comments="$(hold_sweep_comments "$n" "$issue_json")" || { echo "hold_sweep: could not inspect #$n; leaving hold untouched" >&2; return 3; }
-    hold_comment_has_marker "$comments" "$marker" && return 0 || :
+    if hold_comment_has_marker "$comments" "$marker"; then
+      if [[ "$body" != *'Reply to the existing needs-info question'* ]] || hold_comment_has_marker_text "$comments" "$marker" 'Reply to the existing needs-info question'; then
+        return 0
+      fi
+    fi
   fi
   gh_tick_attempt_timeout_sec >/dev/null || { hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" expiry-comment-pending "$body"; return 2; }
   [ -z "$pending" ] || state_merge "$n" 'del(.hold_sweep_refusal)' || return 1
@@ -528,7 +532,15 @@ hold_sweep() {
         failure=1
         continue
       fi
-      if ! issue_transition "$n" "$stage" hold-release; then
+      if [ "$stage" = needs-info ]; then
+        if ! issue_needs_info_transition "$n" hold-release \
+          "The hold was released while this issue still awaited information: $release_condition" \
+          'Reply to the existing needs-info question; the pipeline will resume after it reads your reply.' . "$issue_json" "$hold_json"; then
+          echo "hold_sweep: could not reconcile released hold for #$n" >&2
+          failure=1
+          continue
+        fi
+      elif ! issue_transition "$n" "$stage" hold-release; then
         echo "hold_sweep: could not reconcile released hold for #$n" >&2
         failure=1
         continue
@@ -615,10 +627,17 @@ hold_sweep() {
       hold_created_at="$(jq -r '.created_at // .expires_at' <<< "$hold_json")"
       marker="$(hold_marker dead-owner "issue=$n owner=$dead_owner hold=$hold_created_at")"
       comments_json="$(hold_sweep_comments "$n" "$issue_json")" || { failure=1; continue; }
-      if ! hold_comment_has_marker "$comments_json" "$marker"; then
+      if [ "$stage" = needs-info ]; then
+        body="$BOT_DISCLAIMER
+Hold released because hand agent $dead_owner is inactive: no active systemd unit or report newer than 3 hours. Resuming at stage $stage.
+Reply to the existing needs-info question; the pipeline will resume after it reads your reply.
+$marker"
+      else
         body="$BOT_DISCLAIMER
 Hold released because hand agent $dead_owner is inactive: no active systemd unit or report newer than 3 hours. Resuming at stage $stage.
 $marker"
+      fi
+      if ! hold_comment_has_marker "$comments_json" "$marker" || { [ "$stage" = needs-info ] && ! hold_comment_has_marker_text "$comments_json" "$marker" 'Reply to the existing needs-info question'; }; then
         if ! guarded_issue_comment "$n" "$body"; then
           echo "hold_sweep: could not record dead owner $dead_owner for #$n; leaving hold untouched" >&2
           failure=1
@@ -630,7 +649,13 @@ $marker"
         scheduler_requeue_issue "$n" "hold owner $dead_owner is inactive" "$issue_json" "" "hold-$hold_created_at" "" . "" "$hold_json" || failure=1
         continue
       fi
-      if ! issue_transition "$n" "$stage" hold-dead-owner "$handoff_patch" 0 "" "" 0 "$hold_json"; then
+      if [ "$stage" = needs-info ]; then
+        if ! _issue_needs_info_transition_after_comment "$n" hold-dead-owner "$handoff_patch" "" "$hold_json" on-hold; then
+          echo "hold_sweep: could not release dead-owner hold for #$n" >&2
+          failure=1
+          continue
+        fi
+      elif ! issue_transition "$n" "$stage" hold-dead-owner "$handoff_patch" 0 "" "" 0 "$hold_json"; then
         echo "hold_sweep: could not release dead-owner hold for #$n" >&2
         failure=1
         continue
@@ -712,9 +737,16 @@ $marker"
       stage="$(hold_stage_before "$state_json" "$issue_json")" || { failure=1; continue; }
     fi
     marker="$(hold_marker expired "issue=$n expires=$expires_at")"
-    body="$BOT_DISCLAIMER
+    if [ "$stage" = needs-info ]; then
+      body="$BOT_DISCLAIMER
+Hold expired. Holder: $holder. Release condition was not met: $release_condition. Resuming at stage $stage.
+Reply to the existing needs-info question; the pipeline will resume after it reads your reply.
+$marker"
+    else
+      body="$BOT_DISCLAIMER
 Hold expired. Holder: $holder. Release condition was not met: $release_condition. Resuming at stage $stage.
 $marker"
+    fi
     comment_status=0
     hold_sweep_expiry_marker "$n" "$issue_json" "$state_json" "$now_epoch" "$marker" "$body" || comment_status=$?
     case "$comment_status" in 0) ;; 2) failure=1; break ;; 3) failure=1; continue ;; *) failure=1; continue ;; esac
@@ -725,7 +757,14 @@ $marker"
       scheduler_requeue_issue "$n" "hold expired; $release_condition" "$issue_json" "" "hold-$hold_created_at" "" "$handoff_patch" "" "$hold_json" || failure=1
       continue
     fi
-    if ! issue_transition "$n" "$stage" hold-expired "$handoff_patch" 0 "" "" 0 "$hold_json"; then
+    if [ "$stage" = needs-info ]; then
+      if ! _issue_needs_info_transition_after_comment "$n" hold-expired "$handoff_patch" "" "$hold_json" on-hold; then
+        echo "hold_sweep: could not release expired hold for #$n" >&2
+        hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" release-failed
+        failure=1
+        continue
+      fi
+    elif ! issue_transition "$n" "$stage" hold-expired "$handoff_patch" 0 "" "" 0 "$hold_json"; then
       echo "hold_sweep: could not release expired hold for #$n" >&2
       hold_sweep_refusal_remember "$n" "$issue_json" "$now_epoch" release-failed
       failure=1

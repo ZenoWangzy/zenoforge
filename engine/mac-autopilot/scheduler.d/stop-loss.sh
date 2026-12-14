@@ -133,6 +133,68 @@ stop_loss_same_failure() { # unit-json → repeated check label or conflict/test
     | if $front | red then $reds[-1][2] else $front.stage end' <<<"$1" 2>/dev/null
 }
 
+stop_loss_self_check_environment_class() {
+  local red reason result class
+  red="$(jqf -c '[(.history // [])[] | select(.stage == "self-check-red" or .stage == "self-check-pass")] | last // empty' <<<"$1")" || return 1
+  [[ -n "$red" ]] || return 1
+  [[ "$(jqf -r '.stage' <<<"$red")" == self-check-red ]] || return 1
+  reason="$(jqf -r '.reason // empty' <<<"$red")" || return 1
+  class="$(self_check_environment_class "$reason" 2>/dev/null || true)"
+  [[ -z "$class" ]] || { printf '%s\n' "$class"; return 0; }
+  result="$(jqf -r '.result // empty' <<<"$red")" || return 1
+  [[ "$result" == "$SUP"/self-check-*.log && -r "$result" ]] || return 1
+  class="$(self_check_failure_class "$result")" || return 1
+  class="$(self_check_environment_class "$class")" || return 1
+  printf '%s\n' "$class"
+}
+
+stop_loss_environment_fix_named() {
+  local failure="$1" guidance action subject
+  guidance="$(tr '[:upper:]' '[:lower:]' <<<"$2")"
+  action='(fix|repair|install|reinstall|upgrade|replace|configure|restore|provide|create|recreate|provision|add|generate|write|attach|start|serve|supply|enable|unblock|set up|make .{0,20} available)'
+  case "$failure" in
+    "target missing") subject='target' ;;
+    "browser unavailable") subject='(browser|playwright|chromium|chrome)' ;;
+    "proof environment unavailable") subject='(proof|environment|browser|runner)' ;;
+    "implementation report unavailable") subject='(implementation report|report)' ;;
+    *) return 1 ;;
+  esac
+  [[ "$guidance" =~ $subject && "$guidance" =~ $action ]]
+}
+
+stop_loss_environment_hold() {
+  local id="$1" from="$2" unit="$3" class="$4" pr head failed_sha condition
+  [[ "$from" != supervisor-review && "$from" != parked ]] || from=repair-pending
+  pr="$(jqf -r '.pr // empty' <<<"$unit")"
+  failed_sha="$(jqf -r '.self_check_sha // empty' <<<"$unit")"
+  if [[ "$failed_sha" =~ $SHA_RE ]]; then head="$failed_sha"
+  elif [[ "$pr" =~ ^[0-9]+$ ]]; then head="$(tick_pr_head "$pr" 2>/dev/null || true)"; fi
+  condition="self-check environment failure: $class"
+  set_unit "$id" ".stage=\"parked\" | .parked_reason=$(js "$condition") | .unpark_condition=$(js "$condition") | .parked_from_stage=$(js "$from") | .stop_loss_park_head=$(js "$head") | .note=$(js "$condition") | del(.stop_loss_park_epoch,.stop_loss_park_main,.stop_loss_timed_requeue,.parked_main_red_sha,.stop_loss_wait)" \
+    && say "stop-loss environment park unit=$id class=$class head=${head:-unavailable}"
+}
+
+stop_loss_environment_condition_changed() {
+  local unit="$1" class="$2" pr head failed_sha
+  pr="$(jqf -r '.pr // empty' <<<"$unit")" || return 1
+  failed_sha="$(jqf -r '.self_check_sha // empty' <<<"$unit")" || return 1
+  if [[ "$pr" =~ ^[0-9]+$ && "$failed_sha" =~ $SHA_RE ]]; then
+    head="$(tick_pr_head "$pr" 2>/dev/null || true)"
+    [[ ! "$head" =~ $SHA_RE || "$head" == "$failed_sha" ]] || return 0
+  fi
+  [[ "$class" == "implementation report unavailable" ]] || return 1
+  stop_loss_environment_report_restored "$unit"
+}
+
+stop_loss_environment_report_restored() {
+  local unit="$1" report_name report_path old_report_hash new_report_hash
+  report_name="$(jqf -r '.implementation_report // .report // empty' <<<"$unit")" || return 1
+  report_path="$report_name"; [[ -z "$report_path" || "$report_path" == /* ]] || report_path="$SUP/$report_path"
+  old_report_hash="$(jqf -r '.self_check_report_hash // empty' <<<"$unit")" || return 1
+  new_report_hash="$(self_check_report_fingerprint "$unit")" || return 1
+  [[ -n "$report_path" && -s "$report_path" && "$new_report_hash" =~ ^[a-f0-9]{64}$ && "$new_report_hash" != "$old_report_hash" ]]
+}
+
 # A fresh signal (a first-time red check, a merge conflict, a review request-changes) at the round budget: row 90 saw the arbiter requeue 30 of 31
 # of them and 16 of 22 delivered, so the scheduler requeues without a model run, at most twice since the last real ruling (a repeat of the first
 # signal is stop_loss_same_failure, the other route). While the fresh requeues' own delivery rate sits under 50% over the last 6 decided outcomes
@@ -167,7 +229,12 @@ stop_loss_main_red_sha() { # check-label (ci-* result: names joined by ", ")
 # Both exits of a same-failure stop-loss land here. The wait (check red on main) reuses the main-red park fields; the park (unit's own failure)
 # reads exactly "stop-loss same failure: <check>". Each records the PR head so stop_loss_unpark_sweep can requeue when it changes.
 stop_loss_same_failure_hold() { # id from-stage label [main-red-sha]
-  local id="$1" from="$2" label="$3" red_sha="${4:-}" pr head="" set
+  local id="$1" from="$2" label="$3" red_sha="${4:-}" pr head="" set unit environment_class
+  unit="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 1
+  if environment_class="$(stop_loss_self_check_environment_class "$unit")"; then
+    stop_loss_environment_hold "$id" "$from" "$unit" "$environment_class"
+    return $?
+  fi
   pr="$(unit_field "$id" '.pr // empty')"
   [[ ! "$pr" =~ ^[0-9]+$ ]] || head="$(tick_pr_head "$pr" 2>/dev/null || true)"
   if [[ -n "$red_sha" ]]; then
@@ -188,7 +255,7 @@ stop_loss_pr_heads_collect() {
   for pr in "$@"; do pr_heads[$pr]="$(tick_pr_head "$pr" 2>/dev/null || true)"; done
 }
 stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed or the main red the unit waited on turned green
-  local id from head red_sha pr park_epoch park_main cur resolved why timed parked_prs
+  local id from head red_sha pr park_epoch park_main cur resolved why timed parked_prs unit environment_class
   local -A pr_heads=()
   parked_prs="$(jqf -r '.units[] | select(.stage == "parked" and .stop_loss_park_head != null and ((.pr // "") | tostring | test("^[0-9]+$"))) | .pr' "$UNITS" | sort -u | tr '\n' ' ')"
   if [[ -n "$parked_prs" ]]; then slow_call_yield stop_loss_unpark_sweep stop_loss_pr_heads_collect $parked_prs || return 1; fi
@@ -211,14 +278,20 @@ stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed 
       cur="${pr_heads[$pr]:-}"
       [[ ! "$cur" =~ $SHA_RE || "$cur" == "$head" ]] || why="PR head changed to ${cur:0:9}"
     fi
-    if [[ -z "$why" && "$red_sha" =~ $SHA_RE ]]; then
+    unit="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 1
+    environment_class="$(stop_loss_self_check_environment_class "$unit" 2>/dev/null || true)"
+    if [[ -z "$why" && "$environment_class" == "implementation report unavailable" ]] \
+      && stop_loss_environment_report_restored "$unit"; then
+      why="implementation report restored"
+    fi
+    if [[ -z "$why" && -z "$environment_class" && "$red_sha" =~ $SHA_RE ]]; then
       resolved="$(jqf -r --arg red "$red_sha" 'first(.units[] | select(.main_red==true and .ci_sha==$red and .stage=="closed" and ((.resolved_main_sha // "") | test("^[0-9a-f]{40}$"))) | .resolved_main_sha) // empty' <(units_history_doc))"
       [[ ! "$resolved" =~ $SHA_RE ]] || why="main green at ${resolved:0:9}"
     fi
     # Backoff retry, once: parked past STOP_LOSS_PARK_RETRY_SECONDS (24 h) and main has advanced since the park. The branch is brought up to the new main
     # through ci_update_branch (the one server-side rebase path); a refused update still requeues, and the redispatched worker starts from the latest main.
     timed=""
-    if [[ -z "$why" && "$park_epoch" =~ ^[0-9]+$ && "$park_main" =~ $SHA_RE && "$MAIN_HEAD" =~ $SHA_RE && "$MAIN_HEAD" != "$park_main" ]] \
+    if [[ -z "$why" && -z "$environment_class" && "$park_epoch" =~ ^[0-9]+$ && "$park_main" =~ $SHA_RE && "$MAIN_HEAD" =~ $SHA_RE && "$MAIN_HEAD" != "$park_main" ]] \
       && (( ${NOW_EPOCH:-$(date +%s)} - park_epoch >= ${STOP_LOSS_PARK_RETRY_SECONDS:-86400} )); then
       cur="${pr_heads[$pr]:-}"
       if [[ "$cur" =~ $SHA_RE ]] && ci_update_branch "$pr" "$cur"; then why="parked over 24 h and main advanced to ${MAIN_HEAD:0:9}: branch updated onto it"
@@ -407,7 +480,7 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   rounds="$(repair_rounds_since_ruling "$2")"
   [[ "$rounds" =~ ^[0-9]+$ ]] && (( rounds >= 2 )) || return 0
   starts="$(effective_write_starts_since_ruling "$2" '["supervisor-arbiter","supervisor-arbiter-round","supervisor-requeue","supervisor-approve","advisor-ruling","review-approve"]')" || return 1
-  hard_attempts="$(jqf -r --argjson starts "$starts" '[ $starts[] | select(.work_type == "repair" and .hard_escalation == true) ] | length')"
+  hard_attempts="$(jqf -nr --argjson starts "$starts" '[ $starts[] | select(.work_type == "repair" and .hard_escalation == true) ] | length')"
   if [[ "$(jqf -r '.hard_escalated // false' <<<"$2")" != true || "$hard_attempts" == 0 ]]; then
     if ! jqf -e 'any((.history // [])[]?; .stage | IN("advisor-ruling","supervisor-arbiter","supervisor-arbiter-round"))' <<<"$2" >/dev/null; then
       to_supervisor "$1" "repair cap: two failed repair rounds without a plan; give concrete execution steps before the hard tier" \
@@ -493,7 +566,7 @@ dispatch_issue_snapshot() {
     && declare -F scheduler_scope_lib >/dev/null 2>&1; then
     DISPATCH_TEAMMATE_CLAIMS="$(
       scheduler_scope_lib teammate-claims || exit 1
-      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${SCHEDULER_LIB_REPO:-${GH_REPO:-${ZF_REPO:-}}}}"
     )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
   fi
   LIVE_WORKER_CACHE_UNTIL=0

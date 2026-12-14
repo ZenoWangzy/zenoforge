@@ -6,7 +6,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
-PHASE = re.compile(r"(?P<name>[A-Za-z0-9_-]+):[0-9]+s/[0-9]+gh/cpu=(?P<cpu>[0-9]+\.[0-9]{3})s")
+PHASE = re.compile(
+    r"(?P<name>[A-Za-z0-9_-]+):[0-9]+s/[0-9]+gh/cpu=(?P<cpu>[0-9]+\.[0-9]{3})s"
+    r"(?:/cg=(?:[0-9]+\.[0-9]{3}s|unknown))?"
+)
 
 
 def scheduler_stat():

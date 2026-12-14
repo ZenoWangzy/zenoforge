@@ -126,9 +126,8 @@ intake_attempt_cap() { # → CONCLUDE_RUN_ATTEMPT_CAP read from lib.sh; empty wh
 intake_ruling_episodes() { # issue...
   local n at cap
   cap="$(intake_attempt_cap)"; [[ "$cap" =~ ^[0-9]+$ ]] || return 0
-  # A tracker-parent ruling from hold.sh --rule --ready is equivalent to needs-advisor or needs-triage.
   for n; do
-    at="$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$n.json" -r --argjson cap "$cap" 'select(.state == "ready-for-agent" and (.state_changed_from | IN("needs-advisor", "needs-triage", "tracker"))
+    at="$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$n.json" -r --argjson cap "$cap" 'select(.state == "ready-for-agent" and (.state_changed_from | IN("needs-advisor", "needs-info", "needs-triage", "tracker"))
       and .hold == null and (.attempts // 0) < $cap and .external_deliverable.required != true) | .state_changed_at // empty' 2>/dev/null)" || continue
     [[ -z "$at" ]] || intake_reopen_episode "$n" "$at" ruling
   done
@@ -199,7 +198,7 @@ intake_issue_ruling_after_merge() {
   [[ -n "$state" ]] || return 2
   jqf -e '.state == "ready-for-agent" and .hold == null' <<<"$state" >/dev/null 2>&1 || return 2
   jqf -e --arg merged_at "$merged_at" '
-    ((.state_changed_from // "") | IN("needs-advisor", "needs-triage", "tracker"))
+    ((.state_changed_from // "") | IN("needs-advisor", "needs-info", "needs-triage", "tracker"))
     and (.state_changed_at // "") > $merged_at' <<<"$state" >/dev/null 2>&1
 }
 intake_close_merged_refs_pending_units() {
@@ -258,7 +257,7 @@ intake_closed_unit_rows() { # issue...
            and ((.history // [])[-1].at // "") <= .closed_units_restored_at)),
          merged: any($us[]; .stage == "merged" or any((.history // [])[]; .stage == "merged")),
          skip: (($row.episode != "" and any($us[]; (.hold_handoff_episode // "") != $row.episode))
-           or (($row.from | IN("needs-advisor", "needs-triage")) and $row.at > $at))}' <(units_history_doc))" || continue
+           or (($row.from | IN("needs-advisor", "needs-info", "needs-triage")) and $row.at > $at))}' <(units_history_doc))" || continue
     jqf -e '.terminal' <<<"$units" >/dev/null || continue
     refs_status=0
     refs_pr="$(intake_merged_refs_pr_for_issue "$n")" || refs_status=$?

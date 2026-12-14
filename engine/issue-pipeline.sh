@@ -38,6 +38,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"; gh_tick_cache_begin || exit 1
 source "$SCRIPT_DIR/lib.d/triage-filter.sh"
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
+source "$SCRIPT_DIR/issue-pipeline-advisor.sh"
 source "$SCRIPT_DIR/lib.d/roadmap-completion.sh"
 source "$SCRIPT_DIR/lib.d/hold-comment-review.sh"
 source "$SCRIPT_DIR/hand-completion-refill.sh"
@@ -786,80 +787,6 @@ pipeline_batch_launch() { # <batch kind> <issue IDs> <command...>
 # A fresh batch receives this tick's filtered issue snapshot; a poll-only
 # batch keeps its persisted member list. Unit name still shares the advisor
 # capacity ledger.
-dispatch_advisor_batch() {
-  local script="" poll_only="${1:-0}" canary_scopes="${2:-}" n budget_result budget_state budget_calls budget_tokens claim_owner claim_unit claim_status; local -a issue_ids=()
-  if ! script="$(zf_advisor_batch_runner)"; then
-    echo "issue-pipeline: advisor batch runner is invalid in advisor.json -- not dispatching" >&2
-    record_env_fault "env:invalid-advisor-batch-runner" advisor-batch batch "advisor.json batchRunner must name an executable repository-relative script"
-    return 0
-  fi
-  if [ "$poll_only" != "1" ]; then
-    for n in $NEEDS_ADVISOR_IDS; do
-      if pipeline_advisor_issue_skip_inflight "$n"; then
-        continue
-      fi
-      if hand_agent_issue_is_live_owned "$n"; then
-        record_hand_owned_decision advisor "$n"
-      else
-        budget_result="$(issue_spend_budget_status "$n")" || { echo "issue-pipeline: #$n spend-budget status failed; not dispatching it this tick" >&2; continue; }
-        IFS=$'\t' read -r budget_state budget_calls budget_tokens <<< "$budget_result"
-        if [ "$budget_state" = over ]; then
-          # shortcut: a failed route skips only this ticket and retries next tick, no backoff, upgrade if route failures flood the journal.
-          route_issue_spend_budget "$n" "$budget_calls" "$budget_tokens" || echo "issue-pipeline: #$n spend-budget route failed; not dispatching it this tick" >&2
-        elif [ "$budget_state" = clear ]; then
-          ensure_issue_roadmap_parent_for_dispatch "$n" needs-advisor || continue
-          issue_ids+=("$n")
-        else
-          echo "issue-pipeline: #$n spend ledger unreadable; holding advisor dispatch" >&2
-        fi
-      fi
-    done
-    [ "${#issue_ids[@]}" -gt 0 ] || return 0
-  fi
-  # stage_unit_active: the finished job's wake may have started the wrapper since this tick read the unit.
-  { agent_memory_floor_allows advisor && ! stage_unit_active advisor batch; } || return 0
-  if [ ! -x "$script" ]; then
-    echo "issue-pipeline: batch advisor leg cannot execute ($script) -- not dispatching" >&2
-    record_env_fault "env:leg-not-executable:advisor-batch" advisor-batch batch "$script is not executable (git mode bit)"
-    return 0
-  fi
-  if [ "${#issue_ids[@]}" -gt 0 ]; then
-    claim_unit="${UNIT_PREFIX_TRANSIENT}-advisor-batch"
-    claim_owner="$(coord_new_owner)"
-    if pipeline_batch_claim_acquire "$claim_owner" advisor-batch "$claim_unit" issue_ids; then
-      if [ "${#issue_ids[@]}" -eq 0 ]; then
-        echo "issue-pipeline: advisor batch has no members left after live-worker drops; nothing dispatched this tick" >&2
-        return 0
-      fi
-    else
-      claim_status=$?
-      echo "issue-pipeline: advisor batch claim unavailable status=$claim_status; leaving issues queued" >&2
-      return 75
-    fi
-  fi
-  if ZF_COORD_SCOPE="ticket:issue-${issue_ids[0]:-}" ZF_COORD_OWNER="${claim_owner:-}" pipeline_batch_launch advisor "${issue_ids[*]}" guarded_write systemd-run --user --unit ${UNIT_PREFIX_TRANSIENT}-advisor-batch --collect --slice="${ZF_BATCH_SLICE:-zf-batch.slice}" \
-    "${ZF_ADVISOR_BATCH_UNIT_ENV[@]}" -E "ZF_ENGINE_DIR=$ZF_ENGINE_DIR" -E "ZF_REPO_DIR=$ZF_REPO_DIR" -E "ZF_CONFIG_ROOT=$ZF_CONFIG_ROOT" -E "ZF_QUARANTINE_CANARY_SCOPES=$canary_scopes" \
-    -p "RuntimeMaxSec=$ADVISOR_RUNTIME_MAX_SEC" \
-    "$script" $([ "$poll_only" = 1 ] && echo --poll-only) --scheduled "${issue_ids[@]}"; then
-    if [ "${#issue_ids[@]}" -gt 0 ]; then
-      pipeline_batch_claim_keep "$claim_owner" "$claim_unit" "${issue_ids[@]}" || return $?
-    fi
-    return 0
-  else
-    local launch_status=$?
-    if [ "${#issue_ids[@]}" -gt 0 ]; then
-      pipeline_batch_claim_drop "$claim_owner" "${issue_ids[@]}"
-    fi
-    if [ "$launch_status" -eq 75 ]; then
-      echo "issue-pipeline: advisor batch admission deferred; selected jobs remain pending" >&2
-      return 0
-    fi
-    echo "issue-pipeline: systemd-run dispatch failed for ${UNIT_PREFIX_TRANSIENT}-advisor-batch" >&2
-    record_env_fault "env:systemd-run-dispatch-failed:advisor-batch" advisor-batch batch "systemd-run --user --unit ${UNIT_PREFIX_TRANSIENT}-advisor-batch failed; see stderr above"
-    return 1
-  fi
-}
-
 # One transient unit carries the selected issue IDs; the batch wrapper owns
 # one Codex call and isolates result application per issue.
 dispatch_triage_batch() {
@@ -1801,17 +1728,6 @@ pipeline_system_external_pr_check_state() {
   ' <<< "$current_pr"
 }
 
-pipeline_system_external_pr_to_product() {
-  local n="$1" issue_json="$2" pr_number="$3"
-  echo "issue-pipeline: external PR #$pr_number for #$n changes product paths; returning issue to product lane" >&2
-  pipeline_system_return_to_product "$n" || return 2
-  if jq -e 'any(.labels[]?; .name == "on-hold")' <<< "$issue_json" >/dev/null 2>&1; then
-    state_requeue "$n" release-hold product-path || return 2
-  else
-    state_requeue "$n" "" product-path || return 2
-  fi
-}
-
 pipeline_system_hand_external_pr_conclusion() {
   local n="$1" report="$2" issue_json="$3" default_branch pr_number pr_json pr_state paths_json checks_state merge_sha head_sha merge_status=0
   local -a pr_refs=()
@@ -1843,11 +1759,13 @@ pipeline_system_hand_external_pr_conclusion() {
     return 2
   fi
   paths_json="$(jq -c '[.files[].path]' <<< "$pr_json")" || return 2
+  pr_state="$(jq -r '.state' <<< "$pr_json")"
+  head_sha="$(jq -r '.headRefOid' <<< "$pr_json")"
+  pipeline_system_hand_external_pr_budget_admission "$pr_number" "$head_sha" "$INFRA" "$pr_state" "$paths_json" || return $?
   if ! pipeline_system_factory_infra_paths_valid "$paths_json"; then
     pipeline_system_external_pr_to_product "$n" "$issue_json" "$pr_number" || return 2
     return 0
   fi
-  head_sha="$(jq -r '.headRefOid' <<< "$pr_json")"
   checks_state="$(pipeline_system_external_pr_check_state "$pr_json")" || return 2
   case "$checks_state" in
     green) ;;
@@ -1855,7 +1773,6 @@ pipeline_system_hand_external_pr_conclusion() {
     red) echo "issue-pipeline: external factory PR #$pr_number for #$n has red checks; dispatching hand repair" >&2; return 3 ;;
     *) echo "issue-pipeline: external factory PR #$pr_number for #$n checks unreadable; leaving it open" >&2; return 2 ;;
   esac
-  pr_state="$(jq -r '.state' <<< "$pr_json")"
   if [[ "$pr_state" == OPEN ]]; then
     if ! jq -e '.mergeable == "MERGEABLE" and .mergeStateStatus == "CLEAN"' <<< "$pr_json" >/dev/null 2>&1; then
       echo "issue-pipeline: external factory PR #$pr_number for #$n is not cleanly mergeable; dispatching hand repair" >&2
@@ -2361,11 +2278,9 @@ TRIAGE_SELECT_RESERVE="${ZF_TRIAGE_SELECT_RESERVE_SECONDS:-20}"
 NEEDS_TRIAGE_JSON='[]'
 NEEDS_TRIAGE_FILTERED_JSON='[]'
 READY_MEASURE_JSON='[]'
-# Dispatch comes first (2026-11-05: admit and founder-test labelling spent the
-# slice and the 120s kill landed before any batch). The snapshot below reads
-# only labels already on the issues; unlabeled-issue admission and founder-test
-# labelling run after dispatch, so their results are picked up next tick.
-if ! NEEDS_TRIAGE_JSON="$(teammate_claim_filter_live "$(issue_rest_list "$REPO" open needs-triage 1000)" "$REPO")"; then
+# Dispatch first: admission and founder-test labelling spent the 120s slice
+# before any batch; their labels are read next tick.
+if ! NEEDS_TRIAGE_JSON="$(teammate_claim_filter_needs_triage "$(issue_rest_list "$REPO" open needs-triage 1000)" "$REPO")"; then
   TRIAGE_CANDIDATE_QUERY_FAILED=1
   echo "issue-pipeline: needs-triage candidate snapshot failed; skipping triage dispatch this tick" >&2
 elif ! NEEDS_TRIAGE_FILTERED_JSON="$(coord_place_filter_issues_json "$(triage_filter_issues_json "$NEEDS_TRIAGE_JSON")" triage)"; then

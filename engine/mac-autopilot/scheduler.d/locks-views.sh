@@ -469,10 +469,10 @@ rule_entry_apply() {
   local issue stage rc waiver="${6:-}" author="${7:-}" reason patch="" pr pr_state
   [[ "$2" != waiver || -n "$waiver" ]] || { echo "rule: waiver needs --size-waiver <max_lines>" >&2; return 64; }
   if [[ -n "$waiver" ]]; then # size waiver ($6 max_lines, $7 comment author): rides the requeue's single unit write, one size-waiver event before supervisor-requeue
-    [[ "$2" == requeue || "$2" == waiver ]] || { echo "rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit" >&2; return 64; }
+    [[ "$2" == requeue || "$2" == waiver ]] || { echo "rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit" >&2; return 64; }
     if [[ "$2" == waiver ]]; then # waiver alone: the unit keeps its stage and its work; only the size limit moves
       stage="$(unit_field "$1" .stage)"
-      [[ "$stage" == implement* || "$stage" == *-pending ]] || { echo "rule: --size-waiver alone needs an implement or *-pending unit; $1 is in $stage, use --requeue" >&2; return 1; }
+      [[ "$stage" == implement* || "$stage" == *-pending || "$stage" == blocked* ]] || { echo "rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $1 is in $stage, use --requeue" >&2; return 1; }
     fi
     size_waiver_range_check "$waiver" || return 1
     [[ -n "$author" ]] || { echo "rule: --size-waiver needs the ruling comment author" >&2; return 1; }
@@ -493,7 +493,7 @@ rule_entry_apply() {
       [[ "$issue" =~ ^[0-9]+$ ]] || { echo "rule: $1 has no issue to recut" >&2; return 1; }
       # The explicit recut ruling is the one the recut-loop hold asks for: its round count starts over before the route (row 451).
       ( source "$SCHEDULER_AGENT_LIB" && state_merge "$issue" '.recut_rounds = 0' ) || return 1
-      scheduler_route_to_recut "$issue" || return 1
+      scheduler_route_to_recut "$issue" ruling "$3" || return 1
       set_unit "$1" "$(hist supervisor-recut "supervisor ruling: $3") | .stage=\"closed\" | .note=$(js "supervisor ruling sent issue #$issue to recut: $3")" ;;
     close) # 2026-11-17 issue-4354: the ruling closes the unit only; the issue, its labels and an open PR stay as they are
       stage="$(unit_field "$1" .stage)"
@@ -527,7 +527,7 @@ rule_entry_decide() {
   RULE_ENTRY_REFUSAL_TEXT=""
   [[ "$action" =~ ^(requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver)$ && -n "$id" ]] || { RULE_ENTRY_REFUSAL_TEXT="usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]"; return 64; }
   [[ "$action" != waiver || -n "$waiver" ]] || { RULE_ENTRY_REFUSAL_TEXT="rule: waiver needs --size-waiver <max_lines>"; return 64; }
-  if [[ -n "$waiver" && "$action" != requeue && "$action" != waiver ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit"; return 64; fi
+  if [[ -n "$waiver" && "$action" != requeue && "$action" != waiver ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit"; return 64; fi
   if gh_rate_limit_active graphql >/dev/null 2>&1; then RULE_ENTRY_REFUSAL_TEXT="rule: GitHub GraphQL backoff is active"; return 75; fi
   snapshot="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0] // empty' "$UNITS" 2>/dev/null)" || { RULE_ENTRY_REFUSAL_TEXT="rule: could not read units for $id"; return 75; }
   if [[ -z "$snapshot" && ( -e "$UNITS_ARCHIVE" || -L "$UNITS_ARCHIVE" ) ]]; then
@@ -538,7 +538,7 @@ rule_entry_decide() {
   local RULE_ENTRY_UNIT_ID="$id" RULE_ENTRY_UNIT_SNAPSHOT="$snapshot"
   stage="$(unit_field "$id" .stage)" || { RULE_ENTRY_REFUSAL_TEXT="rule: could not read unit $id"; return 75; }
   if [[ -n "$waiver" ]]; then
-    if [[ "$action" == waiver && ! ( "$stage" == implement* || "$stage" == *-pending ) ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver alone needs an implement or *-pending unit; $id is in $stage, use --requeue"; return 1; fi
+    if [[ "$action" == waiver && ! ( "$stage" == implement* || "$stage" == *-pending || "$stage" == blocked* ) ]]; then RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $id is in $stage, use --requeue"; return 1; fi
     result="$(size_waiver_range_check "$waiver" 2>&1)" || { RULE_ENTRY_REFUSAL_TEXT="$result"; return 1; }
     [[ -n "$author" ]] || { RULE_ENTRY_REFUSAL_TEXT="rule: --size-waiver needs the ruling comment author"; return 1; }
   fi

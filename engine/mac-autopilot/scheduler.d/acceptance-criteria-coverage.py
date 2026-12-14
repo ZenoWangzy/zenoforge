@@ -1,5 +1,6 @@
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,8 @@ ANY_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 TABLE_SEPARATOR = re.compile(r"^:?-{3,}:?$")
 CITATION = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-][A-Za-z0-9_./-]*):([1-9][0-9]*)(?![0-9])")
+ABSOLUTE_CITATION = re.compile(r"(?<![A-Za-z0-9_.-])(/[A-Za-z0-9_./-]+):([1-9][0-9]*)(?![0-9])")
+AUTOPILOT_WORKTREE_PREFIX = re.compile(r"/autopilot-wt/wt-[^/]+/")
 NON_PRODUCTION_SUFFIXES = {".adoc", ".csv", ".json", ".lock", ".md", ".markdown", ".mdx", ".pdf", ".rst", ".snap", ".svg", ".txt", ".toml", ".xml", ".yaml", ".yml"}
 NON_PRODUCTION_PARTS = {"doc", "docs", "spec", "specs", "test", "tests", "__test__", "__tests__", "fixture", "fixtures"}
 TEST_NAME = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
@@ -40,11 +43,11 @@ def issue_body(task):
 def acceptance_criteria_lines(task):
     in_section = False
     fence = None
-    lines = issue_body(task).splitlines()
-    appendix = next((index for index in range(len(lines) - 1, -1, -1) if FULL_CRITERIA_HEADING.match(lines[index])), None)
+    lines = list(enumerate(issue_body(task).splitlines(), start=1))
+    appendix = next((index for index in range(len(lines) - 1, -1, -1) if FULL_CRITERIA_HEADING.match(lines[index][1])), None)
     if appendix is not None:
-        lines = ["## Acceptance criteria", *lines[appendix + 1 :]]
-    for line in lines:
+        lines = [(lines[appendix][0], "## Acceptance criteria"), *lines[appendix + 1 :]]
+    for line_number, line in lines:
         marker = FENCE.match(line)
         if marker:
             token = marker.group(1)
@@ -57,20 +60,20 @@ def acceptance_criteria_lines(task):
             continue
         if CRITERIA_HEADING.match(line) or BOLD_CRITERIA_HEADING.match(line):
             in_section = True
-            yield None
+            yield line_number, None
             continue
         if ANY_HEADING.match(line):
             in_section = False
-            yield None
+            yield line_number, None
             continue
         if in_section:
-            yield line
+            yield line_number, line
 
 
 def acceptance_criteria_entries(task):
     entries = []
     criterion = None
-    for line in acceptance_criteria_lines(task):
+    for line_number, line in acceptance_criteria_lines(task):
         if line is None:
             criterion = None
             continue
@@ -81,7 +84,13 @@ def acceptance_criteria_entries(task):
             continue
         match = JUDGE_LINE.match(line)
         if criterion is not None and match:
-            criterion["judges"].append(match.group(1))
+            value = match.group(1)
+            if value.startswith("`"):
+                if not re.fullmatch(r"`[^`]+`(?:\s*[;；]\s*`[^`]+`)*", value):
+                    raise ValueError(f"malformed Judge at line {line_number}: {line}")
+                criterion["judges"].extend(re.findall(r"`([^`]+)`", value))
+            else:
+                criterion["judges"].append(value)
     return entries
 
 
@@ -226,6 +235,28 @@ def candidate_line_count(repo, head, path):
     return len(result.stdout.splitlines())
 
 
+def normalize_callsite_paths(callsites, repo):
+    repo_root = os.path.abspath(repo)
+
+    def normalize_callsite_match(match):
+        absolute_path, line = match.groups()
+        worktree_prefix = AUTOPILOT_WORKTREE_PREFIX.search(absolute_path)
+        if worktree_prefix is not None:
+            path = absolute_path[worktree_prefix.end() :]
+        else:
+            try:
+                if os.path.commonpath((repo_root, absolute_path)) != repo_root:
+                    return match.group(0)
+                path = os.path.relpath(absolute_path, repo_root)
+            except ValueError:
+                return match.group(0)
+        if os.path.isabs(path) or ".." in PurePosixPath(path).parts:
+            return match.group(0)
+        return f"{path}:{line}"
+
+    return ABSOLUTE_CITATION.sub(normalize_callsite_match, callsites)
+
+
 def check(repo, base, head, report_path, task):
     criteria = acceptance_criteria(task)
     if not criteria:
@@ -252,7 +283,7 @@ def check(repo, base, head, report_path, task):
             failed = True
             continue
         for _, callsites in matches:
-            citations = CITATION.findall(callsites)
+            citations = CITATION.findall(normalize_callsite_paths(callsites, repo))
             if not citations:
                 print(f"acceptance-criteria coverage check failed: report row for criterion \"{criterion}\" has no production call site (file:line)")
                 failed = True
@@ -280,13 +311,17 @@ def check(repo, base, head, report_path, task):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2 and sys.argv[1] == "--criteria-markdown":
-        print(acceptance_criteria_markdown(sys.stdin.read()))
-        raise SystemExit(0)
-    if len(sys.argv) == 2 and sys.argv[1] == "--judge-commands":
-        print(json.dumps(acceptance_judge_commands(sys.stdin.read())))
-        raise SystemExit(0)
-    if len(sys.argv) != 5:
-        print("acceptance-criteria coverage check failed: expected repo, base, head, and report path")
+    try:
+        if len(sys.argv) == 2 and sys.argv[1] == "--criteria-markdown":
+            print(acceptance_criteria_markdown(sys.stdin.read()))
+            raise SystemExit(0)
+        if len(sys.argv) == 2 and sys.argv[1] == "--judge-commands":
+            print(json.dumps(acceptance_judge_commands(sys.stdin.read())))
+            raise SystemExit(0)
+        if len(sys.argv) != 5:
+            print("acceptance-criteria coverage check failed: expected repo, base, head, and report path")
+            raise SystemExit(1)
+        raise SystemExit(check(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read()))
+    except ValueError as error:
+        print(f"acceptance-criteria coverage check failed: {error}", file=sys.stderr)
         raise SystemExit(1)
-    raise SystemExit(check(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read()))

@@ -1,5 +1,8 @@
 {
   "engine/mac-autopilot/scheduler.d/cpu-profile.sh": ["engine/mac-autopilot/scheduler-cpu.test.sh"],
+  "engine/mac-autopilot/scheduler.sh": ["engine/mac-autopilot/scheduler-cpu.test.sh"],
+  "engine/mac-autopilot/scheduler.d/tick-guard.sh": ["engine/mac-autopilot/scheduler-tick-overlap.test.sh"],
+  "engine/mac-autopilot/scheduler.d/tick-guard.py": ["engine/mac-autopilot/scheduler-tick-overlap.test.sh"],
   "engine/mac-autopilot/scheduler_cpu_health.py": ["engine/mac-autopilot/scheduler-cpu.test.sh", "engine/mac-autopilot/node_health.test.sh"],
   "engine/mac-autopilot/scheduler.d/health-release.sh": ["engine/mac-autopilot/scheduler-cpu.test.sh"],
   "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler-cpu.test.sh"],

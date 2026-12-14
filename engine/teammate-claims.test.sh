@@ -5,12 +5,16 @@ engine_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 jqf() { jq "$@"; }
 HAND_PRIORITY_STATE="$test_env_root/hand-priority.json"
 printf '%s\n' '{"teammate_pr_authors":["teammate-a","teammate-b"]}' > "$HAND_PRIORITY_STATE"
+source "$engine_root/write-guard.sh"
 source "$engine_root/lib.d/teammate-claims.sh"
+source "$engine_root/lib.d/supervisor-inbox.sh"
+DRY_RUN=0
 REPO='repo-owner/product'
 CLAIM_PR_CALLS="$test_env_root/claim-pr-calls"
 gh() {
   [[ "$1" == pr && "$2" == list ]] || return 64
   printf '%s\n' "$*" >> "$CLAIM_PR_CALLS"
+  [[ "${TRIAGE_CENSUS_FAIL:-0}" != 1 ]] || return 1
   local author="$8"
   case "$author" in
     teammate-a) printf '%s\n' '[{"number":18,"body":"Refs #2452","author":{"login":"teammate-a"}}]' ;;
@@ -52,5 +56,39 @@ rows="$(jq -cn --argjson assigned "$assigned" --argjson unassigned "$unassigned"
 filtered="$(teammate_claim_filter_issues "$rows" "$teammate_pr" "$REPO" 2>"$test_env_root/claim.log")"
 [[ "$(jq -c '[.[].number]' <<< "$filtered")" == '[2453]' ]] || { echo 'claimed issue remained in intake candidates' >&2; exit 1; }
 grep -Fq 'teammate claim' "$test_env_root/claim.log" || { echo 'claim skip line was not logged' >&2; exit 1; }
+
+test_needs_triage_snapshot_alerts_after_three_failed_ticks() {
+  local issue='[{"number":3794,"state":"OPEN","assignees":[],"labels":[{"name":"needs-triage"}]}]' filtered tick
+  local alerts="$AGENT_HOME/supervisor-inbox"
+  alert_count() { awk '/needs-triage-snapshot-failed/ { count++ } END { print count + 0 }' "$alerts"; }
+  failure_tick() {
+    if (TEAMMATE_PR_CENSUS=''; teammate_claim_filter_needs_triage "$issue" "$REPO" >/dev/null 2>&1); then
+      echo 'triage snapshot failure unexpectedly succeeded' >&2
+      return 1
+    fi
+  }
+  TRIAGE_CENSUS_FAIL=1
+  for tick in 1 2; do
+    failure_tick || { echo "triage snapshot failure tick $tick unexpectedly succeeded" >&2; exit 1; }
+  done
+  [[ ! -s "$alerts" ]] || { echo 'triage snapshot alerted before three failed ticks' >&2; exit 1; }
+  failure_tick || exit 1
+  [[ "$(alert_count)" == 1 ]] || { echo 'triage snapshot did not alert on the third failed tick' >&2; exit 1; }
+  grep -Fq 'consecutive=3 threshold=3 episode=1 reason=Three ticks filter transient API blips before alerting a persistent dispatch outage.' "$alerts" \
+    || { echo 'triage snapshot alert omitted its threshold or rationale' >&2; exit 1; }
+  failure_tick || exit 1
+  [[ "$(alert_count)" == 1 ]] || { echo 'triage snapshot repeated the same episode alert' >&2; exit 1; }
+  TRIAGE_CENSUS_FAIL=0
+  filtered="$(teammate_claim_filter_needs_triage "$issue" "$REPO")"
+  [[ "$filtered" == "$issue" ]] || { echo 'successful triage snapshot returned the wrong issues' >&2; exit 1; }
+  TRIAGE_CENSUS_FAIL=1
+  for tick in 1 2; do
+    failure_tick || { echo "recovered triage snapshot failure tick $tick unexpectedly succeeded" >&2; exit 1; }
+  done
+  [[ "$(alert_count)" == 1 ]] || { echo 'triage recovery did not reset the consecutive failure count' >&2; exit 1; }
+  failure_tick || exit 1
+  [[ "$(alert_count)" == 2 ]] || { echo 'triage snapshot did not alert on the next failed episode' >&2; exit 1; }
+}
+test_needs_triage_snapshot_alerts_after_three_failed_ticks
 
 printf '%s\n' 'teammate claim behavior passed'

@@ -249,7 +249,7 @@ dispatch_pending_pass() {
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
   local TICK_DAGGER_PATH_MAP=''
-  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix self_check_output self_check_route_rc rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
+  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix self_check_output self_check_route_rc rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc environment_class ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
   local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started TICK_FOOTPRINT_TEAMMATE_PR_ROWS='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_batch_limit="${2:-0}" dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
@@ -265,7 +265,7 @@ dispatch_pending_pass() {
   # A full tick's first pass: past the walk deadline room_for refuses every start, so the tail still gets its parks and holds.
   local TICK_DISPATCH_PAST_DEADLINE=false
   # A refill: cap the units that reach footprint work (footprint_room); cheap skips do not count.
-  local TICK_FOOTPRINT_CAP="" TICK_FOOTPRINT_CAP_SEEN=0 TICK_FOOTPRINT_CAP_LAST="" TICK_FOOTPRINT_CAP_HIT=false
+  local TICK_FOOTPRINT_CAP="" TICK_FOOTPRINT_CAP_SEEN=0 TICK_FOOTPRINT_CAP_ERRORS=0 TICK_FOOTPRINT_CAP_LAST="" TICK_FOOTPRINT_CAP_HIT=false
   if [[ "$local_refill" == true ]]; then
     TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
     [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
@@ -324,20 +324,20 @@ dispatch_pending_pass() {
   dispatch_order_metadata_file="$A/.dispatch-order-metadata.$BASHPID"
   : > "$dispatch_order_metadata_file"
   if [[ -n "$ordered" ]]; then dispatch_order_row_stream "$ordered" > "$dispatch_order_metadata_file" || { rm -f -- "$dispatch_order_metadata_file"; return 1; }; fi
-  while IFS= read -r -d '' id \
-    && IFS= read -r -d '' stage \
-    && IFS= read -r -d '' issue \
-    && IFS= read -r -d '' branch \
-    && IFS= read -r -d '' dispatch_pr \
-    && IFS= read -r -d '' dep_wait_delivery \
-    && IFS= read -r -d '' handoff_waiting \
-    && IFS= read -r -d '' supervisor_owned \
-    && IFS= read -r -d '' advisor_pid \
-    && IFS= read -r -d '' self_fix \
-    && IFS= read -r -d '' dispatch_title \
-    && IFS= read -r -d '' dispatch_lane \
-    && IFS= read -r -d '' dispatch_fresh_tokens \
-    && IFS= read -r -d '' u; do
+  while IFS= read -r -u 3 -d '' id \
+    && IFS= read -r -u 3 -d '' stage \
+    && IFS= read -r -u 3 -d '' issue \
+    && IFS= read -r -u 3 -d '' branch \
+    && IFS= read -r -u 3 -d '' dispatch_pr \
+    && IFS= read -r -u 3 -d '' dep_wait_delivery \
+    && IFS= read -r -u 3 -d '' handoff_waiting \
+    && IFS= read -r -u 3 -d '' supervisor_owned \
+    && IFS= read -r -u 3 -d '' advisor_pid \
+    && IFS= read -r -u 3 -d '' self_fix \
+    && IFS= read -r -u 3 -d '' dispatch_title \
+    && IFS= read -r -u 3 -d '' dispatch_lane \
+    && IFS= read -r -u 3 -d '' dispatch_fresh_tokens \
+    && IFS= read -r -u 3 -d '' u; do
     [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     title="$dispatch_title"; lane="$dispatch_lane"; pr_num="$dispatch_pr"
     TICK_DISPATCH_FRESH_TOKENS["$id"]="$dispatch_fresh_tokens"
@@ -440,6 +440,11 @@ dispatch_pending_pass() {
         [[ "$local_refill" != true ]] || { dispatch_skip stop-loss-refill; continue; }
         issue="$(jqf -r '.issue // empty' <<<"$u")"
         pr="$(jqf -r '.pr // empty' <<<"$u")"
+        if environment_class="$(stop_loss_self_check_environment_class "$u")"; then
+          if stop_loss_environment_hold "$id" "$stage" "$u" "$environment_class"; then dmark stop_loss_escalate
+          else dispatch_skip self-check-environment-park; fi
+          continue
+        fi
         # Same failure as an earlier round: the arbiter's requeue delivered 0 of 4 (row 90), so decide here. A check that is red on main belongs to main:
         # wait for main green. Otherwise the cap-default route (recut once, else park "stop-loss same failure: <check>"), both with a requeue exit.
         # No decision made (already given, issue on hold, state unreadable) falls through to the supervisor as before.
@@ -596,12 +601,9 @@ dispatch_pending_pass() {
         dstep handoff_integration resume_handoff_integration "$id" "$wt" || { dispatch_skip handoff-integration; continue; }
         rep="impl-${key}-fix-${TAG}.md"
         dcapture failure failure_prompt repair_failure_prompt "$u" "$prev_report" || { to_supervisor "$id" "repair-pending: cannot read the failure evidence ($prev_report)"; continue; }
-        hint="$(jqf -r '.repair_hint // empty' <<<"$u")"
         # Fail closed (#119): an unreadable review list skips this repair, so no write-start hides the feedback from the next tick.
         human_fb="$(human_feedback_block "$pr_num" "$(last_dispatch_at "$u")")" || { say "repair-pending unit=$id: human PR feedback unreadable, retry next tick"; dispatch_skip human-feedback; continue; }
-        hint+="$human_fb"
-        [[ -n "$hint" ]] && hint="
-本轮额外阻断（优先处理；评审报告若已 READY，只需处理这一条）：$hint"
+        hint="$(repair_context_block "$u" "$human_fb")"
         verify_rule="2. 补/改回归测试${VERIFY_LEAD_RULE}${INTEGRATION_RULE}${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}"
         deliver="只运行静态检查，然后 $(if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then printf 'git push --force-with-lease origin HEAD:%s 发布重写后的 PR 分支。' "$branch"; else printf 'git push -u origin %s 发布 PR 分支（不推 main、不 force）。' "$branch"; fi)"
         prompt="你是 the product 流水线的实现 subagent，修复 ${subject} 的评审阻断发现。当前目录是隔离 clone：${wt}（分支 ${branch}，已同步 origin）。
@@ -843,7 +845,7 @@ $deliver"
         dmark dispatch
         if (( dispatch_rc == 0 )); then unset 'TICK_FOOTPRINT_CAP_TRIED[$id]' 'DISPATCH_CAP_TRIED[$id]'; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
-  done < "$dispatch_order_metadata_file"
+  done 3< "$dispatch_order_metadata_file"
   rm -f -- "$dispatch_order_metadata_file"
   (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
   defer_ids="$(printf '%s\n' "${!TICK_FOOTPRINT_DEFERRED[@]}" | jqf -R . | jqf -sc .)" || break
