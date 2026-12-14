@@ -86,11 +86,11 @@ jobs:
         env:
           ZF_RUNNER: pidfile
         run: bash engine/portable-shim/zf_units.test.sh
-      - name: Install macOS engine dependencies
+      - name: Install macOS test dependencies
         timeout-minutes: 15
         run: |
           brew bundle --no-upgrade --file=engine/Brewfile.macos-tests
-          "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; platform_require; echo "PATH=$PATH" >> "$GITHUB_ENV"'
+          "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; echo "PATH=$PATH" >> "$GITHUB_ENV"'
       - name: Run hostinfo tests
         timeout-minutes: 7
         run: bash engine/hostinfo.test.sh

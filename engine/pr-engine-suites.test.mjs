@@ -85,11 +85,11 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   assert.doesNotMatch(macosJobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
-test('macOS dependency setup skips upgrades and saves downloads after failures', () => {
+test('macOS test dependencies skip upgrades and save downloads after failures', () => {
   const job = macosJobBody('portable-shim-contract-macos');
   assert.ok(job, 'portable-shim contract job exists');
   const restoreStep = job.match(/      - name: Restore Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
-  const installStep = job.match(/      - name: Install macOS engine dependencies\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
+  const installStep = job.match(/      - name: Install macOS test dependencies\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
   const saveStep = job.match(/      - name: Save Homebrew downloads\n([\s\S]*?)(?=\n      - name:|$)/)?.[1];
   assert.ok(restoreStep);
   assert.ok(installStep);
@@ -106,15 +106,15 @@ test('macOS dependency setup skips upgrades and saves downloads after failures',
   assert.match(saveStep, /uses: actions\/cache\/save@v4/);
   assert.match(saveStep, /path: ~\/Library\/Caches\/Homebrew/);
   assert.match(saveStep, /key: \$\{\{ steps\.homebrew-cache-restore\.outputs\.cache-primary-key \}\}/);
-  assert.ok(job.indexOf('Restore Homebrew downloads') < job.indexOf('Install macOS engine dependencies'));
-  assert.ok(job.indexOf('Install macOS engine dependencies') < job.indexOf('Save Homebrew downloads'));
+  assert.ok(job.indexOf('Restore Homebrew downloads') < job.indexOf('Install macOS test dependencies'));
+  assert.ok(job.indexOf('Install macOS test dependencies') < job.indexOf('Save Homebrew downloads'));
   assert.match(installStep, /^        timeout-minutes: 15$/m);
   const testBrewfile = readFileSync(new URL('./Brewfile.macos-tests', import.meta.url), 'utf8');
   assert.deepEqual(
     [...testBrewfile.matchAll(/^brew "([^"]+)"$/gm)].map((match) => match[1]),
-    ['bash', 'coreutils', 'findutils', 'grep', 'gnu-sed', 'util-linux', 'flock', 'jq', 'git'],
+    ['bash', 'coreutils', 'jq', 'git'],
   );
-  assert.doesNotMatch(testBrewfile, /gawk|gnu-tar|gh|node@22/);
+  assert.doesNotMatch(testBrewfile, /findutils|grep|gnu-sed|gawk|gnu-tar|util-linux|flock|gh|node@22/);
   for (const step of [
     'Run portable-shim contract test',
     'Run hostinfo tests',
