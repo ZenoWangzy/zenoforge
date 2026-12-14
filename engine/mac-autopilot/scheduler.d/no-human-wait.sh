@@ -88,7 +88,7 @@ supervisor_requeue_recover() {
       if (( "$(supervisor_arbiter_lifetime_runs "$u")" >= SUPERVISOR_ARBITER_UNIT_CAP )) || jqf -e '.hold.kind == "recut-loop"' <<<"$issue_state" >/dev/null; then return 1; fi
     fi
   fi
-  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$id" HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_UNIT_ONLY=false HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$id" HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
   HARVEST_CAS_EXPECTED="$(jqf -cS . <<<"$u")"; HARVEST_CAS_UNIT_SNAPSHOT="$HARVEST_CAS_EXPECTED"
   if [[ "$last" == supervisor-requeue ]]; then
     guidance="$(jqf -r '.history[-1].result // ""' <<<"$u")"; decision="$(jqf -c '.history[-1].decision // null' <<<"$u")"
