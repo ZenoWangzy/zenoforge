@@ -105,7 +105,7 @@ self_check_run() (
       fi
     done < <(jq -r '.affectedPaths[]' <<<"$selection")
   fi
-  [[ "$lane" == pr && "$pr_base" == main && "$run_main_pr_tests" != 1 ]] && delegate_tests=1
+  [[ "$lane" == pr && "$pr_base" == origin/main && "$run_main_pr_tests" != 1 ]] && delegate_tests=1
   while read -r pkg; do [[ -n "$pkg" ]] || continue; builds+=(--filter "$pkg..."); done <<<"$targets"
   cached_tests=""
   while read -r pkg; do
@@ -269,6 +269,9 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   if [[ "$lane" == pr ]]; then
     pr="$(jqf -r '.pr // empty' <<<"$u")"
     pr_base="$(tick_pr_base "$pr")" || pr_base=""
+    if [[ -n "$pr_base" ]] && git -C "$dir" rev-parse --verify "refs/remotes/origin/$pr_base^{commit}" >/dev/null 2>&1; then
+      pr_base="origin/$pr_base"
+    fi
   fi
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
