@@ -2614,7 +2614,7 @@ JSON
   printf '%s\n' '{"state":"on-hold","hold":{"kind":"production-access"},"recut_refused_at":"now"}' > "$AGENT_HOME/state/911.json"
   printf '%s\n' '{"state":"needs-advisor"}' > "$AGENT_HOME/state/913.json"
   printf '%s\n' '{"state":"needs-recut"}' > "$AGENT_HOME/state/914.json"
-  printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$AGENT_HOME/state/915.json"
+  printf '%s\n' '{"state":"tracker","tracker_parent":true,"recut_children":[995]}' > "$AGENT_HOME/state/915.json"
   printf '%s\n' '{"state":"released","recut_children":[996]}' > "$AGENT_HOME/state/916.json"
   printf '%s\n' '{"state":"needs-recut","recut_children":[997]}' > "$AGENT_HOME/state/917.json"
   printf '%s\n' '{"state":"needs-recut","recut_refused_at":"now","recut_refused_reason":"cannot split"}' > "$AGENT_HOME/state/918.json"
@@ -5877,7 +5877,7 @@ sched_case_hold_handoff_delivery() {
       id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"rereview-pending",history:[],
       implement_identity:"zcode:GLM-5.3:max",
       handoff_worktree_sha:$integrated,handoff_worktree_dirty:true,handoff_worktree_applied:true,
-      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"missing"}]}' > "$TF/supervisor/autopi/units.json"
+      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"origin/main",self_check_report_hash:"missing"}]}' > "$TF/supervisor/autopi/units.json"
     printf '%s\n' "$sha" > "$TF/fetched-head"
     if [[ "$mode" == delivered ]]; then touch "$TF/allow-dispatch" "$TF/worker-alive"; fi
     tick
@@ -6060,13 +6060,13 @@ sched_case_supervisor_cap_triage_verdicts() {
   for attempt in $(seq 1 12); do
     tick
     command jq -e '[.units[] | select(.id=="cap-close")][0].stage=="closed"
-      and [.units[] | select(.id=="cap-recut")][0].stage=="closed"
+      and ([.units[] | select(.id=="cap-recut")][0] | .stage=="blocked-external" and .size_recut_pending==true)
       and any(.units[] | select(.id=="cap-rule") | .history[]; .stage=="supervisor-cap-rule")
       and [.units[] | select(.id=="cap-founder")][0].parked_reason=="supervisor-cap-founder"' \
       "$TF/supervisor/autopi/units.json" >/dev/null && break
   done
   command jq -e '[.units[] | select(.id=="cap-close")][0].stage=="closed"
-    and [.units[] | select(.id=="cap-recut")][0].stage=="closed"
+    and ([.units[] | select(.id=="cap-recut")][0] | .stage=="blocked-external" and .size_recut_pending==true)
     and ([.units[] | select(.id=="cap-rule")][0].stage=="review-pending")
     and ([.units[] | select(.id=="cap-founder")][0] | .stage=="parked" and .parked_reason=="supervisor-cap-founder")' \
     "$TF/supervisor/autopi/units.json" >/dev/null \

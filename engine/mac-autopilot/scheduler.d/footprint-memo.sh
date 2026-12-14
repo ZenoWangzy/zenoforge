@@ -13,12 +13,13 @@ TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE=''
 TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
 footprint_wait_snapshot_load() {
   local started=$SECONDS rows id owner epoch stage
-  rows="$(jqf -r --slurpfile workers "$WORKERS" '
+  rows="$(jqf -r --argjson live_stages "$FOOTPRINT_LIVE_WRITER_STAGES" --argjson queued_stages "$FOOTPRINT_QUEUED_WRITER_STAGES" --slurpfile workers "$WORKERS" '
     (.units | map({key:(.id|tostring),value:.stage}) | from_entries) as $stages
     | [$workers[0].workers[] | select(.harvested != true and .lease_expired != true and (.type | IN("implement","repair"))) | .unit] as $live
     | [.units[] | select((.footprint_wait_owner // "") != "") | {id,stage:(.stage // ""),owner:.footprint_wait_owner,since:(.footprint_wait_since // "")}] as $waiters
-    | if all($waiters[]; . as $w | (($stages[$w.owner] == "implement" or $stages[$w.owner] == "repair")
-        and (($live | index($w.owner)) != null) and ((try ($w.since | fromdateiso8601) catch -1) >= 0)))
+    | if all($waiters[]; . as $w | (((($live_stages | index($stages[$w.owner])) != null)
+        and (($live | index($w.owner)) != null)) or (($queued_stages | index($stages[$w.owner])) != null))
+        and ((try ($w.since | fromdateiso8601) catch -1) >= 0))
       then $waiters[] | [.id,.owner,(.since | fromdateiso8601),.stage] | @tsv else "__fallback__" end' "$UNITS")" || return 1
   [[ "$rows" != __fallback__ ]] || return 2
   TICK_FOOTPRINT_WAIT_CACHE=(); TICK_FOOTPRINT_WAIT_EPOCH=(); TICK_FOOTPRINT_WAIT_STAGE=(); TICK_FOOTPRINT_WAIT_IDS=()

@@ -499,7 +499,27 @@ release_dependency_blocks_pass() {
   while IFS="$US" read -r id dep issue recut stacked bb real_wait state labels has_info pilot has_note epic_seen u; do
     intake_mark release_row
     [[ "$dep" =~ ^[0-9]+$ ]] || continue
-    if [[ "$recut" == true ]]; then continue; fi
+    if [[ "$recut" == true ]]; then
+      if [[ "$state" == CLOSED && "$real_wait" == true ]] && dep_has_unit "$dep"; then
+        dep_blocker_forget "$issue" "$dep"
+        decision="closed blocker #$dep still has an undelivered unit while size recut is pending"
+        set_unit "$id" "$(hist dep-dead-proved "$decision") | .dep_dead_proved=$dep | .dep_wait_delivery=$dep | del(.blocked_on, .unpark_condition)" || continue
+        to_supervisor "$id" "$decision. Decide whether to recut this unit with #$dep, close it, or remove the stale dependency"
+        continue
+      fi
+      if [[ "$state" == CLOSED && "$real_wait" == true ]]; then
+        fresh="$(dep_fresh_state "$dep")"
+        [[ "$fresh" == CLOSED || "$fresh" == MERGED ]] || continue
+        state="$fresh"
+      fi
+      if [[ "$state" == CLOSED || "$state" == MERGED ]]; then
+        dep_blocker_forget "$issue" "$dep"
+        decision="#$dep is closed while size recut is pending"
+        [[ "$state" != MERGED ]] || decision="#$dep is delivered while size recut is pending"
+        set_unit "$id" "$(hist stale-block-cleared "$decision") | del(.blocked_on) | (if .dep_wait_delivery == $dep then del(.dep_wait_delivery, .unpark_condition) else . end)" || continue
+      fi
+      continue
+    fi
     if [[ "$stacked" == true ]] && ! dep_body_declares "$bb" "$u" "$dep"; then continue; fi
     if [[ "$labels" == *awaiting-release* ]] && dep_awaiting_release_holds "$(jqf -c --arg id "$id" '.units[] | select(.id==$id)' "$UNITS")" "$dep"; then continue; fi
     if dep_delivered_in_ledger "$dep"; then

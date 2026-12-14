@@ -141,6 +141,59 @@ test('plan without matched_features array is rejected', () => {
   assert.throws(() => checkProof({}, proof(), HEAD), /matched_features/);
 });
 
+test('comment-only changes need no proof while a code line still does', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'zf-proof-comment-diff-'));
+  const configRoot = path.join(dir, 'config');
+  const planFile = path.join(dir, 'plan.json');
+  const proofFile = path.join(dir, 'missing-proof.json');
+  const sourceFile = path.join(dir, 'feature.mjs');
+  const source = (text) => writeFileSync(sourceFile, text);
+  const git = (...args) => {
+    const out = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout.trim();
+  };
+  const env = { ...process.env, ZF_CONFIG_ROOT: configRoot };
+  delete env.ZF_PACK_DIR;
+  mkdirSync(configRoot, { recursive: true });
+  writeFileSync(planFile, JSON.stringify(plan));
+  git('init', '--quiet', '--initial-branch=main');
+  git('config', 'user.name', 'Proof Gate Test');
+  git('config', 'user.email', 'proof-gate-test@example.invalid');
+  source('#!/usr/bin/env node\n// eslint-disable-next-line no-unused-vars\nexport function login() { return true; } // original inline note\n// original note\n');
+  git('add', 'feature.mjs');
+  git('commit', '--quiet', '-m', 'base');
+  git('branch', 'origin/main', 'HEAD');
+  const run = (head) => spawnSync(process.execPath, [
+    new URL('./verify-proof-check.mjs', import.meta.url).pathname,
+    '--plan', planFile,
+    '--proof', proofFile,
+    '--head', head,
+    '--repo', dir,
+  ], { cwd: process.cwd(), encoding: 'utf8', env });
+
+  source('#!/usr/bin/env node\n// eslint-disable-next-line no-alert\nexport function login() { return true; } // edited inline note\n// edited note\n');
+  git('add', 'feature.mjs');
+  git('commit', '--quiet', '-m', 'edit comment');
+  const commentOnly = run(git('rev-parse', 'HEAD'));
+  assert.equal(commentOnly.status, 0);
+  assert.equal(JSON.parse(commentOnly.stdout).status, 'not-required');
+
+  source('#!/usr/bin/env bun\n// eslint-disable-next-line no-alert\nexport function login() { return true; } // edited inline note\n// edited note\n');
+  git('add', 'feature.mjs');
+  git('commit', '--quiet', '-m', 'edit shebang');
+  const changedShebang = run(git('rev-parse', 'HEAD'));
+  assert.equal(changedShebang.status, 0);
+  assert.equal(JSON.parse(changedShebang.stdout).status, 'missing');
+
+  source('#!/usr/bin/env node\n// eslint-disable-next-line no-alert\nexport function login() { return true; } // edited inline note\n// edited note\nexport function chat() { return true; }\n');
+  git('add', 'feature.mjs');
+  git('commit', '--quiet', '-m', 'add code');
+  const withCode = run(git('rev-parse', 'HEAD'));
+  assert.equal(withCode.status, 0);
+  assert.equal(JSON.parse(withCode.stdout).status, 'missing');
+});
+
 test('cli prints one JSON line, exit 0 for every status, exit 2 for bad invocation', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'zf-proof-check-'));
   const planFile = path.join(dir, 'plan.json');

@@ -2,6 +2,7 @@
 """Summarize gh-measure rows: where the pipeline's GitHub calls come from, how often they fail, how long they take.
 Usage: summary.py <calls.tsv> [top]; combine <calls.tsv>.1 with <calls.tsv> first for a day that spans a rotation.
 """
+import os
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -23,6 +24,67 @@ def is_failure(row):
     # gh exits nonzero for conditional HTTP 304 responses; those are cache hits.
     site = call_site(row[2], row[3], row[4])
     return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
+
+
+def is_network_failure(row):
+    if str(row[5]) == "143":
+        return True
+    if str(row[5]) == "0" or len(row) < 8:
+        return False
+    return row[7] in {"connection", "dns", "timeout", "tls"}
+
+
+def service_rows(path, unit, offset, identity=None):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as calls:
+            current = os.fstat(calls.fileno())
+            if identity and (identity != (current.st_dev, current.st_ino)):
+                return None
+            if offset < 0 or offset > current.st_size:
+                offset = 0
+            calls.seek(offset)
+            rows = []
+            for line in calls:
+                row = line.rstrip("\n").split("\t")
+                if len(row) < 7 or row[1] != unit or not row[5].lstrip("-").isdigit():
+                    continue
+                try:
+                    at = datetime.fromisoformat(row[0].replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+                rows.append((at, row))
+            return rows
+    except OSError:
+        return None
+
+
+def service_failures(path, unit, file_snapshot):
+    if not unit or unit == "?":
+        return ""
+    try:
+        device, inode, offset = (int(value) for value in file_snapshot.split(":"))
+    except ValueError:
+        return ""
+    identity = (device, inode)
+    recent = service_rows(path, unit, offset, identity)
+    if recent is None:
+        rotated = service_rows(path + ".1", unit, offset, identity)
+        current = service_rows(path, unit, 0)
+        recent = (rotated or []) + (current or [])
+    recent.sort(key=lambda item: item[0])
+    streak = []
+    for _, row in recent:
+        if is_network_failure(row):
+            streak.append(row)
+        else:
+            streak.clear()
+    if len(streak) < MIN_RECENT_CALLS:
+        return ""
+    first = streak[0][0]
+    last = streak[-1]
+    error_class = "timeout" if str(last[5]) == "143" else last[7] if len(last) > 7 and last[7] else "other"
+    count = len(streak)
+    return f"{count}/{count} gh calls failed since {first}, last error {error_class}"
 
 
 def spikes(path, now=None):
@@ -137,6 +199,13 @@ def bytes_by_endpoint(path, day):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "service-failures":
+        if len(sys.argv) != 5:
+            raise SystemExit("usage: summary.py service-failures <calls.tsv> <unit> <device:inode:size>")
+        summary = service_failures(sys.argv[2], sys.argv[3], sys.argv[4])
+        if summary:
+            print(summary)
+        sys.exit(0)
     if "--fetchers" in sys.argv:
         if len(sys.argv) != 5 or sys.argv[2:4] != ["--fetchers", "--day"]:
             raise SystemExit("usage: summary.py <calls.tsv> --fetchers --day YYYY-MM-DD")

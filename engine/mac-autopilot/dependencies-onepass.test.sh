@@ -546,4 +546,11 @@ reset_run; PRS='[]'; run_counted
 jqf -e '.states["93817"].state == "OPEN" and .states["93817"].labels == "needs-info"' "$A/dep-check.cache.json" >/dev/null \
   || fail 'a needs-human issue must be included in the dependency batch snapshot'
 
+CACHE_ROWS=([1132]=$'CLOSED\t')
+printf '%s\n' "$(unit issue-1135 1135 blocked-external '.blocked_on=1132 | .dep_wait_delivery=1132 | .size_recut_pending=true | .body_blocked_by=[1132]')" | jq -cs '{units:.}' > "$UNITS"
+printf '{"workers":[]}\n' > "$A/workers.json"
+DEP_DELIVERED_CACHE=(); reset_run; PRS='[]'; run_counted
+jqf -e '.units[] | select(.id == "issue-1135") | .stage == "blocked-external" and .size_recut_pending == true and .blocked_on == null and .dep_wait_delivery == null and ([.history[] | select(.stage == "stale-block-cleared")] | length) == 1' "$UNITS" >/dev/null \
+  || fail "a closed blocker edge must clear while a size recut keeps ownership: $(jqf -c '.units[] | select(.id == "issue-1135")' "$UNITS")"
+
 echo 'dependencies-onepass.test.sh: ok'

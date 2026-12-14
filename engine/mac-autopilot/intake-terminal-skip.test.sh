@@ -121,6 +121,25 @@ register_new_issues 1
 ! grep -Fq 'intake hold handoff issue #4932:' "$LOG" || fail "second pass repeated the hold line: $(cat "$LOG")"
 [[ "$first_notes" == 1 ]] || fail "the first pass did not log one throttled note: $first_notes"
 
+existing_handoff_candidates() { printf '1135\tpr\tfixture\t[]\n'; }
+jq -n '{units:[{id:"issue-1135",issue:1135,branch:"agent/issue-1135",stage:"supervisor-review",hold_handoff_episode:"prior",recut_refused_decision_at:"2026-12-14T11:55:00Z",history:[{stage:"size-recut",result:"issue #1135: 2500 lines exceed 800; head=abc123",at:"2026-12-14T11:50:00Z"},{stage:"supervisor-escalated",result:"spent recut refusal for issue #1135 (refusal_age=240s): choose recut, close the dependents edge, or record a park reason with an owner",at:"2026-12-14T11:55:00Z"}]}]}' > "$UNITS"
+printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-12-14T11:55:00Z","scheduler_handoff":{"episode":"2026-12-14T11:59:14Z","kind":"ownerless"}}' > "$AGENT_HOME/state/1135.json"
+rm -f "$UNITS.view"; : > "$LOG"; : > "$handoff_reads"
+register_new_issues 1
+jqf -e '.units[] | select(.id == "issue-1135") | .stage == "supervisor-review" and .hold_handoff_episode == "prior" and ([.history[] | select(.stage == "hold-handoff")] | length) == 0' "$UNITS" >/dev/null \
+  || fail "an unruled spent recut refusal resumed through the ownerless handoff: $(jqf -c '.units[] | select(.id == "issue-1135")' "$UNITS")"
+! grep -Fq 'hold handoff issue #1135 resumed existing unit=issue-1135' "$LOG" || fail 'the pending refusal handoff must not report a resume'
+spent_refusal_case() {
+  jq -n --arg stage "$1" --arg result "$2" '{units:[{id:"issue-1135",issue:1135,stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"spent recut refusal for issue #1135 (refusal_age=240s): choose recut",at:"2026-12-14T11:55:00Z"},{stage:$stage,result:$result,at:"2026-12-14T12:00:00Z"}]}]}' > "$UNITS"
+  rm -f "$UNITS.view"
+}
+spent_refusal_case supervisor-park 'supervisor ruling via hold.sh --rule: park'
+! intake_unruled_spent_recut_refusal issue-1135 1135 || fail 'an explicit supervisor park ruling still counted as pending'
+spent_refusal_case supervisor-park 'blocked on dead predecessor #1132 again after arbitration'
+intake_unruled_spent_recut_refusal issue-1135 1135 || fail 'an automatic stale-block park counted as a ruling'
+spent_refusal_case supervisor-close 'issue #1135 stayed on hold with no arbiter run and no head ruling; unit closed'
+intake_unruled_spent_recut_refusal issue-1135 1135 || fail 'an automatic hold timeout close counted as a ruling'
+
 REPO=test/repo
 MERGED_REF_ISSUE=9001779
 export MERGED_REF_ISSUE
