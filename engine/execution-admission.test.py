@@ -47,8 +47,6 @@ class ExecutionAdmission(unittest.TestCase):
         (self.proc / "stat").write_text("cpu 100 0 0 100 0 0 0 0\ncpu0 1\n")
         (self.proc / "meminfo").write_text("MemAvailable: 9999999 kB\n")
         (self.proc / "loadavg").write_text("0 0 0 1/2 3\n")
-        if sys.platform == "darwin":
-            self.env["ZF_EXECUTION_PROC_ROOT"] = str(self.proc)
         self.children = []
         self.driver = self.home / "driver.py"
         self.driver.write_text(
@@ -708,19 +706,23 @@ try:sys.exit"""))
             "AGENT_GLOBAL_EXECUTION_CAP": "1",
             "ZF_AGENT_TEST_MODE": "1",
             "ZF_AGENT_TEST_ROOT": str(test_root),
-            "ZF_EXECUTION_PROC_ROOT": str(self.proc),
+            "ZF_EXECUTION_PROC_ROOT": "",
         }
         with patch.dict(os.environ, settings):
             with patch.object(guard, "resources", return_value={"available_mb": 9999999, "load1": 0.0}):
                 with patch.object(guard, "occupied", side_effect=AssertionError("host census must be skipped")):
-                    self.assertEqual(guard.admission("check", []), 0)
+                    platform = guard.Platform(proc=Path("/proc"), system="Linux")
+                    with patch.object(guard, "Platform", return_value=platform):
+                        self.assertEqual(guard.admission("check", []), 0)
 
         settings["AGENT_HOME"] = str(outside_home)
         with patch.dict(os.environ, settings):
             with patch.object(guard, "resources"):
                 with patch.object(guard, "occupied", return_value={"external-worker"}):
-                    with self.assertRaises(guard.Deferred):
-                        guard.admission("check", [])
+                    platform = guard.Platform(proc=Path("/proc"), system="Linux")
+                    with patch.object(guard, "Platform", return_value=platform):
+                        with self.assertRaises(guard.Deferred):
+                            guard.admission("check", [])
 
     def competing_lanes(self, cap):
         # Pin the resource readings' contribution so only the ceiling bounds lanes.
