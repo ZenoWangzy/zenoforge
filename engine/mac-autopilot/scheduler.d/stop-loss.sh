@@ -439,8 +439,13 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   return 1
 }
 dispatch_priority_ids() {
-  local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$(hand_priority_state_file)" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | select(p::intake_priority_enabled($cfg)) | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) | .id // empty' <<<"$1"
+  local issue_states="${DISPATCH_ISSUE_STATES:-}" pr_rows="${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}"
+  [[ -n "$issue_states" ]] || issue_states='{}'
+  dispatch_rank_ids "$1" urgent "$issue_states" "$pr_rows" "$CFG" "$(hand_priority_state_file)"
+}
+dispatch_rank_ids() {
+  local mode="$2" issue_states="$3" pr_rows="$4" cfg="$5" priority_state="$6"
+  jqf -L "$ENGINE_ROOT/engine" --arg mode "$mode" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$cfg")" --slurpfile config "$priority_state" --slurpfile prs <(printf '%s' "$pr_rows") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | p::intake_dispatch_current(.; $authors; $issues[0]; $cfg) as $unit | select(if $mode == "normal-rank" then p::intake_dispatch_tier($unit; $cfg) != 4 else p::intake_priority_enabled($cfg) and p::intake_dispatch_tier($unit; $cfg) < 3 end) | $unit.id // empty' <<<"$1"
 }
 dispatch_priority_enabled() {
   jqf -L "$ENGINE_ROOT/engine" -r --argjson intake "$(jqf -c '.intake_priority // {}' <<<"${CFG:-{}}")" \

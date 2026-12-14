@@ -192,6 +192,207 @@ for unit in issue-4910 issue-4911 issue-4912; do
 done
 ! grep -Fqx $'issue-4903\thost-capacity' "$A/.dispatch-why" || fail 'the review unit was recorded as host-capacity skipped'
 [[ -z "$(dispatch_skip_summary)" ]] || fail "host-capacity skips changed dispatch skip counts: $(dispatch_skip_summary)"
+
+(
+  jq -n '{units:[range(0;3) | {id:("issue-492" + tostring),stage:"implement-pending",task:"fixture task",branch:("agent/issue-492" + tostring),lane:"pr",history:[]}]}' > "$UNITS"
+  write_workers 7
+  higher_priority_waiting() { return 1; }
+  codex_quota_held() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_prime() { prep_calls+=(census); }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); return 0; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  for refill in false true; do
+    host_admission_calls=0; prep_calls=(); : > "$LOG"; : > "$A/.dispatch-why"
+    dispatch_pending "$refill"
+    [[ "${#prep_calls[@]}" == 0 ]] || fail "blocked normal candidates ran preparation (refill=$refill): ${prep_calls[*]}"
+    [[ "$host_admission_calls" == 1 ]] || fail "fast host-capacity skip sampled admission $host_admission_calls times (refill=$refill)"
+    [[ "$(grep -Fc 'dispatch skip-all reason=host-capacity units=3 why=fixture host full' "$LOG")" == 1 ]] || fail "fast host-capacity skip lost its three-unit summary (refill=$refill): $(cat "$LOG")"
+    for unit in issue-4920 issue-4921 issue-4922; do
+      grep -Fqx "$unit"$'\thost-capacity' "$A/.dispatch-why" || fail "$unit has no fast-path host-capacity dispatch_why record (refill=$refill)"
+    done
+  done
+  printf '%s\n' 'PASS host_capacity_skips_normal_candidates_before_prep'
+) || exit 1
+
+(
+  jq -n '{units:[range(4950;4954) | {id:("issue-" + tostring),stage:"implement-pending",task:"fixture task",branch:("agent/issue-" + tostring),lane:"pr",history:[]}]}' > "$UNITS"
+  write_workers 7
+  DISPATCH_STATION_ACTIVE=true; DISPATCH_STATION_CANDIDATES=0
+  DISPATCH_STATION_CURSOR_FILE="$fixture/dispatch-capacity-cursor"
+  DISPATCH_STATION_CURSOR=issue-4951
+  printf '%s\n' "$DISPATCH_STATION_CURSOR" > "$DISPATCH_STATION_CURSOR_FILE"
+  host_admission_calls=0; prep_calls=(); : > "$LOG"; : > "$A/.dispatch-why"
+  higher_priority_waiting() { return 1; }
+  codex_quota_held() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_changed() { :; }
+  tick_prs_prime() { prep_calls+=(census); }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); return 0; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  [[ -z "$(dispatch_rank_ids "$(jqf -cr '.units[]' "$UNITS")" normal-rank '{}' '[]' "$CFG" "$(hand_priority_state_file)")" ]] || fail 'plain normal batch fixture received a non-normal intake rank'
+  dispatch_pending false 2
+  [[ "${#prep_calls[@]}" == 0 ]] || fail "blocked batch candidates ran preparation: ${prep_calls[*]}"
+  [[ "$host_admission_calls" == 1 && "$DISPATCH_STATION_CANDIDATES" == 2 ]] || fail "fast batch selection changed (probes=$host_admission_calls candidates=$DISPATCH_STATION_CANDIDATES)"
+  [[ "$(cat "$DISPATCH_STATION_CURSOR_FILE")" == issue-4953 ]] || fail "fast batch did not advance the cursor to issue-4953"
+  [[ "$(grep -Fc 'dispatch skip-all reason=host-capacity units=2 why=fixture host full' "$LOG")" == 1 ]] || fail "fast batch logged the wrong skipped-unit count: $(cat "$LOG")"
+  for unit in issue-4951 issue-4952; do
+    grep -Fqx "$unit"$'\thost-capacity' "$A/.dispatch-why" || fail "$unit was omitted from the selected host-capacity batch"
+  done
+  ! grep -Fqx $'issue-4950\thost-capacity' "$A/.dispatch-why" || fail 'fast batch skipped before the cursor'
+  ! grep -Fqx $'issue-4953\thost-capacity' "$A/.dispatch-why" || fail 'fast batch skipped the next cursor candidate'
+  printf '%s\n' 'PASS host_capacity_batch_skip_advances_dispatch_cursor'
+) || exit 1
+
+(
+  write_workers 7
+  DISPATCH_STATION_ACTIVE=true; DISPATCH_STATION_CANDIDATES=0; DISPATCH_STATION_CURSOR=""
+  host_admission_calls=0; prep_calls=(); : > "$LOG"
+  priority_admission_has_room() { host_admission_calls=$((host_admission_calls + 1)); BOX_ROOM_WHY='fixture host full'; return 1; }
+  higher_priority_waiting() { return 1; }
+  codex_quota_held() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_changed() { :; }
+  tick_prs_prime() { prep_calls+=(census); }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); ordered="$(jqf -cr '.units[]' "$UNITS")"; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  for priority_case in bug off_market; do
+    if [[ "$priority_case" == bug ]]; then
+      jq -n '{units:[{id:"issue-4954",stage:"implement-pending",task:"bug",branch:"agent/issue-4954",labels:["bug"],history:[]},{id:"issue-4955",stage:"implement-pending",task:"normal",branch:"agent/issue-4955",history:[]}]}' > "$UNITS"
+    else
+      jq -n '{units:[{id:"issue-4954",stage:"implement-pending",task:"sports work",branch:"agent/issue-4954",title:"sports",history:[]},{id:"issue-4955",stage:"implement-pending",task:"normal",branch:"agent/issue-4955",history:[]}]}' > "$UNITS"
+    fi
+    prep_calls=(); : > "$LOG"
+    dispatch_pending false 1
+    [[ " ${prep_calls[*]} " == *' candidate_order '* && " ${prep_calls[*]} " == *' row_fields '* ]] || fail "$priority_case intake rank bypassed normal batch ordering: ${prep_calls[*]}"
+  done
+  [[ "$host_admission_calls" == 2 ]] || fail "rank-sensitive batches sampled host admission $host_admission_calls times"
+  printf '%s\n' 'PASS host_capacity_falls_back_for_intake_ranked_batches'
+) || exit 1
+
+(
+  jq -n '{units:[
+    {id:"issue-4940",stage:"implement-pending",task:"fixture task",branch:"agent/issue-4940",lane:"pr",history:[]},
+    {id:"issue-4941",stage:"implement-pending",task:"fixture hotfix",branch:"agent/issue-4941",lane:"pr",hotpatch:true,history:[]}
+  ]}' > "$UNITS"
+  write_workers 7
+  host_admission_calls=0; prep_calls=(); room_calls=(); : > "$LOG"; : > "$A/.dispatch-why"
+  priority_admission_has_room() { host_admission_calls=$((host_admission_calls + 1)); BOX_ROOM_WHY='fixture host full'; return 1; }
+  higher_priority_waiting() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_changed() { :; }
+  tick_prs_prime() { prep_calls+=(census); }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); ordered="$(jqf -cr '.units[]' "$UNITS")"; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  room_for() { room_calls+=("$1"); return 1; }
+  dispatch_pending false
+  [[ " ${prep_calls[*]} " == *' candidate_order '* && " ${prep_calls[*]} " == *' row_fields '* ]] || fail "urgent candidate bypassed the existing preparation path: ${prep_calls[*]}"
+  [[ " ${room_calls[*]} " == *' issue-4941 '* ]] || fail "urgent candidate did not reach room_for: ${room_calls[*]}"
+  [[ "$host_admission_calls" == 1 ]] || fail "urgent candidate pass resampled host admission $host_admission_calls times"
+  grep -Fq 'dispatch skip-all reason=host-capacity units=1 why=fixture host full' "$LOG" || fail "normal candidate skip count changed beside urgent work: $(cat "$LOG")"
+  ! grep -Fqx $'issue-4941\thost-capacity' "$A/.dispatch-why" || fail 'urgent candidate was recorded as host-capacity skipped'
+  printf '%s\n' 'PASS host_capacity_keeps_urgent_candidate_path'
+) || exit 1
+
+(
+  jq -n '{units:[{id:"issue-4942",stage:"implement-pending",task:"fixture task",branch:"agent/issue-4942",lane:"pr",history:[]}]}' > "$UNITS"
+  write_workers 7
+  host_admission_calls=0; prep_calls=(); room_calls=0; : > "$LOG"; : > "$A/.dispatch-why"
+  priority_admission_has_room() { host_admission_calls=$((host_admission_calls + 1)); BOX_ROOM_WHY='fixture host full'; return 1; }
+  higher_priority_waiting() { return 0; }
+  codex_quota_held() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_changed() { :; }
+  tick_prs_prime() { prep_calls+=(census); }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); ordered="$(jqf -cr '.units[]' "$UNITS")"; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  room_for() { room_calls=$((room_calls + 1)); return 1; }
+  dispatch_pending false
+  [[ " ${prep_calls[*]} " == *' candidate_order '* && " ${prep_calls[*]} " == *' row_fields '* && "$room_calls" == 1 ]] || fail "higher-priority waiter did not keep the existing admission path: prep=${prep_calls[*]} room=$room_calls"
+  ! grep -q '^dispatch skip-all reason=host-capacity' "$LOG" || fail "higher-priority waiter was converted to host-capacity skip: $(cat "$LOG")"
+  ! grep -Fqx $'issue-4942\thost-capacity' "$A/.dispatch-why" || fail 'higher-priority waiter candidate was recorded as host-capacity skipped'
+  printf '%s\n' 'PASS host_capacity_keeps_higher_priority_waiter_path'
+) || exit 1
+
+(
+  write_workers 7
+  jq 'del(.reporter_label,.teammate_pr_authors)' "$HAND_PRIORITY_STATE" > "$fixture/hand-priority-no-enrichment.json"
+  HAND_PRIORITY_STATE="$fixture/hand-priority-no-enrichment.json"
+  host_admission_calls=0; prep_calls=()
+  priority_admission_has_room() { host_admission_calls=$((host_admission_calls + 1)); BOX_ROOM_WHY='fixture host full'; return 1; }
+  higher_priority_waiting() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_changed() { :; }
+  tick_prs_prime() { prep_calls+=(census); }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); ordered="$(jqf -cr '.units[]' "$UNITS")"; }
+  codex_quota_held() { [[ "$priority_case" == quota_held ]]; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  for priority_case in main_red critical priority_top priority_high first_issue zcode quota_held; do
+    DISPATCH_FIRST_ISSUES='[]'
+    case "$priority_case" in
+      main_red) row_fields='{"main_red":true}';;
+      critical) row_fields='{"critical":true}';;
+      priority_top) row_fields='{"labels":["priority:top"]}';;
+      priority_high) row_fields='{"labels":["priority:high"]}';;
+      first_issue) row_fields='{"issue":4944}'; DISPATCH_FIRST_ISSUES='[4944]';;
+      zcode) row_fields='{"implement_provider":"zcode"}';;
+      quota_held) row_fields='{}';;
+    esac
+    jq -n --argjson extra "$row_fields" --arg id "issue-4945-$priority_case" '{units:[$extra + {id:$id,stage:"implement-pending",task:"fixture task",branch:("agent/"+$id),lane:"pr",history:[]}]}' > "$UNITS"
+    prep_calls=(); : > "$LOG"; : > "$A/.dispatch-why"
+    dispatch_pending false
+    [[ " ${prep_calls[*]} " == *' candidate_order '* && " ${prep_calls[*]} " == *' row_fields '* ]] || fail "$priority_case bypassed the existing preparation path: ${prep_calls[*]}"
+    grep -Fqx "issue-4945-$priority_case"$'\thost-capacity' "$A/.dispatch-why" || fail "$priority_case changed the ordinary per-unit host-capacity result"
+  done
+  [[ "$host_admission_calls" == 7 ]] || fail "special candidate passes sampled host admission $host_admission_calls times"
+  printf '%s\n' 'PASS host_capacity_preserves_special_priority_and_backend_path'
+) || exit 1
+
+(
+  jq -n '{units:[{id:"issue-4930",stage:"implement-pending",task:"fixture task",branch:"agent/issue-4930",lane:"pr",history:[]}]}' > "$UNITS"
+  write_workers 7
+  prep_calls=(); room_calls=0; host_admission_calls=0; : > "$LOG"
+  priority_admission_has_room() { host_admission_calls=$((host_admission_calls + 1)); BOX_ROOM_WHY=""; return 0; }
+  higher_priority_waiting() { return 1; }
+  live_workers() { prep_calls+=(live_workers); printf '7\n'; }
+  dispatch_live_prime() { prep_calls+=(live_workers); TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=0; }
+  tick_prs_changed() { :; }
+  tick_prs_prime() { prep_calls+=(census); TICK_PRS='[]'; }
+  dispatch_pr_snapshot() { prep_calls+=(census); }
+  dispatch_issue_snapshot() { prep_calls+=(census); }
+  dispatch_prepare_order() { prep_calls+=(candidate_order); ordered="$(jqf -cr '.units[] | select((.stage // "") | test("-pending$"))' "$UNITS")"; }
+  dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  park_if_body_blocked() { return 1; }
+  room_for() { room_calls=$((room_calls + 1)); return 0; }
+  pick() { PICK_MODEL=fixture; PICK_EFFORT=high; PICK_PROVIDER=fixture; PICK_HARD=false; PICK_REASON=fixture; PICK_ROUTE_PROVIDER=fixture; return 0; }
+  footprint_room() { return 1; }
+  dispatch_pending false
+  [[ "$host_admission_calls" == 1 && "$room_calls" == 1 ]] || fail "available capacity did not reach room_for (probe=$host_admission_calls room=$room_calls)"
+  [[ " ${prep_calls[*]} " == *' live_workers '* && " ${prep_calls[*]} " == *' census '* \
+    && " ${prep_calls[*]} " == *' candidate_order '* && " ${prep_calls[*]} " == *' row_fields '* ]] \
+    || fail "available capacity skipped normal preparation: ${prep_calls[*]}"
+  ! grep -q '^dispatch skip-all reason=host-capacity' "$LOG" || fail "available capacity logged a host-capacity skip: $(cat "$LOG")"
+  printf '%s\n' 'PASS host_capacity_available_capacity_keeps_normal_dispatch_path'
+) || exit 1
+
 unset PR_AUTHOR
 eval "$host_admission_saved"; eval "$review_target_saved"; eval "$review_conflict_saved"; eval "$body_saved"; eval "$gh_saved"; eval "$dispatch_if_room_saved"
 

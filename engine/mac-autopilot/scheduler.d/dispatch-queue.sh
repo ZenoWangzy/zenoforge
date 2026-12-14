@@ -217,6 +217,8 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     && mv -f -- "$A/.dispatch-why.tmp" "$A/.dispatch-why" || :
   DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
 }
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/dispatch-host-capacity.sh"
+
 dispatch_order_row_stream() {
   jqf -rsj '
     map([
@@ -266,10 +268,6 @@ dispatch_pending_pass() {
   local TICK_DISPATCH_PAST_DEADLINE=false
   # A refill: cap the units that reach footprint work (footprint_room); cheap skips do not count.
   local TICK_FOOTPRINT_CAP="" TICK_FOOTPRINT_CAP_SEEN=0 TICK_FOOTPRINT_CAP_ERRORS=0 TICK_FOOTPRINT_CAP_LAST="" TICK_FOOTPRINT_CAP_HIT=false
-  if [[ "$local_refill" == true ]]; then
-    TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
-    [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
-  fi
   dstep revalidate footprint_waiters_revalidate || { say 'dispatch held: footprint wait owners could not be revalidated'; return 1; }
   migrate_direct_main_units_to_pr || { say 'dispatch held unit=all reason=legacy-lane-migration-failed'; return 1; }
   revalidate_secs=$((SECONDS - pending_started))
@@ -279,16 +277,7 @@ dispatch_pending_pass() {
   local -A TICK_FOOTPRINT_SCOPE_MEMO=()
   local -A TICK_SIZE_RECHECK_MEMO=() # size rechecks of one unit at one head share their read within this pass only
   local TICK_SIZE_RECHECK_PASS=true
-  TICK_FOOTPRINT_MAIN="$(git -C "${ROOT:-.}" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || TICK_FOOTPRINT_MAIN=''
-  TICK_FOOTPRINT_MUTEX_ENABLED="$(jqf -r 'if .footprint_mutex.enabled == false then "false" else "true" end' <<<"$CFG")" || TICK_FOOTPRINT_MUTEX_ENABLED=''
-  dispatch_live_prime; if [[ "$local_refill" != true ]]; then
-    tick_prs_changed # Running workers may have pushed since the previous phase.
-    # Load the open-PR census in this shell: $(tick_prs) in a subshell cannot cache it, so every lookup re-ran the 300-PR list.
-    # Capacity-gated (incident #5147, #5200 上游化): live 已满时每个候选都会在 room_for 的容量检查处跳过，
-    # census（gh pr list --limit 300，实测 9–15s）此时是纯浪费；满载的 12h 里 51/387 次 refill 白付了这笔。
-    dispatch_capacity_free && tick_prs_prime
-  fi
-  dmark census
+  if [[ "$local_refill" != true ]]; then tick_prs_changed; fi
   [[ "$local_refill" == true ]] || ready_changes_requested_sweep
   dispatch_why_load
   dispatch_failure_unpark_sweep || say 'dispatch failure unpark sweep did not complete'
@@ -300,6 +289,38 @@ dispatch_pending_pass() {
     (( step_elapsed < 2 )) || say "dispatch detail advisor_harvest secs=${step_elapsed}s"
     dmark advisor_harvest
   fi
+  loop_started=$SECONDS
+  local dispatch_host_capacity_fast_skipped=false
+  local dispatch_host_capacity_pr_rows='[]' dispatch_host_capacity_station_active=false dispatch_host_capacity_station_cursor='' dispatch_host_capacity_cursor_file=''
+  if [[ -n "$DISPATCH_PR_CENSUS" ]]; then dispatch_host_capacity_pr_rows="$DISPATCH_PR_CENSUS"
+  elif [[ -n "${TICK_PRS:-}" ]]; then dispatch_host_capacity_pr_rows="$TICK_PRS"; fi
+  if [[ "${DISPATCH_STATION_ACTIVE+x}" == x && "$DISPATCH_STATION_ACTIVE" == true ]]; then
+    dispatch_host_capacity_station_active=true
+    if [[ "${DISPATCH_STATION_CURSOR+x}" == x ]]; then dispatch_host_capacity_station_cursor="$DISPATCH_STATION_CURSOR"; fi
+    if [[ "${DISPATCH_STATION_CURSOR_FILE+x}" == x ]]; then dispatch_host_capacity_cursor_file="$DISPATCH_STATION_CURSOR_FILE"; fi
+  fi
+  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid dispatch_title dispatch_lane dispatch_fresh_tokens
+  TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
+  if dispatch_host_capacity_fast_skip \
+    "$TICK_DISPATCH_HOST_CAPACITY_BLOCKED" "$PAUSE_FILE" "$TICK_FOOTPRINT_CAP_HIT" "$local_refill" \
+    "$UNITS" "$CFG" "$DISPATCH_FIRST_ISSUES" "$DISPATCH_ISSUE_STATES" "$dispatch_host_capacity_pr_rows" \
+    "$dispatch_candidate_limit" "$dispatch_selection_limit" "$dispatch_host_capacity_station_active" \
+    "$dispatch_host_capacity_station_cursor" "$dispatch_host_capacity_cursor_file"; then
+    dispatch_host_capacity_fast_skipped=true
+    dispatch_host_capacity_skipped="$DISPATCH_HOST_CAPACITY_FAST_COUNT"
+    ordered="$DISPATCH_HOST_CAPACITY_FAST_ORDERED"
+    [[ -z "${DISPATCH_STATION_CANDIDATES+x}" ]] || DISPATCH_STATION_CANDIDATES="$DISPATCH_HOST_CAPACITY_FAST_COUNT"
+  else
+  if [[ "$local_refill" == true ]]; then
+    TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
+    [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
+  fi
+  TICK_FOOTPRINT_MAIN="$(git -C "${ROOT:-.}" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || TICK_FOOTPRINT_MAIN=''
+  TICK_FOOTPRINT_MUTEX_ENABLED="$(jqf -r 'if .footprint_mutex.enabled == false then "false" else "true" end' <<<"$CFG")" || TICK_FOOTPRINT_MUTEX_ENABLED=''
+  dispatch_live_prime; if [[ "$local_refill" != true ]]; then
+    dispatch_capacity_free && tick_prs_prime
+  fi
+  dmark census
   if dispatch_capacity_free; then
     if declare -F dispatch_pr_snapshot >/dev/null; then dispatch_pr_snapshot dispatch_pending || return 1; fi
     if declare -F dispatch_issue_snapshot >/dev/null; then dispatch_issue_snapshot dispatch_pending || return 1; fi
@@ -317,9 +338,6 @@ dispatch_pending_pass() {
   fi
   dmark order
   loop_started=$SECONDS
-  # Footprint only orders: pass 1 starts what no live owner overlaps and defers the rest; pass 2 starts the deferred while a slot is free.
-  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid dispatch_title dispatch_lane dispatch_fresh_tokens
-  TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
   dispatch_order_metadata_file="$A/.dispatch-order-metadata.$BASHPID"
   : > "$dispatch_order_metadata_file"
@@ -847,6 +865,7 @@ $deliver"
   ordered="$(jqf -c --argjson ids "$defer_ids" 'select(.id as $i | $ids | index($i))' <<<"$ordered")" || true
   TICK_FOOTPRINT_DEFER=false; TICK_FOOTPRINT_FIRST_PASS=false; TICK_FOOTPRINT_CAP_HIT=false; dmark pass2_order
   done
+  fi
   (( dispatch_host_capacity_skipped == 0 )) \
     || say "dispatch skip-all reason=host-capacity units=$dispatch_host_capacity_skipped why=$TICK_DISPATCH_HOST_CAPACITY_WHY"
   dmark "after_$dispatch_step_last"
@@ -854,7 +873,7 @@ $deliver"
   { (( SECONDS - pending_started < 10 )) && [[ -z "$TICK_REVIEW_WAITS" ]]; } || say "dispatch detail pending_summary secs=$((SECONDS - pending_started)) revalidate_secs=$revalidate_secs loop_secs=$((SECONDS - loop_started)) units=$(grep -c . <<<"$ordered") footprint_room_ms=$((TICK_FOOTPRINT_ROOM_USEC / 1000)) footprint_room_calls=$TICK_FOOTPRINT_ROOM_CALLS footprint_waits=$TICK_FOOTPRINT_ROOM_WAITS $(review_wait_summary)"
   footprint_convoy_alert || say 'footprint-convoy alert check failed'
   dmark convoy_alert
-  [[ "$local_refill" != true ]] || dispatch_cap_tried_save
+  [[ "$local_refill" != true || "$dispatch_host_capacity_fast_skipped" == true ]] || dispatch_cap_tried_save
   dispatch_why_save
   dispatch_steps_say
 }
