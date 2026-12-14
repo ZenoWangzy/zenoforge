@@ -596,12 +596,9 @@ dispatch_pending_pass() {
         dstep handoff_integration resume_handoff_integration "$id" "$wt" || { dispatch_skip handoff-integration; continue; }
         rep="impl-${key}-fix-${TAG}.md"
         dcapture failure failure_prompt repair_failure_prompt "$u" "$prev_report" || { to_supervisor "$id" "repair-pending: cannot read the failure evidence ($prev_report)"; continue; }
-        hint="$(jqf -r '.repair_hint // empty' <<<"$u")"
         # Fail closed (#119): an unreadable review list skips this repair, so no write-start hides the feedback from the next tick.
         human_fb="$(human_feedback_block "$pr_num" "$(last_dispatch_at "$u")")" || { say "repair-pending unit=$id: human PR feedback unreadable, retry next tick"; dispatch_skip human-feedback; continue; }
-        hint+="$human_fb"
-        [[ -n "$hint" ]] && hint="
-本轮额外阻断（优先处理；评审报告若已 READY，只需处理这一条）：$hint"
+        hint="$(repair_context_block "$u" "$human_fb")"
         verify_rule="2. 补/改回归测试${VERIFY_LEAD_RULE}${INTEGRATION_RULE}${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}"
         deliver="只运行静态检查，然后 $(if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then printf 'git push --force-with-lease origin HEAD:%s 发布重写后的 PR 分支。' "$branch"; else printf 'git push -u origin %s 发布 PR 分支（不推 main、不 force）。' "$branch"; fi)"
         prompt="你是 the product 流水线的实现 subagent，修复 ${subject} 的评审阻断发现。当前目录是隔离 clone：${wt}（分支 ${branch}，已同步 origin）。
