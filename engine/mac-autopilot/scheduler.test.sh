@@ -1045,7 +1045,10 @@ tick_git() {
     return
   fi
   [[ "${1:-}" != -C ]] || shift 2
-  printf 'git %s\n' "$*" >> "$TF/calls"
+  case "$*" in
+    'config --bool --get extensions.worktreeConfig'|'config --get user.name'|'config --get user.email') ;;
+    *) printf 'git %s\n' "$*" >> "$TF/calls" ;;
+  esac
   case "${1:-}" in
     -c) shift 2; tick_git "$@" ;;
     ls-remote)
@@ -1063,6 +1066,13 @@ tick_git() {
       fi ;;
     remote) [[ "${2:-}" != get-url ]] || echo "$TF/origin" ;;
     clone) local destination="${!#}"; mkdir -p "$destination/.git" ;;
+    config)
+      case "$*" in
+        *'--bool --get extensions.worktreeConfig'*) return 1 ;;
+        *'--get user.name'*) printf '%s\n' "$ZF_AGENT_GIT_USER_NAME" ;;
+        *'--get user.email'*) printf '%s\n' "$ZF_AGENT_GIT_USER_EMAIL" ;;
+        *) return 0 ;;
+      esac ;;
     rev-parse)
       case "$*" in
         *--show-toplevel*) echo "$TF/repo" ;;
@@ -1120,7 +1130,7 @@ tick_git() {
         return 0
       fi ;;
     update-ref) if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else return 0; fi ;;
-    init|config|checkout|for-each-ref|branch|sparse-checkout) return 0 ;;
+    init|checkout|for-each-ref|branch|sparse-checkout) return 0 ;;
     *) echo "unexpected git call: $*" >&2; return 97 ;;
   esac
 }
@@ -1143,6 +1153,7 @@ seed_roadmap_tree() {
 
 new_tick_fixture() {
   TF="$test_env_root/tick-$1"; export TF
+  export ZF_AGENT_GIT_USER_NAME=zenoforge-agent
   export ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
   mkdir -p "$TF/repo" "$TF/supervisor/autopi/alerts" "$TF/sessions" "$TF/bin" "$TF/agent-home"
   export CODEX_PROBE_MARKER="$TF/agent-home/codex-probe-passed"
