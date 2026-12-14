@@ -205,7 +205,9 @@ done
   dispatch_issue_snapshot() { prep_calls+=(census); }
   dispatch_prepare_order() { prep_calls+=(candidate_order); return 0; }
   dmark() { case "$1" in census|row_fields) prep_calls+=("$1");; esac; }
+  : > "$A/.dispatch-cap-tried"
   for refill in false true; do
+    if [[ "$refill" == true ]]; then printf '%s\n' issue-4921 > "$A/.dispatch-cap-tried"; fi
     host_admission_calls=0; prep_calls=(); : > "$LOG"; : > "$A/.dispatch-why"
     dispatch_pending "$refill"
     [[ "${#prep_calls[@]}" == 0 ]] || fail "blocked normal candidates ran preparation (refill=$refill): ${prep_calls[*]}"
@@ -214,6 +216,9 @@ done
     for unit in issue-4920 issue-4921 issue-4922; do
       grep -Fqx "$unit"$'\thost-capacity' "$A/.dispatch-why" || fail "$unit has no fast-path host-capacity dispatch_why record (refill=$refill)"
     done
+    if [[ "$refill" == true ]]; then
+      [[ "$(cat "$A/.dispatch-cap-tried")" == issue-4921 ]] || fail 'a blocked refill cleared persisted cap-tried rotation state'
+    fi
   done
   printf '%s\n' 'PASS host_capacity_skips_normal_candidates_before_prep'
 ) || exit 1
