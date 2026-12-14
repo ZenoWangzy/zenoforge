@@ -15,12 +15,20 @@ state_reads="$fixture/pr-state-reads"
 tick_prs() { printf '[]\n'; }
 declare -A pr_states=([900]=CLOSED [901]=OPEN [903]=CLOSED [904]=MERGED [905]=CLOSED [906]=CLOSED)
 pr_view() { [[ "${2:-}" == state ]] || return 1; printf '%s\n' "$1" >> "$state_reads"; [[ -n "${pr_states[$1]:-}" ]] || return 1; printf '%s\n' "${pr_states[$1]}"; }
-gh_calls="$fixture/gh-calls"; recut_calls="$fixture/recut-calls"; : > "$gh_calls"; : > "$recut_calls"
+gh_calls="$fixture/gh-calls"; recut_calls="$fixture/recut-calls"; completed_recuts="$fixture/completed-recuts"; : > "$gh_calls"; : > "$recut_calls"
+mkdir -p "$completed_recuts"
 gh() { printf '%s\n' "$*" >> "$gh_calls"; return 0; }
 cancel_unit_runs() { :; }
-scheduler_route_to_recut() { printf '%s\n' "$1" >> "$recut_calls"; }
+scheduler_route_to_recut() {
+  local issue="$1" child
+  child="$((issue + 10000))"
+  printf '%s\n' "$issue" >> "$recut_calls"
+  jq -cn --argjson child "$child" '{state:"released",recut_children:[$child]}' > "$completed_recuts/$issue.json"
+}
 closed_unit_route() { return 3; }
-scheduler_issue_state() { printf '%s\n' '{"state":"ready-for-agent"}'; }
+scheduler_issue_state() {
+  if [[ -s "$completed_recuts/$1.json" ]]; then cat "$completed_recuts/$1.json"; else printf '%s\n' '{"state":"ready-for-agent"}'; fi
+}
 jq -cn --argjson tokens "$((TOKEN_PARK_HARD_TOKENS + 1))" '{units:[
   {id:"issue-900",issue:900,pr:900,lane:"pr",branch:"agent/issue-900",stage:"closed",task:"old task",reviewed_sha:"old",reviewed_pr_head:"old",review_sha:"old",approved_sha:"old",ci_ready_sha:"old",ci_rerun_sha:"old",conflict_update_head:"old",merge_sweep_head:"old",self_check_sha:"old",handoff_worktree_sha:"old",handoff_start_ref:"old",parked_reason:"token-hard-park",unpark_condition:"never: no ruling refills a unit past the hard token line",history:[{stage:"review-request-changes"},{stage:"pr-closed"}]},
   {id:"issue-901",pr:901,lane:"pr",branch:"agent/issue-901",stage:"supervisor-review",task:"open task",history:[{stage:"review-request-changes"}]},
@@ -61,6 +69,8 @@ report="supervise-issue-903-redo.md"
 printf 'ACTION: requeue\nREASON: redo after PR close\nGUIDANCE: use current main\nREJECTED:\n- none\n' > "$MAC_AUTOPILOT_SUPERVISOR_DIR/$report"
 set_unit issue-903 "$(hist supervisor-arbiter 'dispatched to profile terra') | .supervise_report=$(js "$report")"
 started="$(jqf -r --arg id issue-903 '[.units[] | select(.id==$id)][0].history[-1].at' "$UNITS")"
+jq -cn --arg report "$report" --arg started "$started" \
+  '{workers:[{pid:99999999,unit:"issue-903",type:"supervise",report:$report,started:$started,model:"profile:terra"}]}' > "$WORKERS"
 harvest_supervisor_arbiter "$(jqf -cn --arg unit issue-903 --arg report "$report" --arg started "$started" '{pid:99999999,unit:$unit,type:"supervise",log:"supervise-issue-903.worker.log",report:$report,started:$started,model:"profile:terra"}')"
 jq -e '.units[] | select(.id == "issue-903") | .stage == "implement-pending" and .pr == null and (.branch | startswith("agent/issue-903-fresh-")) and any(.history[]; .stage == "supervisor-redo-from-main")' "$UNITS" >/dev/null || { echo 'FAIL: the arbiter consumer did not redo a closed PR from main' >&2; exit 1; }
 : > "$recut_calls"; : > "$gh_calls"
