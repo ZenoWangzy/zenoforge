@@ -156,7 +156,17 @@ sched_dep_cache_refresh_merge() {
   exec {lock_fd}>&-
   return "$rc"
 }
-js() { jq -cn --arg v "$1" '$v'; }  # 任意文本 → jq 字符串字面量，供拼入 set_unit 表达式
+js() {
+  local LC_ALL=C bytes rc stage="${FUNCNAME[1]:-top}"
+  bytes="${#1}"
+  if jq -cn --arg v "$1" '$v'; then
+    return 0
+  else
+    rc=$?
+  fi
+  say "js error stage=$stage bytes=$bytes rc=$rc"
+  return "$rc"
+}
 UNIT_HISTORY_JQ='
 def last_event: (.history // []) | last;
 def last_event_of($types): (.history // []) | map(select(.stage as $t | $types | index($t))) | last;
