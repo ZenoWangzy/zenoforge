@@ -164,6 +164,13 @@ SCHED_LOCK_AT_US=$((LOCK_US - 2500000))
 release_scheduler_lock
 [[ "${REFILL_OWN_HOLD_PHASE:-}" == harvest_workers && "$(( ${REFILL_OWN_HOLD_US:-0} / 1000000 ))" == 2 ]] \
   || fail "the refill's own longest hold was not recorded (${REFILL_OWN_HOLD_PHASE:-none}:$(( ${REFILL_OWN_HOLD_US:-0} / 1000000 ))s)"
+SCHED_LOCK_HELD=false
+phase_mark dispatch_pending
+reacquire_scheduler_lock_timed || fail 'the scheduler lock was not reacquired'
+[[ "$(ledger_lock_holder_phase)" == "dispatch_pending/$BASHPID" ]] \
+  || fail "timed reacquisition left the holder phase at $(ledger_lock_holder_phase)"
+release_scheduler_lock
+printf 'PASS timed_reacquisition_restores_caller_phase\n'
 TICK_LOCAL_REFILL=false
 holder_ready="$A/.ledger-lock-holder-ready"; rm -f "$holder_ready" "$SCHED_LOCK"
 echo cleanup_tick > "$A/.tick-phase"
