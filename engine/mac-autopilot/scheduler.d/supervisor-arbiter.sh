@@ -464,7 +464,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
   fi
   [[ "$redo_from_main" != true ]] || history_patch+=" | $(hist supervisor-redo-from-main "PR #$pr 已关闭未合并，从当前 main 重做：$new_branch")"
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch$environment_patch" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch$environment_patch | del(.supervisor_cap_verdict,.hold_wait)" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元

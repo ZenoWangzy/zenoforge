@@ -180,7 +180,7 @@ worker_scope_launch() { # pid-file workdir output-file launcher... -- command...
   worker_command=("$@")
   ((${#worker_command[@]})) || return 2
   if [[ "$output_file" == *.worker.log ]]; then
-    printf '%s\n' "${REPO:-${ZF_REPO:-}}" > "$output_file.pipeline-repo" || printf '%s\n' 'worker repository identity could not be recorded' >&2
+    printf '%s\n' "${REPO:-${SCHEDULER_LIB_REPO:-${ZF_REPO:-}}}" > "$output_file.pipeline-repo" || printf '%s\n' 'worker repository identity could not be recorded' >&2
   fi
   worker_scope_prepare
   WORKER_SCOPE_PID_START=

@@ -1,3 +1,23 @@
+roadmap_explicit_parent_epic() {
+  local tree="$1" requested_parent="$2" flat
+  [[ "$requested_parent" =~ ^[1-9][0-9]*$ ]] || return 1
+  flat="$(roadmap_flatten "$tree")" || return 1
+  jq -ce --arg parent "$requested_parent" '
+    . as $nodes
+    | ($nodes | map({key:(.number|tostring),value:.}) | from_entries) as $by_number
+    | ($by_number[$parent] // null) as $requested
+    | (if $requested != null and $requested.depth == 2
+          and ($requested.labels | index("roadmap-epic") != null) then $requested
+       elif $requested != null and $requested.depth == 3
+          then $by_number[($requested.parent | tostring)] // null
+       else null end) as $epic
+    | select($epic != null and $epic.depth == 2
+        and (($epic.state // "") | ascii_downcase) == "open"
+        and ($epic.labels | index("roadmap-epic") != null))
+    | {epic:$epic.number,title:$epic.title,milestone:$epic.theme_milestone}
+  ' <<< "$flat"
+}
+
 roadmap_choose_epic() {
   local tree="$1" issue_json="$2" source_issue="${3:-}" flat
   flat="$(roadmap_flatten "$tree")" || return 1

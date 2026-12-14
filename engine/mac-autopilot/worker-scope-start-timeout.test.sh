@@ -6,7 +6,14 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/.." && pwd -P)"
 task_root="$test_env_root/worker-scope-start-timeout"
 fake_bin="$task_root/bin"
-mkdir -p "$fake_bin"
+mkdir -p "$fake_bin" "$task_root/repo/engine/bin"
+git -C "$task_root/repo" init --quiet --initial-branch=main
+git -C "$task_root/repo" config user.name Fixture
+git -C "$task_root/repo" config user.email fixture@example.invalid
+printf '%s\n' worker > "$task_root/repo/engine/bin/worker"
+git -C "$task_root/repo" add engine/bin/worker
+git -C "$task_root/repo" commit --quiet -m fixture
+git -C "$task_root/repo" update-ref refs/remotes/origin/main HEAD
 export SCOPE_STUB_PID_FILE="$task_root/scope-stub.pid" SYSTEMCTL_CALLS="$task_root/systemctl.calls" SCOPE_ARGS_FILE="$task_root/scope.args"
 fail() { printf 'worker-scope-start-timeout.test.sh: %s\n' "$*" >&2; exit 1; }
 
@@ -31,12 +38,20 @@ export AUTOPI_TEST_LIBRARY_ONLY=true
 export MAC_AUTOPILOT_ROOT="$task_root/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$task_root/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$task_root/supervisor/autopi"
 mkdir -p "$MAC_AUTOPILOT_ROOT" "$MAC_AUTOPILOT_RUNTIME_DIR/alerts"
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
+export ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="$task_root/repo"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
 source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+REPO=fixture-owner/fixture-repo
 # Real worker_scope_of_pid reads /proc cgroups of a run-p scope; the stub scope has none, so name it here.
 worker_scope_of_pid() { printf 'run-p%s-i1.scope\n' "$1"; }
+gh() {
+  case "${1:-} ${2:-}" in
+    'issue view') printf '%s\n' '{"number":449001,"state":"OPEN","body":"## Paths\n- engine/bin/worker","labels":[{"name":"ready-for-agent"}]}' ;;
+    *) return 97 ;;
+  esac
+}
 
 WORKER_SCOPE_PREPARED=true WORKER_SCOPE_MODE=scope WORKER_SCOPE_SYSTEMD_RUN="$fake_bin/systemd-run"
 WORKER_TASKS_MAX=2000 WORKER_SCOPE_START_TIMEOUT=1
