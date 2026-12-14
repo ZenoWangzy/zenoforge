@@ -1206,13 +1206,17 @@ EOF
 seed_origin="$test_root/seed-origin.git"
 seed_source="$test_root/seed-source"
 seed_remote_root="$test_root/seed-remote/root"
-mkdir -p "$seed_remote_root" "$seed_source"
+mkdir -p "$seed_remote_root" "$seed_source/tools"
+cp -p \
+  "$script_dir/../../tools/configure-enforced-rules-merge.sh" \
+  "$script_dir/../../tools/merge-enforced-rules.py" \
+  "$seed_source/tools/"
 git init --bare -q --initial-branch=main "$seed_origin"
 git init -q --initial-branch=main "$seed_source"
 git -C "$seed_source" config user.name test
 git -C "$seed_source" config user.email test@example.invalid
 printf 'first seed\n' > "$seed_source/content"
-git -C "$seed_source" add content
+git -C "$seed_source" add content tools
 git -C "$seed_source" commit -qm 'first seed'
 git -C "$seed_source" remote add origin "$seed_origin"
 git -C "$seed_source" push -qu origin main
@@ -1232,6 +1236,8 @@ PY
 seed_staging=$(prepare_seed_job seed-one "$seed_remote_root/seed-one")
 python3 "$script_dir/worker-remote.py" remote-prepare "$seed_staging" "$seed_remote_root/seed-one"
 [[ $(git -C "$seed_remote_root/seed-one" show -s --format=%s HEAD) == 'first seed' ]] || fail 'fresh remote seed clone missed the origin commit'
+merge_driver=$(git -C "$seed_remote_root/seed-one" config --local --get merge.rule-rows.driver)
+[[ "$merge_driver" == *"merge-enforced-rules.py"*"%O %A %B" ]] || fail 'fresh remote clone lacks the enforced-rules merge driver'
 seed_mirror=$(find "$seed_remote_root/.mirrors" -maxdepth 1 -type d -name '*.git' -print -quit 2>/dev/null || true)
 [[ -n $seed_mirror ]] || fail 'remote prepare did not create a per-origin mirror'
 printf 'second seed\n' >> "$seed_source/content"

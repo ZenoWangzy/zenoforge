@@ -154,7 +154,7 @@ reapply_to() {
   [[ -f "$ledger" && -s "$ledger" ]] || return 0
   acquire_lock "$lock_file" || return 1
   [[ -f "$ledger" && -s "$ledger" ]] || { release_lock; return 0; }
-  local -a keys=() rels=() bases=() fixes=() actions=() sources=()
+  local -a keys=() rels=() bases=() fixes=() actions=() sources=() dirs=()
   local -A seen=()
   local at key old_dir rel base fix extra f cur src base_src links i rc=0 merge_tmp merged_fix next_base next_fix
   while IFS=$'\t' read -r at key old_dir rel base fix extra; do
@@ -165,6 +165,7 @@ reapply_to() {
     [[ "$(realpath -m -- "${old_dir%/engine-versions/*}")" == "$(realpath -m -- "${target%/engine-versions/*}")" ]] || continue
     [[ -z "${seen[$rel]:-}" ]] || continue
     seen["$rel"]=1
+    [[ "$base" != "$fix" ]] || continue
     f="$target/$rel"
     check_rel_target "$target" "$rel" \
       || { release_lock; refuse "$key $rel: $f is not a regular file inside the engine directory"; return 1; }
@@ -184,8 +185,6 @@ reapply_to() {
       actions+=(base)
       sources+=("$src")
     else
-      [[ "$base" != "$fix" ]] \
-        || { release_lock; refuse "$key $rel: $f differs from a retired hotfix"; return 1; }
       src="$state/src/$fix"
       base_src="$state/src/$base"
       [[ -f "$src" && "$(sha "$src")" == "$fix" ]] \
@@ -245,10 +244,11 @@ reapply_to() {
       next_fix="$merged_fix"
     fi
     keys+=("$key")
+    dirs+=("$old_dir")
     rels+=("$rel")
     bases+=("$next_base")
     fixes+=("$next_fix")
-  done < <(tac "$ledger" | awk -F'\t' '!seen[$4]++')
+  done < <(tac "$ledger" | awk -F'\t' '{ d = $3; sub(/\/engine-versions\/.*/, "", d) } !seen[d FS $4]++')
   for ((i = 0; i < ${#keys[@]}; i++)); do
     [[ "${actions[$i]}" == base || "${actions[$i]}" == merge ]] || continue
     if ! put "$target" "${rels[$i]}" "${sources[$i]}" "${keys[$i]}"; then
@@ -269,7 +269,7 @@ reapply_to() {
           printf 'reapplied %s %s in %s\n' "${keys[$i]}" "${rels[$i]}" "$target"
         fi
       elif [[ "$retired" == 1 ]]; then
-        if [[ "${bases[$i]}" != "${fixes[$i]}" ]]; then
+        if [[ "$(realpath -m -- "${dirs[$i]}")" != "$target" ]]; then
           append_row "${keys[$i]}" "$target" "${rels[$i]}" "${fixes[$i]}" "${fixes[$i]}" || { rc=1; break; }
         fi
         printf 'landed %s %s in %s\n' "${keys[$i]}" "${rels[$i]}" "$target"

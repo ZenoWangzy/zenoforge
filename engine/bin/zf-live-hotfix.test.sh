@@ -57,13 +57,11 @@ hotfix reapply > "$tmp/reapply.out"
 [[ "$(find "$state/bak" -type f | wc -l | tr -d '[:space:]')" == 2 ]] \
   || { echo 'FAIL: install and reapply did not keep their backups' >&2; exit 1; }
 
-mkdir -p "$root/engine-versions/v3/engine/lib"
-printf 'echo fix\n' > "$root/engine-versions/v3/engine/lib/a.sh"
-chmod 444 "$root/engine-versions/v3/engine/lib/a.sh"
-chmod 555 "$root/engine-versions/v3/engine/lib"
-hotfix reapply-to "$root/engine-versions/v3/engine" > "$tmp/landed.out"
-[[ "$(tail -n 1 "$state/ledger.tsv" | awk -F '\t' '{print $5 ":" $6}')" == "$fix_sha:$fix_sha" ]] \
-  || { echo 'FAIL: landed fix did not get a six-column retirement row' >&2; exit 1; }
+rows_before=$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')
+hotfix reapply-to "$root/engine-versions/v2/engine" > "$tmp/again.out"
+[[ "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
+  || { echo 'FAIL: a second reapply-to on a tree this tool patched wrote a retirement row' >&2; exit 1; }
+
 
 mkdir -p "$root/engine-versions/v4/engine/lib"
 printf 'echo main\n' > "$root/engine-versions/v4/engine/lib/a.sh"
@@ -80,6 +78,21 @@ grep -Fq 'k1 lib/a.sh' "$tmp/conflict.err" \
   || { echo 'FAIL: conflict changed the candidate file' >&2; exit 1; }
 [[ "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
   || { echo 'FAIL: conflict changed the ledger' >&2; exit 1; }
+
+mkdir -p "$root/engine-versions/v3/engine/lib"
+printf 'echo fix\n' > "$root/engine-versions/v3/engine/lib/a.sh"
+chmod 444 "$root/engine-versions/v3/engine/lib/a.sh"
+chmod 555 "$root/engine-versions/v3/engine/lib"
+hotfix reapply-to "$root/engine-versions/v3/engine" > "$tmp/landed.out"
+[[ "$(tail -n 1 "$state/ledger.tsv" | awk -F '\t' '{print $5 ":" $6}')" == "$fix_sha:$fix_sha" ]] \
+  || { echo 'FAIL: landed fix did not get a six-column retirement row' >&2; exit 1; }
+mkdir -p "$root/engine-versions/v7/engine/lib"
+printf 'echo later\n' > "$root/engine-versions/v7/engine/lib/a.sh"
+hotfix reapply-to "$root/engine-versions/v7/engine" > "$tmp/retired.out" 2> "$tmp/retired.err" \
+  || { echo 'FAIL: a retired row refused a later upstream change to its file' >&2; exit 1; }
+[[ "$(cat "$root/engine-versions/v7/engine/lib/a.sh")" == 'echo later' ]] \
+  || { echo 'FAIL: a retired row changed a later upstream file' >&2; exit 1; }
+rows_before=$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')
 
 ZF_HOTFIX_STATE="$tmp/no-ledger" bash "$here/zf-live-hotfix" reapply-to "$root/engine-versions/v4/engine"
 [[ ! -e "$tmp/no-ledger" ]] \
@@ -250,4 +263,11 @@ merge_expected_sha=$(sha256sum < "$merge_expected" | cut -c1-64)
   || { echo 'FAIL: pin_changes_other_lines_merge_hotfix did not record the pinned base and merged fix' >&2; exit 1; }
 echo 'PASS: pin_changes_other_lines_merge_hotfix'
 
-printf 'zf-live-hotfix.test.sh: install, reapply, landing, conflict, missing and empty ledgers, and install/candidate hardlink refusal PASS\n'
+mkdir -p "$root/engine-versions/v8/engine/lib"
+printf 'echo main\n' > "$root/engine-versions/v8/engine/lib/a.sh"
+printf '2026-12-13T20:38:51Z\tk4\t%s\tlib/a.sh\t%s\t%s\n' "$tmp/scratch/engine-versions/s1/engine" "$base_sha" "$fix_sha" >> "$state/ledger.tsv"
+hotfix reapply-to "$root/engine-versions/v8/engine" > "$tmp/foreign.out"
+[[ "$(cat "$root/engine-versions/v8/engine/lib/a.sh")" == 'echo fix' ]] \
+  || { echo 'FAIL: a newer row for another engine-versions tree hid this tree'"'"'s row' >&2; exit 1; }
+
+printf 'zf-live-hotfix.test.sh: install, reapply, stacked hotfixes, pin merges, retirement, conflicts, foreign rows, missing and empty ledgers, and hardlink refusal PASS\n'

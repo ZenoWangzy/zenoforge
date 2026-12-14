@@ -185,7 +185,7 @@ dispatch_cap_tried_save() { # persist this epoch's cap slots; clear it once ever
 }
 dispatch_why_clear() { # unit: it started, so its next skip is news again
   [[ -n "${1:-}" && -n "${DISPATCH_WHY_LAST[$1]:-}" ]] || return 0
-  unset "DISPATCH_WHY_LAST[$1]"; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
+  unset 'DISPATCH_WHY_LAST[$1]'; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
 }
 dispatch_why_load() {
   local unit gate
@@ -204,13 +204,13 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     while IFS=$'\t' read -r unit gate; do [[ -n "$unit" && -n "$gate" ]] && merged[$unit]="$gate"; done < "$A/.dispatch-why"
   fi
   for unit in "${!DISPATCH_WHY_TOUCHED[@]}"; do
-    if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset "merged[$unit]"; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
+    if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset 'merged[$unit]'; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
   done
   for unit in "${!merged[@]}"; do
-    [[ -n "${live_ids[$unit]+x}" ]] || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset 'merged[$unit]'; DISPATCH_WHY_DIRTY=true; }
   done
   for unit in "${!DISPATCH_WHY_LAST[@]}"; do
-    [[ -n "${live_ids[$unit]+x}" ]] || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset 'DISPATCH_WHY_LAST[$unit]'; DISPATCH_WHY_DIRTY=true; }
   done
   [[ "$DISPATCH_WHY_DIRTY" == true ]] || return 0
   for unit in "${!merged[@]}"; do printf '%s\t%s\n' "$unit" "${merged[$unit]}"; done > "$A/.dispatch-why.tmp" \
@@ -249,7 +249,7 @@ dispatch_pending_pass() {
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
   local TICK_DAGGER_PATH_MAP=''
-  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
+  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix self_check_output self_check_route_rc rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
   local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started TICK_FOOTPRINT_TEAMMATE_PR_ROWS='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_batch_limit="${2:-0}" dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
@@ -321,7 +321,7 @@ dispatch_pending_pass() {
   local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid dispatch_title dispatch_lane dispatch_fresh_tokens
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
-  dispatch_order_metadata_file="$A/.dispatch-order-metadata"
+  dispatch_order_metadata_file="$A/.dispatch-order-metadata.$BASHPID"
   : > "$dispatch_order_metadata_file"
   if [[ -n "$ordered" ]]; then dispatch_order_row_stream "$ordered" > "$dispatch_order_metadata_file" || { rm -f -- "$dispatch_order_metadata_file"; return 1; }; fi
   while IFS= read -r -d '' id \
@@ -406,6 +406,23 @@ dispatch_pending_pass() {
     # 止损预算（#4363）：第 4 轮（implement 加 repair）或超 4h 墙钟不再派发——
     # 原票经 hold.sh（on-hold 的唯一写入口，带 24h 过期的 durable hold 记录）自动搁置并评论附原因，
     # 单元转 supervisor（#4369 terra 裁决）；裁决后重新给满额度。
+    if [[ ( "$stage" == review-pending || "$stage" == rereview-pending ) \
+      && "$(jqf -r '.self_check_status // empty' <<<"$u")" == red \
+      && "$(jqf -r '.self_check_return_stage // empty' <<<"$u")" =~ ^(review-pending|rereview-pending)$ ]]; then
+      [[ "$pr_num" =~ ^[1-9][0-9]*$ ]] || { dispatch_skip review-target; continue; }
+      dcapture target review_target unit_review_target "$id" "$pr_num" "$lane" "$branch" || { dispatch_skip review-target; continue; }
+      read -r pr_head sha <<<"$target"
+      [[ "$sha" =~ $SHA_RE ]] || { dispatch_skip review-target; continue; }
+      dcapture wt clone ensure_clone "$id" || { say "self-check-before-review unit=$id: clone unavailable"; continue; }
+      dstep checkout checkout_pr_head "$wt" "$pr_num" "$sha" "$pr_head" "$branch" \
+        || { recover_local_ahead_head "$id" "$wt" "$pr_head" "$branch" || say "self-check-before-review unit=$id: PR head $sha unavailable"; continue; }
+      self_check_route_rc=0
+      self_check_before_review "$id" "$sha" "$wt" "$u" || self_check_route_rc=$?
+      case "$self_check_route_rc" in
+        1|2|3|4) continue ;;
+        *) say "dispatch held unit=$id reason=self-check-before-review-route-failed"; continue ;;
+      esac
+    fi
     if [[ "$stage" == implement-pending || "$stage" == repair-pending || "$self_fix" == true ]]; then
       # Lifetime fresh tokens: parks at the soft line (one arbiter decision, one refill) and for good at the hard line; no ruling lifts the hard line.
       if [[ "$local_refill" == true ]]; then
@@ -824,7 +841,7 @@ $deliver"
         dispatch_if_room "$id" "implement" "implement" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt" "$sha" "$wt" "" "$prompt" "$u" false "$PICK_PROVIDER" "$PICK_HARD" "$PICK_REASON" "$PICK_ROUTE_PROVIDER" || dispatch_rc=$?
         dmark dispatch
-        if (( dispatch_rc == 0 )); then unset "TICK_FOOTPRINT_CAP_TRIED[$id]" "DISPATCH_CAP_TRIED[$id]"; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
+        if (( dispatch_rc == 0 )); then unset 'TICK_FOOTPRINT_CAP_TRIED[$id]' 'DISPATCH_CAP_TRIED[$id]'; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
   done < "$dispatch_order_metadata_file"
   rm -f -- "$dispatch_order_metadata_file"

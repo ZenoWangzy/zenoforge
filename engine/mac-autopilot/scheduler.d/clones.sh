@@ -106,6 +106,10 @@ ensure_clone_impl() { # id [branch] [require_remote] [branch-head-sha] [base-bra
       || { rm -rf -- "$dir"; return 1; }
     fresh=1
   fi
+  local merge_installer="$ROOT/tools/configure-enforced-rules-merge.sh"
+  if [[ -x "$merge_installer" ]]; then
+    bash "$merge_installer" "$dir" || return 1
+  fi
   # Claude workers may not run `git -c`, so an unset identity leaves their work uncommitted.
   local git_name git_email
   git_name="$(git -C "$ROOT" config user.name)" || git_name="${ZF_AGENT_GIT_USER_NAME:-zenoforge-agent}"

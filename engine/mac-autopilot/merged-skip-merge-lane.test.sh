@@ -36,7 +36,7 @@ GH_CHECKS='[{"name":"Pipeline suites","bucket":"pass"}]'
 
 GH_LOG="$fixture/body-lane-gh.log"
 tick_prs_fetch() { jq -cn --arg sha "$GH_HEAD" --arg m "${GH_MERGEABLE:-MERGEABLE}" --arg body 'a body rendered from the report as it was when the PR opened' '[{number:87,headRefOid:$sha,headRefName:"fix/branch",baseRefName:"main",isDraft:false,title:"body lane",body:$body,labels:[],mergeable:$m}]'; }
-pr_view() { [[ "$2" == mergeable ]] && { echo "${GH_MERGEABLE:-MERGEABLE}"; return 0; }; tick_pr_rest_field "$1" "$2" 2>/dev/null; }
+pr_view() { [[ "$2" == mergeable ]] && { echo "${GH_MERGEABLE:-MERGEABLE}"; return 0; }; [[ "$2" == state ]] && { [[ -z "${GH_STATE_READS:-}" ]] || printf '%s\n' "$1" >> "$GH_STATE_READS"; echo "${GH_LIVE_STATE:-OPEN}"; return 0; }; tick_pr_rest_field "$1" "$2" 2>/dev/null; }
 lane_gh_saved="$(declare -f gh)"
 gh() {
   [[ "$1 $2" == 'pr view' && " $* " == *" --json state "* ]] && { if [[ -e "$fixture/merged-elsewhere" ]]; then echo MERGED; else echo "${GH_LIVE_STATE:-OPEN}"; fi; return 0; }
@@ -59,6 +59,21 @@ run_merge_lane > "$fixture/merged-out" 2>&1 || :
 grep -q '^pr merge' "$GH_LOG" && fail "a PR already MERGED must not reach merge-pr ($(tr '\n' '|' < "$GH_LOG"))"
 grep -qi 'refus' "$fixture/merged-out" && fail "a PR already MERGED must not log a refusal ($(cat "$fixture/merged-out"))"
 [[ "$(jq -r '.units[0].stage' "$UNITS")" == merged ]] || fail "a MERGED PR must leave the merge lane as merged (stage $(jq -r '.units[0].stage' "$UNITS"))"
+
+(
+  units "$(mk "$ok_hash")"
+  : > "$GH_LOG"; GH_MERGES=(); GH_LIVE_STATE=MERGED; TICK_PRS=''; TICK_PR_STATE=()
+  GH_STATE_READS="$fixture/merged-no-checks-state-reads"; : > "$GH_STATE_READS"
+  tick_pr_check_runs() { return 1; }
+  run_merge_lane > "$fixture/merged-no-checks-out" 2>&1 || :
+  grep -q 'check census unavailable' "$fixture/merged-no-checks-out" && fail 'a null check census must still observe a merged PR'
+  [[ "$(wc -l < "$GH_STATE_READS")" -eq 1 ]] || fail "a null check census with no cached PR state must read live state once (reads: $(wc -l < "$GH_STATE_READS"))"
+  [[ "$(jq -r '.units[0].stage' "$UNITS")" == merged ]] || fail "a merged PR with null checks must leave the lane in one pass (stage $(jq -r '.units[0].stage' "$UNITS"))"
+  jq -e '.units[0].history[-1].stage == "pr-merged" and .units[0].history[-1].result == "PR merged outside the pipeline"' "$UNITS" >/dev/null \
+    || fail "a merged PR with null checks must use the shared retirement history: $(jq -c '.units[0]' "$UNITS")"
+  [[ "$(jq -r '.units[0].merge_sha' "$UNITS")" == "$M2" ]] || fail "a merged PR with null checks must record merge_sha: $(jq -c '.units[0]' "$UNITS")"
+  [[ "$(jq -r '.units[0].awaiting_release_pending' "$UNITS")" == 87 ]] || fail 'a merged PR with null checks must record the awaiting-release mark'
+) || exit 1
 
 units "$(mk "$ok_hash")"
 : > "$GH_LOG"; GH_MERGES=(); GH_LIVE_STATE=OPEN

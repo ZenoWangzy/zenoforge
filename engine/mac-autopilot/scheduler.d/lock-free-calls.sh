@@ -39,10 +39,10 @@ retire_row_current() { # id pr → 0 while the unit row still matches the row th
     and (.hold_handoff_waiting // false) == false)' "$UNITS" >/dev/null
 }
 RETIRE_STATE=""; RETIRE_MERGE_SHA=""; RETIRE_ROUTE_RC=0
-retire_unit_collect() { # id pr → RETIRE_STATE / RETIRE_MERGE_SHA / RETIRE_ROUTE_RC; runs with the lock released
-  local id="$1" pr="$2" state
+retire_unit_collect() {
+  local id="$1" pr="$2" state="${3:-}"
   RETIRE_STATE="" RETIRE_MERGE_SHA="" RETIRE_ROUTE_RC=0
-  state="$(pr_view "$pr" state)"
+  [[ -n "$state" ]] || state="$(pr_view "$pr" state)"
   RETIRE_STATE="$state"
   [[ -z "$state" ]] || TICK_PR_STATE["$pr"]="$state"
   case "$state" in

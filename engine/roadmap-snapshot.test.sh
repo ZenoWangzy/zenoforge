@@ -42,6 +42,7 @@ printf '%s\n' '{"total_count":0,"incomplete_results":false,"items":[]}' > "$ROAD
 ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-1.json"
 roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"
 snapshot="$AGENT_HOME/night/roadmap-tree.snapshot.json"
+export ZF_ROADMAP_SNAPSHOT_FILE="$snapshot"
 jq -e '.repo == "fixture/repo" and (.fetched_at | type == "number") and (.tree.roots | length == 1)' "$snapshot" >/dev/null
 [[ "$(grep -c 'api graphql' "$ROADMAP_TEST_LOG")" == 1 ]]
 echo 'ok - successful read persists validated tree across ticks'

@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -20,6 +30,7 @@ const practiceRuleKeys = (source) => [...source.matchAll(/\[(?:current )?registe
   .map((match) => match[1]);
 const normalizeRuleText = (value) => value.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const ruleMatchesWithoutTextualPrefix = [
+  ['bash-double-expanded-array-subscript: Dynamic array references passed to Bash builtins', 'rule-bash-double-expanded-array-subscript'],
   ['A new numbered ADR uses a number absent from origin/main', 'rule-51f21503efd5'],
   ['Every agent stage names its default Matt skill', 'rule-1ea5793b1a3f'],
   ['Every engine PR merge route reaches the same', 'rule-84df4b0de7f9'],
@@ -105,6 +116,7 @@ const insertBeforeRule = (source, key, row) => {
   lines.splice(position, 0, row);
   return lines.join('\n');
 };
+const git = (directory, ...args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' });
 
 test('the practices index covers its source rules, lints, and links', () => {
   const index = renderPractices(repo);
@@ -214,4 +226,56 @@ test('two independent rule row insertions keep every practices index link valid'
 
   assert.equal(ruleKeys(fixture).length, keys.length + 2);
   assertRuleLinks(fixture, index, keys);
+});
+
+test('an enforced rules union merge drops the base row when a neighboring rule is added', () => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'zf-enforced-rules-merge-'));
+  const repoPath = path.join(fixture, 'repo');
+  const docsPath = path.join(repoPath, 'docs');
+  const rulesPath = path.join(docsPath, 'enforced-rules.md');
+  const ruleA = '| <a name="rule-fixture-a"></a> Rule A | fixture |';
+  const ruleAprime = '| <a name="rule-fixture-a"></a> Rule A prime | fixture |';
+  const ruleB = '| <a name="rule-fixture-b"></a> Rule B | fixture |';
+  const before = '| <a name="rule-fixture-before"></a> Before | fixture |';
+  const after = '| <a name="rule-fixture-after"></a> After | fixture |';
+  const source = (rule) => [
+    '| Rule | Enforcer |',
+    '| --- | --- |',
+    before,
+    rule,
+    after,
+    '',
+  ].join('\n');
+
+  mkdirSync(docsPath, { recursive: true });
+  try {
+    git(repoPath, 'init', '-q', '-b', 'main');
+    git(repoPath, 'config', 'user.name', 'Fixture');
+    git(repoPath, 'config', 'user.email', 'fixture@example.test');
+    writeFileSync(path.join(repoPath, '.gitattributes'), 'docs/enforced-rules.md merge=rule-rows\n');
+    writeFileSync(rulesPath, source(ruleA));
+    git(repoPath, 'add', '.');
+    git(repoPath, 'commit', '-q', '-m', 'base rule row');
+    execFileSync('bash', [path.join(repo, 'tools/configure-enforced-rules-merge.sh'), repoPath]);
+
+    git(repoPath, 'checkout', '-q', '-b', 'agent/reword');
+    writeFileSync(rulesPath, source(ruleAprime));
+    git(repoPath, 'add', 'docs/enforced-rules.md');
+    git(repoPath, 'commit', '-q', '-m', 'reword rule row');
+
+    git(repoPath, 'checkout', '-q', 'main');
+    writeFileSync(rulesPath, source(`${ruleA}\n${ruleB}`));
+    git(repoPath, 'add', 'docs/enforced-rules.md');
+    git(repoPath, 'commit', '-q', '-m', 'add neighboring rule row');
+
+    git(repoPath, 'checkout', '-q', 'agent/reword');
+    git(repoPath, 'merge', '--no-edit', 'main');
+    const mergedRows = readFileSync(rulesPath, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('| <a name="rule-fixture-'));
+
+    assert.deepEqual(mergedRows, [before, ruleAprime, ruleB, after]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });

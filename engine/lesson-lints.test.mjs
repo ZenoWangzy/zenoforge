@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  arraySubscriptFailures,
   entryCheckFailures,
   exactSecondFailures,
   formatLintRefusal,
@@ -234,6 +235,34 @@ const lessonLintFixtures = [
       'engine/worktree-lifecycle.sh': 'main_patch_index_write_state\npatches_in_main\nmerged_pr_content_is_reachable\n',
     },
   },
+  {
+    classTag: 'repair-missing-open-disposition-reroute',
+    sources: {
+      'engine/mac-autopilot/scheduler.d/harvest-workers.sh': [
+        'disposition_updated=',
+        'missing_open_ids="$(jqf -c \'',
+        '  .review_findings[-1] as $latest',
+        '  | ($latest.all_findings // $latest.findings) as $findings',
+        '  | if ($findings | type) != "array" or ($latest.dispositions | type) != "array" then',
+        '      error("latest review record is missing findings or dispositions")',
+        '    else',
+        '      [$findings[]',
+        '       | select(.status == "open")',
+        '       | .id as $id',
+        '       | select(any($latest.dispositions[]; .id == $id) | not)',
+        '       | $id]',
+        '      | unique',
+        '      | sort',
+        '    end',
+        '\' <<<"$disposition_updated")"',
+        'if [[ "$missing_open_ids" != \'[]\' ]]; then',
+        '.stage=\\"repair-pending\\"',
+        '.repair_hint=',
+        '.author_dispositions_pending=true',
+        '缺少 author disposition 的 open finding ID',
+      ].join('\n'),
+    },
+  },
 ];
 
 function runLintClassFixture(lint, sources, touchRanking = false) {
@@ -266,10 +295,18 @@ test('each registered lesson lint refuses a bad fixture and passes a good fixtur
     const fixture = lessonLintFixtures.find(({ classTag }) => classTag === lint.classTag);
     const badSources = Object.fromEntries(Object.keys(fixture.sources).map((file) => [file, 'bad fixture\n']));
     await t.test(lint.classTag, () => {
-      assert.match(runLintClassFixture(lint, badSources, fixture.touchRanking), /verdict=fail\b/);
+      const expectedRefusal = lint.mode === 'observe' ? /verdict=would-fail\b/ : /verdict=fail\b/;
+      assert.match(runLintClassFixture(lint, badSources, fixture.touchRanking), expectedRefusal);
       assert.match(runLintClassFixture(lint, fixture.sources, fixture.touchRanking), /verdict=pass\b/);
     });
   }
+});
+
+test('V7986 lesson lint identifies the VectA source', () => {
+  const lint = lessonLints.find(({ classTag }) => classTag === 'repair-missing-open-disposition-reroute');
+  assert.equal(lint.lesson, 'V7986');
+  assert.equal(lint.source, 'vecta#7986');
+  assert.equal(lint.mode, 'observe');
 });
 
 test('V915 accepts a target-configured runner pool and rejects a missing pool source or unsafe config ownership', () => {
@@ -607,6 +644,58 @@ test('exact-second grep on an elapsed-seconds message fails; a regex over [0-9]+
 
 test('a deleted changed test file is skipped instead of failing the lint', () => {
   assert.deepEqual(exactSecondFailures(['engine/gone.test.sh'], () => { throw new Error('missing'); }), []);
+});
+
+test('bash builtins cannot receive an unquoted dynamic array subscript', () => {
+  const sources = {
+    'engine/a.sh': [
+      'unset "A[$k]"',
+      'unset -v "A[$k]"',
+      'printf -v "A[$k]" %s v',
+      'read -r "A[$k]"',
+      'read -r -u 3 "A[$k]"',
+      'test -v "A[$k]"',
+      '[ -v "A[$k]" ]',
+      'declare -n ref="A[$k]"',
+      'local -n ref="A[$k]"',
+      'typeset -n ref="A[$k]"',
+      'unset A[$k]',
+      "unset 'A[$k]'",
+      'echo "${A[$k]+x}"',
+      'A[$k]=v',
+      '[[ -v A[$k] ]]',
+      '(( A[$k]++ ))',
+      'unset "A[fixed]"',
+      '# unset "A[$k]"',
+      'read -r -p "A[$k]" name',
+      'declare value="A[$k]"',
+      'printf \'%s\' -v "A[$k]"',
+      'value=$(unset "A[$k]")',
+      'value=`unset "A[$k]"`',
+      'value=$(printf \')\'); unset "A[$k]"',
+      'unset "A[${k}]"',
+      'unset <(printf x) "A[$k]"',
+    ].join('\n'),
+    'engine/a.test.sh': 'unset "A[$k]"\n',
+  };
+
+  assert.deepEqual(
+    arraySubscriptFailures(Object.keys(sources), (file) => sources[file]).sort(),
+    [...Array.from({ length: 11 }, (_, index) => `engine/a.sh:${index + 1}`), 'engine/a.sh:22', 'engine/a.sh:23', 'engine/a.sh:24', 'engine/a.sh:25', 'engine/a.sh:26'].sort(),
+  );
+});
+
+test('the landing lint applies to changed engine shell files', () => {
+  const fixture = lintRepoFixture({ headFiles: { 'engine/subscript.sh': 'unset "A[$k]"\n' } });
+  const lines = [];
+  try {
+    runLessonLints({ ...fixture, log: (line) => lines.push(line) });
+    assert.ok(lines.some((line) => line.includes('incident_class=bash-double-expanded-array-subscript verdict=fail')
+      && line.includes('found="engine/subscript.sh:1"')
+      && line.includes("unset 'A[$k]'")));
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test('every registered lesson lint names its alternative and documentation when it refuses', () => {
@@ -988,6 +1077,7 @@ test('the ledger appends one row for each triggered lesson and standalone lint',
       { lesson: 'V936', classTag: 'state-single-writer', verdict: 'fail' },
       { lesson: 'V975', classTag: 'large-json-never-on-argv', verdict: 'pass' },
       { lesson: 'none', classTag: 'local-tz-z-stamp', verdict: 'fail' },
+      { lesson: 'none', classTag: 'bash-double-expanded-array-subscript', verdict: 'pass' },
       { lesson: 'none', classTag: 'captured-command-error', verdict: 'pass' },
     ]);
     assert(rows.every((row) => /^[0-9a-f]{40}$/.test(row.head_sha) && Number.isFinite(Date.parse(row.utc_time))));

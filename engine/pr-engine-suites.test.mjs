@@ -147,8 +147,9 @@ test('heavy Linux jobs follow vars.ZF_LINUX_RUNNER, fork PRs always stay on the 
   assert.equal(evaluate(jobs[3][0], push, set, 'macos-15-intel'), 'macos-15-intel');
 });
 
-test('only pull_request selections skip tests that merely mention a changed file name', () => {
-  assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request \]\]; then focus_direct=1; fi/);
+test('only non-batch pull_request selections skip tests that merely mention a changed file name', () => {
+  assert.match(workflow, /HEAD_REF: \$\{\{ github\.head_ref \}\}/);
+  assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request && "\$HEAD_REF" != batch\/\* \]\]; then focus_direct=1; fi/);
   assert.match(workflow, /ZF_FOCUS_DIRECT="\$focus_direct" node engine\/focused-test-paths\.mjs --range/);
   assert.match(workflow, /focus_direct=0\n/);
 });
