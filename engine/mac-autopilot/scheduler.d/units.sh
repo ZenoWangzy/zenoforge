@@ -629,6 +629,32 @@ supervisor_cap_triage_park() { # id evidence → durable retry marker swept by t
 
 # 轮数或墙钟止损已用尽且仍没有 PR：交给 recut 拆成可交付的子票。
 # 走 lib.sh 唯一的 needs-recut 入口 route_to_recut；cap triage 遇到未推送改动时先让原单元继续提交，触顶默认仍停放。
+supervisor_stash_is_evidence_only() {
+  local wt="$1" stash="$2" paths_file path found=0 evidence_only=true
+  paths_file="$(mktemp)" || return 1
+  if ! git -C "$wt" stash show --include-untracked --name-only --no-renames -z "$stash" > "$paths_file" 2>/dev/null; then
+    evidence_only=false
+  else
+    while IFS= read -r -d '' path; do
+      found=1
+      [[ "$path" == .zenoforge/evidence/* ]] || { evidence_only=false; break; }
+    done < "$paths_file"
+  fi
+  rm -f -- "$paths_file"
+  [[ "$evidence_only" == true ]] && (( found ))
+}
+
+supervisor_worktree_has_non_evidence_stash() {
+  local wt="$1" stashes stash
+  stashes="$(git -C "$wt" stash list --format=%H 2>/dev/null)" || return 0
+  [[ -n "$stashes" ]] || return 1
+  while IFS= read -r stash; do
+    [[ -n "$stash" ]] || continue
+    supervisor_stash_is_evidence_only "$wt" "$stash" || return 0
+  done <<< "$stashes"
+  return 1
+}
+
 supervisor_budget_recut() { # id evidence decision park-reason recut-reason park-stage recut-stage allow-pr-close dead-park-salvage
   local id="$1" evidence="$2" decision="${3:-null}" park_reason="${4:-supervisor budget exhausted}"
   local recut_reason="${5:-ticket stop-loss reached}" park_stage="${6:-supervisor-budget-park}" recut_stage="${7:-supervisor-budget-recut}"
@@ -639,7 +665,7 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
     if [[ -d "$d" && "$dead_park_salvage" == true && "$park_stage" == supervisor-budget-park && "$recut_stage" == supervisor-budget-recut ]]; then
       err="$(git -C "$d" fetch -q --prune origin 2>&1)" || { supervisor_budget_park "$id" "$evidence (worktree origin ref refresh failed: ${err:0:200})" "$decision" "$park_reason" "$park_stage"; return 0; }
     fi
-    if [[ -d "$d" ]] && { [[ -n "$(git -C "$d" status --porcelain 2>/dev/null)" ]] || [[ -n "$(git -C "$d" stash list 2>/dev/null)" ]] \
+    if [[ -d "$d" ]] && { [[ -n "$(git -C "$d" status --porcelain 2>/dev/null)" ]] || supervisor_worktree_has_non_evidence_stash "$d" \
         || [[ -z "$(git -C "$d" branch -r --contains HEAD 2>/dev/null)" ]]; }; then
       if [[ "$park_stage" == supervisor-cap-triage-park ]]; then
         supervisor_recut_refuse "$id" "$evidence" "$decision" "$d" "$allow_pr_close"; return 0

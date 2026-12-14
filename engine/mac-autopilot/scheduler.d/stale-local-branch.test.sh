@@ -55,10 +55,14 @@ ensure_clone_impl unit-1 agent/unit-1 >/dev/null || fail "third pass refused"
 dir2="$(ensure_clone_impl unit-2 agent/unit-2)" || fail "second clone refused"
 git -C "$dir2" config user.name t; git -C "$dir2" config user.email t@example.com
 printf 'dirty\n' >> "$dir2/one.txt"
+mkdir -p "$dir2/.zenoforge/evidence/verification/run"
+printf 'generated\n' > "$dir2/.zenoforge/evidence/verification/run/evidence.json"
 printf 'main side\n' >> "$fixture/repo/one.txt"; main_commit four
 ensure_clone_impl unit-2 agent/unit-2 >/dev/null || fail "a dirty clone stopped the pass"
 [[ "$(git -C "$dir2" stash list | wc -l)" == 1 ]] || fail "the dirty edit was not kept"
 [[ "$(git -C "$dir2" show 'stash@{0}:one.txt' | tail -1)" == dirty ]] || fail "the kept stash lost the edit"
+[[ "$(git -C "$dir2" stash show --include-untracked --name-only 'stash@{0}')" == one.txt ]] \
+  || fail "the redispatch stash must exclude generated evidence"
 [[ "$(git -C "$dir2" rev-parse HEAD)" == "$MAIN_HEAD" ]] || fail "a clean tree after the stash stayed on old main"
 
 # Diverged, and an ff that cannot run: the branch stays and set -e must not stop the pass.
