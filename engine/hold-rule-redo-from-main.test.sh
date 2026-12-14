@@ -69,6 +69,8 @@ report="supervise-issue-903-redo.md"
 printf 'ACTION: requeue\nREASON: redo after PR close\nGUIDANCE: use current main\nREJECTED:\n- none\n' > "$MAC_AUTOPILOT_SUPERVISOR_DIR/$report"
 set_unit issue-903 "$(hist supervisor-arbiter 'dispatched to profile terra') | .supervise_report=$(js "$report")"
 started="$(jqf -r --arg id issue-903 '[.units[] | select(.id==$id)][0].history[-1].at' "$UNITS")"
+jq -cn --arg report "$report" --arg started "$started" \
+  '{workers:[{pid:99999999,unit:"issue-903",type:"supervise",report:$report,started:$started,model:"profile:terra"}]}' > "$WORKERS"
 harvest_supervisor_arbiter "$(jqf -cn --arg unit issue-903 --arg report "$report" --arg started "$started" '{pid:99999999,unit:$unit,type:"supervise",log:"supervise-issue-903.worker.log",report:$report,started:$started,model:"profile:terra"}')"
 jq -e '.units[] | select(.id == "issue-903") | .stage == "implement-pending" and .pr == null and (.branch | startswith("agent/issue-903-fresh-")) and any(.history[]; .stage == "supervisor-redo-from-main")' "$UNITS" >/dev/null || { echo 'FAIL: the arbiter consumer did not redo a closed PR from main' >&2; exit 1; }
 : > "$recut_calls"; : > "$gh_calls"
