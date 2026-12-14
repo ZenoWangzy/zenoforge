@@ -12,7 +12,7 @@ stuck_recut_route() {
 stuck_supervisor() {
   local unit="$1" own_lock=false rc=0; shift
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
-  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_UNIT_ONLY=false HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
   local HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
   HARVEST_CAS_UNIT_SNAPSHOT="$(jqf -cS --arg id "$unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
   HARVEST_CAS_EXPECTED="$HARVEST_CAS_UNIT_SNAPSHOT"

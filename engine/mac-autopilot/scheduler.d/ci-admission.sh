@@ -54,23 +54,31 @@ mark_product_paths() { # 就绪单元第一次见到时查一次 PR 文件，记
 # 10-22：批准后 CI 红 14/14 是 PR 自己改动的测试文件；12 小时 CI 判红 69 次、合并 12 次，每次红白等名额 + 45–60 分钟。
 # 一次只跑一个（独立 clone wt-precheck，内存守卫在脚本里），已在跑 CI 的单元不受影响。
 precheck_harvest() {
-  local id pid head out first fails
+  local id pid head out first fails update message rc
   while IFS=$'\t' read -r id pid head; do
     scheduler_lock_yield_between_units || return 1
-    [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true \
-      || ( "$(unit_field "$id" '.precheck_pid // empty')" == "$pid" \
-        && "$(unit_field "$id" '.precheck_head // empty')" == "$head" ) ]] || continue
-    alive "$pid" && continue
+    if harvest_station_active; then
+      harvest_station_cas_begin "$id" || continue
+      if [[ "$(jqf -r '.precheck_pid // empty' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")" != "$pid" \
+        || "$(jqf -r '.precheck_head // empty' <<<"$HARVEST_CAS_UNIT_SNAPSHOT")" != "$head" ]]; then harvest_station_cas_end; continue; fi
+    elif [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true \
+      && ( "$(unit_field "$id" '.precheck_pid // empty')" != "$pid" \
+        || "$(unit_field "$id" '.precheck_head // empty')" != "$head" ) ]]; then continue
+    fi
+    if alive "$pid"; then harvest_station_cas_end; continue; fi
     out="$SUP/precheck-$id.out"; first="$(head -1 "$out" 2>/dev/null)"
     case "$first" in
       "PRECHECK: FAIL"*)
         fails="$(sed -n '2,12p' "$out" 2>/dev/null)"
-        set_unit "$id" "$(hist precheck-red "${first#PRECHECK: }") | del(.precheck_pid) | del(.ci_wip_wait) | .approved_sha=null | .repair_hint=$(js "批准后本机预检（未占 CI 名额）：PR 自己改动的测试失败。${fails} 完整输出 ${out}。根据预检输出定位根因；不在本机或测试 runner 运行测试，只做静态检查、补回归测试并 push，由 PR CI 验证。") | .stage=\"repair-pending\""
-        say "precheck red unit=$id head=${head:0:9} -> repair-pending without spending a CI slot" ;;
+        update="$(hist precheck-red "${first#PRECHECK: }") | del(.precheck_pid) | del(.ci_wip_wait) | .approved_sha=null | .repair_hint=$(js "批准后本机预检（未占 CI 名额）：PR 自己改动的测试失败。${fails} 完整输出 ${out}。根据预检输出定位根因；不在本机或测试 runner 运行测试，只做静态检查、补回归测试并 push，由 PR CI 验证。") | .stage=\"repair-pending\""
+        message="precheck red unit=$id head=${head:0:9} -> repair-pending without spending a CI slot" ;;
       *)
-        set_unit "$id" "$(hist precheck "${first:-PRECHECK: SKIP no output}") | del(.precheck_pid) | .precheck_sha=$(js "$head")"
-        say "precheck unit=$id head=${head:0:9}: ${first:-PRECHECK: SKIP no output}" ;;
+        update="$(hist precheck "${first:-PRECHECK: SKIP no output}") | del(.precheck_pid) | .precheck_sha=$(js "$head")"
+        message="precheck unit=$id head=${head:0:9}: ${first:-PRECHECK: SKIP no output}" ;;
     esac
+    harvest_station_cas_update "$id" "$update" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
+    say "$message"
+    harvest_station_cas_end
   done < <(jqf -r '.units[] | select(.precheck_pid != null) | [.id, .precheck_pid, (.precheck_head // "")] | @tsv' "$UNITS")
   scheduler_lock_yield_between_units || return 1
 }
