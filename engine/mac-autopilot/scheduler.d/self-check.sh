@@ -344,8 +344,16 @@ self_check_failure_class() { # log → short class of the first failure line
     *) printf 'self-check failure\n' ;;
   esac
 }
-self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""; }
+self_check_red_to_repair() {
+  local hint="The deterministic self-check failed. Output from $2:" log_bytes
+  log_bytes="$(wc -c < "$2" 2>/dev/null || printf '0')"
+  log_bytes="${log_bytes//[[:space:]]/}"
+  if [[ "$log_bytes" =~ ^[0-9]+$ ]] && (( log_bytes > 32768 )); then
+    hint+=$'\n'"Output truncated to the last 32768 bytes; original file: $2"
+  fi
+  hint+=$'\n'"$(tail -c 32768 "$2" 2>/dev/null || true)"
+  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .self_check_infra_retries=0 | .stage=\"repair-pending\""
+}
 self_check_report_red() {
   grep -aEq '^(acceptance-criteria coverage|incident report|decision-log|how/why) check failed:' "$1" 2>/dev/null
 }
