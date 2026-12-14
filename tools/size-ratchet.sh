@@ -34,12 +34,12 @@ while read -r f; do
   elif (( n > b )); then
     fail=1; echo "REFUSAL found=\"$f has $n bytes, above its $b-byte baseline\" alternative=\"move code out of it, or if the growth is deliberate add '$n$(printf '\t')$f' to tools/size-baseline.d/$f.txt in this PR\" documented_in=docs/enforced-rules.md,docs/adr/0007-file-size-only-shrinks-above-cap.md"
   elif (( n <= CAP )); then
-    echo "NOTE $f shrank to $n bytes, at or under the ${CAP}-byte cap: the post-merge ratchet bot will remove its baseline."
+    echo "NOTE $f shrank to $n bytes, at or under the ${CAP}-byte cap: the next batch landing will remove its baseline."
   elif (( n < b )); then
-    echo "NOTE $f shrank to $n bytes (baseline $b): the post-merge ratchet bot will lower its baseline."
+    echo "NOTE $f shrank to $n bytes (baseline $b): the next batch landing will lower its baseline."
   fi
 done < <(git ls-files --cached --others --exclude-standard engine tools | grep -E '\.(sh|mjs|py|js|ts|cjs)$' | grep -vE '\.test\.|(^|/)test-[^/]*\.sh$|/vendor/|/fixtures?/')
-for p in "${!base[@]}"; do [[ ${seen[$p]:-} == 1 ]] || echo "NOTE $p is in $baseline but no longer in scope: the post-merge ratchet bot will remove its line."; done
+for p in "${!base[@]}"; do [[ ${seen[$p]:-} == 1 ]] || echo "NOTE $p is in $baseline but no longer in scope: the next batch landing will remove its line."; done
 
 if [[ $tighten == --tighten ]]; then
   if (( fail )); then

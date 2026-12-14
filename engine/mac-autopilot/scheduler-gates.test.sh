@@ -1108,7 +1108,8 @@ printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_refused_at":"2026-
 budget_recut_unit="issue-713-$$"
 units "$(jq -cn --arg id "$budget_recut_unit" --arg at "$sl_at" '{units:[{id:$id,issue:713,stage:"implement-pending",history:[{stage:"write-start",at:$at},{stage:"write-start",at:$at},{stage:"write-start",at:$at}]}]}')"
 dispatch_pending || :
-[[ "$(field "$budget_recut_unit" .stage)" == closed \
+[[ "$(field "$budget_recut_unit" .stage)" == blocked-external \
+  && "$(field "$budget_recut_unit" '.size_recut_pending // false')" == true \
   && "$(field "$budget_recut_unit" '.history[-1].stage')" == supervisor-budget-recut \
   && "$(jq -r '.state' "$AGENT_HOME/state/713.json")" == needs-recut \
   && "$(jq -r 'has("recut_refused_at")' "$AGENT_HOME/state/713.json")" == false ]] \

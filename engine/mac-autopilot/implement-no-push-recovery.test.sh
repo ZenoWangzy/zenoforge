@@ -145,8 +145,11 @@ units '{"units":[{"id":"issue-905","issue":905,"title":"repeat","branch":"agent/
  {"id":"issue-906","issue":906,"title":"recut already","branch":"agent/issue-906","lane":"pr","stage":"implement","history":['"$nc,$esc"',{"stage":"supervisor-budget-recut","result":"x","at":"2026-11-03T00:00:00Z"}]}]}'
 printf 'report only\n' > "$sup/impl-905.md"
 harvest_pr_implement issue-905 "$sup/impl-905.md" || :
-[[ "$(field issue-905 .stage)" == closed && "$(stage_of issue-905 supervisor-budget-recut)" == 1 && "$(cat "$routed")" == '905 ' ]] \
-  || fail "a repeat empty delivery was not sent to recut once ($(field issue-905 .stage))"
+[[ "$(field issue-905 .stage)" == blocked-external \
+  && "$(field issue-905 '.size_recut_pending // false')" == true \
+  && "$(stage_of issue-905 supervisor-budget-recut)" == 1 \
+  && "$(cat "$routed")" == '905 ' ]] \
+  || fail "a repeat empty delivery did not route once and stay blocked-external pending child tickets ($(field issue-905 .stage))"
 harvest_pr_implement issue-906 "$sup/impl-905.md" || :
 [[ "$(field issue-906 .stage)" == supervisor-review && "$(cat "$routed")" == '905 ' ]] \
   || fail "a unit that already had a recut must go to the supervisor ($(field issue-906 .stage))"

@@ -300,6 +300,11 @@ park_fields() { # reason unpark-condition → jq update
   printf '.parked_reason=(if (.blocked_on | type) == "number" then "waiting-predecessor" else %s end) | .unpark_condition=(if (.blocked_on | type) == "number" then "#\\(.blocked_on) delivered" else %s end)' "$(js "$1")" "$(js "$2")"
 }
 
+size_recut_has_children() {
+  jqf -e '(.recut_children | type) == "array" and (.recut_children | length) > 0
+    and all(.recut_children[]; type == "number" and . > 0 and . == floor)' <<<"$1" >/dev/null 2>&1
+}
+
 to_supervisor() { # id note：升级到 supervisor；cap triage acts after the third entry
   local decision u return_stage
   u="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0]' "$UNITS")"
@@ -514,7 +519,8 @@ supervisor_cap_default() { # id unit-json [lifetime|daily|repeat|stop-loss] [bud
     supervisor_budget_recut "$id" "$tag: $reason" "$decision" \
       "$tag could not complete the recut route" "$tag recut" \
       "$park_stage" "$recut_stage" false || return 1
-    branch=park; [[ "$(unit_field "$id" '.stage')" != closed ]] || branch=recut
+    branch=park
+    [[ "$(unit_field "$id" '.stage')" == closed || "$(unit_field "$id" '.size_recut_pending // false')" == true ]] && branch=recut
   else
     branch=park; reason="$limit_reason; recut already tried and last cap verdict (${verdict:-none}) did not converge"
     [[ ! "$size_waiver" =~ ^[0-9]+$ ]] || reason="$limit_reason; size waiver max_lines=$size_waiver; skipped default recut and parked for supervisor"
@@ -695,7 +701,17 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
   elif ! err="$(scheduler_route_to_recut "$issue" 2>&1 >/dev/null)"; then
     if [[ "$park_stage" == supervisor-cap-triage-park && ( "$err" == *'rate limit'* || "$err" == *'Resource limits'* ) ]]; then set_unit "$id" '.supervisor_cap_retry="pending"' || return 1; say "supervisor cap triage unit=$id: recut route rate-limited; stays at supervisor-review for a retry"; return 0; fi; supervisor_budget_park "$id" "$evidence (recut route failed: ${err:0:200})" "$decision" "$park_reason" "$park_stage"; return 0
   fi
-  closed_unit_issue_route "$id" || { supervisor_budget_park "$id" "$evidence (tracker label reconciliation failed)" "$decision" "$park_reason" "$park_stage"; return 0; }
+  issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" || {
+    supervisor_budget_park "$id" "$evidence (issue state unreadable after recut route)" "$decision" "$park_reason" "$park_stage"
+    return 0
+  }
+  jqf -e 'type == "object"' <<<"$issue_state" >/dev/null 2>&1 || {
+    supervisor_budget_park "$id" "$evidence (issue state invalid after recut route)" "$decision" "$park_reason" "$park_stage"
+    return 0
+  }
+  if size_recut_has_children "$issue_state"; then
+    closed_unit_issue_route "$id" || { supervisor_budget_park "$id" "$evidence (tracker label reconciliation failed)" "$decision" "$park_reason" "$park_stage"; return 0; }
+  fi
   if [[ -n "$pr" ]]; then
     set_unit "$id" '.recut_routed=true' || return 1
     pr_comment="Cap triage is sending issue #$issue to recut: $evidence"
@@ -714,7 +730,11 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
   else
     note="$(js "$recut_reason without a PR; issue #$issue sent to recut: $evidence")"
   fi
-  cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"closed\" | .note=$note" \
+  if size_recut_has_children "$issue_state"; then
+    cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"closed\" | .note=$note"
+  else
+    cap_set_unit "$id" recut "$recut_reason: $evidence" "" "$(hist "$recut_stage" "$evidence" "$decision") | .stage=\"blocked-external\" | .size_recut_pending=true | .note=$note | del(.parked_reason, .unpark_condition)"
+  fi \
     && say "supervisor budget-recut unit=$id issue=#$issue: $evidence"
 }
 
@@ -722,12 +742,13 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
 # Dead parks use the budget-recut route once per 24h; an arbitration-budget PR park gets one repair requeue and never requeues again.
 DEAD_PARK_EXIT_PER_TICK="${DEAD_PARK_EXIT_PER_TICK:-3}"
 dead_park_exit() {
-  local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at
+  local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at recut_refusal decision
   prs="$(tick_prs)" || return 0 # without the census a PR's session-owned label cannot be read
   while IFS=$'\t' read -r id class; do
     (( n < DEAD_PARK_EXIT_PER_TICK )) || break
     issue="$(unit_field "$id" '.issue // empty')"
     pr="$(unit_field "$id" '.pr // empty')"
+    issue_state=""
     if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
       issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" || continue
       jqf -e 'type == "object"' <<<"$issue_state" >/dev/null 2>&1 || continue
@@ -763,6 +784,22 @@ dead_park_exit() {
         say "supervisor budget-park repair pass unit=$id stage=$return_stage"
         continue
       fi
+    fi
+    recut_refusal=""
+    if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
+      u="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0]' "$UNITS")"
+      if jqf -e '.guarded == true' <<<"$issue_state" >/dev/null 2>&1; then
+        recut_refusal="ticket is guarded"
+      elif jqf -e '(.recut_refused_at // "") != ""' <<<"$issue_state" >/dev/null 2>&1 \
+          && jqf -e 'any((.history // [])[]; .stage == "size-recut" and ((.result // "") | test("[0-9]+ lines exceed [0-9]+")))' <<<"$u" >/dev/null 2>&1; then
+        recut_refusal="recut already refused the size estimate"
+      fi
+    fi
+    if [[ -n "$recut_refusal" ]]; then
+      set_unit "$id" "$(hist dead-park-exit "$class park cannot recut: $recut_refusal; parked for a supervisor ruling")" || continue
+      decision="$(decision_entry 'Park dead-park exit after recut refusal' "issue #$issue: $recut_refusal" "unit $id class $class" '["Send the refused ticket back to recut"]' supervisor)"
+      supervisor_budget_park "$id" "dead park exit ($class): $recut_refusal" "$decision" "recut refused; supervisor decision required" supervisor-budget-park
+      continue
     fi
     set_unit "$id" "$(hist dead-park-exit "$class park has no automatic exit; sent to recut")" || continue
     say "dead park exit unit=$id class=$class"
