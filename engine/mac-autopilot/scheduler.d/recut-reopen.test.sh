@@ -228,6 +228,10 @@ intake_ruling_episodes 31
 [[ "$(cu_episode 31)" == "ruling-2026-01-03T00:00:00Z" ]] || fail "a ready ruling from tracker must record a ruling episode"
 intake_ruling_episodes 31
 [[ "$(cu_episode 31)" == "ruling-2026-01-03T00:00:00Z" ]] || fail "a repeated tick must not move the ruling episode"
+jq --argjson u "$(closed_unit 33 supervisor-budget-recut 2026-01-02T00:00:00Z)" '.units += [$u]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
+cu_state 33 ready-for-agent '{"state_changed_from":"needs-info","state_changed_at":"2026-01-03T00:00:00Z"}'
+intake_ruling_episodes 33
+[[ "$(cu_episode 33)" == "ruling-2026-01-03T00:00:00Z" ]] || fail "a ready ruling from needs-info must reopen the closed unit"
 cu_unit 38 closed supervisor-budget-recut | jq '.history = [{stage:"supervisor-budget-park",at:"2026-01-01T23:58:00Z"},{stage:"dead-park-exit",at:"2026-01-01T23:59:00Z"},{stage:"supervisor-budget-recut",at:"2026-01-02T00:00:00Z"}]' > "$UNITS.tmp"
 jq -s '{units:.}' "$UNITS.tmp" > "$UNITS"
 rm -f "$UNITS.tmp"

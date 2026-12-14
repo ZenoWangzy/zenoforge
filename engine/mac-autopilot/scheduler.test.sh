@@ -724,6 +724,10 @@ tick_gh() {
     'run rerun') echo "rerun $3" >> "$TF/actions"; [[ ! -f "$TF/rerun-unconfirmed" ]] ;;
     'issue list') [[ "$*" == *'--label on-hold'* ]] && echo '[]' || { tick_gh_unstubbed "$@"; return 127; } ;;
     'issue view')
+      if [[ "$*" == *'--json comments'* ]]; then
+        printf '%s\n' '{"comments":[]}'
+        return 0
+      fi
       if [[ "$*" == *'--json number,body,state,labels'* ]]; then
         command jq -cn --argjson number "$3" \
           '{number:$number,body:"Affected files: engine/eval/decision-stages.sh",state:"OPEN",labels:[{name:"ready-for-agent"}]}'
@@ -792,6 +796,21 @@ tick_gh() {
       if [[ -f "$TF/pr-head-$3" ]]; then cat "$TF/pr-head-$3" > "$TF/main-sha"; else printf '%040x\n' "$3" > "$TF/main-sha"; fi
       echo "merge $3" >> "$TF/actions" ;;
     'pr edit') echo "pr edit ${*:3}" >> "$TF/actions" ;;
+    'issue comment')
+      local -a recorded=()
+      local body_file
+      while (($#)); do
+        if [[ "$1" == --body-file ]]; then
+          body_file="$2"
+          shift 2
+          recorded+=(--body "$(cat "$body_file")")
+        else
+          recorded+=("$1")
+          shift
+        fi
+      done
+      printf '%s\n' "${recorded[*]}" >> "$TF/actions"
+      ;;
     'issue edit')
       if [[ -f "$TF/fail-issue-edit" && "$3" == "$(cat "$TF/fail-issue-edit")" ]]; then
         echo "issue edit failed for #$3" >&2
@@ -801,7 +820,7 @@ tick_gh() {
     'pr comment')
       echo "$1 $2 ${*:3}" >> "$TF/actions"
       [[ ! -f "$TF/fail-pr-comment" || "$3" != "$(cat "$TF/fail-pr-comment")" ]] ;;
-    'issue comment'|'issue close'|'pr close'|'pr ready') echo "$1 $2 ${*:3}" >> "$TF/actions" ;;
+    'issue close'|'pr close'|'pr ready') echo "$1 $2 ${*:3}" >> "$TF/actions" ;;
     'pr view')
       case "$*" in
         *'--json number,headRefName,title,body,state'*)
@@ -6672,7 +6691,9 @@ grep -Eq '^issue edit 4281 --repo [^ ]+ .*--remove-label ready-for-agent .*--add
        echo "scheduler.log: $(grep -E 'intake|m5|live-event' "$TF/supervisor/autopi/scheduler.log" || true)" >&2
        tail -c 1500 "$TF/tick.out" >&2
        exit 1; }
-grep -Fq 'issue comment 4281 --body M5 生效即验收' "$TF/actions" \
+grep -Fq 'issue comment 4281 --repo example-maintainer/example-repo' "$TF/actions" \
+  && grep -Fq 'M5 生效即验收' "$TF/actions" \
+  && grep -Fq '补写该验收项和登记机制后，重新加 ready-for-agent 标签。' "$TF/actions" \
   || { echo 'not ok - scheduler.test.sh: M5 return did not explain the missing live-event item' >&2; exit 1; }
 grep -Fq 'intake issue #4281 -> needs-info (M5 live-event missing)' "$TF/supervisor/autopi/scheduler.log" \
   || { echo 'not ok - scheduler.test.sh: M5 return was not logged' >&2; exit 1; }

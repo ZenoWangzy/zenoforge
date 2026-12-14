@@ -1054,15 +1054,16 @@ $REASONING
   # reporter, keeps the maintainer off the copy when someone else reported it,
   # and returns a thread id only after Gmail accepted the send.
   maintainer)
-    advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER
-$MAINTAINER_QUESTION" "$ISSUE_JSON"
+    MAINTAINER_PRIOR_STATE="$(state_read "$N")" || exit 1
+    MAINTAINER_EXPECTED_FROM="$(jq -r '.state // "untracked"' <<< "$MAINTAINER_PRIOR_STATE")" || exit 1
+    advisor_apply_comment_with_receipt "$N" advisor_comment "$(needs_info_advisor_comment_body "$MAINTAINER_QUESTION")" "$ISSUE_JSON"
     MAINTAINER_THREAD_ID="$(notify_email_verbatim "$N" "$MAINTAINER_SUBJECT" "$MAINTAINER_QUESTION")"
     if [ -z "$MAINTAINER_THREAD_ID" ] && [ "${DRY_RUN:-0}" != "1" ]; then
       echo "run-advisor: #$N decision mail was not delivered; leaving needs-advisor in place" >&2
       exit 1
     fi
     # Keep the needs-info state and label in one rollback-safe transition.
-    needs_info_advisor_asks_transition "$N" "$MAINTAINER_THREAD_ID" || exit 1
+    needs_info_advisor_asks_transition "$N" "$MAINTAINER_THREAD_ID" "$MAINTAINER_EXPECTED_FROM" || exit 1
     ;;
 esac
 

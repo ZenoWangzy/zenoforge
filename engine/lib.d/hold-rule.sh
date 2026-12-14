@@ -6,7 +6,7 @@
 # A fifth argument (hold.sh --requeue --size-waiver N, or hold.sh --waiver --size-waiver N for an implement, *-pending or blocked* unit) sets the unit's .size_waiver with the comment author and first line as the reason; the waiver alone keeps the stage and the hold.
 # 2026-11-17 (issue-4354): close sets the unit closed with a supervisor-close event and leaves the GitHub issue, its labels and its open PR alone; rule_entry refuses an open PR.
 hold_rule_usage() {
-  printf '%s\n' 'hold.sh --rule: invalid arguments; usage: --rule <issue|issue-N|pr-N> --requeue|--reroute|--approve|--arbiter|--recut|--reblock|--supersede-handoff|--ready|--close --comment <id> [--blocked-on <N>]|--waiver --comment <id> --size-waiver <max_lines>; decide only with --check [--author <login>] and no --comment; --size-waiver is allowed only with --requeue or alone as --waiver; --reroute keeps an existing waiver; --ready requires an open tracker, needs-advisor or needs-triage issue; report only on an unchanged PR head must say "report only" or "report-only".' >&2
+  printf '%s\n' 'hold.sh --rule: invalid arguments; usage: --rule <issue|issue-N|pr-N> --requeue|--reroute|--approve|--arbiter|--recut|--reblock|--supersede-handoff|--ready|--close --comment <id> [--blocked-on <N>]|--waiver --comment <id> --size-waiver <max_lines>; decide only with --check [--author <login>] and no --comment; --size-waiver is allowed only with --requeue or alone as --waiver; --reroute keeps an existing waiver; --ready requires an open tracker, needs-advisor, needs-info or needs-triage issue; report only on an unchanged PR head must say "report only" or "report-only".' >&2
   return 64
 }
 
@@ -80,8 +80,8 @@ hold_rule_decide() {
   if [[ "$action" == ready ]]; then
     state_name="$(jq -r '.state // "untracked"' <<< "$HOLD_RULE_STATE")"
     case "$state_name" in
-      tracker|needs-advisor|needs-triage) ;;
-      *) HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor or needs-triage"; return 1 ;;
+      tracker|needs-advisor|needs-info|needs-triage) ;;
+      *) HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is $state_name; --ready needs tracker, needs-advisor, needs-info or needs-triage"; return 1 ;;
     esac
     issue_state="$(issue_rest_state "$n" "$REPO")" || { HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n state is unreadable; --ready refused"; return 75; }
     [[ "$issue_state" == OPEN ]] || { HOLD_RULE_REFUSAL_TEXT="hold_rule: #$n is closed; --ready needs an open issue"; return 1; }

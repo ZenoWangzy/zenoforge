@@ -1,5 +1,23 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
 
+batch_needs_info_comment() {
+  local n="$1" question="$2" issue_json="$3"
+  ADVISOR_APPLY_SOFT_FAILURE=1 advisor_apply_comment_with_receipt "$n" advisor_comment "$(needs_info_advisor_comment_body "$question")" "$issue_json"
+}
+
+batch_apply_needs_info_ruling() {
+  local n="$1" question="$2" subject="$3" issue_json="$4" state expected_from thread_id
+  state="$(state_read "$n")" || return 1
+  expected_from="$(jq -r '.state // "untracked"' <<< "$state")" || return 1
+  batch_needs_info_comment "$n" "$question" "$issue_json" || return 1
+  thread_id="$(notify_email_verbatim "$n" "$subject" "$question")"
+  if [ -z "$thread_id" ] && [ "${DRY_RUN:-0}" != "1" ]; then
+    echo "run-advisor-batch: #$n notification was not delivered; leaving the issue in the advisor queue" >&2
+    return 1
+  fi
+  needs_info_advisor_asks_transition "$n" "$thread_id" "$expected_from"
+}
+
 # Stored verdict ages exclude time under the Codex account hold.
 advisor_pending_verdict_age_seconds() {
   local computed_at epoch now

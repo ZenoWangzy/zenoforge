@@ -791,6 +791,11 @@ if [ "$STATE" != on-hold ]; then
   if [ "$STATE" = awaiting-release ]; then
     conclude_merged_run "$N" "$TRIAGE_MERGED_PR" \
       "Triage verified that PR #$TRIAGE_MERGED_PR already delivers this issue; waiting for release verification." || exit 1
+  elif [ "$STATE" = needs-info ]; then
+    issue_needs_info_transition "$N" triage-verdict \
+      "Triage needs more information: $NOTES" \
+      'Reply to this issue with the requested details; the pipeline will resume after it reads your reply.' \
+      . "$ISSUE_JSON" "" || exit 1
   else
     # One advisor-route line per decision: routed for an advisor episode, or
     # default_decided naming the 2026-11-06 default's source route as outcome.
@@ -842,18 +847,6 @@ $BRIEF"
 $BRIEF"
     ;;
   needs-info)
-    guarded_write gh issue comment "$N" --repo "$REPO" --body "$BOT_DISCLAIMER
-$NOTES"
-    # 2026-09-13 #1094: this branch used to stop at the comment above -- a
-    # question nobody who filed the issue through their own agent will ever
-    # see (nobody on this team opens GitHub; see notify.sh's Defect 6
-    # comment). Mail the reporter the same question and record the Gmail
-    # thread it creates so issue-pipeline.sh's read side can pick her reply
-    # back up without ever parsing "#$N" out of a subject line. Guarded the
-    # same way as every other state write here (state_merge no-ops under
-    # AGENT_DRY_RUN=1) -- but this whole case block is already unreachable
-    # under dry run (see the DRY_RUN early-exit above), so this only ever
-    # runs live.
     NEEDS_INFO_THREAD_ID="$(notify_reporter_question "$N" \
       "[example] #$N 有几个问题想请你确认一下" "$NOTES")" || true
     if [ -n "$NEEDS_INFO_THREAD_ID" ]; then

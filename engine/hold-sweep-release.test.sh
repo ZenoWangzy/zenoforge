@@ -250,4 +250,19 @@ assert_eq "short repeated sweeps release the other live expired hold" finish-fir
 assert_eq "state-only expired holds reconcile through their closed issue snapshot" concluded "$(jq -r '.state' "$AGENT_HOME/state/910700.json")"
 for n in "${FAKE_GH_LIST_IDS[@]}" 910700 910701 910702; do rm -f "$AGENT_HOME/state/$n.json" "$FAKE_GH_MARKERS/$n"; done
 
+FAKE_GH_LIST_IDS=(910842)
+FAKE_GH_SHUFFLE_RUN=0
+FAKE_GH_FAIL_ISSUE=""
+MAC_AUTOPILOT_RUNTIME_DIR="$AGENT_HOME/autopi"
+mkdir -p "$MAC_AUTOPILOT_RUNTIME_DIR"
+state_merge 910842 '.state = "on-hold" | .hold = {kind:"manual",holder:"supervisor",release_condition:"approval pending",expires_at:"2026-10-31T00:00:00Z",stage_before:"needs-info",durable_record:true}' >/dev/null
+ZF_GH_CALL_DEADLINE_EPOCH_MS=$(($(gh_call_now_ms) + 60000)); export ZF_GH_CALL_DEADLINE_EPOCH_MS
+status=0; hold_sweep 2> "$AGENT_HOME/needs-info-expiry.err" || status=$?
+assert_eq "an expired hold returns to needs-info" 0 "$status"
+assert_eq "needs-info remains the released stage" needs-info "$(jq -r '.state' "$AGENT_HOME/state/910842.json")"
+assert_contains "needs-info expiry comment includes the bot disclaimer" "$(cat "$FAKE_GH_MARKERS/910842")" "$BOT_DISCLAIMER"
+assert_contains "needs-info expiry comment explains the hold release" "$(cat "$FAKE_GH_MARKERS/910842")" 'Hold expired.'
+assert_contains "needs-info expiry comment says how to resume" "$(cat "$FAKE_GH_MARKERS/910842")" 'Reply to the existing needs-info question'
+assert_contains "needs-info expiry records the issue and rule" "$(cat "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log")" 'needs-info-attempt issue=#910842 rule=hold-expired'
+
 lib_case_exit

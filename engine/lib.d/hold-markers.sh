@@ -28,6 +28,15 @@ hold_comment_has_marker() {
 }
 
 
+hold_comment_has_marker_text() {
+  local marker="$2" text="$3" legacy_marker
+  legacy_marker="$(hold_legacy_marker "$marker")" || return 1
+  jq -e --arg marker "$marker" --arg legacy "$legacy_marker" --arg text "$text" \
+    'any(.comments[]?; ((((.body // "") | contains($marker)) or ((.body // "") | contains($legacy))) and ((.body // "") | contains($text))))' \
+    <<< "$1" >/dev/null 2>&1
+}
+
+
 hold_durable_record_encoded_from_issue() {
   local n="$1" issue_json="$2" current legacy
   current="<!-- zf-hold-record-v1 issue=$n record="
