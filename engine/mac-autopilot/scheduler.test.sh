@@ -5877,7 +5877,7 @@ sched_case_hold_handoff_delivery() {
       id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"rereview-pending",history:[],
       implement_identity:"zcode:GLM-5.3:max",
       handoff_worktree_sha:$integrated,handoff_worktree_dirty:true,handoff_worktree_applied:true,
-      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"main",self_check_report_hash:"missing"}]}' > "$TF/supervisor/autopi/units.json"
+      handoff_integration_sha:$integrated,handoff_original_pr_head:$original,self_check_sha:$sha,self_check_status:"pass",self_check_lane:"pr",self_check_base:"origin/main",self_check_report_hash:"missing"}]}' > "$TF/supervisor/autopi/units.json"
     printf '%s\n' "$sha" > "$TF/fetched-head"
     if [[ "$mode" == delivered ]]; then touch "$TF/allow-dispatch" "$TF/worker-alive"; fi
     tick

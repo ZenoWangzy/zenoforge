@@ -19,7 +19,8 @@ git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.invalid
 git -C "$repo" commit --allow-empty -qm base
 runs_file="$sup/verification-runs"; : > "$runs_file"
-self_check_run() { echo run >> "$runs_file"; echo 'stub self-check'; return 0; }
+self_check_bases_file="$sup/verification-self-check-bases"; : > "$self_check_bases_file"
+self_check_run() { printf '%s\n' "$4" >> "$self_check_bases_file"; echo run >> "$runs_file"; echo 'stub self-check'; return 0; }
 self_check_runs() { wc -l < "$runs_file" | tr -d ' '; }
 pid_start() { echo stub; }
 tick_pr_base() { echo main; }
@@ -222,5 +223,50 @@ grep -Fq 'verification passed unit=issue-87008 exit_code=0' "$out" || fail 'base
 [[ "$(grep -Fc 'verification: ignored head copy for this run unit=issue-87008 path=scripts/verify-tool.sh' "$LOG")" == 1 ]] || fail 'changed head tooling was not logged as ignored'
 git -C "$repo" show "$sha:scripts/verify-tool.sh" | cmp -s - "$repo/scripts/verify-tool.sh" || fail 'head tooling copy was not restored after the run'
 [[ -z "$(git -C "$repo" status --porcelain -- scripts)" ]] || fail 'verification left the head tree modified'
+
+stale_repo="$fixture/stale-main-repo"
+stale_origin="$fixture/stale-main-origin.git"
+mkdir -p "$stale_repo/scripts" "$stale_repo/.zenoforge/state"
+git -C "$stale_repo" init -q -b main
+git -C "$stale_repo" config user.name test
+git -C "$stale_repo" config user.email test@example.invalid
+printf '#!/bin/sh\nprintf "local-main verification command\\n"\n' > "$stale_repo/scripts/verify-local.sh"
+jqf -cn '{argv:["sh","scripts/verify-local.sh"],timeout_s:5,evidence_dir:"evidence"}' > "$stale_repo/.zenoforge/state/verification.json"
+git -C "$stale_repo" add -A
+git -C "$stale_repo" commit -qm 'local main verification'
+local_main_sha="$(git -C "$stale_repo" rev-parse HEAD)"
+git -C "$stale_repo" switch -q -c agent/stale-main
+printf '#!/bin/sh\nprintf "candidate verification command\\n"\nexit 91\n' > "$stale_repo/scripts/verify-local.sh"
+git -C "$stale_repo" add scripts/verify-local.sh
+git -C "$stale_repo" commit -qm 'candidate changes local verification copy'
+sha="$(git -C "$stale_repo" rev-parse HEAD)"
+git -C "$stale_repo" switch -q main
+git -C "$stale_repo" switch -q -c origin-main-update
+printf '#!/bin/sh\nprintf "origin-main verification command\\n"\n' > "$stale_repo/scripts/verify-origin.sh"
+jqf -cn '{argv:["sh","scripts/verify-origin.sh"],timeout_s:5,evidence_dir:"evidence"}' > "$stale_repo/.zenoforge/state/verification.json"
+git -C "$stale_repo" add -A
+git -C "$stale_repo" commit -qm 'origin main verification'
+git init --bare -q "$stale_origin"
+git -C "$stale_repo" remote add origin "$stale_origin"
+git -C "$stale_repo" push -q origin HEAD:refs/heads/main
+git -C "$stale_repo" fetch -q origin main
+origin_main_sha="$(git -C "$stale_repo" rev-parse refs/remotes/origin/main)"
+[[ "$local_main_sha" != "$origin_main_sha" ]] || fail 'stale main fixture does not differ from origin/main'
+[[ "$(git -C "$stale_repo" show refs/heads/main:.zenoforge/state/verification.json | jqf -c '.argv')" == '["sh","scripts/verify-local.sh"]' ]] \
+  || fail 'local main fixture does not use its local verification command'
+[[ "$(git -C "$stale_repo" show refs/remotes/origin/main:.zenoforge/state/verification.json | jqf -c '.argv')" == '["sh","scripts/verify-origin.sh"]' ]] \
+  || fail 'origin/main fixture does not use its remote verification command'
+git -C "$stale_repo" switch -q agent/stale-main
+repo="$stale_repo"
+write_unit issue-87009 87009 impl-87009.md
+run_gate issue-87009 87009 impl-87009.md
+jqf -e '.units[0].verification.argv == ["sh","scripts/verify-origin.sh"] and .units[0].verification.exit_code == 0' "$UNITS" >/dev/null \
+  || fail 'stale-local-main-uses-origin-main: self-check did not use the origin/main verification config and command'
+verification_output="$(field issue-87009 .self_check_output)"
+grep -Fq 'origin-main verification command' "$verification_output.verification-output" \
+  || fail 'stale-local-main-uses-origin-main: origin/main verification command did not run'
+[[ "$(field issue-87009 .self_check_base)" == origin/main ]] || fail 'self-check did not retain origin/main as its PR base ref'
+[[ "$(tail -n 1 "$self_check_bases_file")" == origin/main ]] || fail 'self_check_run did not receive origin/main as its fourth argument'
+[[ ! -e "$stale_repo/scripts/verify-origin.sh" ]] || fail 'origin/main command copy was not removed after verification'
 
 echo 'verification-self-check.test.sh: ok'

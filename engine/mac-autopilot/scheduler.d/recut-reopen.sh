@@ -87,6 +87,22 @@ intake_skip_refused_recut() {
   declare -p intake_skip_counts >/dev/null 2>&1 && intake_skip recut_refused
   intake_recut_refused_decision "$id" "$n" || say "intake recut-refused decision unit=$id issue=#$n: request not recorded; retry next tick"
 }
+intake_unruled_spent_recut_refusal() {
+  local id="$1" issue="$2" u
+  u="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0] // empty' <(units_history_doc))" || return 1
+  [[ -n "$u" ]] || return 1
+  jqf -e --arg issue "$issue" '
+    def ruled:
+      ((.stage | IN("supervisor-park", "supervisor-close", "supervisor-recut", "supervisor-needs-info"))
+        and ((.result // "") | startswith("supervisor ruling")))
+      or ((.stage | IN("supervisor-requeue", "supervisor-reroute", "supervisor-approve", "supervisor-park", "supervisor-close", "supervisor-recut", "supervisor-needs-info", "supervisor-cap-rule", "supervisor-cap-rule-held", "supervisor-cap-close", "supervisor-cap-founder", "supervisor-cap-triage-recut", "supervisor-jev-recut"))
+        and (.decision.owner | IN("supervisor", "typesafe")));
+    (.history // []) as $h
+    | ([$h | to_entries[] | select(.value.stage == "supervisor-escalated") | .key] | last // -1) as $e
+    | $e >= 0
+      and (($h[$e].result // "") | startswith("spent recut refusal for issue #" + $issue + " "))
+      and all($h[($e + 1):][]; ruled | not)' <<<"$u" >/dev/null 2>&1
+}
 # A reopen is new work, but the terminal skip reads only the ledger, so a reopened issue sat ready-for-agent with no worker
 # and no log line. An unconsumed episode sends it through the hold handoff, which restores the closed unit next tick.
 # An issue that stayed open has no reopen event: its unit closed on purpose and stays closed. The reopen time is fixed, so

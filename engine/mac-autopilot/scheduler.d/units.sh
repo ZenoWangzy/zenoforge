@@ -722,12 +722,13 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
 # Dead parks use the budget-recut route once per 24h; an arbitration-budget PR park gets one repair requeue and never requeues again.
 DEAD_PARK_EXIT_PER_TICK="${DEAD_PARK_EXIT_PER_TICK:-3}"
 dead_park_exit() {
-  local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at
+  local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at recut_refusal decision
   prs="$(tick_prs)" || return 0 # without the census a PR's session-owned label cannot be read
   while IFS=$'\t' read -r id class; do
     (( n < DEAD_PARK_EXIT_PER_TICK )) || break
     issue="$(unit_field "$id" '.issue // empty')"
     pr="$(unit_field "$id" '.pr // empty')"
+    issue_state=""
     if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
       issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" || continue
       jqf -e 'type == "object"' <<<"$issue_state" >/dev/null 2>&1 || continue
@@ -763,6 +764,22 @@ dead_park_exit() {
         say "supervisor budget-park repair pass unit=$id stage=$return_stage"
         continue
       fi
+    fi
+    recut_refusal=""
+    if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
+      u="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0]' "$UNITS")"
+      if jqf -e '.guarded == true' <<<"$issue_state" >/dev/null 2>&1; then
+        recut_refusal="ticket is guarded"
+      elif jqf -e '(.recut_refused_at // "") != ""' <<<"$issue_state" >/dev/null 2>&1 \
+          && jqf -e 'any((.history // [])[]; .stage == "size-recut" and ((.result // "") | test("[0-9]+ lines exceed [0-9]+")))' <<<"$u" >/dev/null 2>&1; then
+        recut_refusal="recut already refused the size estimate"
+      fi
+    fi
+    if [[ -n "$recut_refusal" ]]; then
+      set_unit "$id" "$(hist dead-park-exit "$class park cannot recut: $recut_refusal; parked for a supervisor ruling")" || continue
+      decision="$(decision_entry 'Park dead-park exit after recut refusal' "issue #$issue: $recut_refusal" "unit $id class $class" '["Send the refused ticket back to recut"]' supervisor)"
+      supervisor_budget_park "$id" "dead park exit ($class): $recut_refusal" "$decision" "recut refused; supervisor decision required" supervisor-budget-park
+      continue
     fi
     set_unit "$id" "$(hist dead-park-exit "$class park has no automatic exit; sent to recut")" || continue
     say "dead park exit unit=$id class=$class"

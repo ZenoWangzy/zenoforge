@@ -100,6 +100,9 @@ cap_default() { jq -c '.history += [{stage:"supervisor-cap-default",result:"bran
   parked issue-9113 9113 9113 supervisor-budget supervisor-park 'handed to a session' | cap_default
   parked issue-9114 9114 null supervisor-budget supervisor-budget-park 'stop-loss budget'
   parked issue-9115 9115 null supervisor-budget supervisor-budget-park 'stop-loss budget'
+  parked issue-1135 1135 null supervisor-budget supervisor-budget-park 'stop-loss budget' \
+    | jq '.history |= .[:1] + [{stage:"size-recut",result:"issue #1135: 2500 lines exceed 800; head=abc123",at:"2026-12-14T11:50:00Z"}] + .[1:]'
+  parked issue-1207 1207 null supervisor-budget supervisor-budget-park 'stop-loss budget'
   parked pr-9161 null 9161 supervisor-budget supervisor-budget-park 'arbitration budget exhausted for pr-9161 (runs=4 entries=4)' '{"title":"orphan PR intent"}' | cap_default
   parked issue-9163 9163 9163 supervisor-budget supervisor-budget-park 'arbitration budget exhausted for issue-9163 (runs=4 entries=4)' | cap_default
   parked issue-9164 9164 9164 supervisor-budget supervisor-budget-park 'arbitration budget exhausted for issue-9164 (runs=4 entries=4)' | cap_default
@@ -112,7 +115,7 @@ cap_default() { jq -c '.history += [{stage:"supervisor-cap-default",result:"bran
     {stage:"supervisor-requeue",result:"recut refused at 2026-11-01T01:00:00Z; reopened with a refilled stop-loss budget",at:"2026-11-01T02:00:00Z"}]}'
   } | jq -s '{units:.}' > "$UNITS"
 ISSUE_LABELS='{"9114":[{"name":"session-owned"}]}'
-ISSUE_STATES='{"9115":{"state":"on-hold","hold":{"holder":"head"}},"9163":{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}},"9164":{"state":"awaiting-release"}}'
+ISSUE_STATES='{"9115":{"state":"on-hold","hold":{"holder":"head"}},"9163":{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}},"9164":{"state":"awaiting-release"},"1135":{"state":"ready-for-agent","recut_refused_at":"2026-12-14T11:55:00Z"},"1207":{"state":"ready-for-agent","guarded":true,"recut_refused_at":"2026-12-14T11:53:00Z"}}'
 
 # Dead park classes recut once; an arbitration-budget PR park gets one repair pass.
 dead_park_exit
@@ -121,6 +124,15 @@ for id in issue-9101 issue-9103 issue-9104 issue-9107; do
 done
 [[ "$(sort "$ROUTES" | tr '\n' ' ')" == '9101 9103 9104 9107 ' ]] || fail "routes were: $(cat "$ROUTES")"
 [[ "$(sort "$CLOSES" | tr '\n' ' ')" == '9101 9103 9104 9107 ' ]] || fail "PR closes were: $(cat "$CLOSES")"
+for id in issue-1135 issue-1207; do
+  [[ "$(stage "$id")" == parked \
+    && "$(jq -r --arg id "$id" '.units[] | select(.id == $id) | .parked_reason' "$UNITS")" == supervisor-budget \
+    && "$(jq -r --arg id "$id" '.units[] | select(.id == $id) | .unpark_condition' "$UNITS")" == 'a supervisor decision' \
+    && "$(jq -r --arg id "$id" '[.units[] | select(.id == $id) | .history[] | select(.stage == "supervisor-budget-park") | .decision.owner] | last // empty' "$UNITS")" == supervisor \
+    && "$(jq -r --arg id "$id" '[.units[] | select(.id == $id) | .history[] | select(.stage == "dead-park-exit")] | length' "$UNITS")" == 1 \
+    && "$(jq -r --arg id "$id" '[.units[] | select(.id == $id) | .history[] | select(.stage == "supervisor-budget-recut")] | length' "$UNITS")" == 0 ]] \
+    || fail "$id did not stay parked for a supervisor ruling: $(unit_json "$id")"
+done
 [[ "$(jq -r '.units[] | select(.id == "issue-9101") | .history[-2].result' "$UNITS")" == 'cap-default park has no automatic exit; sent to recut' ]] || fail "exit event does not name the class"
 [[ "$(stage issue-9109)" == repair-pending && "$(events issue-9109)" == *supervisor-budget-park,supervisor-requeue \
     && "$(jq -r '.units[] | select(.id == "issue-9109") | .repair_hint' "$UNITS")" == 'R1 engine/sample.sh:12 — fix the reviewed finding' \
