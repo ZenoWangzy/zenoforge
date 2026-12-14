@@ -167,7 +167,7 @@
 2	engine/issue-pipeline-census-size.test.sh
 9	engine/issue-pipeline-maintenance-budget.test.sh
 40	engine/issue-pipeline-slices.sh
-501	engine/issue-pipeline.sh
+499	engine/issue-pipeline.sh
 80	engine/issue-pipeline.test.sh
 4	engine/issue-rest.test.sh
 31	engine/issue-transition-gh-retry.test.sh
