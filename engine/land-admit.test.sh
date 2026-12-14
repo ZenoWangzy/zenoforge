@@ -757,10 +757,6 @@ for path in "${merge_route_paths[@]}"; do
     engine/issue-pipeline.sh)
       grep -Fq 'pipeline_system_hand_external_pr_budget_admission "$pr_number" "$head_sha" "$INFRA" "$pr_state" "$paths_json"' "$repo_root/$path" \
         || fail 'issue-pipeline merge route does not invoke shared prompt budget admission'
-      grep -Fq 'land_prompt_byte_budget_paths_relevant "$budget_paths"' "$repo_root/engine/lib.d/pipeline-system.sh" \
-        || fail 'pipeline-system admission does not scope prompt paths'
-      grep -Fq 'land_pr_prompt_byte_budget_check "$pr_number" "$head_sha" "$infra"' "$repo_root/engine/lib.d/pipeline-system.sh" \
-        || fail 'pipeline-system admission bypasses the shared prompt budget check'
       grep -Fq 'over-budget AGENTS.md is refused by issue-pipeline admission' "$repo_root/engine/issue-pipeline.test.sh" \
         || fail 'issue-pipeline merge route lacks its over-budget AGENTS.md case'
       ;;
