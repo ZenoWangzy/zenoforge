@@ -324,20 +324,20 @@ dispatch_pending_pass() {
   dispatch_order_metadata_file="$A/.dispatch-order-metadata.$BASHPID"
   : > "$dispatch_order_metadata_file"
   if [[ -n "$ordered" ]]; then dispatch_order_row_stream "$ordered" > "$dispatch_order_metadata_file" || { rm -f -- "$dispatch_order_metadata_file"; return 1; }; fi
-  while IFS= read -r -d '' id \
-    && IFS= read -r -d '' stage \
-    && IFS= read -r -d '' issue \
-    && IFS= read -r -d '' branch \
-    && IFS= read -r -d '' dispatch_pr \
-    && IFS= read -r -d '' dep_wait_delivery \
-    && IFS= read -r -d '' handoff_waiting \
-    && IFS= read -r -d '' supervisor_owned \
-    && IFS= read -r -d '' advisor_pid \
-    && IFS= read -r -d '' self_fix \
-    && IFS= read -r -d '' dispatch_title \
-    && IFS= read -r -d '' dispatch_lane \
-    && IFS= read -r -d '' dispatch_fresh_tokens \
-    && IFS= read -r -d '' u; do
+  while IFS= read -r -u 3 -d '' id \
+    && IFS= read -r -u 3 -d '' stage \
+    && IFS= read -r -u 3 -d '' issue \
+    && IFS= read -r -u 3 -d '' branch \
+    && IFS= read -r -u 3 -d '' dispatch_pr \
+    && IFS= read -r -u 3 -d '' dep_wait_delivery \
+    && IFS= read -r -u 3 -d '' handoff_waiting \
+    && IFS= read -r -u 3 -d '' supervisor_owned \
+    && IFS= read -r -u 3 -d '' advisor_pid \
+    && IFS= read -r -u 3 -d '' self_fix \
+    && IFS= read -r -u 3 -d '' dispatch_title \
+    && IFS= read -r -u 3 -d '' dispatch_lane \
+    && IFS= read -r -u 3 -d '' dispatch_fresh_tokens \
+    && IFS= read -r -u 3 -d '' u; do
     [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     title="$dispatch_title"; lane="$dispatch_lane"; pr_num="$dispatch_pr"
     TICK_DISPATCH_FRESH_TOKENS["$id"]="$dispatch_fresh_tokens"
@@ -840,7 +840,7 @@ $deliver"
         dmark dispatch
         if (( dispatch_rc == 0 )); then unset 'TICK_FOOTPRINT_CAP_TRIED[$id]' 'DISPATCH_CAP_TRIED[$id]'; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
-  done < "$dispatch_order_metadata_file"
+  done 3< "$dispatch_order_metadata_file"
   rm -f -- "$dispatch_order_metadata_file"
   (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
   defer_ids="$(printf '%s\n' "${!TICK_FOOTPRINT_DEFERRED[@]}" | jqf -R . | jqf -sc .)" || break
