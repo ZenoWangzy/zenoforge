@@ -80,6 +80,34 @@ except (OverflowError, ValueError):
     echo $! > "$A/.ci-spend.pid"
   fi
 }
+gh_measure_snapshot() {
+  local measure_file="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/measure/gh-calls.tsv}"
+  [[ -f "$measure_file" ]] || { printf '0:0:0\n'; return 0; }
+  stat -c '%d:%i:%s' "$measure_file" 2>/dev/null || stat -f '%d:%i:%z' "$measure_file" 2>/dev/null
+}
+log_gh_service_unreachable() {
+  local measure_file="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/measure/gh-calls.tsv}"
+  local snapshot="${1:-}" unit summary alert_file stamp hour marker
+  [[ "$snapshot" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || return 0
+  [[ -s "$measure_file" ]] || return 0
+  unit="${ZF_GH_MEASURE_UNIT:-$(sed -n 's#.*/\([^/]*\.\(service\|scope\)\)$#\1#p' /proc/self/cgroup 2>/dev/null | tail -1)}"
+  unit="${unit:-?}"
+  [[ "$unit" != '?' ]] || return 0
+  summary="$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/../../gh-measure/summary.py" service-failures "$measure_file" "$unit" "$snapshot")" || return 0
+  [[ -n "$summary" ]] || return 0
+  say "GitHub unreachable from this service: $summary"
+  alert_file="$A/alerts/node-health.md"
+  mkdir -p "$A/alerts" || return 0
+  stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hour="${stamp:0:13}"
+  marker="NODE-GITHUB-UNREACHABLE service=$unit"
+  (
+    flock -x 9 2>/dev/null || exit 0
+    if ! awk -v hour="[$hour" -v marker="$marker" 'index($0, hour) && index($0, marker) { found = 1 } END { exit !found }' "$alert_file"; then
+      printf '[%s] %s %s\n' "$stamp" "$marker" "$summary" >> "$alert_file"
+    fi
+  ) 9>> "$alert_file" || :
+}
 # Reliability alert (#425): checks merge-based reverts, falling back to acceptance-based only when absent, plus flow.main_red_hours.
 # Alert only: it never changes a limit (zenoforge-no-defensive-limits-2026-11-05). A metric leaves the set only when back to OK;
 # WARN, between the two NODE-HEALTH bounds, holds it, so the line does not flap. A missing, stale or unreadable scorecard logs
