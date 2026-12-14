@@ -189,6 +189,23 @@ slice_budget_case() (
   box_has_room 0 || fail 'memory.high=max must not refuse'
 )
 slice_budget_case
+slice_shmem_refusal_reason_case() (
+  local mem="$root/shmem-meminfo" psi="$root/shmem-psi" sl="$root/shmem-slice"
+  mkdir -p "$sl"
+  printf '%s\n' "$((3072 * 1048576))" > "$sl/memory.high"
+  printf '%s\n' "$((2600 * 1048576))" > "$sl/memory.current"
+  printf 'anon %s\nfile 0\nshmem %s\n' "$((2000 * 1048576))" "$((513 * 1048576))" > "$sl/memory.stat"
+  printf 'MemAvailable: 6144000 kB\n' > "$mem"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_WORKER_SLICE_DIR="$sl" LUNA_WORKER_PEAK_MB=800
+  export LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo 0; }
+  if box_has_room 0; then fail 'a 472MB worker-slice remainder with 513MB shmem was admitted'; fi
+  [[ "$BOX_ROOM_WHY" == *'slice shmem 513MB'* ]] || fail "slice-room refusal omitted shmem: $BOX_ROOM_WHY"
+)
+slice_shmem_refusal_reason_case
 growth_gap_case() (
   local gate_home="$root/growth-agent" scopes="$root/growth-scopes" scope
   scope="$scopes/luna-growth.scope"

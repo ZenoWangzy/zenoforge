@@ -383,7 +383,7 @@
 9	engine/mac-autopilot/scheduler-gates-priority.test.sh
 26	engine/mac-autopilot/scheduler-gates-required-checks.test.sh
 6	engine/mac-autopilot/scheduler-gates-suites-retired.test.sh
-309	engine/mac-autopilot/scheduler-gates.test.sh
+308	engine/mac-autopilot/scheduler-gates.test.sh
 1	engine/mac-autopilot/scheduler-part-1.test.sh
 1	engine/mac-autopilot/scheduler-part-2.test.sh
 1	engine/mac-autopilot/scheduler-part-3.test.sh
@@ -401,7 +401,7 @@
 4	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
 85	engine/mac-autopilot/scheduler.d/ci-status.sh
 3	engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh
-69	engine/mac-autopilot/scheduler.d/cleanup.sh
+67	engine/mac-autopilot/scheduler.d/cleanup.sh
 9	engine/mac-autopilot/scheduler.d/clone-recovery.test.sh
 50	engine/mac-autopilot/scheduler.d/clones.sh
 26	engine/mac-autopilot/scheduler.d/conflict-resolve.sh
@@ -420,8 +420,6 @@
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
 75	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 29	engine/mac-autopilot/scheduler.d/dispatch.sh
-1	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
-8	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
 29	engine/mac-autopilot/scheduler.d/evals-arbiter.sh
 15	engine/mac-autopilot/scheduler.d/existing-walk-station.sh
 22	engine/mac-autopilot/scheduler.d/existing-walk-station.test.sh

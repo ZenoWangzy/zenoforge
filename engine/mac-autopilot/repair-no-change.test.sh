@@ -95,6 +95,35 @@ run_repair "$H1" '[{"stage":"review-request-changes","result":"'"$H1"'"}]'
   || fail "a push to a merged PR was treated as delivered ($(field issue-9 '.history[-1] | tojson'), stage=$(field issue-9 .stage), note=$(field issue-9 .note))"
 PR_STATE=OPEN
 
+open_rf1='[{"id":"RF1","severity":"P1","file":"review-fix","line":1,"rule":"Review fix gate","status":"open","summary":"Reviewer changed the PR head outside the in-review fix contract","attempts":[{"round":1,"status":"open","disposition":"fixed","disposition_reason":"Earlier repair report"}]}]'
+disposition_unit="$(jq -cn --argjson findings "$open_rf1" '{author_dispositions_pending:true,review_findings:[{round:1,block:"ok",findings:$findings,all_findings:$findings}]}')"
+cat > "$sup/repair-9.md" <<'REPORT'
+repair report
+
+```review-findings
+{"findings":[],"dispositions":[]}
+```
+REPORT
+run_repair "$H1" '[{"stage":"review-request-changes","result":"'"$H1"'"}]' "$disposition_unit"
+[[ "$(field issue-9 .stage)" == repair-pending \
+  && "$(field issue-9 .author_dispositions_pending)" == true \
+  && "$(field issue-9 .repair_hint)" == *RF1* ]] \
+  || fail "a repair report missing RF1's disposition must return to repair and name RF1 (stage=$(field issue-9 .stage), hint=$(field issue-9 .repair_hint))"
+repair_task="$(repair_failure_prompt "$(jq -c '.units[0]' "$UNITS")" repair-9.md)"
+[[ "$repair_task" == *RF1* ]] || fail 'the repair task did not name missing finding RF1'
+
+cat > "$sup/repair-9.md" <<'REPORT'
+repair report
+
+```review-findings
+{"findings":[],"dispositions":[{"id":"RF1","disposition":"fixed","reason":"The prior repair already fixes this finding."}]}
+```
+REPORT
+run_repair "$H1" '[{"stage":"review-request-changes","result":"'"$H1"'"}]' "$disposition_unit"
+[[ "$(field issue-9 .stage)" == rereview-pending \
+  && "$(field issue-9 .author_dispositions_pending)" == false ]] \
+  || fail "complete dispositions must keep the normal rereview route (stage=$(field issue-9 .stage))"
+
 # 4. Unchanged but expected: an approved head whose CI went red after the approval stays delivered (the scheduler reruns the CI).
 run_repair "$H2" '[{"stage":"review-approve","result":"'"$H2"'"},{"stage":"ci-red","result":"external CI failure"}]'
 [[ "$(field issue-9 '.history[-1].stage')" == repair-delivered && "$(field issue-9 '.history[-1].head_class')" == unchanged-expected ]] \

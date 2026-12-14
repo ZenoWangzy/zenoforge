@@ -1266,6 +1266,16 @@ rule_entry arbiter-vm-review requeue 6737000003 "rerun the review" || fail "the 
 jq -e '.units[] | select(.id=="arbiter-vm-review") | .reviewed_sha == null and .reviewed_pr_head == null and .history[-1].stage == "supervisor-requeue"' "$UNITS" >/dev/null \
   || fail "the requeue must clear the reviewed pair and record its verdict: $(jq -c '.units[0]' "$UNITS")"
 
+printf '%s\n' '{"state":"ready-for-agent"}' > "$issue_states/9414.json"
+units "$(jq -cn '{units:[{id:"arbiter-stale-cap",issue:9414,lane:"pr",branch:"agent/arbiter-stale-cap",task:"resume the implementation",stage:"supervisor-review",supervisor_cap_verdict:"RECUT",hold_wait:{key:"holder=scheduler-stop-loss kind=stop-loss expires=later",since:1},history:[{stage:"review-request-changes",result:"F1",at:"2026-11-21T17:20:00Z"},{stage:"supervisor-budget-recut",result:"earlier recut",at:"2026-11-21T17:30:00Z"},{stage:"supervisor-escalated",result:"test requeue",at:"2026-11-21T18:22:00Z"}]}]}')"
+supervisor_requeue_unit arbiter-stale-cap requeue "resume the implementation" "$requeue_decision" || fail "a stale cap verdict must not prevent the requeue"
+jq -e '.units[0] | .stage == "implement-pending" and (has("supervisor_cap_verdict")|not) and (has("hold_wait")|not)' "$UNITS" >/dev/null \
+  || fail "a requeue must clear the old cap verdict and hold wait: $(jq -c '.units[0]' "$UNITS")"
+: > "$route2"
+supervisor_cap_default arbiter-stale-cap "$(jq -c '.units[0]' "$UNITS")" stop-loss "test cap trigger" || fail "a requeued unit must receive its next cap default"
+[[ ! -s "$route2" && "$(field arbiter-stale-cap .stage)" == parked && "$(field arbiter-stale-cap '.history[-1].result')" == branch=park:* ]] \
+  || fail "a later cap trigger must use the spent-recut park instead of the stale RECUT verdict: route=$(cat "$route2") unit=$(jq -c '.units[0]' "$UNITS")"
+
 # A non-stop-loss hold is a deterministic refusal and must park for the regular dead-park recovery route.
 printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head"}}' > "$issue_states/9407.json"
 requeue_test_unit arbiter-nonstoploss 9407 99407

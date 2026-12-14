@@ -423,7 +423,7 @@ luna_admission_finish() {
 
 BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display admission_floor
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display admission_floor slice_shmem_bytes slice_shmem_mb
   BOX_ROOM_WHY=""
   luna_reload_gate_env
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
@@ -448,6 +448,11 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   (( reserved_avail > 0 )) || reserved_avail=0
   if [[ -n "$slice" ]] && (( slice < peak )); then
     BOX_ROOM_WHY="worker slice ${slice}MB left under memory.high < ${peak}MB worker peak backend=${backend:--} source=${peak_source:-default}"
+    slice_shmem_bytes="$(awk '$1 == "shmem" && $2 ~ /^[0-9]+$/ { print $2; exit }' "$LUNA_WORKER_SLICE_DIR/memory.stat" 2>/dev/null)"
+    if [[ "$slice_shmem_bytes" =~ ^[0-9]+$ ]] && (( slice_shmem_bytes > 512 * 1048576 )); then
+      slice_shmem_mb=$((slice_shmem_bytes / 1048576))
+      BOX_ROOM_WHY+="; slice shmem ${slice_shmem_mb}MB"
+    fi
     return 1
   fi
   # Hotfix crosses the run cap and the zf.slice CPU scope cap (ruling hand-resource-hotfix-optimization-general), but keeps
