@@ -814,4 +814,19 @@ unset LUNA_TEST_LOCKED_MEMORY_STATE
 eval "$(declare -f luna_admission_finish_without_fixture | sed '1s/^luna_admission_finish_without_fixture ()/luna_admission_finish ()/')"
 unset -f luna_admission_finish_without_fixture fixture_change_memory_before_locked_admission
 
+make_n_scopes 6
+printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
+printf 'LUNA_RUNS_HARD_CAP=6\nLUNA_ADMIT_AVAIL_MB=3328\nLUNA_ADMIT_PACE_S=0\n' > "$root/scheduler.engine.env"
+_luna_gate_env_mtime=""
+rm -f -- "$LUNA_GATE_HOME/state/luna-admission.timestamp"
+if LUNA_RUNS_HARD_CAP=99 LUNA_MAX=99 LUNA_ENV_FILE="$root/scheduler.engine.env" box_has_room 0 luna; then
+  printf 'FAIL engine.env hard run cap rejects six running workers: admitted\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'runs 6/6'* ]]; then
+  printf 'PASS engine.env hard run cap rejects six running workers: %s\n' "$BOX_ROOM_WHY"
+else
+  printf 'FAIL engine.env hard run cap refusal names the configured cap: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
 (( failures == 0 )) || exit 1
