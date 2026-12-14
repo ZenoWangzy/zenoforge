@@ -479,7 +479,7 @@ run_merge_lane_pass() {
     if [[ "$checks" == null ]]; then
       state="${TICK_PR_STATE[$pr]:-}"
       if [[ -z "$state" ]]; then
-        state="$(pr_view "$pr" state)"
+        state="$(pr_view "$pr" state)" || state=""
         [[ -z "$state" ]] || TICK_PR_STATE["$pr"]="$state"
       fi
       if merge_lane_leave_terminal_pr "$id" "$pr" "$state"; then continue; fi
@@ -494,7 +494,7 @@ run_merge_lane_pass() {
     elif [[ -n "${TICK_PR_STATE[$pr]:-}" ]]; then
       state="${TICK_PR_STATE[$pr]}"
     else
-      state="$(pr_view "$pr" state)"
+      state="$(pr_view "$pr" state)" || state=""
       [[ -n "$state" ]] && TICK_PR_STATE["$pr"]="$state"
     fi
     merge_lane_leave_terminal_pr "$id" "$pr" "$state" && continue

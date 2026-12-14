@@ -3,7 +3,7 @@
 # hold_rule N|issue-N|pr-N requeue|approve|arbiter|recut|ready COMMENT: a supervisor ruling. Records supervisor-<action> in the
 # unit history (refills the stop-loss/arbitration budgets; a parked unit is moved by scheduler.sh --rule) and releases a
 # scheduler-stop-loss hold, or a supervisor/head hold on the allowlist below, if the issue has one. COMMENT must be an owner comment on the issue (or the PR for pr-N).
-# A fifth argument (hold.sh --requeue --size-waiver N, or hold.sh --waiver --size-waiver N for an implement or *-pending unit) sets the unit's .size_waiver with the comment author and first line as the reason; the waiver alone keeps the stage and the hold.
+# A fifth argument (hold.sh --requeue --size-waiver N, or hold.sh --waiver --size-waiver N for an implement, *-pending or blocked* unit) sets the unit's .size_waiver with the comment author and first line as the reason; the waiver alone keeps the stage and the hold.
 # 2026-11-17 (issue-4354): close sets the unit closed with a supervisor-close event and leaves the GitHub issue, its labels and its open PR alone; rule_entry refuses an open PR.
 hold_rule_usage() {
   printf '%s\n' 'hold.sh --rule: invalid arguments; usage: --rule <issue|issue-N|pr-N> --requeue|--reroute|--approve|--arbiter|--recut|--reblock|--supersede-handoff|--ready|--close --comment <id> [--blocked-on <N>]|--waiver --comment <id> --size-waiver <max_lines>; decide only with --check [--author <login>] and no --comment; --size-waiver is allowed only with --requeue or alone as --waiver; --reroute keeps an existing waiver; --ready requires an open tracker, needs-advisor, needs-info or needs-triage issue; report only on an unchanged PR head must say "report only" or "report-only".' >&2

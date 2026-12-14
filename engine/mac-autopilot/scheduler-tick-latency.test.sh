@@ -220,7 +220,7 @@ SECONDS=0
 
 # The tick starts detached heavy steps: one slow dispatch must not hold up the
 # tick, and the next tick skips that step while its per-step flock is held.
-(
+full_tick_starts_detached_steps_without_cgroup_cpu_stat() (
   detached="$fixture/detached-steps"
   mkdir -p "$detached/repo" "$detached/supervisor/autopi/alerts" "$detached/worker"
   ROOT="$detached/repo"; SUP="$detached/supervisor"; A="$detached/supervisor/autopi"
@@ -233,6 +233,8 @@ SECONDS=0
   cat > "$detached/worker/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+source "$TICK_CGROUP_LIBRARY"
+source "$TICK_PHASE_LIBRARY"
 source "$TICK_STEP_LIBRARY"
 tick_step_execute() {
   printf 'start %s\n' "$1" >> "$TICK_STEP_CALLS"
@@ -247,8 +249,11 @@ SH
   chmod +x "$detached/worker/scheduler.sh"
   HERE="$detached/worker"
   export TICK_STEP_LIBRARY="$script_dir/scheduler.d/tick-steps.sh"
+  export TICK_CGROUP_LIBRARY="$script_dir/scheduler.d/cpu-profile.sh"
+  export TICK_PHASE_LIBRARY="$script_dir/scheduler.d/health-release.sh"
   export TICK_STEP_CALLS="$detached/worker-calls" LOG
   export TICK_STEP_RELEASE="$detached/release-aged"
+  export ZF_SCHED_CGROUP_CPU_STAT="$detached/missing-cgroup/cpu.stat"
   trap ': > "$TICK_STEP_RELEASE"; : "$test_env_root"' EXIT
   : > "$TICK_STEP_CALLS"
 
@@ -281,6 +286,7 @@ SH
     done
     grep -Fxq "start $step" "$TICK_STEP_CALLS" || fail "the tick did not start detached $step"
   done
+  grep -Fq 'cg_tick=unknown cg_unphased=unknown' "$LOG" || fail 'missing cgroup CPU data was not logged as unavailable'
   start_detached_tick_step refill
   for _ in $(seq 100); do
     grep -Fxq 'finish refill' "$TICK_STEP_CALLS" && break
@@ -315,6 +321,7 @@ SH
   done
   grep -Fxq 'finish dispatch_pending' "$TICK_STEP_CALLS" || fail 'the slow detached dispatch worker did not finish'
 )
+full_tick_starts_detached_steps_without_cgroup_cpu_stat
 
 # loop.sh: a full tick that finds the scheduler lock held (exit 75) retries after AUTOPI_TICK_LOCK_RETRY_SECONDS, not after a whole tick window.
 lr="$test_env_root/loop-lock-retry"; calls="$lr/calls"

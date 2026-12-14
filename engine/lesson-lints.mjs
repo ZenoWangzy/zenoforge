@@ -390,6 +390,27 @@ export const lessonLints = [
     },
     alternative: 'worktree reap must compare each non-merge rescue commit patch against the main patch index in bounded batches (main_patch_index_write_state cursor state, patches_in_main); any unmatched patch, merge commit, or timeout keeps the rescue ref -- a rescue is only deletable via merged_pr_content_is_reachable or a full patch match.',
   },
+  {
+    lesson: 'V7986',
+    source: 'vecta#7986',
+    classTag: 'repair-missing-open-disposition-reroute',
+    mode: 'observe',
+    files: {
+      'engine/mac-autopilot/scheduler.d/harvest-workers.sh': {
+        require: [
+          /disposition_updated=/,
+          /missing_open_ids=.*?\.status == "open".*?\.dispositions\[\]; \.id == \$id/s,
+          /error\("latest review record is missing findings or dispositions"\)/,
+          /if \[\[ "\$missing_open_ids" != '\[\]' \]\]; then/,
+          /\.stage=\\"repair-pending\\"/,
+          /\.repair_hint=/,
+          /\.author_dispositions_pending=true/,
+          /缺少 author disposition 的 open finding ID/,
+        ],
+      },
+    },
+    alternative: 'When a repair report leaves any prior open finding without an author disposition, keep the unit in repair-pending and name every missing ID in the repair task. Keep author dispositions pending until they are complete, then use the existing rereview path and repair-round cap.',
+  },
 ];
 
 // Exact-second greps fail when a stall moves the elapsed value (three CI failures 11-07). No ranking row backs this class, so it is a plain scan of changed test files.

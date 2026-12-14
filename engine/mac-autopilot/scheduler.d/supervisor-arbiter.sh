@@ -281,7 +281,7 @@ supervisor_requeue_rereview() { # unit-json → true when the latest unchanged r
   jqf -e '
     (.history // []) as $history
     | (.review_findings // []) as $records
-    | ([$history | to_entries[] | select(.value.stage | startswith("review-"))] | last // null) as $review
+    | ([$history | to_entries[] | select((.value.stage // "") | if type == "string" then startswith("review-") else false end)] | last // null) as $review
     | if $review == null or $review.value.stage != "review-request-changes" then false
       else
         ([$history | to_entries[]
@@ -384,7 +384,7 @@ supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute
       *) supervisor_requeue_retry "$id" "PR #$pr state is unreadable for requeue"; return $? ;;
     esac
   fi
-  if [[ -z "$target" ]] && jqf -e 'any((.history // [])[]?; (.stage | test("^review")) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
+  if [[ -z "$target" ]] && jqf -e 'any((.history // [])[]?; ((.stage // "") | if type == "string" then test("^review") else false end) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
      && { [[ "$(jqf -r '.pr // empty' <<<"$u")" =~ ^[0-9]+$ ]] \
        || { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] && [[ -n "$(jqf -r '.branch // empty' <<<"$u")" ]]; } }; then
     if supervisor_requeue_rereview "$u"; then
@@ -455,7 +455,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
   fi
   [[ "$redo_from_main" != true ]] || history_patch+=" | $(hist supervisor-redo-from-main "PR #$pr 已关闭未合并，从当前 main 重做：$new_branch")"
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch | del(.supervisor_cap_verdict,.hold_wait)" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元

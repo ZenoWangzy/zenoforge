@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const humanMainWrite = new Map([
-  ['tools/quick-land.sh', ['git push -q origin HEAD:main']],
+  ['tools/quick-land.sh', ['git push --porcelain origin HEAD:main']],
 ]);
 
 async function sourceFiles(directory) {
@@ -86,7 +86,7 @@ function unexpectedMainWrites(file, content) {
     if (promptText && /\bgit\s+push[^\n"']*\*/.test(line)) return false;
     if (promptText && /\b(?:cannot|can't|must not|do not|don't|never|prohibited|forbidden)\b.{0,180}\bgit\s+push\b/i.test(context)) return false;
     if (!writesMain(line, variables)) return false;
-    const command = line.match(/\bgit\s+push\b.*?(?=\s+(?:\d?>|&>|&&|\|\||;)|$)/)?.[0]?.trim();
+    const command = line.match(/\bgit\s+push\b.*?(?=\s+(?:\d?>|&>|&&|\|\||;)|\)|$)/)?.[0]?.trim();
     return !command || !allowed.includes(command);
   }).map(({ line }) => line);
 }

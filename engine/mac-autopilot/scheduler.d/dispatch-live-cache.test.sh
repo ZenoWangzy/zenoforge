@@ -8,8 +8,16 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"
 fixture="$test_env_root/dispatch-live-cache"
-mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/agent"
+mkdir -p "$fixture/repo/engine/bin" "$fixture/supervisor/autopi/alerts" "$fixture/agent"
+git -C "$fixture/repo" init --quiet --initial-branch=main
+git -C "$fixture/repo" config user.name Fixture
+git -C "$fixture/repo" config user.email fixture@example.invalid
+printf '%s\n' worker > "$fixture/repo/engine/bin/worker"
+git -C "$fixture/repo" add engine/bin/worker
+git -C "$fixture/repo" commit --quiet -m fixture
+git -C "$fixture/repo" update-ref refs/remotes/origin/main HEAD
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
+export ZF_REPO_DIR="$fixture/repo" ZF_ENGINE_DIR="$engine_dir"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
@@ -20,6 +28,7 @@ printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+REPO=fixture-owner/fixture-repo
 
 LOG="$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log"
 UNITS="$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
@@ -35,6 +44,7 @@ sha=2222222222222222222222222222222222222222
 FIXTURE_PRS="$fixture/prs.json"
 gh() {
   case "${1:-} ${2:-}" in
+    'issue view') printf '%s\n' '{"number":930101,"state":"OPEN","body":"## Paths\n- engine/bin/worker","labels":[{"name":"ready-for-agent"}]}' ;;
     'api -i')
       if [[ "$*" == *'pulls?state=open&per_page=100'* ]]; then
         local census_json

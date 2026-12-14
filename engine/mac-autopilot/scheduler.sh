@@ -141,6 +141,7 @@ source "$HERE/scheduler.d/park-label-sweep.sh"
 source "$HERE/scheduler.d/orphan-prs.sh"
 source "$HERE/scheduler.d/health-release.sh"
 source "$HERE/scheduler.d/locks-views.sh"
+source "$HERE/scheduler.d/refill-phase-cache.sh"
 RULE_COMMAND=false; [[ "${1:-}" == --rule || "${1:-}" == --rule-check || "${1:-}" == --size-waiver-check ]] && RULE_COMMAND=true; [[ "$RULE_COMMAND" == true ]] || mkdir -p "$A/alerts"
 
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${1:-}" != --refill && "${1:-}" != --ci-admission && "${1:-}" != --merge && "${1:-}" != --harvest-station && "${1:-}" != --dispatch-station && "${1:-}" != --existing-walk && "${1:-}" != --intake-judge && "${1:-}" != --release-deps && "${1:-}" != --tick-step && "${1:-}" != --rule && "${1:-}" != --rule-check && "${1:-}" != --size-waiver-check ]]; then
@@ -427,6 +428,7 @@ HOTPATCH_REVIEW_RULE='
 
 POLICY_SCRIPT="${AUTOPILOT_POLICY_SCRIPT:-$ROOT/scripts/branch-delivery-policy.mjs}"
 declare -A DEP_DELIVERED_CACHE=()
+declare -A DEP_DELIVERED_PR=()
 
 # ---------- 1c. 卡住任务处置（#4371）：消费 f8（#4366）的在制品年龄信号 ----------
 # 检测归 f8：flow.wip_age_stage_p90_hours 越过阈值（UNHEALTHY）时，scorecard 的
@@ -606,18 +608,19 @@ run_issue_intake_phases() {
 run_refill_intake_dispatch_phases() {
   # Dispatch first: a refill exists to fill free slots, and 8 of the 33 refill kills of 2026-11-06/07 died in the merge pass that
   # used to run in front of it, so those refills dispatched nothing. The merge pass and intake run on the time left.
-  step_timed dep_snapshot dep_delivered_snapshot # release_dependency_blocks fills this on a full tick; the body gate reads it on both
+  refill_phase_run dep_snapshot step_timed dep_delivered_snapshot
   step_timed record_run_spend record_run_spend || : # the gate in dispatch_pending reads spend_runs; a refill used to dispatch on whatever the last full tick left
   dispatch_station_fresh || phase dispatch_pending true
   paused_midrun "refill merge" || { phase refill_merge_pass; tick_prs_changed; } # a merge changes the PRs intake reads next
   INTAKE_ADDED=0
-  phase register_new_issues 0 true || say "refill intake failed; continuing to dispatch"
+  refill_phase_run register_new_issues phase 0 true || say "refill intake failed; continuing to dispatch"
   # A pass started this late meets the 300s kill, and the next refill dispatches what intake added.
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
   local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
+  tick_cgroup_begin
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
   if [[ ! "$refill_log_offset" =~ ^[0-9]+$ ]]; then
     [[ -f "$LOG" ]] && refill_log_offset="$(wc -c < "$LOG")"
@@ -656,7 +659,7 @@ refill_tick() {
     fi
   fi
   local gh_calls; gh_calls="$(tick_gh_calls_summary)"
-  say "tick-phases kind=refill secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT phases=${TICK_PHASE_DETAILS:-none}"
+  tick_phases_say "kind=refill secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT" "" "$TICK_CGROUP_START_USEC"
   tick_roadmap_cache_end
   rm -f -- "$GH_TICK_CALLS_FILE" 2>/dev/null || :
   rm -f -- "$TICK_INTAKE_READS_FILE" "$TICK_INTAKE_READS_FILE.lock" "$TICK_INTAKE_READS_FILE.reached" 2>/dev/null || :
@@ -678,7 +681,7 @@ main() {
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
-  tick_gh_calls_begin
+  tick_gh_calls_begin; tick_cgroup_begin
   tick_roadmap_cache_begin
   # No lock yield here: a refill that took the lock in this window held it for its first phases, then queued behind the tick's opening
   # (harvest_workers and the phases after it hold the lock for minutes). 9 of the 37 refills that started within 12s of a tick start were killed.
@@ -767,7 +770,7 @@ main() {
   phase_mark cleanup_tick
   cleanup_tick
   gh_calls="$(tick_gh_calls_summary)"
-  say "tick-phases kind=full secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT phases=${TICK_PHASE_DETAILS:-none}"
+  tick_phases_say "kind=full secs=$SECONDS $gh_calls lock_wait=$TICK_LOCK_WAIT" "" "$TICK_CGROUP_START_USEC"
   tick_roadmap_cache_end
   rm -f -- "$GH_TICK_CALLS_FILE" 2>/dev/null || :
   rm -f -- "$TICK_INTAKE_READS_FILE" "$TICK_INTAKE_READS_FILE.lock" "$TICK_INTAKE_READS_FILE.reached" 2>/dev/null || :

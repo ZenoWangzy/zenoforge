@@ -11,6 +11,16 @@ incident_report_resume_prompt() { # gate reason source report destination report
   printf '%s\n' 'Existing report:' "$body"
 }
 
+report_self_check_resume_filter() {
+  local marker
+  marker="$(jqf -r 'if has("self_check_report_fix") then if (.self_check_report_fix|type)=="boolean" then .self_check_report_fix else "invalid" end else "missing" end' <<<"$1" 2>/dev/null || printf invalid)"
+  case "$marker" in
+    true) printf ' | .self_fix_active=false | .self_fix_pending=false | .self_check_status=null' ;;
+    false|missing) ;;
+    *) printf ' | .self_fix_active=false | .self_fix_pending=false | .self_check_status=null | .stage="repair-pending" | .repair_hint="invalid report self-check marker; full repair required"' ;;
+  esac
+}
+
 dispatch_incident_report_resume() { # worker-json source-report gate-reason → start one report-only continuation when its existing Codex session is resumable
   local w="$1" source_report="$2" reason="$3" unit provider model effort workdir session_id sha pr_head safe_id output_report output_log prompt context unit_json pending_stage hard route_provider service_tier
   unit="$(jqf -r '.unit // empty' <<<"$w")"
@@ -40,15 +50,16 @@ dispatch_incident_report_resume() { # worker-json source-report gate-reason → 
 }
 
 incident_report_pre_review() { # implement/repair worker-json report-name report-path [harvested-session-id] → start one report-only continuation when needed; rc 1 = one is now running; the row predates harvest, so a fresh run's id comes from the caller
-  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report
+  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report workdir pr_head
   w="$(jqf --arg sid "${4:-}" 'if (.session_id // "") == "" then .session_id=$sid else . end' <<<"$w")"; wtype="$(jqf -r '.type // empty' <<<"$w")"
+  workdir="$(jqf -r '.workdir // empty' <<<"$w")"; pr_head="$(jqf -r '.pr_head // empty' <<<"$w")"
   [[ "$wtype" == implement || "$wtype" == repair ]] || return 0
   [[ "$(jqf -r '.incident_report_resume // false' <<<"$w")" != true ]] || return 0
   unit="$(jqf -r '.unit // empty' <<<"$w")"
   incident_unit_json="$(harvest_unit_snapshot "$unit")"
   worker_report="$report_name"
-  report_name="$(incident_report_harvest_target "$unit" "$wtype" "$incident_unit_json" "$worker_report" "$report_path")"
-  reason="$(incident_report_reason "$incident_unit_json" "$SUP/$report_name")"
+  report_name="$(incident_report_harvest_target "$unit" "$wtype" "$incident_unit_json" "$worker_report" "$report_path" "$workdir" "$pr_head")"
+  reason="$(incident_report_reason "$incident_unit_json" "$SUP/$report_name" "$workdir" "$pr_head")"
   [[ -n "$reason" ]] || { [[ "$(jqf -r 'has("report_gate_fail")' <<<"$incident_unit_json")" == false ]] || set_unit "$unit" 'del(.report_gate_fail)'; return 0; }
   # The same gate reason twice in a row means another repair writes the same kind of report: stop instead of looping (4741).
   n=1; [[ "$(jqf -r '.report_gate_fail.reason // empty' <<<"$incident_unit_json")" != "$reason" ]] || n=$(( $(jqf -r '.report_gate_fail.n // 0' <<<"$incident_unit_json") + 1 ))
@@ -250,14 +261,14 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
       incident_unit_json="$(harvest_unit_snapshot "$unit")"
       incident_gate_reason="$(decision_log_gate_reason "$incident_unit_json" "$rep")"
       [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json" "$rep")"
-      [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep")"
+      [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
       if [[ -z "$incident_gate_reason" && -s "$rep" ]]; then
-        set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "report resume passed unit=$unit report=$report; sending to review"
       else
         [[ -n "$incident_gate_reason" ]] || incident_gate_reason='resumed session did not produce a report'
         [[ -n "$report_resume_source" ]] && set_unit "$unit" ".implementation_report=$(js "$report_resume_source")"
-        set_unit "$unit" ".stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "report resume failed unit=$unit reason=$incident_gate_reason; sending to review with the existing report"
       fi
       harvest_scope_stop "$w"
@@ -275,7 +286,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
         incident_unit_json="$(harvest_unit_snapshot "$unit")"
         incident_gate_reason="$(decision_log_gate_reason "$incident_unit_json")"
         [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json")"
-        [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json")"
+        [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
         [[ -z "$incident_gate_reason" ]] || v=NOT_READY
         if [[ "$v" == NOT_READY ]]; then
           original_report="$report"
@@ -400,12 +411,29 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
           if [[ "$(unit_field "$unit" '.self_fix_active // false')" == true ]]; then
             set_unit "$unit" "$(hist self-fix-delivered) | .self_fix_active=false | .self_fix_pending=false | .self_check_sha=null | .self_check_status=null | .stage=.self_check_return_stage"
           else
-            local current_unit disposition_update head_class head_base delivered_head repair_workdir repair_pr repair_state repair_branch repair_pr_head repair_result
+            local current_unit disposition_update disposition_updated missing_open_ids disposition_ids disposition_note disposition_note_json repair_update repair_hint_clear_filter head_class head_base delivered_head repair_workdir repair_pr repair_state repair_branch repair_pr_head repair_result
             if [[ "$(unit_field "$unit" '.author_dispositions_pending // false')" == true ]]; then
               current_unit="$(harvest_unit_snapshot "$unit")"
               disposition_update="$(review_dispositions_update "$rep" "$current_unit")"
+              disposition_updated="$(jqf ".$disposition_update" <<<"$current_unit")" || return 1
+              missing_open_ids="$(jqf -c '
+                .review_findings[-1] as $latest
+                | ($latest.all_findings // $latest.findings) as $findings
+                | if ($findings | type) != "array" or ($latest.dispositions | type) != "array" then
+                    error("latest review record is missing findings or dispositions")
+                  else
+                    [$findings[]
+                     | select(.status == "open")
+                     | .id as $id
+                     | select(any($latest.dispositions[]; .id == $id) | not)
+                     | $id]
+                    | unique
+                    | sort
+                  end
+              ' <<<"$disposition_updated")" || return 1
             else
               disposition_update=""
+              missing_open_ids='[]'
             fi
             if [[ -z "${HARVEST_REPAIR_CLS[$hkey]+x}" ]]; then
               harvest_slow_yield harvest_repair_run_collect "$unit" "$(jqf -r '.workdir // empty' <<<"$w")" || return 1
@@ -417,7 +445,22 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
             if [[ "$head_class" == changed && "$repair_pr" =~ ^[1-9][0-9]*$ ]] && [[ "$repair_state" != OPEN || "$repair_branch" != "$(unit_field "$unit" '.branch // empty')" || "$repair_pr_head" != "$delivered_head" ]]; then
               set_unit "$unit" "$(repair_pr_delivery_rejected_filter "$unit" "$repair_pr" "$repair_state" "$(unit_field "$unit" '.branch // empty')" "$repair_pr_head" "$delivered_head") $disposition_update"
             else
-              set_unit "$unit" "$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update | .author_dispositions_pending=false"
+              repair_update="$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update"
+              repair_hint_clear_filter='if (.repair_hint | type) == "string" then ((.repair_hint | split("\n") | map(select(startswith("缺少 author disposition 的 open finding ID：") | not)) | join("\n")) as $cleaned_hint | .repair_hint=(if $cleaned_hint=="" then null else $cleaned_hint end)) else . end'
+              if [[ "$missing_open_ids" != '[]' ]]; then
+                disposition_ids="$(jqf -r 'join("、")' <<<"$missing_open_ids")" || return 1
+                disposition_note="缺少 author disposition 的 open finding ID：$disposition_ids。请为每个 ID 记录一条处置和一行理由后再交回复审。"
+                disposition_note_json="$(js "$disposition_note")"
+                set_unit "$unit" "$repair_update
+                  | $repair_hint_clear_filter
+                  | .stage=\"repair-pending\"
+                  | .repair_hint=(if (.repair_hint | type)==\"string\" and .repair_hint!=\"\" then .repair_hint + \"\\n\" + $disposition_note_json else $disposition_note_json end)
+                  | .author_dispositions_pending=true"
+              else
+                set_unit "$unit" "$repair_update
+                  | $repair_hint_clear_filter
+                  | .author_dispositions_pending=false"
+              fi
             fi
           fi
           # f6 复查（#4482）：repair/self-fix 推的新 head 重新过尺寸准入；超线同样转 supervisor 拆分
@@ -506,7 +549,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
           esac
         }
         [[ -n "$report_resume_source" ]] && set_unit "$unit" ".implementation_report=$(js "$report_resume_source")"
-        set_unit "$unit" ".stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "incident report resume produced no report unit=$unit; sending to review with the existing report"
         harvest_scope_stop "$w"
         workers_update --argjson accounting "$accounting" --arg finished "$STAMP" \

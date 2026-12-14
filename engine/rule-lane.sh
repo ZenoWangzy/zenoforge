@@ -13,9 +13,14 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_dir="$(git rev-parse --show-toplevel)"
 export ZF_REPO_DIR="${ZF_REPO_DIR:-$repo_dir}"
 target_remote="$(git -C "$repo_dir" remote get-url pin-source 2>/dev/null || git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
-target_repo="$(sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' <<<"$target_remote")"
-target_schema="${target_repo##*/}-rule-files/v1"
+remote_target_repo="$(sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' <<<"$target_remote")"
 source "$script_dir/config.sh"
+factory_config_file="${ZF_FACTORY_CONFIG_FILE:-$AGENT_HOME/factories.json}"
+if [[ -n "${ZF_FACTORY_NAME:-}" || ( "${ZF_FACTORY_CONFIGURED:-0}" != 1 && ! -f "$factory_config_file" ) ]]; then
+  zf_factory_resolve || exit $?
+fi
+target_repo="${ZF_FACTORY_TARGET_REPOSITORY:-${ZF_FACTORY_REPO:-$remote_target_repo}}"
+target_schema="${target_repo##*/}-rule-files/v1"
 source "$script_dir/rule-file-paths.sh"
 manifest_file="$(zf_config_file state/rule-files.json)" || {
   echo 'rule-lane: rule manifest is unavailable' >&2
