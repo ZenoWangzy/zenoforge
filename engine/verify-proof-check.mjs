@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ratchetComments, sourceCommentKind } from './source-comments.mjs';
+import { sourceCommentKind, sourceComments } from './source-comments.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const MIN_SHA_PREFIX = 7;
@@ -185,10 +185,16 @@ function countChangedLines(patch) {
   return changed;
 }
 
+function isShebang(kind, comment) {
+  if (comment.line !== 1) return false;
+  if (kind === 'sh') return comment.offset === 0 && comment.text.startsWith('!');
+  return comment.column === 0 && comment.text.startsWith('#!');
+}
+
 function codeLinesWithoutComments(kind, source) {
   let comments;
   try {
-    comments = ratchetComments(kind, source);
+    comments = sourceComments(kind, source).filter((comment) => !isShebang(kind, comment));
   } catch {
     return null;
   }

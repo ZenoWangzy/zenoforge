@@ -2,7 +2,7 @@
 
 `engine/verify-proof-check.mjs` validates the JSON written by the target config's `proof.producer` against the catalog at `proof.catalog`, as planned by `engine/verification-plan.mjs`.
 
-Invocation: `node engine/verify-proof-check.mjs --plan <plan.json> --proof <proof.json> --head <sha> [--base <ref>] [--repo <path>]`. `--base` defaults to `origin/main`; `--repo` defaults to the current directory. Before checking proof, the checker reads the three-dot Git diff from the base to the exact head in the selected repository. A diff returns `not-required` when removing source comments and blank lines from each supported source file leaves the same nonblank code lines at base and head; the pull-request title is not read. The source comment syntax comes from `engine/source-comments.mjs`. Unsupported file types, binary diffs, renames, file mode changes, and unavailable diff data keep the ordinary proof check in place. It prints one JSON line with `status`, `features` and `reasons`, and may include a `performance` field. It exits 0 for every proof status. Exit 2 means a bad invocation (missing or unknown argument, unreadable or malformed plan). Callers read `status`, never the exit code.
+Invocation: `node engine/verify-proof-check.mjs --plan <plan.json> --proof <proof.json> --head <sha> [--base <ref>] [--repo <path>]`. `--base` defaults to `origin/main`; `--repo` defaults to the current directory. Before checking proof, the checker reads the three-dot Git diff from the base to the exact head in the selected repository. A diff returns `not-required` when removing source comments and blank lines from each supported source file, while preserving shebang lines, leaves the same nonblank code lines at base and head; the pull-request title is not read. The source comment syntax comes from `engine/source-comments.mjs`. Unsupported file types, binary diffs, renames, file mode changes, and unavailable diff data keep the ordinary proof check in place. It prints one JSON line with `status`, `features` and `reasons`, and may include a `performance` field. It exits 0 for every proof status. Exit 2 means a bad invocation (missing or unknown argument, unreadable or malformed plan). Callers read `status`, never the exit code.
 
 Fields read from the plan: `matched_features`, an array of feature ids.
 
@@ -31,7 +31,7 @@ Statuses:
 
 | Status | Condition |
 |---|---|
-| `not-required` | The plan matches no feature, or removing comments and blank lines from each supported changed source file leaves the same nonblank code lines at base and head. |
+| `not-required` | The plan matches no feature, or removing comments and blank lines while preserving shebang lines from each supported changed source file leaves the same nonblank code lines at base and head. |
 | `missing` | Proof file absent or empty, or a matched feature has no result row. |
 | `invalid` | Not JSON, not an object, `features` empty or absent, `source_sha` absent, a matched feature has a non-PASS status, performance data fails the sample rules, or a budget entry is invalid. |
 | `stale` | `source_sha` differs from the head. |
