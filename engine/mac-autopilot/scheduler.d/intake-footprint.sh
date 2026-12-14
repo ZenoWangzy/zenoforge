@@ -55,3 +55,41 @@ intake_footprint_snapshot() {
   if ! cat "$owners_file"; then rm -rf -- "$tmpdir"; return 1; fi
   rm -rf -- "$tmpdir"
 }
+intake_footprint_waiters_reconcile() {
+  local all="$1" base rows prior='[]' row id stage scope conflict current_owner current_since comparison compare_status
+  base="$(jqf -cn --argjson all "$all" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" --slurpfile ledger "$UNITS" '
+    ($ledger[0].units | map(.id)) as $ids
+    | [$all[] as $owner | select(($owner.stage as $s | $live | index($s)) != null or (($ids | index($owner.id)) == null)) | $owner]')" || return 1
+  rows="$(jqf -c --argjson queued "$FOOTPRINT_QUEUED_WRITER_STAGES" '[.[] | select(.stage as $s | $queued | index($s) != null)]' <<<"$all")" || return 1
+  while IFS= read -r row; do
+    [[ -n "$row" ]] || continue
+    id="$(jqf -r '.id' <<<"$row")" || return 1
+    stage="$(jqf -r '.stage' <<<"$row")" || return 1
+    scope="$(jqf -c '.footprint // []' <<<"$row")" || return 1
+    if [[ "$stage" == implement-pending || "$stage" == repair-pending ]]; then
+      comparison="$(jqf -cn --argjson prior "$prior" --argjson base "$base" '($prior | reverse) + $base')" || return 1
+      conflict=''
+      if [[ "$comparison" != '[]' && "$scope" != '[]' ]]; then
+        if conflict="$(active_footprint_conflict "$scope" "$comparison" "$id")"; then compare_status=0; else compare_status=$?; fi
+      else
+        compare_status=0
+      fi
+      current_owner="$(jqf -r --arg id "$id" '[.units[] | select(.id==$id) | .footprint_wait_owner][0] // empty' "$UNITS")" || return 1
+      current_since="$(jqf -r --arg id "$id" '[.units[] | select(.id==$id) | .footprint_wait_since][0] // empty' "$UNITS")" || return 1
+      if (( compare_status != 0 )); then
+        [[ -z "$current_owner" ]] || say "footprint wait retained unit=$id owner=$current_owner compare_error=true"
+      elif [[ -n "$conflict" ]]; then
+        if [[ "$current_owner" != "$conflict" || ! "$current_since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
+          TICK_FOOTPRINT_WAIT_CACHE_VALID=false
+          set_unit "$id" ".footprint_wait_owner=$(js "$conflict") | .footprint_wait_since=$(js "$STAMP")" || return 1
+          say "footprint wait restored unit=$id owner=$conflict"
+        fi
+      elif [[ -n "$current_owner" ]]; then
+        TICK_FOOTPRINT_WAIT_CACHE_VALID=false
+        set_unit "$id" 'del(.footprint_wait_owner,.footprint_wait_since)' || return 1
+        say "footprint wait cleared unit=$id stale_owner=$current_owner no_overlap=true"
+      fi
+    fi
+    prior="$(jqf -cn --argjson prior "$prior" --argjson row "$row" '$prior + [$row]')" || return 1
+  done < <(jqf -c '.[]' <<<"$rows")
+}

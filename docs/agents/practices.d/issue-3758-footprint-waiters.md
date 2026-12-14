@@ -1,0 +1,1 @@
+| Before intake counts `max_upstream`, it reconciles queued writer footprints in ledger order, restoring or clearing `footprint_wait_owner` marks against the latest earlier overlapping writer. | test: `engine/mac-autopilot/intake-wip.test.sh` | [issue #3758](https://github.com/ZenoWangzy/zenoforge/issues/3758); [register row](../../enforced-rules.md#rule-6b9608f6e867) |

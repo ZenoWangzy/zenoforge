@@ -29,10 +29,13 @@ footprint_wait_owner_active() { # owner id -> 0 iff its ledger stage still holds
   local stage
   stage="$(jqf -r --arg id "$1" '[.units[] | select(.id==$id) | .stage][0] // empty' "$UNITS")" || return $?
   [[ -n "$stage" ]] || return 1
-  footprint_owner_stage_live "$stage" || return $?
-  jqf -e --arg id "$1" \
-    'any(.workers[]; .unit==$id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair")))' \
-    "$WORKERS" >/dev/null
+  if footprint_owner_stage_live "$stage"; then
+    jqf -e --arg id "$1" \
+      'any(.workers[]; .unit==$id and .harvested!=true and .lease_expired!=true and (.type | IN("implement","repair")))' \
+      "$WORKERS" >/dev/null
+  else
+    footprint_owner_stage_active "$stage"
+  fi
 }
 footprint_waiters_revalidate() { # clear missing/released owners before any gate counts the marker as a wait
   local rows row id owner since since_epoch owner_status
@@ -65,9 +68,7 @@ footprint_owner_transition() { # id old_stage new_stage -> release its waiters w
   [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || TICK_FOOTPRINT_WAIT_CACHE_VALID=false
   current_stage="$(unit_field "$owner" '.stage')" || return 1
   [[ "$current_stage" == "$new_stage" ]] || return 0
-  if footprint_owner_stage_live "$old_stage"; then
-    footprint_owner_stage_live "$new_stage" || left_active=true
-  elif footprint_owner_stage_active "$old_stage"; then
+  if footprint_owner_stage_active "$old_stage"; then
     footprint_owner_stage_active "$new_stage" || left_active=true
   else
     return 0
