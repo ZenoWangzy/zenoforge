@@ -84,7 +84,9 @@ def acceptance_criteria_entries(task):
             continue
         match = JUDGE_LINE.match(line)
         if criterion is not None and match:
-            criterion["judges"].append(match.group(1))
+            value = match.group(1)
+            inline_code = re.fullmatch(r"`([^`]+)`", value)
+            criterion["judges"].append(inline_code.group(1) if inline_code else value)
     return entries
 
 
