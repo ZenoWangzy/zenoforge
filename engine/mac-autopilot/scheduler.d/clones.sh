@@ -112,8 +112,8 @@ ensure_clone_impl() { # id [branch] [require_remote] [branch-head-sha] [base-bra
   fi
   # Claude workers may not run `git -c`, so an unset identity leaves their work uncommitted.
   local git_name git_email
-  git_name="$(git -C "$ROOT" config user.name)" || git_name="${ZF_AGENT_GIT_USER_NAME:-zenoforge-agent}"
-  git_email="$(git -C "$ROOT" config user.email)" || git_email="${ZF_AGENT_GIT_USER_EMAIL:-zenoforge-agent@users.noreply.github.com}"
+  git_name="$ZF_AGENT_GIT_USER_NAME"
+  git_email="$ZF_AGENT_GIT_USER_EMAIL"
   git -C "$dir" config user.name "$git_name" && git -C "$dir" config user.email "$git_email" || true
   # A shallow scheduler checkout makes a local worker clone unable to prove that the prior
   # reviewed head is an ancestor of the repaired head; targeted re-review then falls back to a
@@ -136,7 +136,7 @@ ensure_clone_impl() { # id [branch] [require_remote] [branch-head-sha] [base-bra
     clone_dirty_recovery "$id" "$dir" "$want" || recovery=$?
     (( recovery != 1 )) || return 1
     if (( recovery == 0 )); then
-      git -C "$dir" stash push -u -q -m "autopilot: kept before redispatch $STAMP" || return 1
+      git -C "$dir" stash push -u -q -m "autopilot: kept before redispatch $STAMP" -- . ':(exclude,top).zenoforge/evidence/' || return 1
     fi
   fi
   if [[ -n "$base_branch" ]]; then

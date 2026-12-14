@@ -6,6 +6,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$AGENT_HOME/model-policy.json"
 source "$SCRIPT_DIR/lib.sh"
 TEST_HOME="$AGENT_HOME"
+export MAC_AUTOPILOT_RUNTIME_DIR="$TEST_HOME/autopi"
+mkdir -p "$MAC_AUTOPILOT_RUNTIME_DIR"
 trap 'rm -rf -- "$TEST_HOME" "$test_env_root"' EXIT
 
 FAILED=0
@@ -521,6 +523,7 @@ else
 fi
 assert_eq "malformed comment read does not write a second comment" 1 \
   "$(infra_requeue_comment_count)"
+unset ISSUE_COMMENTS_JSON
 
 # A hold the conclusion path does not own is left to its holder, even with a requeue
 # conclusion: requeueing it was suppressed by the hold guard and repeated every tick.

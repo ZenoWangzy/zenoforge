@@ -9,6 +9,8 @@ mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/agent"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
+export ZF_AGENT_GIT_USER_NAME='Configured Factory'
+export ZF_AGENT_GIT_USER_EMAIL=configured-factory@example.test
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
@@ -83,8 +85,10 @@ status_now="$(command git -C "$WT_ROOT/wt-issue-901" status --porcelain)"
 [[ "$(grep -c 'clone recovery' "$LOG")" == 1 ]] || fail "recovery must log exactly one record ($(grep -c 'clone recovery' "$LOG"))"
 command git -C "$WT_ROOT/wt-issue-901" config --unset user.name
 ensure_clone issue-901 agent/issue-901 1 "$WANT" >/dev/null || fail "the refill after recovery still failed"
-[[ "$(command git -C "$WT_ROOT/wt-issue-901" config user.name)" == "$(command git -C "$ROOT" config user.name)" ]] \
-  || fail "ensure_clone left the clone without a git identity"
+[[ "$(command git -C "$WT_ROOT/wt-issue-901" config user.name)" == "$ZF_AGENT_GIT_USER_NAME" ]] \
+  || fail "ensure_clone did not set the configured Git identity name"
+[[ "$(command git -C "$WT_ROOT/wt-issue-901" config user.email)" == "$ZF_AGENT_GIT_USER_EMAIL" ]] \
+  || fail "ensure_clone did not set the configured Git identity email"
 [[ "$(grep -c 'clone recovery' "$LOG")" == 1 ]] || fail "a later refill logged another recovery record"
 
 # --- 2. 活 worker 占用同一棵树：不备份、不 reset、ensure_clone 照旧拒绝 ---

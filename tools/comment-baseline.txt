@@ -124,7 +124,7 @@
 6	engine/hand-completion-refill.test.sh
 1	engine/hold-answer.test.sh
 2	engine/hold-landing-owner.test.sh
-55	engine/hold-rule.test.sh
+53	engine/hold-rule.test.sh
 9	engine/hold-sweep-release.test.sh
 20	engine/hold.test.sh
 2	engine/host-unit-install-source.test.sh
@@ -167,7 +167,7 @@
 2	engine/issue-pipeline-census-size.test.sh
 9	engine/issue-pipeline-maintenance-budget.test.sh
 40	engine/issue-pipeline-slices.sh
-501	engine/issue-pipeline.sh
+497	engine/issue-pipeline.sh
 80	engine/issue-pipeline.test.sh
 4	engine/issue-rest.test.sh
 31	engine/issue-transition-gh-retry.test.sh
@@ -406,7 +406,7 @@
 50	engine/mac-autopilot/scheduler.d/clones.sh
 26	engine/mac-autopilot/scheduler.d/conflict-resolve.sh
 21	engine/mac-autopilot/scheduler.d/conflict-resolve.test.sh
-55	engine/mac-autopilot/scheduler.d/core.sh
+53	engine/mac-autopilot/scheduler.d/core.sh
 16	engine/mac-autopilot/scheduler.d/dead-park-exit.test.sh
 4	engine/mac-autopilot/scheduler.d/dead-park-salvage.sh
 7	engine/mac-autopilot/scheduler.d/dep-fresh-tick.test.sh
@@ -414,7 +414,7 @@
 5	engine/mac-autopilot/scheduler.d/dependencies-fresh.sh
 3	engine/mac-autopilot/scheduler.d/dependencies-history.sh
 76	engine/mac-autopilot/scheduler.d/dependencies.sh
-45	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
+43	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
@@ -462,7 +462,7 @@
 26	engine/mac-autopilot/scheduler.d/orphan-prs.sh
 15	engine/mac-autopilot/scheduler.d/park-label-sweep.sh
 12	engine/mac-autopilot/scheduler.d/pr-body.sh
-42	engine/mac-autopilot/scheduler.d/recut-reopen.sh
+41	engine/mac-autopilot/scheduler.d/recut-reopen.sh
 34	engine/mac-autopilot/scheduler.d/recut-reopen.test.sh
 21	engine/mac-autopilot/scheduler.d/refill-room.test.sh
 9	engine/mac-autopilot/scheduler.d/release-deps-station.sh
@@ -672,7 +672,7 @@
 96	engine/run-tick.test.sh
 58	engine/run-triage-batch.sh
 90	engine/run-triage-batch.test.sh
-267	engine/run-triage.sh
+257	engine/run-triage.sh
 80	engine/run-triage.test.sh
 4	engine/runtime-code-health.py
 3	engine/runtime-reload.sh
@@ -752,7 +752,7 @@
 3	tools/merge-pr-bootstrap.sh
 33	tools/merge-pr.sh
 6	tools/pin-vecta.sh
-28	tools/quick-land.sh
+27	tools/quick-land.sh
 9	tools/run-engine-tests.sh
 3	tools/shortcut-ratchet.sh
 1	tools/size-ratchet.sh

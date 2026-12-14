@@ -503,7 +503,7 @@ rule_entry_apply() {
       [[ "$issue" =~ ^[0-9]+$ ]] || { echo "rule: $1 has no issue to recut" >&2; return 1; }
       # The explicit recut ruling is the one the recut-loop hold asks for: its round count starts over before the route (row 451).
       ( source "$SCHEDULER_AGENT_LIB" && state_merge "$issue" '.recut_rounds = 0' ) || return 1
-      scheduler_route_to_recut "$issue" || return 1
+      scheduler_route_to_recut "$issue" ruling "$3" || return 1
       set_unit "$1" "$(hist supervisor-recut "supervisor ruling: $3") | .stage=\"closed\" | .note=$(js "supervisor ruling sent issue #$issue to recut: $3")" ;;
     close) # 2026-11-17 issue-4354: the ruling closes the unit only; the issue, its labels and an open PR stay as they are
       stage="$(unit_field "$1" .stage)"

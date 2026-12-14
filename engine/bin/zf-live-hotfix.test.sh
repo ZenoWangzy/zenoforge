@@ -22,8 +22,14 @@ ln -s engine-versions/v1/engine "$link"
 base_sha=$(sha256sum < "$tmp/base.sh" | cut -c1-64)
 fix_sha=$(sha256sum < "$tmp/fix.sh" | cut -c1-64)
 
+hotfix_at() {
+  local test_link="$1" test_state="$2"
+  shift 2
+  ZF_ENGINE_LIVE_LINK="$test_link" ZF_HOTFIX_STATE="$test_state" bash "$here/zf-live-hotfix" "$@"
+}
+
 hotfix() {
-  ZF_ENGINE_LIVE_LINK="$link" ZF_HOTFIX_STATE="$state" bash "$here/zf-live-hotfix" "$@"
+  hotfix_at "$link" "$state" "$@"
 }
 
 hotfix install k1 lib/a.sh "$tmp/fix.sh" "$tmp/base.sh" > "$tmp/install.out"
@@ -118,6 +124,7 @@ ln "$root/engine-versions/v6/engine/lib/a.sh" "$root/engine-versions/v6/engine/l
 chmod 444 "$root/engine-versions/v6/engine/lib/a.sh"
 chmod 555 "$root/engine-versions/v6/engine/lib"
 main_sha=$(sha256sum < "$tmp/main.sh" | cut -c1-64)
+cp "$tmp/main.sh" "$state/src/$main_sha"
 printf '2026-12-13T02:42:00Z\tk3\t%s\tlib/a.sh\t%s\t%s\n' \
   "$root/engine-versions/v4/engine" "$main_sha" "$fix_sha" >> "$state/ledger.tsv"
 rows_before=$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')
@@ -128,9 +135,26 @@ if ZF_HOTFIX_STATE="$state" bash "$here/zf-live-hotfix" reapply-to "$root/engine
 fi
 grep -Fq 'k3 lib/a.sh' "$tmp/candidate-hardlink.err" \
   || { echo 'FAIL: candidate hardlink refusal omitted the key and path' >&2; exit 1; }
+grep -Fq 'has hardlinks' "$tmp/candidate-hardlink.err" \
+  || { echo 'FAIL: candidate hardlink refusal did not reach the hardlink guard' >&2; exit 1; }
 [[ "$(cat "$root/engine-versions/v6/engine/lib/a.sh")" == 'echo main' \
   && "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
   || { echo 'FAIL: candidate hardlink refusal changed the file or ledger' >&2; exit 1; }
+
+mv "$state/src/$main_sha" "$tmp/legacy-base-held"
+mkdir -p "$root/engine-versions/v7/engine/lib"
+printf 'echo pinned\n' > "$root/engine-versions/v7/engine/lib/a.sh"
+rows_before=$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')
+if hotfix reapply-to "$root/engine-versions/v7/engine" > "$tmp/legacy-base.out" 2> "$tmp/legacy-base.err"; then
+  echo 'FAIL: old_ledger_without_saved_base_refuses_merge accepted the pinned file' >&2
+  exit 1
+fi
+grep -Fq 'k3 lib/a.sh: recorded base copy' "$tmp/legacy-base.err" \
+  || { echo 'FAIL: old_ledger_without_saved_base_refuses_merge did not name the missing base copy' >&2; exit 1; }
+[[ "$(cat "$root/engine-versions/v7/engine/lib/a.sh")" == 'echo pinned' \
+  && "$(wc -l < "$state/ledger.tsv" | tr -d '[:space:]')" == "$rows_before" ]] \
+  || { echo 'FAIL: old_ledger_without_saved_base_refuses_merge changed the file or ledger' >&2; exit 1; }
+echo 'PASS: old_ledger_without_saved_base_refuses_merge'
 
 other="$tmp/factory/engine-versions/f1/engine"
 mkdir -p "$other/lib"
@@ -140,6 +164,105 @@ ZF_HOTFIX_STATE="$state" bash "$here/zf-live-hotfix" reapply-to "$other" > "$tmp
 [[ "$(cat "$other/lib/a.sh")" == 'echo base' ]] \
   || { echo 'FAIL: reapply-to applied a hotfix recorded for another engine-versions tree' >&2; exit 1; }
 
+stack_root="$tmp/stack-agent"
+stack_state="$tmp/stack-state"
+stack_link="$stack_root/engine-live"
+stack_base="$tmp/stack-base.sh"
+stack_first="$tmp/stack-first.sh"
+stack_fix="$tmp/stack-fix.sh"
+mkdir -p "$stack_root/engine-versions/v1/engine/lib"
+printf 'echo keep-a\necho middle-base\necho keep-c\n' > "$stack_base"
+printf 'echo keep-a\necho middle-first\necho keep-c\n' > "$stack_first"
+printf 'echo keep-a\necho middle-second\necho keep-c\n' > "$stack_fix"
+cp "$stack_base" "$stack_root/engine-versions/v1/engine/lib/stack.sh"
+ln -s engine-versions/v1/engine "$stack_link"
+hotfix_at "$stack_link" "$stack_state" install k-stack-first lib/stack.sh "$stack_first" "$stack_base" > "$tmp/stack-first-install.out"
+stack_base_sha=$(sha256sum < "$stack_base" | cut -c1-64)
+stack_first_sha=$(sha256sum < "$stack_first" | cut -c1-64)
+stack_fix_sha=$(sha256sum < "$stack_fix" | cut -c1-64)
+stack_other_root="$tmp/stack-other-agent"
+stack_other_base="$tmp/stack-other-base.sh"
+mkdir -p "$stack_other_root/engine-versions/v1/engine/lib"
+printf 'echo other-base\n' > "$stack_other_base"
+cp "$stack_first" "$stack_other_root/engine-versions/v1/engine/lib/stack.sh"
+stack_other_base_sha=$(sha256sum < "$stack_other_base" | cut -c1-64)
+cp "$stack_other_base" "$stack_state/src/$stack_other_base_sha"
+printf '2026-12-13T03:00:00Z\tk-stack-other\t%s\tlib/stack.sh\t%s\t%s\n' \
+  "$stack_other_root/engine-versions/v1/engine" "$stack_other_base_sha" "$stack_first_sha" >> "$stack_state/ledger.tsv"
+hotfix_at "$stack_link" "$stack_state" install k-stack-second lib/stack.sh "$stack_fix" "$stack_first" > "$tmp/stack-second-install.out"
+[[ "$(tail -n 1 "$stack_state/ledger.tsv" | awk -F '\t' '{print $5}')" == "$stack_base_sha" ]] \
+  || { echo 'FAIL: install_stacked_hotfix_follows_pin did not retain the chain root base' >&2; exit 1; }
+[[ -f "$stack_state/src/$stack_base_sha" && "$(sha256sum < "$stack_state/src/$stack_base_sha" | cut -c1-64)" == "$stack_base_sha" ]] \
+  || { echo 'FAIL: install_stacked_hotfix_follows_pin did not retain the base content' >&2; exit 1; }
+[[ -f "$stack_state/src/$stack_first_sha" && "$(sha256sum < "$stack_state/src/$stack_first_sha" | cut -c1-64)" == "$stack_first_sha" ]] \
+  || { echo 'FAIL: install_stacked_hotfix_follows_pin did not retain the stacked base content' >&2; exit 1; }
+mkdir -p "$stack_root/engine-versions/v2/engine/lib"
+cp "$stack_base" "$stack_root/engine-versions/v2/engine/lib/stack.sh"
+hotfix_at "$stack_link" "$stack_state" reapply-to "$stack_root/engine-versions/v2/engine" > "$tmp/stack-reapply.out"
+[[ "$(cat "$stack_root/engine-versions/v2/engine/lib/stack.sh")" == "$(cat "$stack_fix")" ]] \
+  || { echo 'FAIL: install_stacked_hotfix_follows_pin did not reapply the stacked fix' >&2; exit 1; }
+echo 'PASS: install_stacked_hotfix_follows_pin'
+
+conflict_root="$tmp/conflict-agent"
+conflict_state="$tmp/conflict-state"
+conflict_link="$conflict_root/engine-live"
+conflict_base="$tmp/conflict-base.sh"
+conflict_fix="$tmp/conflict-fix.sh"
+conflict_pin="$tmp/conflict-pin.sh"
+mkdir -p "$conflict_root/engine-versions/v1/engine/lib"
+printf 'echo keep-a\necho middle-base\necho keep-c\n' > "$conflict_base"
+printf 'echo keep-a\necho middle-hotfix\necho keep-c\n' > "$conflict_fix"
+printf 'echo keep-a\necho middle-upstream\necho keep-c\n' > "$conflict_pin"
+cp "$conflict_base" "$conflict_root/engine-versions/v1/engine/lib/conflict.sh"
+ln -s engine-versions/v1/engine "$conflict_link"
+hotfix_at "$conflict_link" "$conflict_state" install k-conflict lib/conflict.sh "$conflict_fix" "$conflict_base" > "$tmp/conflict-install.out"
+mkdir -p "$conflict_root/engine-versions/v2/engine/lib"
+cp "$conflict_pin" "$conflict_root/engine-versions/v2/engine/lib/conflict.sh"
+conflict_rows=$(wc -l < "$conflict_state/ledger.tsv" | tr -d '[:space:]')
+if hotfix_at "$conflict_link" "$conflict_state" reapply-to "$conflict_root/engine-versions/v2/engine" > "$tmp/conflict-merge.out" 2> "$tmp/conflict-merge.err"; then
+  echo 'FAIL: pin_conflict_refuses_hotfix_merge accepted the pinned file' >&2
+  exit 1
+fi
+grep -Fq 'k-conflict lib/conflict.sh' "$tmp/conflict-merge.err" \
+  || { echo 'FAIL: pin_conflict_refuses_hotfix_merge omitted the key and path' >&2; exit 1; }
+grep -Fq 'three-way merge conflicts with the pinned file' "$tmp/conflict-merge.err" \
+  || { echo 'FAIL: pin_conflict_refuses_hotfix_merge did not identify the merge conflict' >&2; exit 1; }
+[[ "$(cat "$conflict_root/engine-versions/v2/engine/lib/conflict.sh")" == "$(cat "$conflict_pin")" \
+  && "$(wc -l < "$conflict_state/ledger.tsv" | tr -d '[:space:]')" == "$conflict_rows" ]] \
+  || { echo 'FAIL: pin_conflict_refuses_hotfix_merge changed the pinned file or ledger' >&2; exit 1; }
+echo 'PASS: pin_conflict_refuses_hotfix_merge'
+
+merge_root="$tmp/merge-agent"
+merge_state="$tmp/merge-state"
+merge_link="$merge_root/engine-live"
+merge_base="$tmp/merge-base.sh"
+merge_fix="$tmp/merge-fix.sh"
+merge_pin="$tmp/merge-pin.sh"
+merge_expected="$tmp/merge-expected.sh"
+mkdir -p "$merge_root/engine-versions/v1/engine/lib"
+printf 'echo top-a\necho section-b\necho middle-c\necho section-d\necho bottom-e\n' > "$merge_base"
+printf 'echo top-a\necho section-b\necho middle-hotfix\necho section-d\necho bottom-e\n' > "$merge_fix"
+printf 'echo top-upstream\necho section-b\necho middle-c\necho section-d\necho bottom-upstream\n' > "$merge_pin"
+printf 'echo top-upstream\necho section-b\necho middle-hotfix\necho section-d\necho bottom-upstream\n' > "$merge_expected"
+cp "$merge_base" "$merge_root/engine-versions/v1/engine/lib/merge.sh"
+ln -s engine-versions/v1/engine "$merge_link"
+hotfix_at "$merge_link" "$merge_state" install k-merge lib/merge.sh "$merge_fix" "$merge_base" > "$tmp/merge-install.out"
+mkdir -p "$merge_root/engine-versions/v2/engine/lib"
+cp "$merge_pin" "$merge_root/engine-versions/v2/engine/lib/merge.sh"
+if hotfix_at "$merge_link" "$merge_state" reapply-to "$merge_root/engine-versions/v2/engine" > "$tmp/merge-reapply.out" 2> "$tmp/merge-reapply.err"; then
+  :
+else
+  echo 'FAIL: pin_changes_other_lines_merge_hotfix refused the pinned file' >&2
+  exit 1
+fi
+[[ "$(cat "$merge_root/engine-versions/v2/engine/lib/merge.sh")" == "$(cat "$merge_expected")" ]] \
+  || { echo 'FAIL: pin_changes_other_lines_merge_hotfix did not install the merged file' >&2; exit 1; }
+merge_pin_sha=$(sha256sum < "$merge_pin" | cut -c1-64)
+merge_expected_sha=$(sha256sum < "$merge_expected" | cut -c1-64)
+[[ "$(tail -n 1 "$merge_state/ledger.tsv" | awk -F '\t' '{print $5 ":" $6}')" == "$merge_pin_sha:$merge_expected_sha" ]] \
+  || { echo 'FAIL: pin_changes_other_lines_merge_hotfix did not record the pinned base and merged fix' >&2; exit 1; }
+echo 'PASS: pin_changes_other_lines_merge_hotfix'
+
 mkdir -p "$root/engine-versions/v8/engine/lib"
 printf 'echo main\n' > "$root/engine-versions/v8/engine/lib/a.sh"
 printf '2026-12-13T20:38:51Z\tk4\t%s\tlib/a.sh\t%s\t%s\n' "$tmp/scratch/engine-versions/s1/engine" "$base_sha" "$fix_sha" >> "$state/ledger.tsv"
@@ -147,4 +270,4 @@ hotfix reapply-to "$root/engine-versions/v8/engine" > "$tmp/foreign.out"
 [[ "$(cat "$root/engine-versions/v8/engine/lib/a.sh")" == 'echo fix' ]] \
   || { echo 'FAIL: a newer row for another engine-versions tree hid this tree'"'"'s row' >&2; exit 1; }
 
-printf 'zf-live-hotfix.test.sh: install, reapply, landing, retirement, conflict, foreign rows, missing and empty ledgers, and install/candidate hardlink refusal PASS\n'
+printf 'zf-live-hotfix.test.sh: install, reapply, stacked hotfixes, pin merges, retirement, conflicts, foreign rows, missing and empty ledgers, and hardlink refusal PASS\n'

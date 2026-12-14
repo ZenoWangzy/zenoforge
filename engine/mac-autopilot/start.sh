@@ -95,9 +95,22 @@ if (( IMMUTABLE )); then
     printf '%s\n' "$build_output" >&2
     exit 1
   fi
-  version="$(awk '/^pin-build: / { sub(/^pin-build: (built )?/, ""); sub(/ exists$/, ""); result = $0 } END { print result }' <<<"$build_output")"
+  version="$(awk '
+    /^pin-build: / {
+      result = $0
+      sub(/^pin-build: (built )?/, "", result)
+      sub(/ exists$/, "", result)
+    }
+    /^engine-sync: built / {
+      result = $0
+      sub(/^engine-sync: built /, "", result)
+      sub(/ \([^)]*\); report .*$/, "", result)
+    }
+    END { print result }
+  ' <<<"$build_output")"
   [[ -n "$version" && -d "$version/engine" && -f "$version/BUILD-INFO" ]] \
-    || { echo 'runtime build did not report a complete version directory' >&2; exit 1; }
+    || { printf 'runtime build did not report a complete version directory; last hook output: %s\n' \
+      "$(tail -n 1 <<<"$build_output")" >&2; exit 1; }
   version="$(cd -- "$version" && pwd -P)"
   built_engine_sha="$(sed -n 's/^zenoforge_sha=//p' "$version/BUILD-INFO" | head -n1)"
   built_pack_tree="$(sed -n 's/^pack_tree=//p' "$version/BUILD-INFO" | head -n1)"

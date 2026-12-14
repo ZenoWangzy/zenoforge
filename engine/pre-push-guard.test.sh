@@ -315,6 +315,7 @@ git -C "$size_repo" remote add origin "$size_remote"
 git -C "$size_repo" push -q origin main
 source "$root/engine/mac-autopilot/scheduler.d/worker-command.sh"
 source "$root/engine/mac-autopilot/scheduler.d/clones.sh"
+export ZF_AGENT_GIT_USER_NAME='Push Guard Test' ZF_AGENT_GIT_USER_EMAIL=push-guard@example.test
 jqf() { command jq "$@"; }
 say() { :; }
 : > "$tmp/product-lane-skills"

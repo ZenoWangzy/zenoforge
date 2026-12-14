@@ -14,7 +14,6 @@ sched_mechanism_registry() { # stdout: path of the engine registry with the targ
 if ! declare -F scheduler_log_append >/dev/null; then scheduler_log_append() { printf '%s\n' "$2" >> "$1"; }; fi
 if ! declare -F scheduler_log_capture >/dev/null; then scheduler_log_capture() { local file="$1"; shift; "$@" >> "$file" 2>&1; }; fi
 say() { scheduler_log_append "$LOG" "[$STAMP] $*"; }
-# Add $1 to the EXIT trap in front of the trap already set (the engine canary, scheduler.sh:11), never replacing it; skipped when already there.
 # In a subshell `trap -p` still prints the parent's trap, which the subshell never runs: chaining it there made every
 # ( ... ) that took a lock run the parent's cleanup on exit (#753 red: test roots removed mid-test). A subshell's first call sets only its own.
 chain_exit_trap() {
@@ -156,7 +155,17 @@ sched_dep_cache_refresh_merge() {
   exec {lock_fd}>&-
   return "$rc"
 }
-js() { jq -cn --arg v "$1" '$v'; }  # 任意文本 → jq 字符串字面量，供拼入 set_unit 表达式
+js() {
+  local LC_ALL=C bytes rc stage="${FUNCNAME[1]:-top}"
+  bytes="${#1}"
+  if jq -cn --arg v "$1" '$v'; then
+    return 0
+  else
+    rc=$?
+  fi
+  say "js error stage=$stage bytes=$bytes rc=$rc"
+  return "$rc"
+}
 UNIT_HISTORY_JQ='
 def last_event: (.history // []) | last;
 def last_event_of($types): (.history // []) | map(select(.stage as $t | $types | index($t))) | last;
