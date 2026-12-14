@@ -3375,6 +3375,14 @@ AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick || :
 [[ ! -e "$st/old-engine-sync" ]] || fail 'system /tmp reap left a read-only engine version tree behind'
 [[ ! -e "$st/old-log-dir" && ! -e "$st/old.zip" && -d "$st/live-build" && -d "$st/claude-1000" ]] \
   || fail "system /tmp reap removed live or Claude entries, or kept stale ones ($(ls "$st" | tr '\n' ' '))"
+system_tmp_orphan_reap_case() {
+  local orphan="$st/orphan-31m"
+  mkdir -p "$orphan"
+  touch -d '-31 minutes' "$orphan"
+  AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick || fail 'cleanup tick failed for a 31-minute system /tmp orphan'
+  [[ ! -e "$orphan" ]] || fail 'system /tmp reap kept an unheld entry idle for 31 minutes'
+}
+system_tmp_orphan_reap_case
 mkdir -p "$st/old-on-disk"; touch -d '-8 hours' "$st/old-on-disk"
 AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=ext4 cleanup_tick || :
 [[ -d "$st/old-on-disk" ]] || fail 'reaped a disk-backed /tmp'
