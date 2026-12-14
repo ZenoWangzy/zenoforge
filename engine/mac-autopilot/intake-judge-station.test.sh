@@ -155,10 +155,10 @@ line="$(grep 'intake-judge done' "$LOG")"
 [[ "$line" == *"repo=$target_repo"* ]] || fail "matching pass summary omitted its repo: $line"
 
 reset; touch "$PAUSE_FILE"
-AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1 intake_judge_station_pass || fail 'the label-only pass under PAUSE failed'
-[[ "$(cat "$JUDGE_CALLS")" == 1 ]] || fail 'the label-only pass under PAUSE did not judge its oldest candidate'
-label_pass_summary="$(grep 'intake-judge done' "$LOG")"
-[[ "$label_pass_summary" == *'judged=1 applied=1'* && "$label_pass_summary" == *'rc=0'* ]] || fail "the label-only pass under PAUSE did not report its applied label: $label_pass_summary"
+AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1 intake_judge_station_pass || fail 'a paused pass returned nonzero'
+[[ ! -s "$JUDGE_CALLS" && ! -s "$QUERY_CALLS" && ! -s "$CONTEXT_CALLS" ]] || fail 'a paused pass read candidates or called GitHub'
+grep -Fq "intake-judge paused by $PAUSE_FILE" "$LOG" || fail 'a paused pass did not report its stop'
+! grep -Fq 'intake-judge done' "$LOG" || fail 'a paused pass logged a completed candidate pass'
 timer_fixture="$fixture/pipeline-timer"
 mkdir -p "$timer_fixture/bin" "$timer_fixture/repo/.zenoforge/systemd" "$timer_fixture/agent" "$timer_fixture/units" "$timer_fixture/state"
 : > "$timer_fixture/repo/.zenoforge/systemd/pipeline-timers.list"
@@ -192,7 +192,7 @@ PATH="$timer_fixture/bin:$PATH" bash "$engine_dir/pipeline-timers.sh" > "$timer_
   || fail 'the timer reconciler failed with a target timer-list override'
 [[ -f "$timer_fixture/units/acme-intake-judge.timer" ]] || fail 'the target timer-list override omitted the mandatory intake judge timer'
 grep -Fq -- '--user enable --now acme-intake-judge.timer' "$timer_fixture/systemctl.log" || fail 'the timer reconciler did not enable the mandatory intake judge timer'
-grep -Fq 'Environment=AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true' "$timer_fixture/units/acme-intake-judge.service" || fail 'the rendered judge service lost its PAUSE label-only setting'
+! grep -Fq 'AUTOPI_INTAKE_JUDGE_DURING_PAUSE' "$timer_fixture/units/acme-intake-judge.service" || fail 'the rendered judge service still overrides PAUSE'
 grep -Fq "ExecStart=$timer_fixture/supervisor/autopi-live/scheduler.sh --intake-judge" "$timer_fixture/units/acme-intake-judge.service" || fail 'the rendered judge service does not call the normal station entrypoint'
 
 # Six candidates, cap four, and two in flight: the four oldest are selected, the active count stays at two.
@@ -284,11 +284,12 @@ reset; JUDGE_MODE=skip
 ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1 intake_judge_station_pass || fail 'the skipped pass failed'
 [[ ! -e "$A/intake-skip-noted.tsv" ]] || fail 'a missing-key skip was stamped'
 
-# PAUSE and an invalid state schema stop external work but still leave the epoch and pass line.
+# PAUSE stops the station before it starts a pass.
 reset; touch "$PAUSE_FILE"
 intake_judge_station_pass || fail 'a paused pass returned nonzero'
-[[ ! -s "$JUDGE_CALLS" && -s "$A/.intake-judge-epoch" ]] || fail 'a paused pass judged or left no epoch'
-[[ "$(grep 'intake-judge done' "$LOG")" =~ rc=0 ]] || fail 'a paused pass did not log its completion'
+[[ ! -s "$JUDGE_CALLS" && ! -e "$A/.intake-judge-epoch" ]] || fail 'a paused pass judged or wrote a station epoch'
+grep -Fq "intake-judge paused by $PAUSE_FILE" "$LOG" || fail 'a paused pass did not report its stop'
+! grep -Fq 'intake-judge done' "$LOG" || fail 'a paused pass logged a completed candidate pass'
 reset; SCHEMA_OK=false
 rc=0; intake_judge_station_pass || rc=$?
 [[ "$rc" == 2 && ! -s "$JUDGE_CALLS" ]] || fail 'an invalid schema pass made an external call'
@@ -305,7 +306,7 @@ ZF_INTAKE_JUDGE_PER_PASS=6 ZF_INTAKE_JUDGE_PARALLEL=4 intake_judge_station_pass 
 grep -Fq -- '--intake-judge) SCHED_STATION=true; intake_judge_station_tick ;;' "$engine_dir/mac-autopilot/scheduler.sh" || fail 'scheduler.sh does not route --intake-judge'
 grep -Fq '"${1:-}" != --intake-judge' "$engine_dir/mac-autopilot/scheduler.sh" || fail 'the station would reconcile runtime config'
 grep -Fq '"${AUTOPI_INTAKE_JUDGE_KILL_SECONDS:-1200}" bash "$LIVE/scheduler.sh" --intake-judge' "$engine_dir/mac-autopilot/loop.sh" || fail 'loop.sh does not apply the station kill timeout'
-grep -Fq 'Environment=AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true' "$engine_dir/systemd/templates/zenoforge-intake-judge.service.in" || fail 'the dedicated judge service does not allow label-only passes under PAUSE'
+! grep -Fq 'AUTOPI_INTAKE_JUDGE_DURING_PAUSE' "$engine_dir/systemd/templates/zenoforge-intake-judge.service.in" || fail 'the dedicated judge service still overrides PAUSE'
 grep -Fq 'ExecStart=@LIVE@/scheduler.sh --intake-judge' "$engine_dir/systemd/templates/zenoforge-intake-judge.service.in" || fail 'the dedicated judge service does not run the normal station entrypoint'
 grep -Fq 'OnActiveSec=1min' "$engine_dir/systemd/zenoforge-intake-judge.timer" || fail 'the dedicated judge timer does not start after one minute'
 grep -Fq 'OnUnitActiveSec=1min' "$engine_dir/systemd/zenoforge-intake-judge.timer" || fail 'the dedicated judge timer does not repeat every minute'

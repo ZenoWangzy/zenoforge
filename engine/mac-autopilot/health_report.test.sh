@@ -56,15 +56,17 @@ grep -Fq 'gate: held 0.7h of 5h (current)' <<<"$out" || fail "live hold not repo
 out="$(python3 "$script_dir/health-live-fixture.py" health_report --runtime "$a" --hours 5 --now 2026-10-19T12:00:00Z)"
 grep -Fq 'gate: held 0.5h of 5h' <<<"$out" || fail "stale hold must end at the last tick: $out"
 ! grep -Fq '(current)' <<<"$out" || fail "stale hold reported as current: $out"
-# PAUSE 期间 scheduler 仍出 tick 但不评估车道：暂停拍不能把旧 hold 续成 current。
 cat > "$a/alerts/gate.md" <<'G'
 [2026-10-19T10:00:00Z] GATE main=b suites=failure; merge lane held for pipeline PRs
 G
 cp "$a/scheduler.log" "$a/scheduler.log.keep"
-printf '[2026-10-19T11:50:00Z] paused by /x/PAUSE: harvest/verify only, no dispatch or merge\n[2026-10-19T11:50:00Z] tick done units=3 live=0\n' >> "$a/scheduler.log"
+printf '[2026-10-19T11:50:00Z] paused by /x/PAUSE: harvest, merge and release train only; no intake, dispatch or admission\n[2026-10-19T11:50:00Z] tick done units=3 live=0\n' >> "$a/scheduler.log"
 out="$(python3 "$script_dir/health-live-fixture.py" health_report --runtime "$a" --hours 5 --now 2026-10-19T12:00:00Z)"
-grep -Fq 'gate: held 0.5h of 5h' <<<"$out" || fail "paused ticks must not extend a hold: $out"
-! grep -Fq '(current)' <<<"$out" || fail "paused tick reported hold as current: $out"
+grep -Fq 'gate: held 2.0h of 5h (current)' <<<"$out" || fail "a paused tick with an evaluated merge lane must keep reporting a current hold: $out"
+printf '[2026-10-19T11:50:00Z] paused merge held: supervisor-owned marking deferred\n[2026-10-19T11:50:00Z] tick done units=3 live=0\n' >> "$a/scheduler.log"
+out="$(python3 "$script_dir/health-live-fixture.py" health_report --runtime "$a" --hours 5 --now 2026-10-19T12:00:00Z)"
+grep -Fq 'gate: held 0.5h of 5h' <<<"$out" || fail "a paused tick that skipped merge must not refresh the hold: $out"
+! grep -Fq '(current)' <<<"$out" || fail "a skipped paused merge reported the hold as current: $out"
 mv "$a/scheduler.log.keep" "$a/scheduler.log"
 # 非 hold 的 GATE 状态行（流水线 PR 照常合并）不算 held。
 cat > "$a/alerts/gate.md" <<'G'

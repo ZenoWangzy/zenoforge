@@ -60,6 +60,7 @@ intake_units_view() {
   printf '%s' "$view"
 }
 intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序；refill 复用近 10 分钟的候选缓存，缓存失效时最多查一个标签
+  [[ -z "${PAUSE_FILE:-}" || ! -e "$PAUSE_FILE" ]] || return 0
   local refill_mode="${1:-false}" intake_judge_started="${2:-}" intake_judge_budget="${3:-}" ENGINE_ROOT="${ENGINE_ROOT:-$(cd -- "$HERE/../.." && pwd -P)}"
   local skip_labels candidate_labels query_dir lane label query_file pid index=0 expected_queries=0 cache_file="$A/intake-candidates.json" cached_at now cache_rows cache_read_status aging_hours repo="${REPO:-${ZF_REPO:-}}"
   local cache_token="$BASHPID.$RANDOM" cache_rows_tmp cache_valid_tmp cache_json_tmp
@@ -218,6 +219,10 @@ intake_census_prime() { # the open-PR census the handoff block reads; register_n
   fi
 }
 register_new_issues_pass() {
+  if [[ -n "${PAUSE_FILE:-}" && -e "$PAUSE_FILE" ]]; then
+    say "intake paused by $PAUSE_FILE: no candidate read"
+    return 0
+  fi
   local enabled live pending upstream total_upstream total_room max_up ready_q max_ready want added=0 n lane title labels task_record task body_blocked_by branch busy handoff state_file acceptance
   local episode existing_id existing_pr prior_pr pr_changed pr_state lane_policy handoff_all handoff_pr handoff_branch recovery_sha
   local cached_prs busy_prs issue64
@@ -806,6 +811,10 @@ register_new_issues_pass() {
 }
 
 register_new_issues() {
+  if [[ -n "${PAUSE_FILE:-}" && -e "$PAUSE_FILE" ]]; then
+    say "intake paused by $PAUSE_FILE: no candidate read"
+    return 0
+  fi
   local step=register_new_issues TICK_STEP_LOCK_RESULT="" rc=0
   [[ "${1:-}" != 1 ]] || step=existing_walk
   if declare -F aged_pr_admission_run >/dev/null 2>&1; then

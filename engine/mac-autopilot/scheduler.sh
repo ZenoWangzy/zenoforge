@@ -631,7 +631,7 @@ run_refill_intake_dispatch_phases() {
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
-  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used measure_snapshot=""
+  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used measure_snapshot="" paused=false
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   tick_cgroup_begin
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
@@ -659,6 +659,7 @@ refill_tick() {
   harvest_station_fresh || phase precheck_harvest
   harvest_station_fresh || phase recover_orphans
   if [[ -e "$PAUSE_FILE" ]]; then
+    paused=true
     say "factory=$ZF_FACTORY_NAME refill paused by $PAUSE_FILE: no dispatch"
   else
     # 补派进程看不到慢拍的标记结果：自己先跑 supervisor-owned 标记（开关关时不发任何 GitHub 请求），
@@ -681,8 +682,12 @@ refill_tick() {
   GH_TICK_CALLS_FILE=""
   TICK_INTAKE_READS_FILE=""
   live="$(live_workers)"
-  metrics="$(refill_dispatch_metrics "$refill_log_offset" "$live")" \
-    || metrics='free_slots=unknown pending=unknown skips=footprint:unknown,handoff:unknown,memory:unknown'
+  if [[ "$paused" == true || -e "$PAUSE_FILE" ]]; then
+    metrics='free_slots=unknown pending=unknown skips=footprint:unknown,handoff:unknown,memory:unknown'
+  else
+    metrics="$(refill_dispatch_metrics "$refill_log_offset" "$live")" \
+      || metrics='free_slots=unknown pending=unknown skips=footprint:unknown,handoff:unknown,memory:unknown'
+  fi
   rest_used="$(tick_rest_usage_summary)"
   say "refill done live=$live $metrics secs=$SECONDS ended=$(date -u +%H:%M:%SZ) $gh_calls $rest_used${TICK_PHASES:+ slow:$TICK_PHASES}"
 }
@@ -702,7 +707,6 @@ main() {
   tick_roadmap_cache_begin
   # No lock yield here: a refill that took the lock in this window held it for its first phases, then queued behind the tick's opening
   # (harvest_workers and the phases after it hold the lock for minutes). 9 of the 37 refills that started within 12s of a tick start were killed.
-  phase tick_prs_prime
   phase_mark opening # steps before the first phase; a name left by the last tick or by lock_wait must not stand for them
   rotate_logs
   if update_budget >/dev/null; then
@@ -733,11 +737,18 @@ main() {
   phase recover_orphan_landing
   phase live_event_watch
   if [[ -e "$PAUSE_FILE" ]]; then
-    # 用户的后端 Codex 暂停开关：保留回收、验证与发布列车，不派发、不合并。
-    say "factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
+    say "factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE: harvest, merge and release train only; no intake, dispatch or admission"
+    phase mark_supervisor_owned_units
+    phase release_session_pr_units
+    if supervisor_marking_deferred; then
+      say "paused merge held: supervisor-owned marking deferred"
+    else
+      merge_station_fresh || phase_yield_lock run_merge_lane
+    fi
     phase run_release_train
     views_mode=full # health scoring keeps the dashboard and anomaly rows current while paused (frozen 22 h from 2026-11-19 05:31Z)
   else
+    phase tick_prs_prime
     # 每慢拍一次终态退休（持锁、纯本地）：先把 600+ 终态单元移出热台账，本拍后续的 intake /
     # dispatch / CI 准入 / 合并车道就不用再为它们付每笔 2 秒的整文件读写。PAUSE 期间不动台账。
     phase retire_terminal_units

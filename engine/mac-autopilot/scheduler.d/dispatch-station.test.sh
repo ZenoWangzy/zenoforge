@@ -178,4 +178,98 @@ chmod +x "$wake/live/scheduler.sh"
 [[ "$(grep -xc -- '--harvest-station' "$wake/calls")" == 1 ]] || fail 'a worker exit did not wake harvest exactly once'
 [[ "$(grep -xc -- '--dispatch-station' "$wake/calls")" == 1 ]] || fail 'a worker exit did not wake dispatch exactly once'
 
+touch "$PAUSE_FILE"
+calls_before="$(wc -l < "$calls")"
+dispatch_station_tick
+[[ "$(wc -l < "$calls")" == "$calls_before" ]] || fail 'a paused dispatch station read or dispatched candidates'
+grep -Fq "dispatch station paused by $PAUSE_FILE" "$LOG" || fail 'a paused dispatch station did not report its stop'
+printf '%s\n' '{"workers":[{"pid":4103,"unit":"pr-3","type":"repair"}]}' > "$WORKERS"
+harvest_station_tick
+[[ "$(jq -r '.workers[0].harvested' "$WORKERS")" == true ]] || fail 'a paused factory stopped harvesting a running worker'
+
+(
+  refill_calls="$td/pause-refill-calls"
+  refill_gh_calls="$td/pause-refill-gh-calls"
+  refill_candidate_calls="$td/pause-refill-candidate-calls"
+  refill_metric_calls="$td/pause-refill-metric-calls"
+  : > "$refill_calls"; : > "$refill_gh_calls"; : > "$refill_candidate_calls"; : > "$refill_metric_calls"
+  SCHED_LOCK="$td/refill-scheduler.lock"; SCHED_LOCK_HELD=false
+  phase_definition="$(declare -f phase)"
+  eval "${phase_definition/phase /refill_test_real_phase }"
+  phase() { printf '%s\n' "$1" >> "$refill_calls"; refill_test_real_phase "$@"; }
+  harvest_workers() { :; }
+  intake_definition="$(declare -f intake_candidates)"
+  eval "${intake_definition/intake_candidates /refill_test_real_intake_candidates }"
+  intake_candidates() { printf '%s\n' called >> "$refill_candidate_calls"; refill_test_real_intake_candidates "$@"; }
+  metrics_definition="$(declare -f refill_dispatch_metrics)"
+  eval "${metrics_definition/refill_dispatch_metrics /refill_test_real_refill_dispatch_metrics }"
+  refill_dispatch_metrics() { printf '%s\n' called >> "$refill_metric_calls"; refill_test_real_refill_dispatch_metrics "$@"; }
+  gh() { printf '%s\n' "$*" >> "$refill_gh_calls"; return 97; }
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  rm -f "$A/.harvest-station-epoch"
+  refill_tick
+  grep -Fqx 'harvest_workers' "$refill_calls" || { printf 'refill phases: %s\n' "$(tr '\n' ',' < "$refill_calls")" >&2; exit 1; }
+  ! grep -Eq '^(mark_supervisor_owned_units|release_session_pr_units|register_new_issues|dispatch_pending|run_refill_intake_dispatch_phases)$' "$refill_calls" \
+    || { printf 'paused refill entered candidate work: %s\n' "$(tr '\n' ',' < "$refill_calls")" >&2; exit 1; }
+  [[ ! -s "$refill_gh_calls" ]] || { printf 'paused refill called GitHub: %s\n' "$(cat "$refill_gh_calls")" >&2; exit 1; }
+  [[ ! -s "$refill_candidate_calls" ]] || { printf 'paused refill read candidates: %s\n' "$(cat "$refill_candidate_calls")" >&2; exit 1; }
+  [[ ! -s "$refill_metric_calls" ]] || { printf 'paused refill ran candidate metrics: %s\n' "$(cat "$refill_metric_calls")" >&2; exit 1; }
+) || fail 'a paused refill did not harvest without entering candidate work'
+
+(
+  pause_main_calls="$td/pause-main-calls"
+  : > "$pause_main_calls"
+  acquire_scheduler_lock() { return 0; }
+  state_schema_ok() { return 0; }
+  gh_measure_snapshot() { printf '0:0:0\n'; }
+  tick_gh_calls_begin() { :; }
+  tick_gh_calls_summary() { printf 'gh_calls=0 gql=0 rest=0 gh_locked=0\n'; }
+  tick_rest_usage_summary() { printf 'rest=0\n'; }
+  tick_cgroup_begin() { :; }
+  tick_roadmap_cache_begin() { :; }
+  tick_roadmap_cache_end() { :; }
+  phase() { printf '%s\n' "$1" >> "$pause_main_calls"; }
+  phase_mark() { :; }
+  rotate_logs() { :; }
+  update_budget() { return 0; }
+  budget_meter_scan() { :; }
+  budget_alert_if_needed() { :; }
+  git() { return 1; }
+  harvest_station_fresh() { return 1; }
+  merge_station_fresh() { return 1; }
+  phase_yield_lock() { local phase_name="$1"; printf '%s\n' "$phase_name" >> "$pause_main_calls"; "$phase_name"; }
+  run_merge_lane() { :; }
+  release_scheduler_lock() { :; }
+  flush_focus_alert() { :; }
+  publish_pr_run_snapshot() { :; }
+  launch_views() { :; }
+  cleanup_tick() { :; }
+  tick_phases_say() { :; }
+  dispatch_skip_summary() { :; }
+  jqf() { printf '0\n'; }
+  live_workers() { printf '0\n'; }
+  say() { :; }
+  main
+  grep -Fqx 'harvest_workers' "$pause_main_calls" \
+    && grep -Fqx 'run_merge_lane' "$pause_main_calls" \
+    && grep -Fqx 'run_release_train' "$pause_main_calls" \
+    && ! grep -Fqx 'tick_prs_prime' "$pause_main_calls" \
+    && ! grep -Fqx 'dispatch_pending' "$pause_main_calls" \
+    || { printf 'paused full tick phases: %s\n' "$(tr '\n' ',' < "$pause_main_calls")" >&2; exit 1; }
+  : > "$pause_main_calls"
+  supervisor_marking_deferred() { return 0; }
+  main
+  grep -Fqx 'run_release_train' "$pause_main_calls" \
+    && ! grep -Fqx 'run_merge_lane' "$pause_main_calls" \
+    || { printf 'paused held-merge phases: %s\n' "$(tr '\n' ',' < "$pause_main_calls")" >&2; exit 1; }
+) || fail 'a paused full tick did not limit work to harvest, merge and release'
+
+MERGE_CALLS="$td/merge-calls"
+: > "$MERGE_CALLS"
+run_merge_lane() { printf 'merge\n' >> "$MERGE_CALLS"; }
+engine_batch_land() { printf 'engine\n' >> "$MERGE_CALLS"; }
+merge_entry
+[[ "$(cat "$MERGE_CALLS")" == merge ]] || fail 'the paused merge station did not run only the already-dispatched unit merge lane'
+rm -f "$PAUSE_FILE"
+
 echo 'dispatch-station.test.sh: pass'

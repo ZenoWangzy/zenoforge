@@ -117,7 +117,7 @@ def main():
           f"reverted={count(r'repair-pending after merge revert')} skipped-checks={count(r'checks red or pending')}")
 
     # 门禁只在 scheduler 写 "merge lane held" 时算 hold；scheduler 只在状态变化时写 GATE 行，
-    # 所以最后一行 hold 只在 scheduler 仍在出 tick 时才代表「现在还 held」。scheduler 停了/暂停了(PAUSE)，
+    # 所以最后一行 hold 只在 scheduler 仍在评估合并车道时才代表「现在还 held」。scheduler 停了，
     # 末段 hold 只算到最后一次评估拍，不再把停摆之后的时间记成 held。
     gate = os.path.join(a, "alerts", "gate.md")
     held = 0.0
@@ -128,9 +128,8 @@ def main():
             m = LINE_RE.match(raw.rstrip("\n"))
             if m and (t := ts(m.group(1))) and t <= now and "GATE " in m.group(2) and " main=" in m.group(2):
                 events.append((t, "merge lane held" in m.group(2)))
-        # 暂停（PAUSE）的拍只收割/验证，不评估合并车道：同一拍内 "paused by" 与 "tick done" 同戳，剔除后才算评估过门禁的拍。
-        paused = {t for t, msg in lines if msg.startswith("paused by")}
-        ticks = [t for t, msg in lines if msg.startswith("tick done") and t not in paused]
+        deferred_paused_merges = {t for t, msg in lines if msg.startswith("paused merge held:")}
+        ticks = [t for t, msg in lines if msg.startswith("tick done") and t not in deferred_paused_merges]
         last_tick = max(ticks) if ticks else None
         state_held, last = False, since
         for t, is_held in events:

@@ -238,11 +238,11 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" != *fixture_secret_value* ]] || fail 'merge error leaked a token without the redaction helper'
 [[ "$(field pr-clean .stage)" == ready-to-merge ]] || fail 'failed merge without redaction did not remain ready to retry'
 
-# Paused: no merge. A pass already in progress: skipped, not doubled.
+# Paused: already-dispatched units still merge. A pass already in progress: skipped, not doubled.
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 GH_MERGES=(); : > "$LOG"; : > "$fixture/PAUSE"
 PAUSE_FILE="$fixture/PAUSE" merge_entry
-[[ ${#GH_MERGES[@]} == 0 ]] || fail 'a paused --merge merged'
+[[ "${GH_MERGES[0]:-}" == *"pr merge 21"* && "$(field pr-clean .stage)" == merged ]] || fail 'a paused --merge did not merge its already-dispatched unit'
 rm -f "$fixture/PAUSE"
 ( exec 8>"$A/.merge-lane.lock"; flock -x 8; merge_entry; [[ ${#GH_MERGES[@]} == 0 ]] ) || fail '--merge ran a pass while another pass held the merge lock'
 grep -Fq 'merge lane busy' "$LOG" || fail 'the skipped pass was not logged'
