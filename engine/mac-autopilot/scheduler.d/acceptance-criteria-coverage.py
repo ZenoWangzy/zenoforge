@@ -43,11 +43,11 @@ def issue_body(task):
 def acceptance_criteria_lines(task):
     in_section = False
     fence = None
-    lines = issue_body(task).splitlines()
-    appendix = next((index for index in range(len(lines) - 1, -1, -1) if FULL_CRITERIA_HEADING.match(lines[index])), None)
+    lines = list(enumerate(issue_body(task).splitlines(), start=1))
+    appendix = next((index for index in range(len(lines) - 1, -1, -1) if FULL_CRITERIA_HEADING.match(lines[index][1])), None)
     if appendix is not None:
-        lines = ["## Acceptance criteria", *lines[appendix + 1 :]]
-    for line in lines:
+        lines = [(lines[appendix][0], "## Acceptance criteria"), *lines[appendix + 1 :]]
+    for line_number, line in lines:
         marker = FENCE.match(line)
         if marker:
             token = marker.group(1)
@@ -60,20 +60,20 @@ def acceptance_criteria_lines(task):
             continue
         if CRITERIA_HEADING.match(line) or BOLD_CRITERIA_HEADING.match(line):
             in_section = True
-            yield None
+            yield line_number, None
             continue
         if ANY_HEADING.match(line):
             in_section = False
-            yield None
+            yield line_number, None
             continue
         if in_section:
-            yield line
+            yield line_number, line
 
 
 def acceptance_criteria_entries(task):
     entries = []
     criterion = None
-    for line in acceptance_criteria_lines(task):
+    for line_number, line in acceptance_criteria_lines(task):
         if line is None:
             criterion = None
             continue
@@ -85,8 +85,12 @@ def acceptance_criteria_entries(task):
         match = JUDGE_LINE.match(line)
         if criterion is not None and match:
             value = match.group(1)
-            inline_code = re.fullmatch(r"`([^`]+)`", value)
-            criterion["judges"].append(inline_code.group(1) if inline_code else value)
+            if value.startswith("`"):
+                if not re.fullmatch(r"`[^`]+`(?:\s*[;；]\s*`[^`]+`)*", value):
+                    raise ValueError(f"malformed Judge at line {line_number}: {line}")
+                criterion["judges"].extend(re.findall(r"`([^`]+)`", value))
+            else:
+                criterion["judges"].append(value)
     return entries
 
 
@@ -307,13 +311,17 @@ def check(repo, base, head, report_path, task):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2 and sys.argv[1] == "--criteria-markdown":
-        print(acceptance_criteria_markdown(sys.stdin.read()))
-        raise SystemExit(0)
-    if len(sys.argv) == 2 and sys.argv[1] == "--judge-commands":
-        print(json.dumps(acceptance_judge_commands(sys.stdin.read())))
-        raise SystemExit(0)
-    if len(sys.argv) != 5:
-        print("acceptance-criteria coverage check failed: expected repo, base, head, and report path")
+    try:
+        if len(sys.argv) == 2 and sys.argv[1] == "--criteria-markdown":
+            print(acceptance_criteria_markdown(sys.stdin.read()))
+            raise SystemExit(0)
+        if len(sys.argv) == 2 and sys.argv[1] == "--judge-commands":
+            print(json.dumps(acceptance_judge_commands(sys.stdin.read())))
+            raise SystemExit(0)
+        if len(sys.argv) != 5:
+            print("acceptance-criteria coverage check failed: expected repo, base, head, and report path")
+            raise SystemExit(1)
+        raise SystemExit(check(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read()))
+    except ValueError as error:
+        print(f"acceptance-criteria coverage check failed: {error}", file=sys.stderr)
         raise SystemExit(1)
-    raise SystemExit(check(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.stdin.read()))
