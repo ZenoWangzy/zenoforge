@@ -179,6 +179,42 @@ supervisor_budget_recut pr-650 "cap triage: too large" null "cap triage could no
   || fail "a refused RECUT must resume the existing PR work and record its head and verdict"
 [[ "$(field pr-650 .repair_hint)" == *'commit and push'* ]] || fail "a refused RECUT must tell the worker to publish its existing work"
 ! grep -Fq 'pr close' "$GH_CALLS" || fail "a refused RECUT must not close the PR"
+(
+  WT_ROOT="$fixture/evidence-stash-clones"
+  UNITS="$fixture/evidence-stash-units.json"
+  WORKERS="$fixture/evidence-stash-workers.json"
+  mkdir -p "$WT_ROOT"
+  make_stashed_worktree() {
+    local id="$1" path="$2" wt="$WT_ROOT/wt-$1" bare="$fixture/$1-origin.git"
+    git init -q -b main "$wt"
+    git -C "$wt" config user.name t
+    git -C "$wt" config user.email t@example.com
+    git -C "$wt" commit -q --allow-empty -m pushed
+    git init -q --bare "$bare"
+    git -C "$wt" remote add origin "$bare"
+    git -C "$wt" push -q origin "HEAD:refs/heads/agent/$id"
+    git -C "$wt" fetch -q origin
+    [[ "$path" != */* ]] || mkdir -p "$wt/${path%/*}"
+    printf 'generated\n' > "$wt/$path"
+    git -C "$wt" stash push -u -q -m fixture
+    [[ -z "$(git -C "$wt" status --porcelain)" ]] || fail "$id fixture worktree must be clean"
+    [[ "$(git -C "$wt" stash list | wc -l)" == 1 ]] || fail "$id fixture must contain one stash"
+    [[ -n "$(git -C "$wt" branch -r --contains HEAD)" ]] || fail "$id fixture HEAD must be pushed"
+  }
+  make_stashed_worktree issue-653 .zenoforge/evidence/verification/run/evidence.json
+  make_stashed_worktree issue-654 scratch.txt
+  units "$(jq -cn '{units:[{id:"issue-653",issue:653,stage:"parked"},{id:"issue-654",issue:654,stage:"parked"}]}' )"
+  route_calls="$fixture/evidence-stash-routes"
+  : > "$route_calls"
+  scheduler_route_to_recut() { printf '%s\n' "$1" >> "$route_calls"; }
+  closed_unit_issue_route() { return 0; }
+  supervisor_budget_recut issue-653 "evidence-only stash" null "cap triage failed" "recut" supervisor-cap-triage-park supervisor-cap-triage-recut true
+  [[ "$(field issue-653 .stage)" == closed && "$(cat "$route_calls")" == 653 ]] \
+    || fail "evidence-only stash on pushed clean work must allow RECUT"
+  supervisor_budget_recut issue-654 "untracked ordinary stash" null "cap triage failed" "recut" supervisor-cap-triage-park supervisor-cap-triage-recut true
+  [[ "$(field issue-654 .stage)" == implement-pending && "$(field issue-654 .recut_refused_head)" == "$(git -C "$WT_ROOT/wt-issue-654" rev-parse HEAD)" \
+    && "$(cat "$route_calls")" == 653 ]] || fail "an untracked non-evidence stash on pushed clean work must still refuse RECUT"
+)
 saved_cap_triage="$SUPERVISOR_CAP_TRIAGE"; SUPERVISOR_CAP_TRIAGE=true
 dispatch_supervisor_arbiters
 [[ "$(jq '.workers | length' "$WORKERS")" == 0 && "$(field pr-650 .stage)" == repair-pending ]] || fail "resume must dispatch the existing work before another RECUT attempt"
