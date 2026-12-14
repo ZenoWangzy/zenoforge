@@ -112,7 +112,12 @@ retire_terminal_units() {
   return 0
 }
 
+SET_UNIT_INVALID_UPDATE_RC=4
 set_unit() { # id jq_update_expression（.stage=... 等，可用 | 连接）; rc 3 when no row has the id (logged ledger-write-missed, nothing written)
+  local expression="$2" trimmed_expression
+  trimmed_expression="${expression#"${expression%%[![:space:]]*}"}"
+  if [[ -z "$trimmed_expression" ]]; then say "set-unit-refused unit=$1 reason=empty-update-expression"; return "$SET_UNIT_INVALID_UPDATE_RC"; fi
+  if [[ "${trimmed_expression:0:1}" == "|" ]]; then say "set-unit-refused unit=$1 reason=update-expression-starts-with-pipe"; return "$SET_UNIT_INVALID_UPDATE_RC"; fi
   [[ "${SET_UNIT_QUEUE:-0}" != 1 ]] || { dep_q_enqueue "$@"; return 0; } # release_dependency_blocks batches its writes, see dep_q_flush
   local own_lock=false rc=0 started=$SECONDS elapsed old_stage="" new_stage="" new_unit="" old_unit="{}" row n_rows lock_secs write_secs write_started holder_phase=unknown update unit_issue; local -x UNIT_TRANSITION_STAGE_WRITE=false UNIT_TRANSITION_UNIT_ID="$1" UNIT_TRANSITION_FROM="" UNIT_TRANSITION_CALLER="${FUNCNAME[1]:-top}" UNIT_TRANSITION_ELIGIBLE_AT=""
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || ! declare -F ledger_lock_holder_phase >/dev/null || holder_phase="$(ledger_lock_holder_phase)"; if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi; own_lock=true; fi; lock_secs=$((SECONDS - started)); write_started=$SECONDS
@@ -124,7 +129,9 @@ set_unit() { # id jq_update_expression（.stage=... 等，可用 | 连接）; rc
   if [[ "$n_rows" == 0 ]]; then
     say "ledger-write-missed unit=$1 caller=${FUNCNAME[1]:-top}"; rc=3
   else
-    new_unit="$(jqf -cn --arg id "$1" --slurpfile unit <(printf '%s' "$old_unit") '$unit[0] | ('"$2"')')" || rc=$?; if (( rc == 0 )); then new_stage="$(jqf -r '.stage // empty' <<<"$new_unit")" || new_stage=""; unit_issue="$(jqf -r '.issue // empty | tostring' <<<"$new_unit")" || unit_issue=""; update="$2"; if [[ "$unit_issue" =~ ^[1-9][0-9]*$ && "$new_stage" == *-pending && "$new_stage" != "$old_stage" ]]; then UNIT_TRANSITION_ELIGIBLE_AT="$(factory_events_now)" || rc=$?; if (( rc == 0 )); then new_unit="$(jqf --arg at "$UNIT_TRANSITION_ELIGIBLE_AT" '. + {factory_eligible_at:$at}' <<<"$new_unit")" || rc=$?; update="$2 | .factory_eligible_at=$(js "$UNIT_TRANSITION_ELIGIBLE_AT")"; fi; fi; (( rc != 0 )) || jqf -c --arg id "$1" "(.units[] |= (if .id==\$id then ($update) else . end))" "$UNITS" | write_state "$UNITS" || rc=$?; fi
+    new_unit="$(jqf -cn --arg id "$1" --slurpfile unit <(printf '%s' "$old_unit") '$unit[0] | ('"$2"')')" || rc=$?
+    if (( rc == 3 )); then say "set-unit-refused unit=$1 reason=jq-compile-error"; rc=$SET_UNIT_INVALID_UPDATE_RC; fi
+    if (( rc == 0 )); then new_stage="$(jqf -r '.stage // empty' <<<"$new_unit")" || new_stage=""; unit_issue="$(jqf -r '.issue // empty | tostring' <<<"$new_unit")" || unit_issue=""; update="$2"; if [[ "$unit_issue" =~ ^[1-9][0-9]*$ && "$new_stage" == *-pending && "$new_stage" != "$old_stage" ]]; then UNIT_TRANSITION_ELIGIBLE_AT="$(factory_events_now)" || rc=$?; if (( rc == 0 )); then new_unit="$(jqf --arg at "$UNIT_TRANSITION_ELIGIBLE_AT" '. + {factory_eligible_at:$at}' <<<"$new_unit")" || rc=$?; update="$2 | .factory_eligible_at=$(js "$UNIT_TRANSITION_ELIGIBLE_AT")"; fi; fi; (( rc != 0 )) || jqf -c --arg id "$1" "(.units[] |= (if .id==\$id then ($update) else . end))" "$UNITS" | write_state "$UNITS" || rc=$?; fi
   fi
   if (( rc == 0 )) && declare -F harvest_unit_cas_advance >/dev/null; then harvest_unit_cas_advance "$1" || rc=$?; fi
   if [[ "$own_lock" == true ]]; then if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi; fi
@@ -204,13 +211,19 @@ unit_retries() { # unit stage → 历史里该 stage 出现次数；verdict-miss
     | select(.value.stage==$st and ($st != "verdict-missing" or (($h[(.key + 1):] | any(.stage == "supervisor-escalated")) | not))))] | length' "$UNITS"
 }
 hist() {
-  local entry
-  entry="$(jqf -scR --arg stage "$1" --arg at "$STAMP" --argjson decision "${3:-null}" \
-    '{stage:$stage,result:.[0:-1],at:$at} + (if $decision == null then {} else {decision:$decision} end)' <<<"${2:-}")" || return $?
+  local entry rc
+  if entry="$(jqf -scR --arg stage "$1" --arg at "$STAMP" --argjson decision "${3:-null}" \
+    '{stage:$stage,result:.[0:-1],at:$at} + (if $decision == null then {} else {decision:$decision} end)' <<<"${2:-}")"; then
+    if [[ -z "$entry" ]]; then say "hist error stage=$1 reason=empty-jqf-result"; return 1; fi
+  else
+    rc=$?
+    say "hist error stage=$1 reason=jqf-failed rc=$rc"
+    return "$rc"
+  fi
   # A recut or park event names the attempt before it: the unit's latest write-start (null before any launch).
   case "$1" in
-    *recut*|*park*) echo ".history += [$entry + {attempt: ((.history // []) | map(select(.stage == \"write-start\")) | last | .attempt // null)}]" ;;
-    *) echo ".history += [$entry]" ;;
+    *recut*|*park*) printf '%s\n' ".history += [$entry + {attempt: ((.history // []) | map(select(.stage == \"write-start\")) | last | .attempt // null)}]" ;;
+    *) printf '%s\n' ".history += [$entry]" ;;
   esac
 }
 decision_entry() { # decision why evidence rejected-json owner -> history decision object
@@ -616,6 +629,32 @@ supervisor_cap_triage_park() { # id evidence → durable retry marker swept by t
 
 # 轮数或墙钟止损已用尽且仍没有 PR：交给 recut 拆成可交付的子票。
 # 走 lib.sh 唯一的 needs-recut 入口 route_to_recut；cap triage 遇到未推送改动时先让原单元继续提交，触顶默认仍停放。
+supervisor_stash_is_evidence_only() {
+  local wt="$1" stash="$2" paths_file path found=0 evidence_only=true
+  paths_file="$(mktemp)" || return 1
+  if ! git -C "$wt" stash show --include-untracked --name-only --no-renames -z "$stash" > "$paths_file" 2>/dev/null; then
+    evidence_only=false
+  else
+    while IFS= read -r -d '' path; do
+      found=1
+      [[ "$path" == .zenoforge/evidence/* ]] || { evidence_only=false; break; }
+    done < "$paths_file"
+  fi
+  rm -f -- "$paths_file"
+  [[ "$evidence_only" == true ]] && (( found ))
+}
+
+supervisor_worktree_has_non_evidence_stash() {
+  local wt="$1" stashes stash
+  stashes="$(git -C "$wt" stash list --format=%H 2>/dev/null)" || return 0
+  [[ -n "$stashes" ]] || return 1
+  while IFS= read -r stash; do
+    [[ -n "$stash" ]] || continue
+    supervisor_stash_is_evidence_only "$wt" "$stash" || return 0
+  done <<< "$stashes"
+  return 1
+}
+
 supervisor_budget_recut() { # id evidence decision park-reason recut-reason park-stage recut-stage allow-pr-close dead-park-salvage
   local id="$1" evidence="$2" decision="${3:-null}" park_reason="${4:-supervisor budget exhausted}"
   local recut_reason="${5:-ticket stop-loss reached}" park_stage="${6:-supervisor-budget-park}" recut_stage="${7:-supervisor-budget-recut}"
@@ -626,7 +665,7 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
     if [[ -d "$d" && "$dead_park_salvage" == true && "$park_stage" == supervisor-budget-park && "$recut_stage" == supervisor-budget-recut ]]; then
       err="$(git -C "$d" fetch -q --prune origin 2>&1)" || { supervisor_budget_park "$id" "$evidence (worktree origin ref refresh failed: ${err:0:200})" "$decision" "$park_reason" "$park_stage"; return 0; }
     fi
-    if [[ -d "$d" ]] && { [[ -n "$(git -C "$d" status --porcelain 2>/dev/null)" ]] || [[ -n "$(git -C "$d" stash list 2>/dev/null)" ]] \
+    if [[ -d "$d" ]] && { [[ -n "$(git -C "$d" status --porcelain 2>/dev/null)" ]] || supervisor_worktree_has_non_evidence_stash "$d" \
         || [[ -z "$(git -C "$d" branch -r --contains HEAD 2>/dev/null)" ]]; }; then
       if [[ "$park_stage" == supervisor-cap-triage-park ]]; then
         supervisor_recut_refuse "$id" "$evidence" "$decision" "$d" "$allow_pr_close"; return 0

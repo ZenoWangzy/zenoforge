@@ -35,6 +35,7 @@ CFG=$(jq -c --arg script "$repo/tools/merge-pr.sh" --arg configured_repo "$confi
 gh() {
   case "$1 $2" in
     'pr list') jq -cn --arg head "$fixture_head" '[{number:17,headRefOid:$head,isDraft:false,mergeable:"MERGEABLE"}]' ;;
+    'pr checks') printf '[{"name":"engine-tests","bucket":"pass"}]\n' ;;
     *) return 1 ;;
   esac
 }

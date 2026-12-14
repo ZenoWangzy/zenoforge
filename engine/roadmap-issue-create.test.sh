@@ -128,6 +128,47 @@ assert_topic_route() {
   assert_eq "$name parent route" "$expected_parent" "$actual_parent"
 }
 
+assert_explicit_parent_route() {
+  local name="$1" number="$2" requested_parent="$3" expected_parent="$4" issue_url actual_parent
+  ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/topic-tree.json"
+  FAKE_NEXT_ISSUE="$number" FAKE_ISSUE_TITLE='Fresh cleanup request'
+  FAKE_ISSUE_BODY='Observed evidence with no category keyword.'
+  FAKE_ISSUE_LABELS='ready-for-agent,bug'
+  export ZF_ROADMAP_TREE_CACHE_FILE FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS
+  : > "$FAKE_GH_LOG"
+  issue_url="$(guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" \
+    --body "$FAKE_ISSUE_BODY" --label ready-for-agent,bug --parent "$requested_parent")"
+  assert_eq "$name is created" "https://github.com/example-maintainer/example-repo/issues/$number" "$issue_url"
+  assert_eq "$name parent route" "$expected_parent" \
+    "$(sed -nE 's#^api repos/example-maintainer/example-repo/issues/([0-9]+)/sub_issues .*#\1#p' "$FAKE_GH_LOG")"
+  assert_eq "$name issue create uses the resolved epic as native parent" true \
+    "$(grep -Eq "^issue create .*--parent $expected_parent([[:space:]]|$)" "$FAKE_GH_LOG" && echo true || echo false)"
+}
+
+assert_explicit_parent_route 'unmatched ready ticket with an epic parent' 99107 8291 8291
+assert_explicit_parent_route 'unmatched ready ticket with an epic-child parent' 99108 99888 8291
+
+ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/topic-tree.json"
+FAKE_NEXT_ISSUE=99109 FAKE_ISSUE_TITLE='Fresh cleanup request'
+FAKE_ISSUE_BODY='Observed evidence with no category keyword.'
+FAKE_ISSUE_LABELS='ready-for-agent,bug'
+export ZF_ROADMAP_TREE_CACHE_FILE FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS
+: > "$FAKE_GH_LOG"
+if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --body "$FAKE_ISSUE_BODY" \
+  --label ready-for-agent,bug --parent 19999 > "$test_tmp/invalid-parent.stdout" 2> "$test_tmp/invalid-parent.stderr"; then
+  invalid_parent_rc=0
+else
+  invalid_parent_rc=$?
+fi
+assert_eq 'unknown explicit parent is refused before issue creation' 64 "$invalid_parent_rc"
+assert_eq 'unknown explicit parent does not call gh issue create' false \
+  "$(grep -Eq '^issue create ' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'unknown explicit parent names a valid --parent route' true \
+  "$(grep -Fq -- '--parent <N>' "$test_tmp/invalid-parent.stderr" && echo true || echo false)"
+assert_eq 'unknown explicit parent names the intake triage route' true \
+  "$(grep -Fq 'remove stage labels except needs-triage and let intake triage it' \
+    "$test_tmp/invalid-parent.stderr" && echo true || echo false)"
+
 assert_topic_route 'enterprise platform ticket ignores unrelated model text' 99101 '大企业平台能力的先后' '模型名称与实际能力一致' 8291
 assert_topic_route 'approval ticket ignores unrelated channel text' 99102 '确认卡加「以后都批准」' '渠道对话记录和账号状态可回查' 6709
 assert_topic_route 'map child follows its topic despite account text in the body' 99103 'Map child: 大企业平台能力的先后' '账号会话恢复流程' 8291
