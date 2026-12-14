@@ -425,6 +425,7 @@ BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
   local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display admission_floor
   BOX_ROOM_WHY=""
+  luna_reload_gate_env
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
   scope_runs=$(worker_scope_runs)
