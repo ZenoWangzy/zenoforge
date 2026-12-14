@@ -27,6 +27,17 @@ SCHED_LOCK_HELD=true
 
 fail() { echo "token-spend-gate.test.sh: $*" >&2; exit 1; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
+legacy_history_budget_unit() {
+  jq -cn --arg sha "$1" --arg at "$2" --argjson legacy "$3" '{stage:"repair",review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],
+    history:([{stage:"review-request-changes",result:$sha,at:$at}] + $legacy + [{stage:"write-start",work_type:"repair",at:$at},{stage:"repair-no-push",result:("head "+$sha+" unchanged after repair"),at:$at}])}'
+}
+legacy_history_budget_result() {
+  NOW_EPOCH="$2" TICKET_WALL_BUDGET_SECONDS=14400 TICKET_ROUND_BUDGET=3 ticket_budget_reason "$1"
+}
+legacy_history_refill_fixture() {
+  jq -cn --arg at "$1" --argjson legacy "$2" '{units:[{id:"legacy-history-refill",stage:"repair-pending",spend_runs:[{fresh_tokens:1200000}],
+    history:([{stage:"token-park",result:"soft: x",at:$at}] + $legacy + [{stage:"supervisor-requeue",result:"arbiter requeue",at:$at}])}]}'
+}
 cancel_unit_runs() { :; }
 # The budget-recut path: the route and the PR close are stubbed and logged. ROUTE_RC=1 refuses the route, so the unit falls back to its park.
 calls="$fixture/calls"; : > "$calls"; ROUTE_RC=1
@@ -56,6 +67,32 @@ INBOX="$fixture/inbox"; : > "$INBOX"
 SCHEDULER_AGENT_LIB="$fixture/agent-lib.sh"
 printf 'supervisor_inbox_append_once() { grep -Fqx "$1" %q.keys 2>/dev/null || { echo "$1" >> %q.keys; echo "$2" >> %q; }; }\n' "$INBOX" "$INBOX" "$INBOX" > "$SCHEDULER_AGENT_LIB"
 [[ "$TOKEN_PARK_SOFT_TOKENS:$TOKEN_PARK_HARD_TOKENS" == 1200000:2400000 ]] || fail "config defaults must be 1200000 and 2400000"
+
+legacy_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+legacy_now="$(date +%s)"
+legacy_budget_base="$(legacy_history_budget_unit 1111111111111111111111111111111111111111 "$legacy_at" '[]')"
+legacy_budget_with_old_history="$(legacy_history_budget_unit 1111111111111111111111111111111111111111 "$legacy_at" "[{\"at\":\"$legacy_at\",\"event\":\"legacy history\",\"result\":\"legacy event\"}]")"
+legacy_errors_before="$(grep -c 'jqf error' "$LOG" || true)"
+if legacy_budget_base_result="$(legacy_history_budget_result "$legacy_budget_base" "$legacy_now")"; then :; else fail "legacy-history-stop-loss-budget baseline failed"; fi
+if legacy_budget_result="$(legacy_history_budget_result "$legacy_budget_with_old_history" "$legacy_now")"; then :; else fail "legacy-history-stop-loss-budget failed on a missing stage: $(grep 'jqf error' "$LOG" | tail -n 1)"; fi
+legacy_errors_after="$(grep -c 'jqf error' "$LOG" || true)"
+[[ "$legacy_errors_after" == "$legacy_errors_before" ]] || fail "legacy-history-stop-loss-budget emitted a jq error: $(grep 'jqf error' "$LOG" | tail -n 1)"
+[[ -z "$legacy_budget_base_result" && "$legacy_budget_result" == "$legacy_budget_base_result" ]] \
+  || fail "legacy-history-stop-loss-budget changed the budget result ($legacy_budget_base_result -> $legacy_budget_result)"
+
+legacy_refill_base="$(legacy_history_refill_fixture "$legacy_at" '[]')"
+printf '%s\n' "$legacy_refill_base" > "$UNITS"
+legacy_errors_before="$(grep -c 'jqf error' "$LOG" || true)"
+if token_spend_gate legacy-history-refill "$(jq -c '.units[0]' "$UNITS")"; then :; else fail "legacy-history-stop-loss-refill baseline was blocked"; fi
+legacy_refill_base_result="$(field legacy-history-refill '.history[-1].result')"
+legacy_refill_with_old_history="$(legacy_history_refill_fixture "$legacy_at" "[{\"at\":\"$legacy_at\",\"event\":\"legacy history\",\"result\":\"legacy event\"}]")"
+printf '%s\n' "$legacy_refill_with_old_history" > "$UNITS"
+if token_spend_gate legacy-history-refill "$(jq -c '.units[0]' "$UNITS")"; then :; else fail "legacy-history-stop-loss-refill was blocked"; fi
+legacy_refill_result="$(field legacy-history-refill '.history[-1].result')"
+legacy_errors_after="$(grep -c 'jqf error' "$LOG" || true)"
+[[ "$legacy_errors_after" == "$legacy_errors_before" ]] || fail "legacy-history-stop-loss-refill emitted a jq error: $(grep 'jqf error' "$LOG" | tail -n 1)"
+[[ "$legacy_refill_base_result" == "$legacy_refill_result" && "$legacy_refill_result" == 'once, after supervisor-requeue;'* ]] \
+  || fail "legacy-history-stop-loss-refill changed the ruling result ($legacy_refill_base_result -> $legacy_refill_result)"
 
 # ---- 1. every phase is recorded, and the total equals the dashboard's ----
 codex_run() { # file input cached output

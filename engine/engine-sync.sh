@@ -107,6 +107,42 @@ if [[ -e "$factory_config_file" || -n "${ZF_FACTORY_CONFIG_FILE:-}" \
 else
   ZF_FACTORY_CONFIGURED="${ZF_FACTORY_CONFIGURED:-0}"
 fi
+runtime_active_pin=0
+if [[ -n "${ZF_ENGINE_SYNC_ACTIVE_PIN:-}" ]]; then
+  [[ "$ZF_ENGINE_SYNC_ACTIVE_PIN" == 1 ]] || { echo 'engine-sync: invalid runtime active-pin mode' >&2; exit 2; }
+  case "${1:-}" in
+    --build|--check) ;;
+    *) echo 'engine-sync: runtime active-pin mode requires --build or --check' >&2; exit 2 ;;
+  esac
+  [[ "${ZF_PIN_PATH:-}" != 1 ]] || { echo 'engine-sync: runtime active-pin mode is unavailable for pinned builds' >&2; exit 2; }
+  runtime_active_pin=1
+fi
+runtime_sync_select_active_pin() {
+  local active_pin
+  active_pin="$(bash "$here/engine-pin.sh" current)" || {
+    echo 'engine-sync: active runtime engine pin is unavailable' >&2
+    return 1
+  }
+  [[ "$active_pin" =~ ^[0-9a-f]{40}$ ]] || {
+    echo 'engine-sync: active runtime engine pin is not a full SHA' >&2
+    return 1
+  }
+  if [[ -n "${ZF_BUILD_ENGINE:-}" && "$ZF_BUILD_ENGINE" != "$active_pin" ]]; then
+    echo 'engine-sync: requested runtime engine does not match active pin' >&2
+    return 2
+  fi
+  if [[ -n "${ZF_ENGINE_SELECTION:-}" && "$ZF_ENGINE_SELECTION" != "$active_pin" ]]; then
+    echo 'engine-sync: runtime engine selection does not match active pin' >&2
+    return 2
+  fi
+  if [[ "${1:-}" == --build && "${2:-}" != "$active_pin" ]]; then
+    echo 'engine-sync: build argument does not match active pin' >&2
+    return 2
+  fi
+  ZF_BUILD_ENGINE="$active_pin"
+  ZF_ENGINE_SELECTION="$active_pin"
+  export ZF_BUILD_ENGINE ZF_ENGINE_SELECTION
+}
 if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
   factory_state_root="$ZF_FACTORY_STATE_ROOT"
   factory_target_checkout="$(zf_factory_checkout)" || exit $?
@@ -133,13 +169,19 @@ if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
   ZF_ENGINE_LIVE="$factory_state_root/engine-live"
   MAC_AUTOPILOT_SUPERVISOR_DIR="$factory_state_root/.scratch-supervisor"
   MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
-  if [[ -n "${ZF_BUILD_ENGINE:-}" && "$ZF_BUILD_ENGINE" != "$ZF_ENGINE_CHANNEL" ]]; then
+  if (( runtime_active_pin )); then
+    runtime_sync_select_active_pin || exit $?
+  elif [[ -n "${ZF_BUILD_ENGINE:-}" && "$ZF_BUILD_ENGINE" != "$ZF_ENGINE_CHANNEL" ]]; then
     printf 'factory %s: requested engine does not match selector\n' "$ZF_FACTORY_NAME" >&2
     exit 2
+  else
+    ZF_BUILD_ENGINE="$ZF_ENGINE_CHANNEL"
   fi
-  ZF_BUILD_ENGINE="$ZF_ENGINE_CHANNEL"
   export AGENT_HOME ZF_STATE_HOME ZF_ENGINE_LIVE ZF_REPO_DIR ZF_CONFIG_ROOT ZF_BUILD_ENGINE \
     MAC_AUTOPILOT_SUPERVISOR_DIR MAC_AUTOPILOT_RUNTIME_DIR
+fi
+if (( runtime_active_pin )) && [[ "${ZF_FACTORY_CONFIGURED:-0}" != 1 ]]; then
+  runtime_sync_select_active_pin || exit $?
 fi
 if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
   case "${1:-}" in

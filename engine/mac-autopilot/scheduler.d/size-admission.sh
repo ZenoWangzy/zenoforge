@@ -218,9 +218,15 @@ size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside di
   (( elapsed < 2 )) || say "dispatch detail size_recheck unit=$1 secs=${elapsed}s"
   return "$rc"
 }
+size_admission_clear_pending_on_admit() {
+  [[ "$(jqf -r '.size_recut_pending // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.size_recut_pending)'
+}
 size_admission_write_start() { # unit workdir unit-json → block before worker launch when estimate or current diff is oversized
-  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch base_branch head state limit est_limit reject_limit waived
-  size_admission_exempt_unit "$3" && return 0
+  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch pr has_pr=false base_branch head state limit est_limit reject_limit waived admission_rc=0
+  if size_admission_exempt_unit "$3"; then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+    return 0
+  fi
   issue="$(jqf -r '.issue // empty' <<<"$3")"
   estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$3")"
   if [[ ! "$estimate" =~ ^[0-9]+$ && "$issue" =~ ^[1-9][0-9]*$ ]]; then
@@ -228,6 +234,8 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
     estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$state")"
   fi
   branch="$(jqf -r '.branch // empty' <<<"$3")"
+  pr="$(jqf -r '.pr // empty' <<<"$3")"
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then has_pr=true; fi
   base_branch="$(jqf -r 'if .stacked_on_released == true then "main" else .stacked_on_branch // "main" end' <<<"$3")"
   if [[ -n "$2" && -d "$2" ]]; then
     actual_record="$(changed_lines_in_checkout "$2" "$base_branch")"
@@ -240,20 +248,39 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   est_limit="$limit"; (( limit != SIZE_ADMISSION_LINES )) || est_limit="$(size_admission_estimate_line)"
   waived="$(jqf -r '.size_waiver.max_lines | select(type == "number") // empty' <<<"$3")" # a waiver between the 80% line and the limit lifts the estimate line to itself
   [[ ! "$waived" =~ ^[0-9]+$ ]] || (( waived <= est_limit )) || est_limit="$waived"
-  if [[ "$estimate" =~ ^[0-9]+$ ]] && (( estimate > est_limit )); then
-    lines="$estimate"; source=estimate
-  fi
-  if [[ "$actual" =~ ^[0-9]+$ ]] && (( actual > limit )) && (( actual > ${lines:-0} )); then
-    lines="$actual"; source=diff
+  if [[ "$has_pr" == true && "$actual" =~ ^[0-9]+$ ]]; then
+    if (( actual > limit )); then
+      lines="$actual"; source=diff
+    else
+      size_admission_clear_pending_on_admit "$1" "$3" || return 1
+      return 0
+    fi
+  else
+    if [[ "$estimate" =~ ^[0-9]+$ ]] && (( estimate > est_limit )); then
+      lines="$estimate"; source=estimate
+    fi
+    if [[ "$actual" =~ ^[0-9]+$ ]] && (( actual > limit )) && (( actual > ${lines:-0} )); then
+      lines="$actual"; source=diff
+    fi
   fi
   reject_limit="$limit"; [[ "$source" != estimate ]] || reject_limit="$est_limit"
-  [[ -n "$lines" ]] || return 0
-  [[ "$source" != estimate || ! "$actual" =~ ^[0-9]+$ ]] || (( actual > limit )) || (( $(unit_history_count_since_ruling "$1" size-split-admitted) == 0 )) || return 0
+  if [[ -z "$lines" ]]; then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+    return 0
+  fi
+  if [[ "$source" == estimate && "$actual" =~ ^[0-9]+$ ]] && (( actual <= limit )) && (( $(unit_history_count_since_ruling "$1" size-split-admitted) > 0 )); then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+    return 0
+  fi
   # The 30-second refill may start implement workers using local data only. It
   # defers an oversized ticket for the slow tick, which owns the existing recut
   # issue transition and records the decision once.
   [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 2 # 2 = deferred, not a rejection (dispatch_if_room logs it apart)
-  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit" "$actual_generated"
+  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit" "$actual_generated" || admission_rc=$?
+  if (( admission_rc == 0 )); then
+    size_admission_clear_pending_on_admit "$1" "$3" || return 1
+  fi
+  return "$admission_rc"
 }
 pre_dispatch_pr_admission() { # unit branch PR context → prepared clone; nonzero means defer or recut
   local id="$1" branch="$2" pr="$3" context="$4" head dir
@@ -368,20 +395,32 @@ pr_open_retry() {
   return "$rc"
 }
 pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (supervisor-review, parked, or implement with an owed PR open); the census only, no GitHub API call
-  local id branch row pr draft sha labelled remote cands
+  local id branch row pr draft sha labelled remote cands census_rows census_branch census_pr census_draft census_sha census_labelled
+  local -A census_by_branch=()
+  PR_ADOPT_HELD_CENSUS_USABLE=false
   cands="$(jqf -r '.units[] | select(.lane == "pr" and (.branch // "") != "" and ((.pr // "") == "") and (.stage == "supervisor-review" or .stage == "parked" or (.stage == "implement" and .pr_open_held != null))) | "\(.id)\t\(.branch)"' "$UNITS")" || return 0
-  [[ -n "$cands" ]] || return 0
+  if [[ -z "$cands" ]]; then PR_ADOPT_HELD_CENSUS_USABLE=true; return 0; fi
+  PR_ADOPT_HELD_CENSUS_USABLE=false
   # recover_orphans runs in harvest-station and refill ticks that do not load the census; the light census (#1357) is shared through a 60 s file,
   # so this prime is usually no GitHub call and happens only while a candidate exists. A failed read adopts nothing.
   tick_prs_prime || return 1
-  [[ -n "${TICK_PRS:-}" ]] || return 0
+  jqf -e 'type == "array"' <<<"${TICK_PRS:-}" >/dev/null 2>&1 || return 0
+  census_rows="$(jqf -r --arg l "$GATED_LABEL" 'reduce .[] as $pr ({}; if ($pr | type) == "object" and ($pr.headRefName | type) == "string" and $pr.headRefName != "" and (has($pr.headRefName) | not) then .[$pr.headRefName]=$pr else . end) | to_entries[] | [.key, (.value.number|tostring), (.value.isDraft|tostring), (.value.headRefOid // "-"), (any(.value.labels[]?; .name == $l))] | @tsv' <<<"$TICK_PRS")" || return 0
+  PR_ADOPT_HELD_CENSUS_USABLE=true
+  [[ -n "$census_rows" ]] || return 0
+  if [[ "${RECOVER_ORPHANS_WORKERS_LOADED:-false}" == true ]]; then recover_orphans_workers_refresh; else recover_orphans_workers_load; fi
+  while IFS=$'\t' read -r census_branch census_pr census_draft census_sha census_labelled; do
+    [[ -n "$census_branch" ]] || continue
+    census_by_branch["$census_branch"]="$census_pr $census_draft $census_sha $census_labelled"
+  done <<<"$census_rows"
   while IFS=$'\t' read -r id branch; do
     [[ -n "$id" ]] || continue
+    row="${census_by_branch[$branch]:-}"
+    [[ -n "$row" ]] || continue
+    PR_ADOPT_HELD_EXTERNAL_INPUT=true
     pr_open_retry_active "$id" && continue
     jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
-    [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
-    row="$(jqf -r --arg b "$branch" --arg l "$GATED_LABEL" 'map(select(.headRefName == $b))[0] // empty | "\(.number) \(.isDraft) \(.headRefOid // "-") \(any(.labels[]?; .name == $l))"' <<<"$TICK_PRS" 2>/dev/null)" || continue
-    [[ -n "$row" ]] || continue
+    [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]] || continue
     read -r pr draft sha labelled <<<"$row"
     if [[ "$branch" =~ $GATED_BRANCH_RE && ( "$draft" != true || "$labelled" != true ) ]]; then
       say "pr-adopt skipped unit=$id PR#$pr: condition 1 failed (a gated branch needs a draft PR labelled $GATED_LABEL)"; continue
@@ -391,7 +430,8 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
     remote="$ADOPT_REMOTE"
     pr_open_retry_active "$id" && continue
     jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
-    [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
+    recover_orphans_workers_refresh
+    [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]] || continue
     if [[ ! "$sha" =~ $SHA_RE || "$sha" != "$remote" ]]; then
       say "pr-adopt skipped unit=$id PR#$pr: condition 2 failed (PR head ${sha:0:9} is not the branch head ${remote:0:9})"; continue
     fi

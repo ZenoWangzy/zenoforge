@@ -811,6 +811,7 @@ rule: $id is in $stage; use --reroute to move it
 rule: supersede-handoff requires an issuecomment URL
 rule: $id has no PR head to supersede the handoff snapshot
 rule: could not read the current head of PR #$pr
+rule: $id has $result lifetime fresh tokens against hard token line $TOKEN_PARK_HARD_TOKENS; requeue refused; use hold.sh --rule $id --recut --comment <id>
 rule: PR #$pr has no valid current head""".splitlines())
 
 observed = set()

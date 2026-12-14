@@ -11,6 +11,16 @@ incident_report_resume_prompt() { # gate reason source report destination report
   printf '%s\n' 'Existing report:' "$body"
 }
 
+report_self_check_resume_filter() {
+  local marker
+  marker="$(jqf -r 'if has("self_check_report_fix") then if (.self_check_report_fix|type)=="boolean" then .self_check_report_fix else "invalid" end else "missing" end' <<<"$1" 2>/dev/null || printf invalid)"
+  case "$marker" in
+    true) printf ' | .self_fix_active=false | .self_fix_pending=false | .self_check_status=null' ;;
+    false|missing) ;;
+    *) printf ' | .self_fix_active=false | .self_fix_pending=false | .self_check_status=null | .stage="repair-pending" | .repair_hint="invalid report self-check marker; full repair required"' ;;
+  esac
+}
+
 dispatch_incident_report_resume() { # worker-json source-report gate-reason → start one report-only continuation when its existing Codex session is resumable
   local w="$1" source_report="$2" reason="$3" unit provider model effort workdir session_id sha pr_head safe_id output_report output_log prompt context unit_json pending_stage hard route_provider service_tier
   unit="$(jqf -r '.unit // empty' <<<"$w")"
@@ -40,15 +50,16 @@ dispatch_incident_report_resume() { # worker-json source-report gate-reason → 
 }
 
 incident_report_pre_review() { # implement/repair worker-json report-name report-path [harvested-session-id] → start one report-only continuation when needed; rc 1 = one is now running; the row predates harvest, so a fresh run's id comes from the caller
-  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report
+  local w="$1" report_name="$2" report_path="$3" unit wtype incident_unit_json reason n worker_report workdir pr_head
   w="$(jqf --arg sid "${4:-}" 'if (.session_id // "") == "" then .session_id=$sid else . end' <<<"$w")"; wtype="$(jqf -r '.type // empty' <<<"$w")"
+  workdir="$(jqf -r '.workdir // empty' <<<"$w")"; pr_head="$(jqf -r '.pr_head // empty' <<<"$w")"
   [[ "$wtype" == implement || "$wtype" == repair ]] || return 0
   [[ "$(jqf -r '.incident_report_resume // false' <<<"$w")" != true ]] || return 0
   unit="$(jqf -r '.unit // empty' <<<"$w")"
   incident_unit_json="$(harvest_unit_snapshot "$unit")"
   worker_report="$report_name"
-  report_name="$(incident_report_harvest_target "$unit" "$wtype" "$incident_unit_json" "$worker_report" "$report_path")"
-  reason="$(incident_report_reason "$incident_unit_json" "$SUP/$report_name")"
+  report_name="$(incident_report_harvest_target "$unit" "$wtype" "$incident_unit_json" "$worker_report" "$report_path" "$workdir" "$pr_head")"
+  reason="$(incident_report_reason "$incident_unit_json" "$SUP/$report_name" "$workdir" "$pr_head")"
   [[ -n "$reason" ]] || { [[ "$(jqf -r 'has("report_gate_fail")' <<<"$incident_unit_json")" == false ]] || set_unit "$unit" 'del(.report_gate_fail)'; return 0; }
   # The same gate reason twice in a row means another repair writes the same kind of report: stop instead of looping (4741).
   n=1; [[ "$(jqf -r '.report_gate_fail.reason // empty' <<<"$incident_unit_json")" != "$reason" ]] || n=$(( $(jqf -r '.report_gate_fail.n // 0' <<<"$incident_unit_json") + 1 ))
@@ -250,14 +261,14 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
       incident_unit_json="$(harvest_unit_snapshot "$unit")"
       incident_gate_reason="$(decision_log_gate_reason "$incident_unit_json" "$rep")"
       [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json" "$rep")"
-      [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep")"
+      [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "$rep" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
       if [[ -z "$incident_gate_reason" && -s "$rep" ]]; then
-        set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".implementation_report=$(js "$report") | del(.report_gate_fail) | .stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "report resume passed unit=$unit report=$report; sending to review"
       else
         [[ -n "$incident_gate_reason" ]] || incident_gate_reason='resumed session did not produce a report'
         [[ -n "$report_resume_source" ]] && set_unit "$unit" ".implementation_report=$(js "$report_resume_source")"
-        set_unit "$unit" ".stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "report resume failed unit=$unit reason=$incident_gate_reason; sending to review with the existing report"
       fi
       harvest_scope_stop "$w"
@@ -275,7 +286,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
         incident_unit_json="$(harvest_unit_snapshot "$unit")"
         incident_gate_reason="$(decision_log_gate_reason "$incident_unit_json")"
         [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(how_why_gate_reason "$incident_unit_json")"
-        [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json")"
+        [[ -n "$incident_gate_reason" ]] || incident_gate_reason="$(incident_report_gate_reason "$incident_unit_json" "" "$(jqf -r '.workdir // empty' <<<"$w")" "$(jqf -r '.pr_head // empty' <<<"$w")")"
         [[ -z "$incident_gate_reason" ]] || v=NOT_READY
         if [[ "$v" == NOT_READY ]]; then
           original_report="$report"
@@ -506,7 +517,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
           esac
         }
         [[ -n "$report_resume_source" ]] && set_unit "$unit" ".implementation_report=$(js "$report_resume_source")"
-        set_unit "$unit" ".stage=$(js "$report_resume_stage")"
+        set_unit "$unit" ".stage=$(js "$report_resume_stage")$(report_self_check_resume_filter "$w")"
         say "incident report resume produced no report unit=$unit; sending to review with the existing report"
         harvest_scope_stop "$w"
         workers_update --argjson accounting "$accounting" --arg finished "$STAMP" \
@@ -561,19 +572,83 @@ harvest_worker_alive() { # worker JSON; group survives its leader, and zombies c
 # ---------- 1b. 孤儿自愈：worker stage 无未收割 worker 记录时回对应 pending ----------
 # 只看记录、不看进程：worker 在 harvest_workers 判活之后、本阶段之前退出（中间隔几十秒），按进程判会再派一个，
 # 下一拍又收割原报告，同一单元两条评审/修复链并行（pr-2350 01:30、热修 pr-3588 02:44）。死了未收割的记录交给下一拍收割。
+recover_orphans_file_stamp() {
+  stat -c '%d:%i:%y:%s' -- "$1" 2>/dev/null || printf 'missing'
+}
+recover_orphans_reports_stamp() {
+  find "$SUP" -maxdepth 1 -type f -printf '%D:%i:%T@:%C@:%s:%f\n' 2>/dev/null | LC_ALL=C sort | cksum
+}
+recover_orphans_workers_load() {
+  local worker_units worker_unit
+  declare -gA RECOVER_ORPHANS_ACTIVE_WORKERS=()
+  RECOVER_ORPHANS_WORKER_STAMP="$(recover_orphans_file_stamp "$WORKERS")"
+  RECOVER_ORPHANS_WORKER_UNITS_VALID=true
+  RECOVER_ORPHANS_WORKERS_LOADED=true
+  if worker_units="$(jqf -r '.workers[] | select(.harvested != true and (.unit | type) == "string") | .unit' "$WORKERS" 2>/dev/null)"; then
+    while IFS= read -r worker_unit; do [[ -z "$worker_unit" ]] || RECOVER_ORPHANS_ACTIVE_WORKERS["$worker_unit"]=1; done <<<"$worker_units"
+  else
+    RECOVER_ORPHANS_WORKER_UNITS_VALID=false
+  fi
+}
+recover_orphans_workers_refresh() {
+  local current_worker_stamp
+  current_worker_stamp="$(recover_orphans_file_stamp "$WORKERS")"
+  [[ "$current_worker_stamp" == "${RECOVER_ORPHANS_WORKER_STAMP:-}" ]] || recover_orphans_workers_load
+}
+recover_orphans_helper_inputs() {
+  local census="$A/.tick-prs-census.json" epoch='' census_state=missing now
+  if [[ -r "$census" ]]; then
+    IFS= read -r epoch < "$census" || epoch=''
+    if [[ "$epoch" =~ ^[0-9]+$ ]]; then
+      now="$(date +%s)"
+      if (( now - epoch < 60 )); then census_state=fresh; else census_state=stale; fi
+    else
+      census_state=invalid
+    fi
+  fi
+  printf '%s\n' \
+    "$(recover_orphans_file_stamp "$UNITS")" \
+    "$(recover_orphans_file_stamp "$WORKERS")" \
+    "$(recover_orphans_file_stamp "$SUP")" \
+    "$(recover_orphans_reports_stamp)" \
+    "$(recover_orphans_file_stamp "$A/.tick-prs-census.json")" \
+    "$(recover_orphans_file_stamp "$A/config.json")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/harvest-workers.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/size-admission.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/tick-census.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/review-rules.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/ci-status.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.d/orphan-prs.sh")" \
+    "$(recover_orphans_file_stamp "$HERE/scheduler.sh")" \
+    "$census_state"
+}
 recover_orphans() {
-  local id st held rc=0
+  local id st held rc=0 rows helper_inputs helper_cache helper_tmp
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; recover_orphans || rc=$?; release_scheduler_lock; return "$rc"; fi
-  pr_adopt_held_units || return 1 # a unit whose branch already has its PR in the census goes to review at any of these stages, before the orphan sweep below
-  report_gate_stale_recover # row 972: once per unit, back through the gate on its last delivered fix note
+  recover_orphans_workers_load
+  helper_cache="$A/.recover-orphans-helpers"
+  helper_inputs="$(recover_orphans_helper_inputs)"
+  PR_ADOPT_HELD_EXTERNAL_INPUT=false
+  PR_ADOPT_HELD_CENSUS_USABLE=false
+  if [[ "$helper_inputs" != "$(cat "$helper_cache" 2>/dev/null || true)" || "${RECOVER_ORPHANS_HELPERS_UNCACHEABLE:-false}" == true ]]; then
+    pr_adopt_held_units || return 1
+    report_gate_stale_recover
+    if [[ "${RECOVER_ORPHANS_HELPERS_UNCACHEABLE:-false}" != true && "$PR_ADOPT_HELD_EXTERNAL_INPUT" != true && "$PR_ADOPT_HELD_CENSUS_USABLE" == true ]]; then
+      helper_tmp="$(mktemp "$helper_cache.XXXXXX" 2>/dev/null || true)"
+      if [[ -n "$helper_tmp" ]]; then
+        if printf '%s\n' "$helper_inputs" > "$helper_tmp" && mv -f -- "$helper_tmp" "$helper_cache"; then :; else rm -f -- "$helper_tmp"; fi
+      fi
+    fi
+  fi
+  rows="$(jqf -r '.units[] | select(.stage=="review" or .stage=="rereview" or .stage=="repair" or .stage=="implement") | "\(.id) \(.stage) \(if .pr_open_held.report then "held" else "-" end)"' "$UNITS" 2>/dev/null)" || rows=''
   while read -r id st held; do
     [[ -z "$id" ]] && continue
     scheduler_lock_yield_between_units || return 1
     [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true || "$(unit_field "$id" '.stage // empty')" == "$st" ]] || continue
-    if [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]]; then
+    if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then recover_orphans_workers_refresh; fi
+    if [[ "$RECOVER_ORPHANS_WORKER_UNITS_VALID" == true && -z "${RECOVER_ORPHANS_ACTIVE_WORKERS[$id]:-}" ]]; then
       if [[ "$st" == implement && "$held" == held ]]; then
-        # The implement worker finished and its branch is pushed: only the PR open is owed. A new worker would write the change again (4-6 min, 1-3 M tokens).
-        [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" == true ]] || pr_open_retry "$id" || return 1
+        if [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" != true ]]; then pr_open_retry "$id" || return 1; recover_orphans_workers_refresh; fi
         continue
       fi
       if [[ "$(unit_field "$id" '.self_fix_active // false')" == true ]]; then
@@ -583,7 +658,7 @@ recover_orphans() {
       fi
       say "orphan-recover unit=$id ${st} -> ${st}-pending"
     fi
-  done < <(jqf -r '.units[] | select(.stage=="review" or .stage=="rereview" or .stage=="repair" or .stage=="implement") | "\(.id) \(.stage) \(if .pr_open_held.report then "held" else "-" end)"' "$UNITS")
+  done <<<"$rows"
   scheduler_lock_yield_between_units || return 1
 }
 
@@ -726,7 +801,7 @@ coord_on_expire() { # claim JSON; called under that ticket's claim lock
     # An archived unit has no footprint left to clear; its expired claim must still be freed.
     [[ -z "$(unit_field "$unit" .id)" ]] || set_unit "$unit" '.footprint=[]' || return 1
     TICK_ACTIVE_FOOTPRINTS_VALID=false
-    unset "TICK_FOOTPRINT_CACHE[$unit]" "TICK_CHECK_SCOPE_SOURCE[$unit]" "TICK_CHECK_SCOPE[$unit]"
+    unset 'TICK_FOOTPRINT_CACHE[$unit]' 'TICK_CHECK_SCOPE_SOURCE[$unit]' 'TICK_CHECK_SCOPE[$unit]'
   fi
   LIVE_WORKER_CACHE_UNTIL=0
   say "claim expired unit=$unit type=$type footprint=$([[ "$type" == implement || "$type" == repair ]] && echo released || echo none)"
