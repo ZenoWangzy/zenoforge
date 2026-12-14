@@ -265,7 +265,7 @@ dispatch_pending_pass() {
   # A full tick's first pass: past the walk deadline room_for refuses every start, so the tail still gets its parks and holds.
   local TICK_DISPATCH_PAST_DEADLINE=false
   # A refill: cap the units that reach footprint work (footprint_room); cheap skips do not count.
-  local TICK_FOOTPRINT_CAP="" TICK_FOOTPRINT_CAP_SEEN=0 TICK_FOOTPRINT_CAP_LAST="" TICK_FOOTPRINT_CAP_HIT=false
+  local TICK_FOOTPRINT_CAP="" TICK_FOOTPRINT_CAP_SEEN=0 TICK_FOOTPRINT_CAP_ERRORS=0 TICK_FOOTPRINT_CAP_LAST="" TICK_FOOTPRINT_CAP_HIT=false
   if [[ "$local_refill" == true ]]; then
     TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
     [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
