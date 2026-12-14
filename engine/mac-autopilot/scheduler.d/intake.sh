@@ -181,6 +181,7 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
       | "\(.number)\tpr\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
   done
 }
+declare -F footprint_waiters_revalidate >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/footprint.sh"
 source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
 
 intake_eligible_filter() { # Shared jq predicate for startable pending and eligible upstream units.
@@ -270,6 +271,24 @@ register_new_issues_pass() {
     [[ "${2:-}" == reuse ]] || intake_census_prime # the open-PR census the handoff block reads (also primed by the tick when the station walked)
     want=1000000000; busy=""
   else
+  step_started=$SECONDS
+  while IFS= read -r existing_issue; do
+    [[ "$existing_issue" =~ ^[0-9]+$ ]] && intake_known_issues["$existing_issue"]=1
+  done < <(jqf -r '.units[].issue | numbers' "$UNITS")
+  footprint_waiters_revalidate || {
+    say "intake held: could not revalidate footprint waiters"
+    return 0
+  }
+  intake_footprint_owners="$(intake_footprint_snapshot)" || {
+    say "intake held: could not refresh footprint owners"
+    return 0
+  }
+  intake_footprint_waiters_reconcile "$intake_footprint_owners" || {
+    say "intake held: could not reconcile footprint waiters"
+    return 0
+  }
+  intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || return 0
+  say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"
   live="$(live_workers)"
   # Keep this predicate in one place: footprint waiters, supervisor-owned units,
   # and the most recently size-refused units do not consume startable capacity.
@@ -303,7 +322,6 @@ register_new_issues_pass() {
   fi
   (( want > 0 )) || { intake_hold_mark; say "intake held: $upstream units upstream (max_upstream $max_up)"; return 0; }
   (( priority_only )) || rm -f -- "$A/intake-held-since"
-  # 只按可启动 pending 计目标；footprint 重叠只排序（dispatch 先派不重叠的），不再筛掉候选。
   # 已有 open PR 的 issue 不再收（#3957 已由 #3958 实现，分支名却不是 agent/issue-N）：看分支、标题和正文里是否提到它。
   # Now (intake_open_pr_holds): the branch is agent/issue-N, or a body line starts with Refs/Fixes/Closes/Resolves #N. A title or prose mention holds nothing.
   if [[ -n "${HANDOFF_PR_CENSUS:-}" && "${HANDOFF_CENSUS_PARTIAL:-0}" != 1 ]]; then
@@ -317,15 +335,8 @@ register_new_issues_pass() {
   if (( ! existing_only )); then
     say "intake detail capacity_and_census secs=$((SECONDS - step_started))s"
     step_started=$SECONDS
-    while IFS= read -r existing_issue; do
-      [[ "$existing_issue" =~ ^[0-9]+$ ]] && intake_known_issues["$existing_issue"]=1
-    done < <(jqf -r '.units[].issue | numbers' "$UNITS")
-    intake_footprint_owners="$(intake_footprint_snapshot)" || {
-      say "intake held: could not refresh footprint owners"
-      return 0
-    }
   fi
-  say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"
+  if (( existing_only )); then say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"; fi
   step_started=$SECONDS
   local -a intake_terminal_rows=()
   # A slow row must not cost the tick: refill is killed at 300s and dispatch still runs after this loop. Rows left wait a tick.
@@ -677,7 +688,7 @@ register_new_issues_pass() {
       if [[ -n "$intake_conflict" ]]; then
         intake_match="$(footprint_match_detail "$intake_candidate_scope" "$intake_candidate_scope" \
           "$(jqf -c --arg id "$intake_conflict" '[.[] | select(.id == $id) | .footprint[]?]' <<<"$intake_footprint_owners")" '{}')"
-        say "intake order issue #$n: footprint overlaps unit=$intake_conflict candidate_unit=issue-$n owner=$intake_conflict ${intake_match:-candidate_path=unknown owner_path=unknown source=unknown cochange_count=unknown}; admitted, the dispatch walk runs it after units no live owner overlaps"
+        say "intake order issue #$n: footprint overlaps unit=$intake_conflict candidate_unit=issue-$n owner=$intake_conflict ${intake_match:-candidate_path=unknown owner_path=unknown source=unknown cochange_count=unknown}; admitted as a footprint waiter outside max_upstream"
       fi
     fi
     branch="agent/issue-$n"
@@ -739,9 +750,10 @@ register_new_issues_pass() {
     else
       if [[ "$handoff_pr" =~ ^[0-9]+$ ]]; then branch="$handoff_branch"; fi
       units_update --argjson n "$n" --arg title "$title" --argjson labels "${labels:-[]}" --arg task "$task" --argjson body_blocked_by "$body_blocked_by" --arg lane "$lane" --arg lane_policy "${lane_policy:-}" --arg branch "$branch" --arg episode "$episode" --argjson handoff "$handoff" --argjson handoff_all "$handoff_all" \
-        --arg pr "$handoff_pr" --arg acceptance "${acceptance:-}" --slurpfile history <(units_history_index) \
+        --arg pr "$handoff_pr" --arg acceptance "${acceptance:-}" --arg wait_owner "$intake_conflict" --arg wait_since "$STAMP" --slurpfile history <(units_history_index) \
         'if any($history[0].units[]; .issue == $n) then . else .units += [{id:("issue-"+($n|tostring)), issue:$n, title:$title, labels:$labels, stage:"implement-pending", lane:$lane, branch:$branch, task:$task, body_blocked_by:$body_blocked_by, history:[],hold_handoff_episode:$episode}
           + (if $acceptance != "" then {acceptance:($acceptance | fromjson)} else {} end)
+          + (if $wait_owner != "" then {footprint_wait_owner:$wait_owner,footprint_wait_since:$wait_since} else {} end)
           + (if $pr != "" then {pr:($pr | tonumber),stage:"repair-pending",lane_policy:$lane_policy,repair_hint:"Read the issue comments for the ownerless hold handoff and complete the existing PR."} else {} end)
           + (if (($handoff_all.worktree_sha // "") | test("^[0-9a-f]{40}$")) then {handoff_worktree:$handoff_all.worktree,handoff_worktree_sha:$handoff_all.worktree_sha,handoff_worktree_dirty:$handoff_all.worktree_dirty} else {} end)
           + (if $handoff.start_ref then {handoff_start_ref:$handoff.start_ref,handoff_start_sha:$handoff.start_sha} else {} end)] end'
@@ -754,7 +766,7 @@ register_new_issues_pass() {
       fi
       intake_footprint_owners="$(jqf -c --arg id "issue-$n" --arg stage "$intake_candidate_stage" \
         --slurpfile scope <(printf '%s' "$intake_candidate_scope") \
-        '. + [{id:$id,stage:$stage,footprint:$scope[0]}]' <<<"$intake_footprint_owners")"
+        '[{id:$id,stage:$stage,footprint:$scope[0]}] + .' <<<"$intake_footprint_owners")"
     fi; intake_mark footprint_owners
     intake_known_issues["$n"]=1
     added=$((added+1)); INTAKE_ADDED=$((${INTAKE_ADDED:-0}+1)) # refill dispatches again only when intake added work
