@@ -38,11 +38,15 @@ cpu_delta() {
 }
 
 scheduler_station_cpu_mode() {
-  case "${1:-}" in
-    --tick-step) printf 'detached-step-%s' "${2:-unknown}" ;;
+  if [[ $# == 0 ]]; then printf 'tick'; return 0; fi
+  case "$1" in
+    --tick-step)
+      case "${2:-}" in
+        dispatch_pending|register_new_issues|release_dependency_blocks|aged_pr_lifecycle|dispatch_supervisor_arbiters|refill) printf 'detached-step-%s' "$2" ;;
+      esac
+      ;;
     --tick-guard-skipped) printf 'tick' ;;
-    --*) printf '%s' "${1#--}" ;;
-    *) printf 'tick' ;;
+    --refill|--ci-admission|--merge|--harvest-station|--existing-walk|--intake-judge|--release-deps|--dispatch-station) printf '%s' "${1#--}" ;;
   esac
 }
 

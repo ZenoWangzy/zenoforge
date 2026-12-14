@@ -679,6 +679,21 @@ EOT
   printf '%s\n' '{"workers":[]}' > "$check_runtime/workers.json"
   cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$check_runtime/config.json"
   mkdir -p "$check_runtime/alerts"
+  (
+    unset AUTOPI_TEST_LIBRARY_ONLY
+    export RULE_CHECK_GH_CALLS="$test_env_root/scheduler-direct-rule-check-gh.calls"
+    : > "$RULE_CHECK_GH_CALLS"
+    rc=0; bash "$SCRIPT_DIR/mac-autopilot/scheduler.sh" --rule-check issue-80 requeue u '' '' '' '' > "$test_env_root/scheduler-direct-rule-check.out" 2> "$test_env_root/scheduler-direct-rule-check.err" || rc=$?
+    [ "$rc" = 0 ] && [ "$(cat "$test_env_root/scheduler-direct-rule-check.out")" = 'would-apply scheduler.sh --rule issue-80 --requeue' ] \
+      && [ ! -s "$test_env_root/scheduler-direct-rule-check.err" ] \
+      && [ ! -e "$check_runtime/scheduler.log" ] && [ ! -e "$check_runtime/scheduler.log.lock" ] || {
+        echo 'FAIL: scheduler --rule-check must not create scheduler.log' >&2
+        cat "$test_env_root/scheduler-direct-rule-check.out" "$test_env_root/scheduler-direct-rule-check.err" >&2
+        find "$check_runtime" -maxdepth 1 -type f -print >&2
+        exit 1
+      }
+  )
+  printf 'ok - scheduler --rule-check leaves scheduler.log absent\n'
   before_files="$(find "$AGENT_HOME" "$check_runtime" -type f -print | sort)"
   before_state="$(sha256sum "$AGENT_HOME/state/80.json")"
   before_units="$(sha256sum "$check_runtime/units.json")"

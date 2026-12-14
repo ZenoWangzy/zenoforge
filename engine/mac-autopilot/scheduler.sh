@@ -7,11 +7,13 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/scheduler.d/cpu-profile.sh"
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
   SCHEDULER_STATION_CPU_MODE="$(scheduler_station_cpu_mode "$@")"
-  scheduler_station_cpu_capture
-  SCHEDULER_STATION_CPU_LOGGED=false
-  SCHEDULER_TICK_CANARY_COMPLETE=false
-  trap 'scheduler_station_cpu_finish' EXIT
-  export AUTOPI_TICK_GUARD_STATION_CPU=true
+  if [[ -n "$SCHEDULER_STATION_CPU_MODE" ]]; then
+    scheduler_station_cpu_capture
+    SCHEDULER_STATION_CPU_LOGGED=false
+    SCHEDULER_TICK_CANARY_COMPLETE=false
+    trap 'scheduler_station_cpu_finish' EXIT
+    export AUTOPI_TICK_GUARD_STATION_CPU=true
+  fi
 fi
 source "$HERE/../merge-result-check.sh"
 source "$HERE/../closing-keywords.sh"
