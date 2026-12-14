@@ -251,9 +251,9 @@ harvest_station_tick
   say() { :; }
   main
   grep -Fqx 'harvest_workers' "$pause_main_calls" \
-    && grep -Fqx 'run_merge_lane' "$pause_main_calls" \
+    && grep -Fqx 'tick_prs_prime' "$pause_main_calls" \
     && grep -Fqx 'run_release_train' "$pause_main_calls" \
-    && ! grep -Fqx 'tick_prs_prime' "$pause_main_calls" \
+    && ! grep -Fqx 'run_merge_lane' "$pause_main_calls" \
     && ! grep -Fqx 'dispatch_pending' "$pause_main_calls" \
     || { printf 'paused full tick phases: %s\n' "$(tr '\n' ',' < "$pause_main_calls")" >&2; exit 1; }
   : > "$pause_main_calls"
@@ -262,14 +262,14 @@ harvest_station_tick
   grep -Fqx 'run_release_train' "$pause_main_calls" \
     && ! grep -Fqx 'run_merge_lane' "$pause_main_calls" \
     || { printf 'paused held-merge phases: %s\n' "$(tr '\n' ',' < "$pause_main_calls")" >&2; exit 1; }
-) || fail 'a paused full tick did not limit work to harvest, merge and release'
+) || fail 'a paused full tick did not stop merge and dispatch'
 
 MERGE_CALLS="$td/merge-calls"
 : > "$MERGE_CALLS"
 run_merge_lane() { printf 'merge\n' >> "$MERGE_CALLS"; }
 engine_batch_land() { printf 'engine\n' >> "$MERGE_CALLS"; }
 merge_entry
-[[ "$(cat "$MERGE_CALLS")" == merge ]] || fail 'the paused merge station did not run only the already-dispatched unit merge lane'
+[[ ! -s "$MERGE_CALLS" ]] || fail 'the paused merge station started merge work'
 rm -f "$PAUSE_FILE"
 
 echo 'dispatch-station.test.sh: pass'

@@ -239,6 +239,10 @@ merge_entry() {
   local gh_calls rest_used
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   date +%s > "$A/.merge-station-epoch" # also while paused or busy: the tick and the refill must not start a second merger beside a live station
+  if [[ -e "$PAUSE_FILE" ]]; then
+    say "merge entry paused by $PAUSE_FILE: no merge"
+    return 0
+  fi
   if ! state_schema_ok; then
     say "state schema invalid; merge entry stopped before external actions"
     return 2
@@ -253,11 +257,7 @@ merge_entry() {
   else
     MERGE_SCAN_NOWAIT=true MERGE_LANE_WAIT=0 run_merge_lane || :
   fi
-  if [[ ! -e "$PAUSE_FILE" ]]; then
-    engine_batch_land || : # the Zenoforge engine PRs, behind engine_batch_land.enabled (scheduler.d/engine-batch-land.sh)
-  else
-    say "engine batch landing held during PAUSE"
-  fi
+  engine_batch_land || : # the Zenoforge engine PRs, behind engine_batch_land.enabled (scheduler.d/engine-batch-land.sh)
   gh_calls="$(tick_gh_calls_summary)"
   rest_used="$(tick_rest_usage_summary)"
   say "merge entry done secs=$SECONDS $gh_calls ended=$(date -u +%H:%M:%SZ) $rest_used"

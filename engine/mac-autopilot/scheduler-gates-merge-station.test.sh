@@ -134,9 +134,8 @@ merge_station_fresh && fail 'a station silent for 601 s was fresh'
 refill_merge_pass; (( passes == 2 )) || fail "the refill did not take the pass back from a stale station: passes=$passes"
 AUTOPI_MERGE_STATION_FRESH_SECONDS=1000 merge_station_fresh || fail 'the freshness window is not configurable'
 grep -Fq 'merge_station_fresh || phase_yield_lock run_merge_lane' "$script_dir/scheduler.sh" || fail 'the full tick does not leave its merge pass to a fresh station'
-# the station keeps merging dispatched units while paused, so the tick does not start a second merger
+# the station records itself even when it does not merge (paused), so the tick does not start a second merger
 rm -f "$A/.merge-station-epoch"; : > "$fixture/PAUSE"; PAUSE_FILE="$fixture/PAUSE" merge_entry; rm -f "$fixture/PAUSE"
-(( passes == 3 )) || fail "the paused station did not run its merge pass: passes=$passes"
 merge_station_fresh || fail 'a paused station pass did not record itself'
 eval "$real_pass"; unset passes
 
