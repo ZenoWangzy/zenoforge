@@ -449,7 +449,7 @@
 16	engine/mac-autopilot/scheduler.d/locks-views-empty-pid.test.sh
 6	engine/mac-autopilot/scheduler.d/locks-views-term.test.sh
 6	engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
-79	engine/mac-autopilot/scheduler.d/locks-views.sh
+78	engine/mac-autopilot/scheduler.d/locks-views.sh
 4	engine/mac-autopilot/scheduler.d/main-red-optional-file.test.sh
 12	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
 104	engine/mac-autopilot/scheduler.d/merge-lane.sh
