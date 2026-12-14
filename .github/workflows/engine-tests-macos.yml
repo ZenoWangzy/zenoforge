@@ -67,7 +67,6 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
-    # 15m for dependency installation, three 7m test bounds and checkout/cache overhead.
     timeout-minutes: 40
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
