@@ -414,7 +414,7 @@
 5	engine/mac-autopilot/scheduler.d/dependencies-fresh.sh
 3	engine/mac-autopilot/scheduler.d/dependencies-history.sh
 76	engine/mac-autopilot/scheduler.d/dependencies.sh
-45	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
+44	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
@@ -752,7 +752,7 @@
 3	tools/merge-pr-bootstrap.sh
 33	tools/merge-pr.sh
 6	tools/pin-vecta.sh
-28	tools/quick-land.sh
+27	tools/quick-land.sh
 9	tools/run-engine-tests.sh
 3	tools/shortcut-ratchet.sh
 1	tools/size-ratchet.sh
