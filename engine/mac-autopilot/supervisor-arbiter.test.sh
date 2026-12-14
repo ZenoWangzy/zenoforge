@@ -44,6 +44,10 @@ declare -F supervisor_arbiter_owner_ruling_pending >/dev/null \
   || fail 'units.sh must load the no-human-wait helpers'
 units() { printf '%s\n' "$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
+legacy_history_requeue_unit() {
+  units "$(jq -cn --argjson history "$1" --arg sha "$SHA1" '{units:[{id:"arbiter-legacy-history",lane:"direct-main",branch:"agent/legacy-history",task:"resume work",stage:"supervisor-review",reviewed_sha:$sha,reviewed_pr_head:$sha,
+    review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],history:$history}]}')"
+}
 grep -Fq 'reconcile_size_recuts() {' "$script_dir/scheduler.d/size-recuts.sh" || fail 'size-recuts must own size-recut reconciliation'
 
 GH_CALLS="$fixture/gh.calls"; : > "$GH_CALLS"
@@ -115,6 +119,34 @@ export PATH="$fixture/bin:$PATH"
 SHA1=1111111111111111111111111111111111111111
 SHA2=2222222222222222222222222222222222222222
 SHA3=3333333333333333333333333333333333333333
+legacy_history_requeue_unit "[{\"stage\":\"review-request-changes\",\"result\":\"$SHA1\",\"at\":\"2026-11-08T00:00:00Z\"}]"
+legacy_errors_before="$(grep -c 'jqf error' "$LOG" || true)"
+supervisor_requeue_unit arbiter-legacy-history requeue "resume reviewed work" '{"decision":"test"}' \
+  || fail "legacy-history rereview baseline did not requeue"
+legacy_base_stage="$(field arbiter-legacy-history .stage)"
+legacy_history_requeue_unit "[{\"stage\":\"review-request-changes\",\"result\":\"$SHA1\",\"at\":\"2026-11-08T00:00:00Z\"},{\"at\":\"2026-11-08T00:00:01Z\",\"event\":\"legacy history\",\"result\":\"legacy event\"}]"
+supervisor_requeue_unit arbiter-legacy-history requeue "resume reviewed work" '{"decision":"test"}' \
+  || fail "legacy-history rereview did not requeue"
+legacy_history_stage="$(field arbiter-legacy-history .stage)"
+legacy_errors_after="$(grep -c 'jqf error' "$LOG" || true)"
+[[ "$legacy_errors_after" == "$legacy_errors_before" ]] \
+  || fail "legacy-history rereview emitted a jq error: $(grep 'jqf error' "$LOG" | tail -n 1)"
+[[ "$legacy_base_stage" == rereview-pending && "$legacy_history_stage" == "$legacy_base_stage" ]] \
+  || fail "legacy-history rereview changed the requeue target ($legacy_base_stage -> $legacy_history_stage)"
+legacy_history_requeue_unit "[{\"stage\":\"review-request-changes\",\"result\":\"$SHA1\",\"at\":\"2026-11-08T00:00:00Z\"}]"
+legacy_errors_before="$(grep -c 'jqf error' "$LOG" || true)"
+supervisor_requeue_unit arbiter-legacy-history requeue "resume reviewed work" '{"decision":"test"}' \
+  || fail "legacy-history rereview-before baseline did not requeue"
+legacy_base_stage="$(field arbiter-legacy-history .stage)"
+legacy_history_requeue_unit "[{\"at\":\"2026-11-08T00:00:00Z\",\"event\":\"legacy history\",\"result\":\"legacy event\"},{\"stage\":\"review-request-changes\",\"result\":\"$SHA1\",\"at\":\"2026-11-08T00:00:01Z\"}]"
+supervisor_requeue_unit arbiter-legacy-history requeue "resume reviewed work" '{"decision":"test"}' \
+  || fail "legacy-history rereview-before did not requeue"
+legacy_history_stage="$(field arbiter-legacy-history .stage)"
+legacy_errors_after="$(grep -c 'jqf error' "$LOG" || true)"
+[[ "$legacy_errors_after" == "$legacy_errors_before" ]] \
+  || fail "legacy-history rereview-before emitted a jq error: $(grep 'jqf error' "$LOG" | tail -n 1)"
+[[ "$legacy_base_stage" == rereview-pending && "$legacy_history_stage" == "$legacy_base_stage" ]] \
+  || fail "legacy-history rereview-before changed the target ($legacy_base_stage -> $legacy_history_stage)"
 mkdir -p "$fixture/repo/engine/prompts"
 cp "$script_dir/../prompts/supervisor-arbiter.md" "$fixture/repo/engine/prompts/supervisor-arbiter.md"
 
