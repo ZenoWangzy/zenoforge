@@ -10,12 +10,13 @@ del sys.argv[index:index + 2]
 module = importlib.import_module(module_name)
 
 if module_name == 'quota_spend':
-    run = module.subprocess.run
+    popen = module.subprocess.Popen
 
-    def run_frozen(command, **kwargs):
-        return run([sys.executable, __file__, 'node_health', *command[2:], '--now', frozen.isoformat()], **kwargs)
+    def popen_frozen(command, *popen_args, **kwargs):
+        frozen_command = [sys.executable, __file__, 'node_health', *command[2:], '--now', frozen.isoformat()]
+        return popen(frozen_command, *popen_args, **kwargs)
 
-    module.subprocess.run = run_frozen
+    module.subprocess.Popen = popen_frozen
 
 
 class FrozenDateTime(datetime):

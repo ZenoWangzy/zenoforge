@@ -8,6 +8,20 @@ fail() { echo "incident-report-self-check.test.sh: $*" >&2; exit 1; }
 # The gates fixture stubs the self-check; restore the real one.
 source "$script_dir/scheduler.d/self-check.sh"
 sha="$(git -C "$fixture/repo" rev-parse HEAD)"
+self_check_fixture_sha="$sha"
+first_dispatch_if_room="$(declare -f dispatch_if_room)"
+DISPATCHED_TYPE=""; DISPATCHED_PROMPT=""
+dispatch_capture="$fixture/self-check-dispatch"
+dispatch_if_room() {
+  DISPATCHED_TYPE="$3"; DISPATCHED_PROMPT="$8"
+  printf '%s' "$3" > "$dispatch_capture.type"
+  printf '%s' "$8" > "$dispatch_capture.prompt"
+  return 0
+}
+room_for() { return 0; }
+tick_pr_head() { printf '%s\n' "$self_check_fixture_sha"; }
+pr_branch_writer_gate() { return 0; }
+git -C "$fixture/repo" branch -f agent/issue-71002 HEAD
 session_id=11111111-2222-3333-4444-555555555555
 mkdir -p "$SESSIONS_DIR/2026/01/01"
 : > "$SESSIONS_DIR/2026/01/01/rollout-$session_id.jsonl"
@@ -20,7 +34,7 @@ pid_start() { echo stub; }
 
 write_unit() { # report name
   jqf -cn --arg sid "$session_id" --arg report "$1" \
-    '{units:[{id:"issue-71002",issue:71002,lane:"pr",pr:71002,branch:"agent/issue-71002",stage:"review-pending",labels:["bug"],implement_model:"gpt-6-luna",session_ids:{repair:$sid},implementation_report:$report,history:[]}]}' > "$UNITS"
+    '{units:[{id:"issue-71002",issue:71002,lane:"pr",pr:71002,branch:"agent/issue-71002",stage:"review-pending",labels:["bug"],implement_model:"gpt-6-luna",implement_effort:"high",session_ids:{repair:$sid},implementation_report:$report,history:[]}]}' > "$UNITS"
 }
 run_self_check() { # report name → status after the harvest
   write_unit "$1"
@@ -41,10 +55,15 @@ run_self_check_keep() { # like run_self_check on the unit already in $UNITS
 bad=impl-71002-bad.md
 printf '## decision-log\nTried the change and verified the test.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n' > "$sup/$bad"
 [[ "$(run_self_check "$bad")" == red && "$(self_check_runs)" == 0 ]] || fail 'report without prior-art did not turn the self-check red before the test run'
-jqf -e '.units[0].self_fix_pending == true' "$UNITS" >/dev/null || fail 'failing report did not queue a self-fix'
+jqf -e '.units[0].stage == "review-pending" and .units[0].self_fix_active == true
+  and .units[0].self_fix_pending == false and .units[0].self_check_fixes == 1' "$UNITS" >/dev/null \
+  || fail 'failing report did not dispatch a same-session report self-fix'
+[[ "$(cat "$dispatch_capture.type")" == repair && "$(cat "$dispatch_capture.prompt")" == *'完整替换报告'* ]] \
+  || fail "failing report did not dispatch the read-only replacement prompt (type=$(cat "$dispatch_capture.type") prompt=$(head -c 320 "$dispatch_capture.prompt"))"
 out="$(jqf -r '.units[0].self_check_output' "$UNITS")"
 grep -q '^incident report check failed: missing ## prior-art' "$out" || fail "self-check output does not name the report failure: $(cat "$out")"
-[[ "$(jqf -r '.units[0].history[-1].reason // empty' "$UNITS")" == 'incident report check failed' ]] || fail 'self-check history lacks the failure class'
+[[ "$(jqf '[.units[0].history[]? | select(.reason=="incident report check failed")] | length' "$UNITS")" == 1 ]] \
+  || fail 'self-check history lacks the failure class'
 
 write_unit_without_resume() {
   jqf -cn --arg report "$1" \
@@ -56,6 +75,7 @@ wait
 self_check_harvest
 self_check_output="$(jqf -r '.units[0].self_check_output' "$UNITS")"
 [[ "$(jqf -r '.units[0].self_check_status' "$UNITS")" == red ]] || fail 'report failure without a reusable session was not red'
+eval "$first_dispatch_if_room"
 
 MAX=4; IMPLEMENT_CAP=2; REPAIR_DISPATCH_CAP=2; FOCUS_MODE=all
 LOOP_TOTAL_ROUNDS=4; LOOP_BREAKER_ROUNDS=4; ADVISOR_ROUNDS=4; STARTED_WIP_LIMIT=100
@@ -120,18 +140,21 @@ pr_body_refresh() { :; }
 red_review_unit="$(jqf -c '.units[0]' "$UNITS")"
 dispatch_if_room issue-71003 review review review.log review.md model high prompt "$self_check_fixture_sha" "$fixture/repo" "" "" "$red_review_unit" false codex false configured codex || true
 [[ "$DISPATCH_CALLS" == 0 && "$(jqf -r '.units[0].stage' "$UNITS")" == repair-pending ]] || fail "a cached red self-check reached review dispatch (calls=$DISPATCH_CALLS stage=$(jqf -r '.units[0].stage' "$UNITS"))"
+dispatch_if_room() { DISPATCHED_TYPE="$3"; DISPATCHED_PROMPT="$8"; return 0; }
 
 decision_missing=impl-71002-decision-missing.md
 printf '## Summary\nTried and verified.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$sup/$decision_missing"
 [[ "$(run_self_check "$decision_missing")" == red && "$(self_check_runs)" == 0 ]] || fail 'a report missing decision-log reached the checks instead of self-fix'
-jqf -e '.units[0].self_fix_pending == true' "$UNITS" >/dev/null || fail 'a missing decision-log did not queue self-fix'
+jqf -e '.units[0].self_fix_active == true and .units[0].self_fix_pending == false
+  and .units[0].self_check_fixes == 1' "$UNITS" >/dev/null || fail 'a missing decision-log did not dispatch a self-fix'
 out="$(jqf -r '.units[0].self_check_output' "$UNITS")"
 grep -q '^decision-log check failed: missing ## decision-log' "$out" || fail 'self-check output did not name the missing decision-log'
 
 decision_empty=impl-71002-decision-empty.md
 printf '## decision-log\n  \n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## Summary\nTried and verified.\n' > "$sup/$decision_empty"
 [[ "$(run_self_check "$decision_empty")" == red && "$(self_check_runs)" == 0 ]] || fail 'an empty decision-log reached the checks instead of self-fix'
-jqf -e '.units[0].self_fix_pending == true' "$UNITS" >/dev/null || fail 'an empty decision-log did not queue self-fix'
+jqf -e '.units[0].self_fix_active == true and .units[0].self_fix_pending == false
+  and .units[0].self_check_fixes == 1' "$UNITS" >/dev/null || fail 'an empty decision-log did not dispatch a self-fix'
 out="$(jqf -r '.units[0].self_check_output' "$UNITS")"
 grep -q '^decision-log check failed: empty ## decision-log' "$out" || fail 'self-check output did not name the empty decision-log'
 
@@ -142,6 +165,7 @@ printf '## decision-log\nTried the fix, rejected the first approach because it f
 
 note=impl-71002-selfcheck1-fix-note.md
 printf 'Fixed the test. Report updated in place.\n' > "$sup/$note"
+eval "$real_dispatch_if_room"
 room_for() { return 0; }; size_admission_write_start() { return 0; }; dispatch() { return 0; }; refill_stopped() { return 1; }
 footprint_merge_changed_owners() { :; }
 write_unit "$bad"
@@ -155,7 +179,6 @@ dispatch_if_room issue-71002 implement implement r.log impl-71002-new.md gpt-6-l
 jqf -e --arg new impl-71002-new.md '.units[0] | .implementation_report == $new and has("repair_note_report") == false' "$UNITS" >/dev/null || fail 'a new implementation kept the repair note field'
 printf '## decision-log\nTried the fix and verified it.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n' > "$sup/$bad"
 
-# The self-fix prompt tells the worker to edit the implementation report in place and keep the fix note separate.
 captured=''
 room_for() { return 0; }
 pick() { PICK_MODEL=gpt-6-luna; PICK_EFFORT=high; PICK_PROVIDER=codex; PICK_HARD=false; PICK_REASON=configured; PICK_ROUTE_PROVIDER=codex; }
@@ -165,6 +188,7 @@ self_check_result="$(run_self_check "$bad")"
 self_fix_output="$(jqf -r '.units[0].self_check_output' "$UNITS")"
 for n in {1..120}; do printf -v marker 'self-check-output-line-%03d' "$n"; printf '%s\n' "$marker" >> "$self_fix_output"; done
 command git -C "$fixture/repo" init -q -b main 2>/dev/null || true
+command git -C "$fixture/repo" checkout -q main
 command git -C "$fixture/repo" config user.name t; command git -C "$fixture/repo" config user.email t@example.invalid
 command git -C "$fixture/repo" commit --allow-empty -qm base 2>/dev/null || true
 command git -C "$fixture/repo" branch -f agent/issue-71002 HEAD
@@ -178,7 +202,8 @@ coverage_sha="$(command git -C "$fixture/repo" rev-parse HEAD)"
 command git -C "$fixture/repo" branch -f agent/issue-71004 "$coverage_sha"
 self_fix_dispatch "$(jqf -c '.units[0]' "$UNITS")" || fail 'self-fix did not dispatch'
 [[ "$captured" == *'事故报告结构检查'* && "$captured" == *'incident report check failed'* ]] || fail 'self-fix prompt lacks the incident report instruction'
-[[ "$captured" == *"$sup/$bad"* ]] || fail 'self-fix prompt does not name the report to edit in place'
+[[ "$captured" == *"$sup/$bad"* && "$captured" == *'完整替换报告'* && "$captured" == *'调度器会保存到'* ]] \
+  || fail 'self-fix prompt does not name the source and replacement report'
 [[ "$captured" == *'self-check-output-line-001'* && "$captured" == *'self-check-output-line-120'* ]] || fail 'self-fix prompt truncated the self-check output'
 
 self_check_run() { echo run >> "$runs_file"; echo 'stub self-check'; return 0; }
@@ -204,7 +229,7 @@ Commit 97ed8be added the report gate for issue #880.
 EOF
 write_coverage_unit() {
   jqf -cn --arg task "$1" --arg report "${2:-$coverage_report}" --argjson fallback "${3:-false}" \
-    '{units:[{id:"issue-71004",issue:71004,lane:"pr",pr:71004,branch:"agent/issue-71004",stage:"review-pending",labels:["feature"],implementation_report:$report,task:$task,history:[]} + (if $fallback then {} else {implement_model:"gpt-6-luna",session_ids:{repair:"11111111-2222-3333-4444-555555555555"}} end)]}' > "$UNITS"
+    '{units:[{id:"issue-71004",issue:71004,lane:"pr",pr:71004,branch:"agent/issue-71004",stage:"review-pending",labels:["feature"],implementation_report:$report,task:$task,history:[]} + (if $fallback then {} else {implement_model:"gpt-6-luna",implement_effort:"high",session_ids:{repair:"11111111-2222-3333-4444-555555555555"}} end)]}' > "$UNITS"
 }
 run_coverage_check() {
   local task="$1" report="${2:-$coverage_report}" unit before
@@ -222,10 +247,13 @@ run_coverage_check "$criteria_task"
 [[ "$(jqf -r '.units[0].self_check_status' "$UNITS")" == red ]] || fail 'a missing criterion row did not make the self-check red'
 coverage_output="$(cat "$(jqf -r '.units[0].self_check_output' "$UNITS")")"
 grep -Fq 'missing report row for criterion: Publish the result' <<<"$coverage_output" || fail "coverage output did not name the missing criterion: $coverage_output"
-[[ "$(jqf -r '.units[0].self_fix_pending' "$UNITS")" == true ]] || fail 'a red coverage check did not return to repair before review'
+[[ "$(jqf -r '.units[0].self_fix_active' "$UNITS")" == true \
+  && "$(jqf -r '.units[0].self_fix_pending' "$UNITS")" == false \
+  && "$(jqf -r '.units[0].self_check_fixes' "$UNITS")" == 1 ]] || fail 'a red coverage check did not dispatch its report self-fix'
 grep -Fq 'acceptance-criteria coverage check failed' <<<"$coverage_output" || fail 'coverage failure was not identified in self-check output'
 self_fix_dispatch "$(jqf -c '.units[0]' "$UNITS")" || fail 'coverage self-fix did not dispatch'
-[[ "$captured" == *'acceptance-criteria coverage'* && "$captured" == *"$sup/$coverage_report"* ]] || fail 'coverage self-fix did not direct the worker to update the original report'
+[[ "$captured" == *'acceptance-criteria coverage'* && "$captured" == *"$sup/$coverage_report"* \
+  && "$captured" == *'完整替换报告'* ]] || fail 'coverage self-fix did not direct the worker to return the replacement report'
 
 invalid_report=impl-71004-coverage-invalid.md
 cat > "$sup/$invalid_report" <<'EOF'

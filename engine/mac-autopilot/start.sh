@@ -82,6 +82,33 @@ if (( ! IMMUTABLE )) && [[ ! -d "$version" ]]; then
       --reason "autopi pin: unit=${UNIT_PREFIX}-autopilot-scheduler.service" "$version" "$head"
   fi
 fi
+active_engine_sha=''
+if (( IMMUTABLE )); then
+  SYNC_STEP=build
+  active_engine_sha="$(bash "$engine_dir/engine-pin.sh" current)" || exit 1
+  product_sha="$(git -C "$MAC_AUTOPILOT_ROOT" rev-parse HEAD)" || exit 1
+  engine_versions="$AGENT_HOME/engine-versions"
+  mkdir -p "$engine_versions"
+  if ! build_output="$(env ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" ZF_BUILD_ENGINE="$active_engine_sha" \
+    ZF_ENGINE_SELECTION="$active_engine_sha" ZF_ENGINE_SYNC_ACTIVE_PIN=1 \
+    "$engine_dir/engine-sync.sh" --build "$active_engine_sha" "$product_sha" --out "$engine_versions" 2>&1)"; then
+    printf '%s\n' "$build_output" >&2
+    exit 1
+  fi
+  version="$(awk '/^pin-build: / { sub(/^pin-build: (built )?/, ""); sub(/ exists$/, ""); result = $0 } END { print result }' <<<"$build_output")"
+  [[ -n "$version" && -d "$version/engine" && -f "$version/BUILD-INFO" ]] \
+    || { echo 'runtime build did not report a complete version directory' >&2; exit 1; }
+  version="$(cd -- "$version" && pwd -P)"
+  built_engine_sha="$(sed -n 's/^zenoforge_sha=//p' "$version/BUILD-INFO" | head -n1)"
+  built_pack_tree="$(sed -n 's/^pack_tree=//p' "$version/BUILD-INFO" | head -n1)"
+  [[ "$built_engine_sha" == "$active_engine_sha" && -n "$built_pack_tree" ]] \
+    || { echo 'runtime build metadata does not match the active engine pin and pack' >&2; exit 1; }
+  engine_dir="$version/engine"
+  ENGINE_REL=engine
+  head="$(basename "$version")"
+  ZF_ENGINE_DIR="$engine_dir"
+  export ZF_ENGINE_DIR
+fi
 code="$version/$ENGINE_REL/mac-autopilot"
 SYNC_STEP=config-reconcile
 source "$code/config-reconcile.sh"
@@ -118,23 +145,26 @@ pin_scheduler_self_check() { # version-dir → 0 = 该 pin 可以切 live
 # 构建 engine 的来源（产品 main 每动一次都会改版本 id 里的 pack/skill 分量，engine 分量不变：2026-11-03 20:01Z
 # 这样一次内容未变的 engine-live 切换打断了演示 harness）。没有 BUILD-INFO 的部署退回逐文件比较。
 engine_content_same() { # live-mac-autopilot new-mac-autopilot
-  local live_engine new_engine live_sha new_sha
+  local live_engine new_engine live_sha new_sha live_pack new_pack
   live_engine="$(dirname -- "$1")" new_engine="$(dirname -- "$2")"
   [[ "$live_engine" == "$new_engine" ]] && return 0
   live_sha="$(sed -n 's/^zenoforge_sha=//p' "$(dirname -- "$live_engine")/BUILD-INFO" 2>/dev/null | head -n1)"
   new_sha="$(sed -n 's/^zenoforge_sha=//p' "$(dirname -- "$new_engine")/BUILD-INFO" 2>/dev/null | head -n1)"
-  if [[ -n "$live_sha" || -n "$new_sha" ]]; then
-    [[ -n "$live_sha" && -n "$new_sha" && "$live_sha" == "$new_sha" ]]
-  else
-    diff -r -q "$live_engine" "$new_engine" >/dev/null 2>&1
-  fi
+  live_pack="$(sed -n 's/^pack_tree=//p' "$(dirname -- "$live_engine")/BUILD-INFO" 2>/dev/null | head -n1)"
+  new_pack="$(sed -n 's/^pack_tree=//p' "$(dirname -- "$new_engine")/BUILD-INFO" 2>/dev/null | head -n1)"
+  if [[ -n "$live_sha" && -n "$new_sha" && "$live_sha" != "$new_sha" ]]; then return 1; fi
+  if [[ -n "$live_pack" && -n "$new_pack" && "$live_pack" != "$new_pack" ]]; then return 1; fi
+  [[ -z "$live_sha" || -z "$new_sha" || -z "$live_pack" || -z "$new_pack" ]] || return 0
+  diff -r -q "$live_engine" "$new_engine" >/dev/null 2>&1
 }
 if (( IMMUTABLE )); then
   # engine-sync dispatches to the target repository's build hook (build.json). An immutable engine sits in a version
   # directory, so config.sh derives ZF_REPO_DIR from that directory, not from the checkout: without the checkout's
   # path every --check dies at "build.json not found" and the loop re-runs the sync each tick (10-30 onward).
   # MAC_AUTOPILOT_ROOT is the checkout the loop runs start.sh from; hand it over explicitly.
-  self_check=(env ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" "$engine_dir/engine-sync.sh" --check "$(dirname "$(readlink -f "$engine_dir")")")
+  self_check=(env ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" ZF_BUILD_ENGINE="$active_engine_sha" \
+    ZF_ENGINE_SELECTION="$active_engine_sha" ZF_ENGINE_SYNC_ACTIVE_PIN=1 \
+    "$engine_dir/engine-sync.sh" --check "$version")
 else
   self_check=(pin_scheduler_self_check "$version")
 fi
@@ -143,7 +173,7 @@ if ! "${self_check[@]}"; then
   exit 1 # the EXIT trap logs the one SYNC-FAIL line naming this step
 fi
 target="autopi-versions/$head/$ENGINE_REL/mac-autopilot"
-(( ! IMMUTABLE )) || target="$engine_dir/mac-autopilot"
+(( ! IMMUTABLE )) || target="$version/$ENGINE_REL/mac-autopilot"
 # 切 live 指针前一步：immutable 部署里产品 main 每动一次就重发布一个版本 id 并挪 engine-live，即使 engine
 # 内容逐字节相同。内容未变就不切（指针保持原样，SYNC-SKIP 记一行），退出仍为 0，让 loop 记录 head 不再重跑。
 skip_swap=0

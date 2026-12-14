@@ -10,7 +10,7 @@ home="$fixture/agent-home"
 root="$fixture/repo"
 sup="$root/.scratch-supervisor"
 state="$sup/autopi"
-mkdir -p "$home/engine-versions" "$state" "$fixture/bin" "$root/.zenoforge/build"
+mkdir -p "$home/engine-versions" "$state" "$fixture/bin" "$root/.zenoforge/build/pack"
 export AGENT_HOME="$home"
 for tool in pkill systemctl nohup; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/started"\nexit 1\n' "$tool" "$fixture" > "$fixture/bin/$tool"
@@ -33,15 +33,42 @@ cp "$repo_root/engine/prompts/supervisor-arbiter.md" "$stage/prompts/"
 # The product checkout: only git HEAD and the build hook config; the engine deployment is the version tree.
 git -C "$root" init -q
 git -C "$root" -c user.name=t -c user.email=t@e commit -qm base --allow-empty
-ZF_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-printf '{"hook":".zenoforge/build/hook.sh","engine":"%s"}\n' "$ZF_SHA" > "$root/.zenoforge/build.json"
+ZF_SHA="1733$(printf '3%.0s' {1..36})"
+BUILD_JSON_SHA="728a$(printf '8%.0s' {1..36})"
+PACK_TREE=pack-before
+printf '%s\n' "$PACK_TREE" > "$root/.zenoforge/build/pack/tree-id"
+export ZF_PACK_DIR="$root/.zenoforge/build/pack"
+printf '{"hook":".zenoforge/build/hook.sh","engine":"%s"}\n' "$BUILD_JSON_SHA" > "$root/.zenoforge/build.json"
 hook_calls="$fixture/hook-calls"; hook_fail="$fixture/hook-fail"
-cat > "$root/.zenoforge/build/hook.sh" <<SH
+export BUILD_HOOK_CALLS="$hook_calls" HOOK_FAIL_FILE="$hook_fail"
+cat > "$root/.zenoforge/build/hook.sh" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$hook_calls"
-[[ \$1 == --check ]] || exit 0
-if [[ -e "$hook_fail" ]]; then echo "hook check failed (fixture)" >&2; exit 1; fi
-exit 0
+set -euo pipefail
+printf '%s\t%s\n' "$*" "${ZF_BUILD_ENGINE:-}" >> "$BUILD_HOOK_CALLS"
+case "${1:-}" in
+  --build)
+    [[ $# == 5 && "$4" == --out ]] || exit 2
+    engine_sha="$2" product_sha="$3" out="$5"
+    pack_tree="$(cat "$ZF_PACK_DIR/tree-id")"
+    version="$out/$engine_sha-$pack_tree"
+    if [[ ! -d "$version" ]]; then
+      mkdir -p "$version/engine"
+      engine_live="$(readlink -e "$AGENT_HOME/engine-live")"
+      cp -a "$engine_live/." "$version/engine/"
+      printf 'id=%s\nzenoforge_sha=%s\nproduct_sha=%s\npack_tree=%s\n' \
+        "$(basename "$version")" "$engine_sha" "$product_sha" "$pack_tree" > "$version/BUILD-INFO"
+    fi
+    printf 'pin-build: %s exists\n' "$version"
+    ;;
+  --check)
+    version="$2"
+    [[ -f "$version/BUILD-INFO" ]] || exit 1
+    [[ "$(sed -n 's/^zenoforge_sha=//p' "$version/BUILD-INFO")" == "${ZF_BUILD_ENGINE:-}" ]] || exit 1
+    [[ "$(sed -n 's/^pack_tree=//p' "$version/BUILD-INFO")" == "$(cat "$ZF_PACK_DIR/tree-id")" ]] || exit 1
+    if [[ -e "$HOOK_FAIL_FILE" ]]; then echo "hook check failed (fixture)" >&2; exit 1; fi
+    ;;
+  *) exit 2 ;;
+esac
 SH
 chmod +x "$root/.zenoforge/build/hook.sh"
 
@@ -50,13 +77,14 @@ make_version() { # id zenoforge_sha ；第三个参数存在时不写 BUILD-INFO
   cp -a "$stage" "$home/engine-versions/$1/engine"
   [[ $# -ge 3 ]] || printf 'id=%s\nzenoforge_sha=%s\nproduct_sha=cccccccccccccccccccccccccccccccccccccccc\n' "$1" "$2" \
     > "$home/engine-versions/$1/BUILD-INFO"
+  if [[ $# -lt 3 ]]; then printf 'pack_tree=%s\n' "$PACK_TREE" >> "$home/engine-versions/$1/BUILD-INFO"; fi
 }
 engine_live_at() { ln -sfn "engine-versions/$1/engine" "$home/engine-live"; }
 
 # The live loop's environment: the engine is the immutable version engine-live points at, never a checkout copy.
 export MAC_AUTOPILOT_ROOT="$root"
 run_sync() { # → start.sh 的退出码；输出进 fixture 日志
-  PATH="$fixture/bin:$PATH" ZF_ENGINE_DIR="$home/engine-live" ZF_PACK_DIR="$home/engine-live" \
+  PATH="$fixture/bin:$PATH" ZF_ENGINE_DIR="$home/engine-live" ZF_PACK_DIR="$root/.zenoforge/build/pack" \
     bash "$home/engine-live/mac-autopilot/start.sh" --sync-only >> "$fixture/sync-out" 2>&1 || return $?
 }
 sync_log_new_lines() { # before-count → scheduler.log 新增行
@@ -68,14 +96,21 @@ sync_log_new_lines() { # before-count → scheduler.log 新增行
 VID_A1=aaaaaaaaaaaa-111111111111-222222222222-333333333333
 make_version "$VID_A1" "$ZF_SHA"; engine_live_at "$VID_A1"
 run_sync || fail "clean sync of a fresh immutable engine failed (rc=$?)"
-[[ "$(readlink "$sup/autopi-live")" == "$home/engine-live/mac-autopilot" ]] || fail 'first sync did not point live at the engine'
+first_target="$home/engine-versions/$ZF_SHA-$PACK_TREE/engine/mac-autopilot"
+[[ "$(readlink "$sup/autopi-live")" == "$first_target" ]] || fail 'first sync did not point at the built pin and pack'
+[[ "$(sed -n 's/^zenoforge_sha=//p' "$home/engine-versions/$ZF_SHA-$PACK_TREE/BUILD-INFO")" == "$ZF_SHA" ]] \
+  || fail 'build.json engine overrode the active engine pin'
+[[ "$(sed -n 's/^pack_tree=//p' "$home/engine-versions/$ZF_SHA-$PACK_TREE/BUILD-INFO")" == "$PACK_TREE" ]] \
+  || fail 'runtime build did not use the current pack tree'
+grep -Fq -- "--build $ZF_SHA " "$hook_calls" || fail 'runtime build did not pass the active engine pin to the hook'
+grep -Fq -- "--build $BUILD_JSON_SHA " "$hook_calls" && fail 'runtime build used the stale build.json engine'
 [[ -e "$fixture/started" ]] && fail '--sync-only started a loop'
 git -C "$root" -c user.name=t -c user.email=t@e commit -qm two --allow-empty
 head2="$(git -C "$root" rev-parse HEAD)"
 VID_A2=aaaaaaaaaaaa-444444444444-222222222222-333333333333
 make_version "$VID_A2" "$ZF_SHA"; engine_live_at "$VID_A2"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$sup" MAC_AUTOPILOT_RUNTIME_DIR="$state" \
-  ZF_ENGINE_DIR="$home/engine-live" ZF_PACK_DIR="$home/engine-live"
+  ZF_ENGINE_DIR="$home/engine-live" ZF_PACK_DIR="$root/.zenoforge/build/pack"
 AUTOPI_LOOP_LIBRARY_ONLY=true source "$script_dir/loop.sh"
 sync_from_main
 [[ "$(cat "$state/.synced-head" 2>/dev/null)" == "$head2" ]] || fail 'sync_from_main did not record the moved head'
@@ -103,14 +138,27 @@ run_sync || fail "sync of an engine-identical version failed (rc=$?)"
 [[ "$(readlink "$sup/autopi-live")" == "$home/engine-versions/$VID_A1/engine/mac-autopilot" ]] \
   || fail 'engine-identical sync swapped the live pointer'
 grep -Fq 'SYNC-SKIP engine content unchanged' "$state/scheduler.log" || fail 'engine-identical sync did not log the skip'
+PACK_TREE=pack-after
+printf '%s\n' "$PACK_TREE" > "$root/.zenoforge/build/pack/tree-id"
+ln -sfn "$home/engine-versions/$VID_A2/engine/mac-autopilot" "$sup/autopi-live"
+: > "$state/scheduler.log"
+run_sync || fail "sync of a pack-only change failed (rc=$?)"
+pack_target="$home/engine-versions/$ZF_SHA-$PACK_TREE/engine/mac-autopilot"
+[[ "$(readlink "$sup/autopi-live")" == "$pack_target" ]] || fail 'a pack_tree change did not switch live'
+grep -Fq 'SYNC-SKIP engine content unchanged' "$state/scheduler.log" && fail 'a pack_tree change was skipped'
+: > "$state/scheduler.log"
+run_sync || fail "sync of identical engine and pack failed (rc=$?)"
+[[ "$(readlink "$sup/autopi-live")" == "$pack_target" ]] || fail 'identical engine and pack moved live'
+grep -Fq 'SYNC-SKIP engine content unchanged' "$state/scheduler.log" || fail 'identical engine and pack did not log the skip'
 VID_B=bbbbbbbbbbbb-444444444444-222222222222-333333333333
 make_version "$VID_B" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; engine_live_at "$VID_B"
 : > "$state/scheduler.log"
 run_sync || fail "sync of a changed engine failed (rc=$?)"
-[[ "$(readlink "$sup/autopi-live")" == "$home/engine-live/mac-autopilot" ]] || fail 'a real engine change did not switch live'
+[[ "$(readlink "$sup/autopi-live")" == "$home/engine-versions/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-$PACK_TREE/engine/mac-autopilot" ]] \
+  || fail 'a real engine change did not switch live'
 grep -Fq 'SYNC-SKIP engine content unchanged' "$state/scheduler.log" && fail 'a real engine change was skipped'
-VID_C1=cccccccccccc-666666666666-222222222222-333333333333
-VID_C2=cccccccccccc-777777777777-222222222222-333333333333
+VID_C1="$(printf 'c%.0s' {1..40})"
+VID_C2="$(printf 'd%.0s' {1..40})"
 make_version "$VID_C1" "$ZF_SHA" no-build-info; make_version "$VID_C2" "$ZF_SHA" no-build-info
 engine_live_at "$VID_C2"
 ln -sfn "$home/engine-versions/$VID_C1/engine/mac-autopilot" "$sup/autopi-live"

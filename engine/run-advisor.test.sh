@@ -37,13 +37,37 @@ unset_provider_output="$(ZF_CONFIG_ROOT="$tmp/empty/.zenoforge" ZF_PACK_DIR='' b
 unset_provider_status=$?
 set -e
 [[ "$unset_provider_status" == 1 ]]
-grep -Fq 'skip: advisor provider is not configured' <<< "$unset_provider_output"
+grep -Fq 'skip: advisor provider is not configured for this engine' <<< "$unset_provider_output"
+
+set +e
+engine_disabled_output="$(AGENT_HOME="$tmp/engine-disabled-agent" ZF_PACK_DIR='' bash -c '
+  source "$1/lib.sh"
+  source "$1/advisor-config.sh"
+  advisor_provider_ready
+' _ "$script_dir" 2>&1)"
+engine_disabled_status=$?
+set -e
+[[ "$engine_disabled_status" == 1 ]]
+grep -Fq 'skip: advisor role is disabled by the engine default' <<< "$engine_disabled_output"
+
+jq '.roles.work.model = null' "$script_dir/model-policy.default.json" > "$tmp/invalid-model-policy.json"
+set +e
+invalid_policy_output="$(AGENT_HOME="$tmp/invalid-policy-agent" ZF_PACK_DIR='' bash -c '
+  source "$1/lib.sh"
+  source "$1/advisor-config.sh"
+  MODEL_POLICY_FILE="$2"
+  advisor_provider_ready
+' _ "$script_dir" "$tmp/invalid-model-policy.json" 2>&1)"
+invalid_policy_status=$?
+set -e
+[[ "$invalid_policy_status" == 1 ]]
+grep -Fq 'skip: advisor model policy is invalid' <<< "$invalid_policy_output"
 
 mkdir -p "$tmp/disabled/.zenoforge"
 printf '{"advisor":{"provider":""}}\n' > "$tmp/disabled/.zenoforge/night.json"
 runner_home="$tmp/runner-home"; mkdir -p "$runner_home/quarantine"; printf '%s\n' '{"canaries":0,"next_canary_at":0}' > "$runner_home/quarantine/advisor.json"
 runner_output="$(AGENT_HOME="$runner_home" AGENT_DRY_RUN=0 ZF_QUARANTINE_CANARY_SCOPES=advisor ZF_CONFIG_ROOT="$tmp/disabled/.zenoforge" ZF_PACK_DIR='' ZF_REPO_DIR="$PWD" bash "$script_dir/run-advisor.sh" 930001 2>&1)"
-grep -Fq 'skip: advisor provider is not configured' <<< "$runner_output"
+grep -Fq 'skip: advisor provider is not configured for this engine' <<< "$runner_output"
 jq -e '.canaries == 0' "$runner_home/quarantine/advisor.json" >/dev/null
 
 echo 'ok - advisor settings use the target config override and skip when the provider is unset'
