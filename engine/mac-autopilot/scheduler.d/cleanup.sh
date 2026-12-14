@@ -715,8 +715,6 @@ cleanup_tick() {
       remove_readonly_tree "$tmp_entry" 2>/dev/null
     done < <(find "$AP_TMPDIR" -mindepth 1 -maxdepth 1 -mmin +1440 -print0 2>/dev/null)
   fi
-  # worker 常把日志、构建直接写到 /tmp（不走 TMPDIR）：WSL 的 /tmp 是 3.9G tmpfs，10-21 18:4x 再次写满（L72）。
-  # 只收本用户、里外都 6 小时没写过的顶层条目；Claude Code 自己的 claude-* 不动，在跑的构建有新写入不会被收。
   local sys_tmp="${AP_SYSTEM_TMP:-/tmp}" e
   if [[ "${AP_SYSTEM_TMP_FS:-$(stat -f -c %T "$sys_tmp" 2>/dev/null)}" == tmpfs ]]; then
     while IFS= read -r -d '' e; do
