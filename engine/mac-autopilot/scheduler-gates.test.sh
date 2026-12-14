@@ -599,6 +599,15 @@ scheduler_issue_transition() {
   jqf --arg state "$to" '.state=$state' "$state_file" > "$state_file.tmp" && mv "$state_file.tmp" "$state_file"
   NEEDS_INFO_ACTIONS+=("label:$issue:$to")
 }
+scheduler_issue_needs_info_transition_after_comment() {
+  [[ $# == 6 ]] || return 64
+  local issue="$1" expected_from="$6" state_file="$AGENT_HOME/state/$1.json"
+  local last_action_index=$(( ${#NEEDS_INFO_ACTIONS[@]} - 1 ))
+  (( last_action_index >= 0 )) || return 1
+  [[ "${NEEDS_INFO_ACTIONS[$last_action_index]}" == "comment:$issue" \
+    && "$(jqf -r .state "$state_file")" == "$expected_from" ]] || return 1
+  scheduler_issue_transition "$issue" needs-info supervisor-needs-info
+}
 scheduler_issue_transition_allowed 2742 needs-info supervisor-needs-info \
   || fail 'finish-first did not permit the needs-info transition'
 if scheduler_issue_transition_allowed 2742 needs-info unrelated; then
