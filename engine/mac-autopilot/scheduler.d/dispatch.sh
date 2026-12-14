@@ -5,8 +5,17 @@ WORKER_START_SILENT_MINUTES="${WORKER_START_SILENT_MINUTES:-5}"
 WORKER_START_SILENT_TRIP="${WORKER_START_SILENT_TRIP:-3}"
 WORKER_START_SILENT_PROBE_MINUTES="${WORKER_START_SILENT_PROBE_MINUTES:-15}"
 
+dispatch_target_repo_resolve() {
+  DISPATCH_TARGET_REPO="${REPO:-}"
+  [[ -n "$DISPATCH_TARGET_REPO" ]] && return 0
+  scheduler_lib_context || { DISPATCH_TARGET_REPO=""; return 1; }
+  DISPATCH_TARGET_REPO="${SCHEDULER_LIB_REPO:-}"
+  [[ -n "$DISPATCH_TARGET_REPO" ]]
+}
 dispatch_teammate_pr_collect() {
-  local AUTOPI_GH_TIMEOUT_SECONDS=20 repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 repo
+  dispatch_target_repo_resolve || return 1
+  repo="$DISPATCH_TARGET_REPO"
   scheduler_scope_lib teammate-claims || return 1
   DISPATCH_TEAMMATE_PR_CENSUS="$(teammate_open_pr_census "$repo")"
 }
@@ -367,8 +376,13 @@ dispatch_issue_path_comment() (
 )
 
 dispatch_issue_path_admission() {
-  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir issue_state engine_dir
-  [[ -n "$target_repo" ]] || return 0
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo snapshot issue_json path_result path_count named_paths rc repo_dir issue_state engine_dir
+  if ! dispatch_target_repo_resolve; then
+    dispatch_factory_refusal "$unit" issue-repo-unknown
+    say "dispatch held unit=$unit reason=issue-repo-unknown"
+    return 1
+  fi
+  target_repo="$DISPATCH_TARGET_REPO"
   repo_dir="${ZF_REPO_DIR:-${REPO_DIR:-$ROOT}}"
   if issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" \
       && jqf -e '.tracker_parent == true or .state == "tracker"' <<<"$issue_state" >/dev/null 2>&1 \

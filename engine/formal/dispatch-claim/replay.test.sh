@@ -13,6 +13,12 @@ cleanup() {
 trap cleanup EXIT
 export AGENT_HOME="$T/home"; mkdir -p "$AGENT_HOME" "$T/sup"
 UNITS="$T/units.json"; WORKERS="$T/workers.json"; LOG="$T/log"; SUP="$T/sup"; ROOT="$T"; STAMP=replay; GH_PRS="$T/gh-prs.json"
+export ZF_ENGINE_DIR="$AGENT_DIR" ZF_REPO_DIR="$(cd -- "$AGENT_DIR/.." && pwd -P)" ZF_REPO=fixture-owner/fixture-repo
+unset REPO
+SCHEDULER_LIB_REPO=''
+SCHEDULER_LIB_REPO_DIR=''
+SCHEDULER_LIB_CONTEXT_FOR=''
+scheduler_lib_context() { SCHEDULER_LIB_REPO=fixture-owner/fixture-repo; SCHEDULER_LIB_REPO_DIR="$ZF_REPO_DIR"; }
 NOW_EPOCH="$(date +%s)"
 A="$T"; CFG='{"engine":{"worker_tasks_max":0}}'
 SD="$AGENT_DIR/mac-autopilot/scheduler.d"
@@ -26,10 +32,16 @@ fn() { sed -n "/^$2() {/,/^}/p" "$SD/$1"; }  # the real function text, nothing e
 source <(fn core.sh jqf); source <(fn units.sh unit_field)
 source <(fn models.sh dispatch_model_allowed)
 [[ ! -f "$SD/worker-scope.sh" ]] || source "$SD/worker-scope.sh"
-source "$SD/harvest-workers.sh"; source <(fn dispatch.sh dispatch)
+source "$SD/harvest-workers.sh"; source <(fn dispatch.sh dispatch_target_repo_resolve); source <(fn dispatch.sh dispatch)
 source <(fn dispatch.sh dispatch_issue_path_admission)
 source <(fn dispatch.sh dispatch_start)
 [[ ! -f "$SD/aged-pr-reservations.sh" ]] || source "$SD/aged-pr-reservations.sh"
+gh() {
+  if [[ "$1 ${2:-}" == 'issue view' ]]; then
+    [[ " $* " == *' --repo fixture-owner/fixture-repo '* ]] || return 1
+    jq -cn '{number:99,state:"OPEN",body:"## Paths\n- engine/mac-autopilot/scheduler.d/dispatch.sh",labels:[{name:"ready-for-agent"}]}'
+  fi
+}
 # Stubs for what dispatch() needs around the claim: the worker command, the GitHub census, state writes, liveness.
 build_codex_command() { CODEX_COMMAND=(sleep 300); CODEX_MODE=fresh; CODEX_PATH_REASON=replay; CODEX_SESSION_ID=""; CODEX_USAGE_START=0; }
 tick_prs() { cat "$GH_PRS"; }

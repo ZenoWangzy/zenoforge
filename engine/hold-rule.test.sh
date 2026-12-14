@@ -809,13 +809,13 @@ hold_rule: #$n state is unreadable; --ready refused
 hold_rule: #$n is closed; --ready needs an open issue
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
 rule: waiver needs --size-waiver <max_lines>
-rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit
+rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit
 rule: GitHub GraphQL backoff is active
 rule: could not read units for $id
 rule: could not read archived units for $id
 rule: no unit $id
 rule: could not read unit $id
-rule: --size-waiver alone needs an implement or *-pending unit; $id is in $stage, use --requeue
+rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $id is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
 rule: $id has no blocker; pass --blocked-on N
 rule: $id has no issue to recut
@@ -826,6 +826,7 @@ rule: $id is in $stage; use --reroute to move it
 rule: supersede-handoff requires an issuecomment URL
 rule: $id has no PR head to supersede the handoff snapshot
 rule: could not read the current head of PR #$pr
+rule: $id has $result lifetime fresh tokens against hard token line $TOKEN_PARK_HARD_TOKENS; requeue refused; use hold.sh --rule $id --recut --comment <id>
 rule: PR #$pr has no valid current head""".splitlines())
 
 observed = set()
@@ -848,8 +849,8 @@ rule: $1 is closed; use --recut to route its issue to recut
 usage: scheduler.sh --rule <unit> requeue|reroute|approve|arbiter|recut|reblock|supersede-handoff|ready|close|waiver <ref> [guidance]
 rule: no unit $1
 rule: waiver needs --size-waiver <max_lines>
-rule: --size-waiver goes with --requeue, or alone on an implement or *-pending unit
-rule: --size-waiver alone needs an implement or *-pending unit; $1 is in $stage, use --requeue
+rule: --size-waiver goes with --requeue, or alone on an implement, *-pending or blocked* unit
+rule: --size-waiver alone needs an implement, *-pending or blocked* unit; $1 is in $stage, use --requeue
 rule: --size-waiver needs the ruling comment author
 rule: $1 has no blocker; pass --blocked-on N
 rule: $1 has no issue to recut

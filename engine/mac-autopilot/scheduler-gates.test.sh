@@ -3363,7 +3363,6 @@ command git -C "$ROOT" rev-parse -q --verify refs/heads/agent/local-only >/dev/n
 unset AP_TMPDIR
 fi
 if [[ "$main_gate_subcase" == all || "$main_gate_subcase" == cleanup_rotation ]]; then
-# L72：worker 直接写在 tmpfs /tmp 的条目：里外 6 小时没写才收；内部仍有新写入（在跑的构建）不收；claude-* 不动
 st="$fixture/sys-tmp"; mkdir -p "$st/old-log-dir" "$st/live-build/out" "$st/claude-1000"
 touch -d '-8 hours' "$st/old-log-dir" "$st/live-build" "$st/claude-1000"; touch "$st/live-build/out/fresh.js"
 printf 'x' > "$st/old.zip"; touch -d '-8 hours' "$st/old.zip"
@@ -3375,6 +3374,46 @@ AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick || :
 [[ ! -e "$st/old-engine-sync" ]] || fail 'system /tmp reap left a read-only engine version tree behind'
 [[ ! -e "$st/old-log-dir" && ! -e "$st/old.zip" && -d "$st/live-build" && -d "$st/claude-1000" ]] \
   || fail "system /tmp reap removed live or Claude entries, or kept stale ones ($(ls "$st" | tr '\n' ' '))"
+system_tmp_orphan_reap_case() {
+  local orphan="$st/orphan-31m"
+  mkdir -p "$orphan"
+  touch -d '-31 minutes' "$orphan"
+  AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick || fail 'cleanup tick failed for a 31-minute system /tmp orphan'
+  [[ ! -e "$orphan" ]] || fail 'system /tmp reap kept an unheld entry idle for 31 minutes'
+}
+system_tmp_orphan_reap_case
+system_tmp_cwd_holder() { cd -- "$1"; exec sleep 60; }
+system_tmp_fd_holder() { exec 9< "$1/open"; exec sleep 60; }
+system_tmp_held_entry_reap_case() {
+  local held="$st/$1" holder="$2" proc_link="$3" expected_target='' held_pid held_target='' kept=false cleanup_status=0
+  mkdir -p "$held"
+  case "$proc_link" in
+    cwd) expected_target="$held" ;;
+    fd/9) printf x > "$held/open"; touch -d '-31 minutes' "$held/open"; expected_target="$held/open" ;;
+    *) fail "unknown system /tmp holder link: $proc_link" ;;
+  esac
+  touch -d '-31 minutes' "$held"
+  "$holder" "$held" &
+  held_pid=$!
+  for _ in {1..100}; do
+    held_target="$(readlink "/proc/$held_pid/$proc_link" 2>/dev/null || :)"
+    [[ "$held_target" == "$expected_target" ]] && break
+    sleep 0.01
+  done
+  if [[ "$held_target" != "$expected_target" ]]; then
+    kill "$held_pid" 2>/dev/null || :
+    wait "$held_pid" 2>/dev/null || :
+    fail "system /tmp holder fixture did not expose $proc_link"
+  fi
+  if AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=tmpfs cleanup_tick; then :; else cleanup_status=$?; fi
+  [[ -e "$held" ]] && kept=true
+  kill "$held_pid" 2>/dev/null || :
+  wait "$held_pid" 2>/dev/null || :
+  [[ "$cleanup_status" == 0 ]] || fail "cleanup tick failed for held system /tmp link $proc_link"
+  [[ "$kept" == true ]] || fail "system /tmp reap removed an entry with a process $proc_link inside it"
+}
+system_tmp_held_entry_reap_case held-31m system_tmp_cwd_holder cwd
+system_tmp_held_entry_reap_case held-fd-31m system_tmp_fd_holder fd/9
 mkdir -p "$st/old-on-disk"; touch -d '-8 hours' "$st/old-on-disk"
 AP_SYSTEM_TMP="$st" AP_SYSTEM_TMP_FS=ext4 cleanup_tick || :
 [[ -d "$st/old-on-disk" ]] || fail 'reaped a disk-backed /tmp'

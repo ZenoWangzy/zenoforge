@@ -7,7 +7,7 @@ size_recut_sizes() { # unit-json → "lines limit" from the latest size-recut en
     | (capture("(?<x>[0-9]+) lines exceed (?<y>[0-9]+)") // {x: "unknown", y: "unknown"}) | "\(.x) \(.y)"' <<<"$1"
 }
 reconcile_size_recuts() {
-  local u id issue state hold_note reconcile_note k i j n start=0 cursor_index deadline rt refused sizes estimate waived limit extra cap_pid cap_start
+  local u id issue state hold_note reconcile_note k i j n start=0 cursor_index deadline rt refused sizes estimate waived limit extra cap_pid cap_start blocked_on blocker_note resume_blocker_cleanup blocker_snapshot_ready=false
   local -a pending=() pending_ids=()
   # The budget is checked between units, so a unit already running may finish past it. A stopped walk resumes at its unit next tick, so no unit starves.
   deadline=$((SECONDS + ${SIZE_RECUT_RECONCILE_SECONDS:-300}))
@@ -83,6 +83,23 @@ reconcile_size_recuts() {
     elif jqf -e '.state == "ready-for-agent"' <<<"$state" >/dev/null; then
       # Refusal, advisor recovery, and release-hold all requeue through the
       # shared issue state machine. Resume the existing unit, not a duplicate.
+      blocked_on="$(jqf -r '.blocked_on | select(type == "number") // empty' <<<"$u")"
+      resume_blocker_cleanup=""
+      if [[ "$blocked_on" =~ ^[0-9]+$ ]]; then
+        if [[ "$blocker_snapshot_ready" != true ]]; then
+          dep_delivered_snapshot
+          blocker_snapshot_ready=true
+        fi
+        if ! dep_cleared "$u" "$blocked_on"; then
+          blocker_note="waiting for predecessor #$blocked_on"
+          if [[ "$(jqf -r '.stage // empty' <<<"$u")" != blocked-external || "$(jqf -r '.note // ""' <<<"$u")" != "$blocker_note" ]]; then
+            set_unit "$id" "$(hist size-recut-blocked-on "#$blocked_on") | .blocked_on=$blocked_on | .stage=\"blocked-external\" | .note=$(js "$blocker_note") | (if .dep_wait_delivery == .blocked_on then . else del(.unpark_condition) end) | del(.parked_reason)" || continue
+            say "size-recut issue=#$issue remains blocked on predecessor #$blocked_on"
+          fi
+          continue
+        fi
+        resume_blocker_cleanup=' | (if .dep_wait_delivery != null and .dep_wait_delivery == .blocked_on then del(.dep_wait_delivery, .unpark_condition) else . end) | del(.blocked_on)'
+      fi
       rt="$(jqf -r '(.size_recut_roundtrips // 0) + 1' <<<"$u")"
       refused=false; jqf -e 'has("recut_refused_at")' <<<"$state" >/dev/null && refused=true
       if [[ "$refused" == true ]] && (( rt > SIZE_RECUT_RESUME_MAX )); then
@@ -90,7 +107,7 @@ reconcile_size_recuts() {
         estimate="${sizes% *}"
         waived="$(jqf -r '.size_waiver.max_lines | select(type == "number") // empty' <<<"$u")"
         if [[ "$estimate" =~ ^[0-9]+$ && "$waived" =~ ^[0-9]+$ ]] && (( estimate <= waived )); then
-          set_unit "$id" "$(hist size-recut-resumed "issue #$issue returned to implementation under supervisor size waiver ($estimate <= $waived lines)") | .stage=\"implement-pending\" | .note=null | .size_recut_roundtrips=0 | del(.size_recut_pending)"
+          set_unit "$id" "$(hist size-recut-resumed "issue #$issue returned to implementation under supervisor size waiver ($estimate <= $waived lines)") | .stage=\"implement-pending\" | .note=null | .size_recut_roundtrips=0 | del(.size_recut_pending)$resume_blocker_cleanup"
           say "size-recut-cap unit=$id issue=#$issue: size waiver $waived covers estimate $estimate; resumed and reset round trips"
           continue
         fi
@@ -102,7 +119,7 @@ reconcile_size_recuts() {
         continue
       fi
       extra=""; [[ "$refused" == true ]] && extra=" | .size_recut_roundtrips = $rt"
-      set_unit "$id" "$(hist size-recut-resumed "issue #$issue returned to implementation") | .stage=\"implement-pending\" | .note=null | del(.size_recut_pending)$extra"
+      set_unit "$id" "$(hist size-recut-resumed "issue #$issue returned to implementation") | .stage=\"implement-pending\" | .note=null | del(.size_recut_pending)$resume_blocker_cleanup$extra"
     elif jqf -e '.state == "needs-recut" and (has("recut_children") or has("recut_refused_at"))' <<<"$state" >/dev/null; then
       # A label-write failure can leave a completed marker in the active
       # queue, whose prefilter will never dispatch it again. Park until the

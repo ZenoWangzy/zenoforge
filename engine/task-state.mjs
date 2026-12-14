@@ -242,9 +242,9 @@ function latestTaskEvents(root, id) {
 }
 
 export function formatTaskResume(root, taskIds) {
-  const wantedIds = new Set(taskIds.filter(Boolean));
+  const wantedIds = taskIds === null ? null : new Set(taskIds.filter(Boolean));
   const allTasks = listActiveTasks(root);
-  const tasks = allTasks.filter((task) => wantedIds.has(task.id));
+  const tasks = allTasks.filter((task) => wantedIds === null || wantedIds.has(task.id));
   const sections = tasks.map((task) => {
     const { handoff, decision } = latestTaskEvents(root, task.id);
     return [
@@ -260,14 +260,19 @@ export function formatTaskResume(root, taskIds) {
     ].join('\n');
   });
   const unrelatedCount = allTasks.length - tasks.length;
-  if (unrelatedCount) sections.push(`Other active tasks: ${unrelatedCount}.`);
-  return sections.length ? sections.join('\n\n') : 'No active tasks.';
+  if (tasks.length && unrelatedCount) sections.push(`Other active tasks: ${unrelatedCount}.`);
+  if (sections.length) return sections.join('\n\n');
+  return wantedIds === null ? 'No active tasks.' : '';
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    const [operation, root, ...taskIds] = process.argv.slice(2);
-    if (operation === 'resume') process.stdout.write(`${formatTaskResume(root, taskIds)}\n`);
+    const [operation, root, ...ids] = process.argv.slice(2);
+    if (operation === 'resume') {
+      const taskIds = ids.length ? ids : null;
+      const resume = formatTaskResume(root, taskIds);
+      if (resume) process.stdout.write(`${resume}\n`);
+    }
     else {
       const input = JSON.parse(readFileSync(0, 'utf8'));
       if (operation === 'write-transition') process.stdout.write(`${JSON.stringify(writeTransitionRecords(root, input))}\n`);

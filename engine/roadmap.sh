@@ -96,8 +96,22 @@ roadmap_cache_path() {
   printf '%s.roadmap.json\n' "$1"
 }
 
+roadmap_snapshot_legacy_path() {
+  printf '%s\n' "${AGENT_HOME:?}/night/roadmap-tree.snapshot.json"
+}
+
 roadmap_snapshot_path() {
-  printf '%s\n' "${ZF_ROADMAP_SNAPSHOT_FILE:-${AGENT_HOME:?}/night/roadmap-tree.snapshot.json}"
+  local repo="${1:-}" key
+  if [[ -n "${ZF_ROADMAP_SNAPSHOT_FILE:-}" ]]; then
+    printf '%s\n' "$ZF_ROADMAP_SNAPSHOT_FILE"
+  elif [[ -n "$repo" ]]; then
+    key="${repo//%/%25}"
+    key="${key//-/%2D}"
+    key="${key//\//-}"
+    printf '%s\n' "${AGENT_HOME:?}/night/roadmap-tree.${key}.snapshot.json"
+  else
+    roadmap_snapshot_legacy_path
+  fi
 }
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-snapshot.sh"
@@ -184,7 +198,7 @@ roadmap_tree_normalize_pages() {
 }
 
 roadmap_fetch_tree() {
-  local cache_file="$1" repo="$2" owner name query raw tree tmp snapshot page_size
+  local cache_file="$1" repo="$2" owner name query raw tree tmp snapshot legacy page_size
   owner="${repo%%/*}"
   name="${repo#*/}"
   [[ -n "$owner" && -n "$name" && "$name" != "$repo" ]] || return 64
@@ -201,13 +215,13 @@ roadmap_fetch_tree() {
     rm -f -- "$tmp"
     return 1
   fi
-  snapshot="$(roadmap_snapshot_path)" || return 1
-  mkdir -p -- "$(dirname -- "$snapshot")" || return 1
-  tmp="$(mktemp "$snapshot.XXXXXX")" || return 1
-  if ! jq -cn --arg repo "$repo" --slurpfile tree "$cache_file" \
-    '{repo:$repo,fetched_at:(now | floor),tree:$tree[0]}' > "$tmp" || ! mv -f -- "$tmp" "$snapshot"; then
-    rm -f -- "$tmp"
-    return 1
+  snapshot="$(roadmap_snapshot_path "$repo")" || return 1
+  roadmap_snapshot_write "$snapshot" "$repo" "$cache_file" || return 1
+  if [[ -z "${ZF_ROADMAP_SNAPSHOT_FILE:-}" ]]; then
+    legacy="$(roadmap_snapshot_legacy_path)" || return 1
+    if [[ "$legacy" != "$snapshot" ]]; then
+      roadmap_snapshot_write "$legacy" "$repo" "$cache_file" || return 1
+    fi
   fi
 }
 
@@ -691,3 +705,29 @@ roadmap_health_assess() {
          + " item-keys=" + (if ($keys|length)>0 then ($keys|join(",")) else "none" end))}
   '
 }
+
+roadmap_refresh_snapshot() {
+  local repo="${1:-${ZF_REPO:-${REPO:-}}}" refresh_dir repo_dir origin rc
+  if [[ -z "$repo" ]]; then
+    repo_dir="${ZF_REPO_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
+    origin="$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
+    repo="$(sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' <<< "$origin")"
+  fi
+  [[ -n "$repo" ]] || { printf '%s\n' 'roadmap: repository is not configured' >&2; return 64; }
+  mkdir -p -- "${AGENT_HOME:?}/night" || return 1
+  refresh_dir="$(mktemp -d "$AGENT_HOME/night/.roadmap-refresh.XXXXXX")" || return 1
+  if roadmap_fetch_tree "$refresh_dir/tree.json" "$repo"; then rc=0; else rc=$?; fi
+  rm -rf -- "$refresh_dir"
+  return "$rc"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" != --refresh-snapshot || $# -ne 1 ]]; then
+    printf 'usage: %s --refresh-snapshot\n' "${0##*/}" >&2
+    exit 64
+  fi
+  source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || exit $?
+  zf_factory_apply_runtime_scope || exit $?
+  roadmap_refresh_snapshot "${ZF_REPO:-${REPO:-}}"
+  exit $?
+fi
