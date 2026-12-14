@@ -109,7 +109,7 @@ echo '{"workers":[]}' > "$WORKERS"
 echo pass > "$self_check_output.result"
 SCHED_LOCK_HELD=false HARVEST_STATION_ACTIVE=true HARVEST_STATION_DEADLINE=$((SECONDS + 600))
 HS_LOCK_WAIT=0; HS_LOCK_HOLD=0; HS_HOLD_FROM=0
-HARVEST_CAS_ACTIVE=false; HARVEST_CAS_NO_WORKER=false; HARVEST_CAS_STALE=false; HARVEST_CAS_UNIT=""; HARVEST_CAS_PID=""
+HARVEST_CAS_ACTIVE=false; HARVEST_CAS_NO_WORKER=false; HARVEST_CAS_UNIT_ONLY=false; HARVEST_CAS_STALE=false; HARVEST_CAS_UNIT=""; HARVEST_CAS_PID=""
 cat() {
   if [[ "${1:-}" == "$self_check_output.result" ]]; then
     : > "$parse_started"
@@ -133,6 +133,28 @@ HARVEST_STATION_ACTIVE=false
 [[ "$(jqf -r '.units[0].self_check_pid' "$UNITS")" == 9002 ]] || fail 'a stale self-check result cleared the new self-check pid'
 [[ "$(jqf -r '.units[0].self_check_output' "$UNITS")" == "$self_check_output.next" ]] || fail 'a stale self-check result replaced the new output path'
 [[ "$(jqf -r '.units[0].self_check_status // "missing"' "$UNITS")" == missing ]] || fail 'a stale self-check result committed its verdict'
+
+reset
+stale_recovery_output="$td/stale-red-self-check"
+echo '{"units":[{"id":"pr-red","stage":"review-pending","self_check_output":"'"$stale_recovery_output"'","self_check_status":"red","self_check_infra_retries":0}]}' > "$UNITS"
+echo '{"workers":[]}' > "$WORKERS"
+SCHED_LOCK_HELD=false HARVEST_STATION_ACTIVE=true HARVEST_STATION_DEADLINE=$((SECONDS + 600))
+HS_LOCK_WAIT=0; HS_LOCK_HOLD=0; HS_HOLD_FROM=0
+HARVEST_CAS_ACTIVE=false; HARVEST_CAS_NO_WORKER=false; HARVEST_CAS_UNIT_ONLY=false; HARVEST_CAS_STALE=false; HARVEST_CAS_UNIT=""; HARVEST_CAS_PID=""
+harvest_station_cas_begin pr-red
+harvest_station_cas_unit_only
+acquire_scheduler_lock
+printf '%s\n' '{"workers":[{"pid":9003,"unit":"pr-red","harvested":false}]}' > "$WORKERS"
+release_scheduler_lock
+harvest_unit_cas_check pr-red || fail 'unit-only CAS rejected an active worker row'
+acquire_scheduler_lock
+jqf --arg output "$stale_recovery_output.next" '.units[0].self_check_pid=9002 | .units[0].self_check_output=$output | .units[0].self_check_start="2"' "$UNITS" | write_state "$UNITS"
+release_scheduler_lock
+if self_check_before_review_recover_red pr-red "$stale_recovery_output"; then fail 'stale red recovery accepted a replaced self-check row'; fi
+harvest_station_cas_end
+HARVEST_STATION_ACTIVE=false
+[[ "$(jqf -r '.units[0].self_check_pid' "$UNITS")" == 9002 ]] || fail 'stale red recovery cleared the newer self-check pid'
+[[ "$(jqf -r '.units[0].self_check_output' "$UNITS")" == "$stale_recovery_output.next" ]] || fail 'stale red recovery replaced the newer output path'
 
 reset
 harvest_workers_saved="$(declare -f harvest_workers)"

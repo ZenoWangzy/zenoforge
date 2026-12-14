@@ -382,7 +382,7 @@ pr_open_retry() {
   PR_OPEN_HELD_SINCE="$(unit_field "$unit" '.pr_open_held.since // empty')"
   PR_OPEN_RETRY_START="$(coord_process_start_ticks "$PR_OPEN_RETRY_PID" 2>/dev/null || :)"
   set_unit "$unit" ".pr_open_held.retry_pid=$PR_OPEN_RETRY_PID | .pr_open_held.retry_start=$(js "$PR_OPEN_RETRY_START")" || { if [[ "$own_lock" == true ]]; then if harvest_station_active; then hs_unlock; else release_scheduler_lock; fi; fi; return 1; }
-  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_UNIT_ONLY=false HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
   local HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
   HARVEST_CAS_UNIT_SNAPSHOT="$(jqf -cS --arg id "$unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
   HARVEST_CAS_EXPECTED="$HARVEST_CAS_UNIT_SNAPSHOT"

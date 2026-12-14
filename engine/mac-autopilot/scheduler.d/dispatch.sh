@@ -759,7 +759,7 @@ dispatch_start() {
     scope_name="$(worker_scope_of_pid "$pid")"
     [[ -z "$scope_name" ]] || w="$(jqf --arg scope "$scope_name" '. + {scope:$scope}' <<<"$w")"
   fi
-  if ! jqf --argjson w "$w" '.workers += [$w]' "$WORKERS" | write_state "$WORKERS"; then
+  if ! workers_update --argjson w "$w" '.workers += [$w]'; then
     stuck_worker_stop "$pid" || :
     if ! alive "$pid"; then coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; fi
     dispatch_factory_refusal "$unit" worker-ledger-write-failed "${pid}:${pid_started}" "$worker_started_at" "$worker_decided_at"

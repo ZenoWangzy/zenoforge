@@ -464,10 +464,11 @@ self_check_harvest() {
     [[ "$status" != red ]] || self_check_log_judge_failures "$out"
     if [[ "$status" != red ]]; then harvest_station_cas_end; continue; fi
     if [[ "$(unit_field "$id" '.self_check_return_stage // empty')" == review-pending || "$(unit_field "$id" '.self_check_return_stage // empty')" == rereview-pending ]]; then
-      harvest_station_cas_end
+      harvest_station_cas_unit_only
       route_rc=0
       self_check_before_review_recover_red "$id" "$out" || route_rc=$?
       if (( route_rc != 2 && route_rc != 3 && route_rc != 4 )); then say "self-check before-review red route failed unit=$id rc=$route_rc"; fi
+      harvest_station_cas_end
       continue
     fi
     fixes="$(unit_field "$id" '.self_check_fixes // 0')"

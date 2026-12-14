@@ -24,6 +24,7 @@ hs_unlock() {
 harvest_worker_cas_check() {
   [[ "${HARVEST_CAS_ACTIVE:-false}" == true ]] || return 0
   [[ "${HARVEST_CAS_STALE:-false}" != true ]] || return 1
+  [[ "$HARVEST_CAS_UNIT_ONLY" != true ]] || return 0
   if [[ "${HARVEST_CAS_NO_WORKER:-false}" == true ]]; then
     jqf -e --arg unit "$HARVEST_CAS_UNIT" '[.workers[] | select(.unit==$unit and .harvested != true)] | length == 0' "$WORKERS" >/dev/null || { HARVEST_CAS_STALE=true; return 1; }
     return 0
@@ -51,7 +52,7 @@ harvest_unit_cas_advance() {
 }
 harvest_worker_cas_advance() {
   [[ "${HARVEST_CAS_ACTIVE:-false}" == true ]] || return 0
-  [[ "$HARVEST_CAS_NO_WORKER" != true ]] || return 0
+  [[ "$HARVEST_CAS_NO_WORKER" != true && "$HARVEST_CAS_UNIT_ONLY" != true ]] || return 0
   HARVEST_CAS_WORKER_EXPECTED="$(jqf -cS --argjson pid "$HARVEST_CAS_PID" --arg unit "$HARVEST_CAS_UNIT" \
     '[.workers[] | select(.pid==$pid and .unit==$unit)][0] // null' "$WORKERS")" \
     || { HARVEST_CAS_STALE=true; return 1; }
@@ -71,11 +72,20 @@ harvest_station_cas_begin() {
   HARVEST_CAS_EXPECTED="$snapshot"
   HARVEST_CAS_STALE=false
   HARVEST_CAS_ACTIVE=true
+  HARVEST_CAS_UNIT_ONLY=false
+}
+harvest_station_cas_unit_only() {
+  [[ "$HARVEST_CAS_ACTIVE" == true ]] || return 0
+  HARVEST_CAS_NO_WORKER=false
+  HARVEST_CAS_UNIT_ONLY=true
+  HARVEST_CAS_PID=""
+  HARVEST_CAS_WORKER_EXPECTED=null
 }
 harvest_station_cas_end() {
   harvest_station_active || return 0
   HARVEST_CAS_ACTIVE=false
   HARVEST_CAS_NO_WORKER=false
+  HARVEST_CAS_UNIT_ONLY=false
 }
 harvest_station_cas_update() {
   local rc=0
@@ -220,7 +230,7 @@ harvest_station_tick() {
   local LOCK_HOLD_US=0
   local HS_LOCK_WAIT=0 HS_LOCK_HOLD=0 HS_HOLD_FROM=0 HS_WORKERS=0 HS_HARVESTED=0 HS_DEFERRED=0
   local HARVEST_STATION_ACTIVE=true HARVEST_CAS_ACTIVE=false HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="" HARVEST_CAS_PID=""
-  local HARVEST_CAS_EXPECTED=null HARVEST_CAS_WORKER_EXPECTED=null HARVEST_CAS_UNIT_SNAPSHOT=null HARVEST_CAS_NO_WORKER=false
+  local HARVEST_CAS_EXPECTED=null HARVEST_CAS_WORKER_EXPECTED=null HARVEST_CAS_UNIT_SNAPSHOT=null HARVEST_CAS_NO_WORKER=false HARVEST_CAS_UNIT_ONLY=false
   local -A HS_SECS=() HS_GH=() HS_CPU=()
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   if ! mkdir "$HARVEST_STATION_LOCK" 2>/dev/null; then
