@@ -28,12 +28,22 @@ stage() { jq -r --arg id "$1" '.units[] | select(.id == $id) | .stage' "$UNITS";
 
 ROUTES="$fixture/routes"; CLOSES="$fixture/closes"; CREATES="$fixture/creates"; NATIVE_SUBISSUE_LOOKUPS="$fixture/native-subissue-lookups"
 OPEN_CHILD_LOOKUPS="$fixture/open-child-lookups"
+COMPLETED_RECUT_STATES="$fixture/completed-recuts"
 : > "$ROUTES"; : > "$CLOSES"; : > "$CREATES"; : > "$NATIVE_SUBISSUE_LOOKUPS"; : > "$OPEN_CHILD_LOOKUPS"
-scheduler_route_to_recut() { echo "$1" >> "$ROUTES"; }
+mkdir -p "$COMPLETED_RECUT_STATES"
+fixture_route_to_completed_recut() {
+  local issue="$1" child
+  child="$((issue + 10000))"
+  echo "$issue" >> "$ROUTES"
+  jq -cn --argjson child "$child" '{state:"released",recut_children:[$child]}' > "$COMPLETED_RECUT_STATES/$issue.json"
+}
+scheduler_route_to_recut() { fixture_route_to_completed_recut "$1"; }
 tick_pr_state() { echo OPEN; }
 tick_prs_changed() { :; }
 ISSUE_LABELS='{}'; ISSUE_STATES='{}'; export REPO=fixture/repo
-scheduler_issue_state() { jq -cn --argjson states "$ISSUE_STATES" --arg number "$1" '$states[$number] // {state:"ready-for-agent"}'; }
+scheduler_issue_state() {
+  if [[ -s "$COMPLETED_RECUT_STATES/$1.json" ]]; then cat "$COMPLETED_RECUT_STATES/$1.json"; else jq -cn --argjson states "$ISSUE_STATES" --arg number "$1" '$states[$number] // {state:"ready-for-agent"}'; fi
+}
 gh() {
   if [[ "$1 $2" == 'pr view' ]]; then
     printf '{"title":"orphan PR intent","body":"restore the reviewed implementation","headRefName":"agent/orphan-work"}\n'
@@ -193,7 +203,7 @@ dead_park_exit
 [[ "$(events issue-9120)" == repair-breaker,dead-park-exit,supervisor-budget-park ]] || fail "refused route retried inside 24h: $(events issue-9120)"
 
 # At most DEAD_PARK_EXIT_PER_TICK exits per tick.
-scheduler_route_to_recut() { echo "$1" >> "$ROUTES"; }
+scheduler_route_to_recut() { fixture_route_to_completed_recut "$1"; }
 for n in 9131 9132 9133; do
   jq -c --arg id "issue-$n" --argjson n "$n" '.units += [{id:$id,issue:$n,branch:("agent/"+$id),stage:"parked",parked_reason:"repair-breaker",history:[{stage:"repair-breaker",result:"x",at:"2026-11-01T00:00:00Z"}]}]' "$UNITS" | write_state "$UNITS"
 done
