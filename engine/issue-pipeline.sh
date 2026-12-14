@@ -1740,7 +1740,7 @@ pipeline_system_external_pr_to_product() {
 }
 
 pipeline_system_hand_external_pr_conclusion() {
-  local n="$1" report="$2" issue_json="$3" default_branch pr_number pr_json pr_state paths_json checks_state merge_sha head_sha merge_status=0
+  local n="$1" report="$2" issue_json="$3" default_branch pr_number pr_json pr_state paths_json budget_paths checks_state merge_sha head_sha merge_status=0 budget_output budget_status engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"
   local -a pr_refs=()
   mapfile -t pr_refs < <(
     {
@@ -1770,11 +1770,36 @@ pipeline_system_hand_external_pr_conclusion() {
     return 2
   fi
   paths_json="$(jq -c '[.files[].path]' <<< "$pr_json")" || return 2
+  budget_paths="$(jq -r '.[]' <<< "$paths_json")" || return 2
+  pr_state="$(jq -r '.state' <<< "$pr_json")"
+  head_sha="$(jq -r '.headRefOid' <<< "$pr_json")"
+  if [[ "${INFRA,,}" == "${engine_repo,,}" && "$pr_state" == OPEN ]] \
+    && land_prompt_byte_budget_paths_relevant "$budget_paths"; then
+    if budget_output="$(land_pr_prompt_byte_budget_check "$pr_number" "$head_sha" "$INFRA" 2>&1)"; then
+      [[ -z "$budget_output" ]] || printf '%s\n' "$budget_output"
+    else
+      budget_status=$?
+      [[ -z "$budget_output" ]] || printf '%s\n' "$budget_output" >&2
+      case "$budget_output" in
+        *" bytes, budget "*|*"has no unique byte budget"*)
+          echo "issue-pipeline: PR #$pr_number failed shared budget admission; dispatching hand repair (status=$budget_status)" >&2
+          return 3
+          ;;
+        *"could not"*|*"unavailable"*|*"changed after"*)
+          echo "issue-pipeline: PR #$pr_number budget admission could not be verified; leaving it open" >&2
+          return 2
+          ;;
+        *)
+          echo "issue-pipeline: PR #$pr_number failed shared budget admission; dispatching hand repair (status=$budget_status)" >&2
+          return 3
+          ;;
+      esac
+    fi
+  fi
   if ! pipeline_system_factory_infra_paths_valid "$paths_json"; then
     pipeline_system_external_pr_to_product "$n" "$issue_json" "$pr_number" || return 2
     return 0
   fi
-  head_sha="$(jq -r '.headRefOid' <<< "$pr_json")"
   checks_state="$(pipeline_system_external_pr_check_state "$pr_json")" || return 2
   case "$checks_state" in
     green) ;;
@@ -1782,7 +1807,6 @@ pipeline_system_hand_external_pr_conclusion() {
     red) echo "issue-pipeline: external factory PR #$pr_number for #$n has red checks; dispatching hand repair" >&2; return 3 ;;
     *) echo "issue-pipeline: external factory PR #$pr_number for #$n checks unreadable; leaving it open" >&2; return 2 ;;
   esac
-  pr_state="$(jq -r '.state' <<< "$pr_json")"
   if [[ "$pr_state" == OPEN ]]; then
     if ! jq -e '.mergeable == "MERGEABLE" and .mergeStateStatus == "CLEAN"' <<< "$pr_json" >/dev/null 2>&1; then
       echo "issue-pipeline: external factory PR #$pr_number for #$n is not cleanly mergeable; dispatching hand repair" >&2
