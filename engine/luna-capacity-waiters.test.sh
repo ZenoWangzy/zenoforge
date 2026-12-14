@@ -271,3 +271,34 @@ box_slots=1 box_calls=0 LUNA_WAIT_ROOM_CHECK_AT=""
 luna_waiter_has_room "$root/factory-only-slots" "$factory_only_wait" normal 0 luna || fail 'factory admission changed when no session waiter was queued'
 (( box_slots == 0 && box_calls == 1 )) || fail 'factory waiter did not consume the single free slot without a session waiter'
 printf 'PASS session waiter precedes factory waiter at the shared capacity gate; factory admission remains unchanged without a session waiter\n'
+
+reason_slots="$root/reason-slots"
+mkdir -p "$reason_slots"
+reason_wait="$reason_slots/wait-normal-$factory_pid"
+luna_wait_ticket_publish "$reason_wait"
+box_slots=0 box_calls=0 LUNA_WAIT_ROOM_CHECK_AT=""
+box_has_room() {
+  box_calls=$((box_calls + 1))
+  if (( box_slots > 0 )); then box_slots=$((box_slots - 1)); BOX_ROOM_WHY=""; return 0; fi
+  BOX_ROOM_WHY='runs 0/40 avail 8192MB reserve 512MB effective 7680MB full 0'
+  return 1
+}
+: > "$root/reason.log"
+if luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2> "$root/reason.log"; then
+  fail 'a queued waiter passed while the capacity fixture was full'
+fi
+if [[ "$(luna_room_why_class 'runs 6/6 avail 2929MB reserve 512MB effective 2417MB full 0' '')" != run-cap \
+  || "$(luna_room_why_class 'MemAvailable at admission 3000MB below admission floor' '')" != memory \
+  || "$(luna_room_why_class 'host CPU busy 90/85%' '')" != cpu \
+  || "$(luna_room_why_class 'host admission pace 0s elapsed, needs 90s' '')" != pace \
+  || "$(luna_room_why_class '' 'wait-normal-123')" != fifo ]]; then
+  fail 'capacity gate reasons did not map to run-cap, memory, cpu, pace and fifo'
+fi
+box_slots=1 LUNA_WAIT_ROOM_CHECK_AT=""
+luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2>> "$root/reason.log" \
+  || fail 'the queued waiter did not pass after capacity became available'
+grep -Fq 'capacity gate queued BOX_ROOM_WHY=memory' "$root/reason.log" \
+  || fail 'the queued log line omitted BOX_ROOM_WHY=memory'
+grep -Fq 'capacity gate wait ended BOX_ROOM_WHY=memory' "$root/reason.log" \
+  || fail 'the wait end log omitted BOX_ROOM_WHY=memory'
+printf 'PASS capacity gate writes the BOX_ROOM_WHY class when queued and when the wait ends\n'
