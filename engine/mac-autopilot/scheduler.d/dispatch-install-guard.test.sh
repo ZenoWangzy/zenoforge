@@ -244,25 +244,24 @@ printf '%s\n' '{"workers":[]}' > "$WORKERS"
 SCHED_LOCK="$fixture/worker-ledger.lock"
 SCHED_LOCK_HELD=false
 HARVEST_STATION_ACTIVE=true
-HARVEST_STATION_DEADLINE=$((SECONDS + 600))
 HS_LOCK_WAIT=0; HS_LOCK_HOLD=0; HS_HOLD_FROM=0
 LOCK_HOLD_US=0
+HARVEST_STATION_DEADLINE=$((SECONDS + 2))
 DISPATCH_LOCK_PROBE="$fixture/worker-launch-started"
+stuck_worker_stop() { :; }
 mkdir "$SCHED_LOCK"
 printf '%s\n' "$$" > "$SCHED_LOCK/pid"
-( dispatch_start implement fixture-model high fixture-pr locked-worker.log report.md prompt "" "$ROOT" "" "" codex ) > "$fixture/locked-dispatch.out" 2>&1 & locked_dispatch_pid=$!
+( dispatch_rc=0; dispatch_start implement fixture-model high fixture-pr locked-worker.log report.md prompt "" "$ROOT" "" "" codex || dispatch_rc=$?; printf '%s\n' "$HS_LOCK_WAIT" > "$fixture/worker-lock-wait"; exit "$dispatch_rc" ) > "$fixture/locked-dispatch.out" 2>&1 & locked_dispatch_pid=$!
 for _ in $(seq 100); do [[ -e "$DISPATCH_LOCK_PROBE" ]] && break; command sleep 0.01; done
 if [[ ! -e "$DISPATCH_LOCK_PROBE" ]]; then rm -rf "$SCHED_LOCK"; wait "$locked_dispatch_pid" || :; fail 'locked dispatch did not launch its worker'; fi
-command sleep 0.2
-if jqf -e '.workers[] | select(.log == "locked-worker.log")' "$WORKERS" >/dev/null; then
-  rm -rf "$SCHED_LOCK"
-  wait "$locked_dispatch_pid" || :
-  fail 'dispatch wrote its worker ledger row while the scheduler lock was held'
-fi
+dispatch_rc=0
+wait "$locked_dispatch_pid" || dispatch_rc=$?
 rm -rf "$SCHED_LOCK"
-wait "$locked_dispatch_pid" || fail "dispatch did not finish after the scheduler lock was released: $(cat "$fixture/locked-dispatch.out")"
-[[ "$(jqf -r '[.workers[] | select(.log == "locked-worker.log")] | length' "$WORKERS")" == 1 ]] \
-  || fail 'dispatch did not add its worker after acquiring the scheduler lock'
+! jqf -e '.workers[] | select(.log == "locked-worker.log")' "$WORKERS" >/dev/null \
+  || fail 'dispatch wrote its worker ledger row while the scheduler lock was held'
+[[ "$dispatch_rc" != 0 ]] || fail 'dispatch finished despite the held scheduler lock'
+[[ "$(cat "$fixture/worker-lock-wait")" =~ ^[0-9]+$ ]] && (( $(cat "$fixture/worker-lock-wait") > 0 )) \
+  || fail 'dispatch did not wait for the held scheduler lock before its worker write'
 HARVEST_STATION_ACTIVE=false
 SCHED_LOCK_HELD=true
 unset DISPATCH_LOCK_PROBE
