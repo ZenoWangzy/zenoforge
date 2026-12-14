@@ -1,0 +1,9 @@
+{
+  "engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh": [
+    "engine/mac-autopilot/supervisor-requeue-recovery.test.sh",
+    "engine/hold-rule-redo-from-main.test.sh"
+  ],
+  "engine/related-tests.d/supervisor-arbiter.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}

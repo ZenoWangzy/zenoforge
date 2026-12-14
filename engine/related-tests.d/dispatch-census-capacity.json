@@ -1,11 +1,14 @@
 {
   "engine/mac-autopilot/scheduler.d/size-recuts.sh": [
-    "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh"
+    "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh",
+    "engine/mac-autopilot/implement-no-push-recovery.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/units.sh": [
-    "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh"
+    "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh",
+    "engine/mac-autopilot/implement-no-push-recovery.test.sh"
   ],
   "engine/related-tests.d/dispatch-census-capacity.json": [
-    "engine/focused-test-paths.test.mjs"
+    "engine/focused-test-paths.test.mjs",
+    "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh"
   ]
 }
