@@ -774,9 +774,55 @@ supervisor_record_jev_comparison() { # worker-json terra-action → shadow compa
     '{event_id:$event_id,candidate:$candidate,currentDecision:$current,confidence:$confidence,force_shadow:$force_shadow}')"
   printf '%s\n' "$input" | node "${ZF_ENGINE_DIR:-$ROOT/engine}/ts-judge.mjs" record f12 >/dev/null 2>&1 || true
 }
+supervisor_arbiter_claim_worker() {
+  local pid="$1" id="$2" current rc=0 own_lock=false
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
+    if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi
+    own_lock=true
+  fi
+  current="$(jqf -c --argjson pid "$pid" --arg unit "$id" \
+    '[.workers[] | select(.pid==$pid and .unit==$unit and .type=="supervise")][0] // null' "$WORKERS")" || rc=1
+  if (( rc == 0 )); then
+    if [[ "$current" == null ]] || jqf -e '.harvested == true' <<<"$current" >/dev/null; then
+      rc=2
+    else
+      workers_update --argjson pid "$pid" --arg unit "$id" --arg finished "$STAMP" \
+        '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' || rc=1
+    fi
+  fi
+  if [[ "$own_lock" == true ]]; then
+    if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi
+  fi
+  return "$rc"
+}
+supervisor_arbiter_newer_ruling() {
+  local id="$1" started="$2"
+  [[ -n "$started" ]] || { printf 'null\n'; return 0; }
+  jqf -c --arg id "$id" --arg started "$started" '
+    [.units[] | select(.id==$id) | (.history // [])[]
+      | select((.stage // "") | startswith("supervisor-"))
+      | select((.at // "") > $started)
+      | select(((.result // "") | startswith("supervisor ruling"))
+          or ((.decision.evidence // "") | startswith("supervisor ruling via hold.sh --rule:")))]
+    | max_by(.at) // null
+  ' "$UNITS"
+}
+supervisor_arbiter_log_newer_ruling() {
+  local id="$1" decision="$2" ruling="$3" stage at detail
+  stage="$(jqf -r '.stage // "unknown"' <<<"$ruling")"
+  at="$(jqf -r '.at // "unknown"' <<<"$ruling")"
+  detail="$(jqf -r '(.result // .decision.evidence // "") | gsub("[\\r\\n\\t]"; " ") | .[0:240]' <<<"$ruling")"
+  say "supervisor arbitration unit=$id: skipped $decision; newer ruling=$stage at=$at: $detail"
+}
 harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or final cap-triage report
-  local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider started
+  local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider started claim_rc=0 newer_ruling
   unit="$(jqf -r .unit <<<"$w")"; pid="$(jqf -r .pid <<<"$w")"; report="$(jqf -r .report <<<"$w")"; log="$SUP/$(jqf -r .log <<<"$w")"; provider="$(jqf -r '.provider // empty' <<<"$w")"; started="$(jqf -r '.started // empty' <<<"$w")"
+  supervisor_arbiter_claim_worker "$pid" "$unit" || claim_rc=$?
+  case "$claim_rc" in
+    0) ;;
+    2) say "supervisor arbitration unit=$unit: worker already harvested or no longer tracked pid=$pid"; return 0 ;;
+    *) return 1 ;;
+  esac
   model_not_found_cache_observe_worker "$w" "$log" || true
   cap_triage="$(jqf -r '.cap_triage // false' <<<"$w")"
   stream="$(python3 "$USAGE_READER" "$([[ "$provider" == claude ]] && echo claude-stream || echo codex-stream)" "$log" 2>/dev/null || true)"
@@ -793,10 +839,17 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
       say "supervisor cap triage unit=$unit: worker produced no report"
       supervisor_arbiter_no_answer "$unit" "no report $report" true
     elif action="$(supervisor_cap_verdict_of "$SUP/$report")"; then
-      supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
-      say "supervisor cap triage unit=$unit verdict=$action"
-      set_unit "$unit" "del(.supervisor_cap_reask, .supervisor_cap_invalid_answers)"
-      if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then decided=true; fi # not applied: the next tick may ask again
+      newer_ruling="$(supervisor_arbiter_newer_ruling "$unit" "$started")" || return 1
+      if [[ "$newer_ruling" != null ]]; then
+        supervisor_arbiter_log_newer_ruling "$unit" "cap verdict=$action" "$newer_ruling"
+        supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
+        decided=true
+      else
+        supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
+        say "supervisor cap triage unit=$unit verdict=$action"
+        set_unit "$unit" "del(.supervisor_cap_reask, .supervisor_cap_invalid_answers)"
+        if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then decided=true; fi # not applied: the next tick may ask again
+      fi
     else
       supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
       supervisor_cap_triage_reask_or_park "$unit" "$SUP/$report"
@@ -809,11 +862,17 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
     supervisor_arbiter_no_answer "$unit" "no report $report" true
   else
     if action="$(supervisor_action_of "$SUP/$report")"; then
-      supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
-      say "supervisor arbitration unit=$unit action=$action"
       decided=true
       supervisor_record_jev_comparison "$w" "$action"
-      supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report"
+      newer_ruling="$(supervisor_arbiter_newer_ruling "$unit" "$started")" || return 1
+      if [[ "$newer_ruling" != null ]]; then
+        supervisor_arbiter_log_newer_ruling "$unit" "action=$action" "$newer_ruling"
+        supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
+      else
+        supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
+        say "supervisor arbitration unit=$unit action=$action"
+        supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report"
+      fi
     else
       supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
       set_unit "$unit" "$(hist supervisor-arbiter-invalid "$(head -c 200 "$SUP/$report" | tr '\n' ' ')")"
@@ -827,7 +886,4 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
     set_unit "$unit" 'del(.arbiter_no_answer, .arbiter_no_answer_since, .arbiter_retry_after)'
     [[ "$arbiter_retry" == true ]] || supervisor_arbiter_record_left "$unit"
   fi
-  if [[ "${action:-}" == requeue && "$cap_triage" != true ]]; then
-    workers_update --argjson pid "$pid" --arg unit "$unit" --arg finished "$STAMP" '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))'
-  else jqf --argjson pid "$pid" --arg unit "$unit" --arg finished "$STAMP" '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' "$WORKERS" | write_state "$WORKERS"; fi
 }
