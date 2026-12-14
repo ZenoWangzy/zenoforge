@@ -462,7 +462,7 @@ review_proof_result() {
   fi
   plan_file="$(mktemp)" || return 0
   printf '%s' "$plan" > "$plan_file"
-  out="$(node "$HERE/../verify-proof-check.mjs" --plan "$plan_file" --proof "$proof" --head "$sha")" || out=''
+  out="$(node "$HERE/../verify-proof-check.mjs" --plan "$plan_file" --proof "$proof" --head "$sha" --base origin/main --repo "$wd")" || out=''
   rm -f "$plan_file"
   jqf -ce --argjson plan "$plan" '. + {matched:($plan.matched_features // []),producer:$plan.producer}' <<<"$out" 2>/dev/null \
     || printf '{"status":"unavailable","matched":[],"features":{},"reasons":["proof checker failed"]}'

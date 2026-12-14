@@ -62,8 +62,9 @@ function shellSyntax(text) {
   return JSON.parse(out);
 }
 
-function shellCommentScan(syntax) {
+function shellCommentScan(syntax, text) {
   const comments = [], heredocLines = new Set();
+  const lines = text.split(/\r?\n/);
   (function walk(node) {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== 'object') return;
@@ -73,7 +74,9 @@ function shellCommentScan(syntax) {
       for (let line = start; line < end; line++) heredocLines.add(line);
     }
     if ('Hash' in node) {
-      comments.push({ line: node.Pos?.Line ?? 1, offset: node.Pos?.Offset ?? 0, text: node.Text ?? '' });
+      const line = node.Pos?.Line ?? 1;
+      const comment = node.Text ?? '';
+      comments.push({ line, offset: node.Pos?.Offset ?? 0, column: (lines[line - 1] ?? '').lastIndexOf(comment), text: comment });
       return;
     }
     Object.values(node).forEach(walk);
@@ -107,7 +110,9 @@ function tsComments(text) {
   let kind = scanner.scan();
   while (kind !== S.EndOfFileToken) {
     if (kind === S.SingleLineCommentTrivia || kind === S.MultiLineCommentTrivia) {
-      comments.push({ line: lineAt(starts, scanner.getTokenPos()), text: scanner.getTokenText() });
+      const position = scanner.getTokenPos();
+      const line = lineAt(starts, position);
+      comments.push({ line, column: position - starts[line - 1], text: scanner.getTokenText() });
     } else if (kind < S.FirstTriviaToken || kind > S.LastTriviaToken) {
       if (kind === S.TemplateHead) templateBraces.push(0);
       else if (kind === S.OpenBraceToken && templateBraces.length) templateBraces[templateBraces.length - 1]++;
@@ -134,7 +139,7 @@ function regexAllowed(prev, S) {
 const pythonComments = `import io, json, sys, tokenize
 comments = []
 for tok in tokenize.tokenize(io.BytesIO(sys.stdin.buffer.read()).readline):
-    if tok.type == tokenize.COMMENT: comments.append({'line': tok.start[0], 'text': tok.string})
+    if tok.type == tokenize.COMMENT: comments.append({'line': tok.start[0], 'column': tok.start[1], 'text': tok.string})
 print(json.dumps(comments))`;
 
 function pyComments(text) {
@@ -146,7 +151,7 @@ function pyComments(text) {
 export function sourceCommentScan(kind, text) {
   if (kind === 'sh') {
     const syntax = shellSyntax(text);
-    return shellCommentScan(syntax);
+    return shellCommentScan(syntax, text);
   }
   if (kind === 'ts') return { comments: tsComments(text), heredocLines: new Set() };
   if (kind === 'py') return { comments: pyComments(text), heredocLines: new Set() };
