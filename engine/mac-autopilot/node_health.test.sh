@@ -7,6 +7,51 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
+if [[ "${NODE_HEALTH_TEST_RELEASE_QUEUE_ONLY:-}" == 1 ]]; then
+  python3 - "$script_dir" "$repo_root" <<'CHECK'
+import datetime as dt, json, pathlib, sys, tempfile
+import os
+sys.path.insert(0, sys.argv[1])
+import node_health, release_batch, release_queue
+now = dt.datetime(2026, 10, 19, 12, tzinfo=dt.timezone.utc)
+with tempfile.TemporaryDirectory() as root:
+    runtime, home = pathlib.Path(root, "runtime"), pathlib.Path(root, "agent")
+    state = home / "state"
+    runtime.mkdir()
+    state.mkdir(parents=True)
+    bin_dir = pathlib.Path(root, "bin")
+    bin_dir.mkdir()
+    for command, status in (("journalctl", 0), ("systemctl", 1)):
+        path = bin_dir / command
+        path.write_text(f"#!/bin/sh\nexit {status}\n")
+        path.chmod(0o755)
+    os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ["PATH"]
+    (runtime / "alerts").mkdir()
+    (runtime / "alerts" / "events.md").write_text("")
+    (runtime / "awaiting-release-census.json").write_text(json.dumps({
+        "schema": 1, "created_at": now.timestamp(), "complete": True,
+        "issues": [{"number": 9001, "state": "OPEN"}],
+    }))
+    (state / "9001.json").write_text(json.dumps({
+        "state": "awaiting-release", "deploy_state": "pending",
+        "state_changed_at": "2026-10-16T12:00:00Z",
+        "run": {"evidence": {"merged_pr": {"merge_sha": "f" * 40}}},
+    }))
+    (state / "live-sha.json").write_text(json.dumps({
+        "sha": "a" * 40, "at": "2026-10-19T12:00:00Z", "source": "test",
+    }))
+    queue = release_queue.summarize(release_queue.read_states(str(home)), {9001}, str(home), sys.argv[2], now)
+    assert queue["waiting"] == 1 and queue["oldest_wait_hours"] == 72, queue
+    assert release_queue.report_line(queue) == (
+        "release queue: waiting=1 oldest=72h merged-not-deployed=1/72h deployed-not-closed=0/none")
+    (runtime / "release-train.json").write_text('{"status":"released"}')
+    metrics = {}
+    release_batch.collect_train_metrics(metrics, str(runtime), now, node_health.ts)
+    assert metrics["release.hours_waiting"] == 0, metrics
+print("node_health release queue with zero batch wait: PASS")
+CHECK
+  exit 0
+fi
 python3 - "$script_dir" <<'TRAFFIC' || fail 'daily network traffic scoring or alert failed'
 import datetime as dt, json, os, sys, tempfile
 from pathlib import Path
@@ -208,6 +253,16 @@ JSON
 pause_since="2026-10-19T11:50:00Z"
 mkdir -p "$AGENT_HOME"
 printf '%s\n' '{"daily_token_budget":10000000}' > "$a/config.json"
+printf '%s\n' '{"status":"released"}' > "$a/release-train.json"
+jq -n --argjson created_at "$(date -u -d '2026-10-19T12:00:00Z' +%s)" \
+  '{schema:1,created_at:$created_at,complete:true,issues:[{number:9001,state:"OPEN"}]}' \
+  > "$a/awaiting-release-census.json"
+mkdir -p "$AGENT_HOME/state"
+jq -n --arg sha "$(git -C "$repo_root" rev-parse HEAD)" \
+  '{state:"awaiting-release",deploy_state:"pending",state_changed_at:"2026-10-16T12:00:00Z",run:{evidence:{merged_pr:{merge_sha:("f" * 40)}}}}' \
+  > "$AGENT_HOME/state/9001.json"
+jq -n --arg sha "$(git -C "$repo_root" rev-parse HEAD)" \
+  '{sha:$sha,at:"2026-10-19T12:00:00Z",source:"test"}' > "$AGENT_HOME/state/live-sha.json"
 # owner + future expires_at: this PAUSE is a held line WITH hold metadata, so it must not count as a violation
 jq -n --arg timestamp "$pause_since" --arg expires "2026-10-26T00:00:00Z" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp,owner:"founder",expires_at:$expires}' > "$AGENT_HOME/PAUSE"
@@ -225,6 +280,10 @@ jq -e --arg sampled_at '2026-10-19T12:00:00Z' --arg source_commit "$source_commi
 jq -e '.metrics[] | select(.id == "tokens.worker_per_day")
   | .value == 602000 and .healthy == 10000000 and .unhealthy == 10000001 and .source != ""' \
   "$a/node-health.json" >/dev/null || fail 'daily worker token metric did not report the fixture total and configured budget'
+jq -e 'any(.metrics[]; .id == "release.hours_waiting" and .value == 0)
+  and .release_queue.waiting == 1 and .release_queue.oldest_wait_hours == 72' \
+  "$a/node-health.json" >/dev/null || fail 'release queue length and oldest age must remain visible when batch wait is zero'
+grep -Fq 'release queue: waiting=1 oldest=72h' <<<"$out" || fail 'node-health text omitted the release queue while batch wait was zero'
 python3 - "$script_dir" <<'CHECK'
 import sys
 sys.path.insert(0, sys.argv[1]); import node_health as n
