@@ -1,4 +1,5 @@
 source "${BASH_SOURCE[0]%/*}/self-check-judges.sh"
+if ! declare -F harvest_station_active >/dev/null; then source "${BASH_SOURCE[0]%/*}/harvest-station.sh"; fi
 self_check_main_fresh() { # clone head [main-sha] → whether the head contains the fetched main
   local main="${3:-}"
   [[ -n "$main" ]] || main="$(git -C "$1" rev-parse --verify refs/remotes/origin/main^{commit} 2>/dev/null)" || return 1

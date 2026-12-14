@@ -75,6 +75,7 @@ harvest_station_cas_begin() {
   HARVEST_CAS_UNIT_ONLY=false
 }
 harvest_station_cas_unit_only() {
+  harvest_station_active || return 0
   [[ "$HARVEST_CAS_ACTIVE" == true ]] || return 0
   HARVEST_CAS_NO_WORKER=false
   HARVEST_CAS_UNIT_ONLY=true
@@ -93,23 +94,6 @@ harvest_station_cas_update() {
   if harvest_station_active; then
     if [[ "$HARVEST_CAS_ACTIVE" == true && "$HARVEST_CAS_STALE" == true ]]; then return 2; fi
   fi
-  return "$rc"
-}
-workers_update() {
-  local own_lock=false rc=0 tmp=""
-  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
-    if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi
-    own_lock=true
-  fi
-  if [[ "${HARVEST_CAS_ACTIVE:-false}" == true ]]; then harvest_unit_cas_check "$HARVEST_CAS_UNIT" || rc=1; fi
-  if (( rc == 0 )); then
-    tmp="$(mktemp "$WORKERS.update.XXXXXX")" || rc=1
-    if (( rc == 0 )); then jqf "$@" "$WORKERS" > "$tmp" || rc=$?; fi
-    if (( rc == 0 )) && ! cmp -s "$tmp" "$WORKERS"; then write_state "$WORKERS" < "$tmp" || rc=$?; fi
-    if (( rc == 0 )); then harvest_worker_cas_advance || rc=$?; fi
-  fi
-  [[ -z "$tmp" ]] || rm -f -- "$tmp"
-  if [[ "$own_lock" == true ]]; then if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi; fi
   return "$rc"
 }
 coord_reconcile_scheduler_worker_locked() {
