@@ -1483,16 +1483,15 @@ jq -cn '{units:[range(1;4) as $i | {id:("pr-92\($i)"),issue:(9200+$i),pr:(9200+$
 [[ "$(supervisor_arbiter_candidates | jq -r .id | tr '\n' ' ')" == "pr-922 pr-923 pr-921 " ]] || fail "equal-age candidates must go by held dependents, higher first: $(supervisor_arbiter_candidates | jq -r .id | tr '\n' ' ')"
 
 # ---- 决策类 park（"a supervisor decision"，非 cap park）：repair-breaker 与无 PR 的 stop-loss 进仲裁 ----
-# A repair-breaker whose no-push rounds died in the backend is requeued by the existing path, with no model run.
 units "$(jq -cn --arg sha "$SHA1" '{units:[{id:"pr-7101",lane:"pr",pr:7101,branch:"agent/issue-7101",stage:"parked",parked_reason:"repair-breaker",unpark_condition:"a supervisor decision",
   reviewed_sha:$sha,reviewed_pr_head:$sha,note:"breaker",history:[{stage:"review-request-changes",result:"F1",at:"2026-11-09T08:00:00Z"},
   {stage:"repair-no-push",result:("head "+$sha+" unchanged after repair"),backend_failure:"worker: both backends failed: luna: fatal stderr pattern: authentication or quota error",at:"2026-11-09T08:10:00Z"},
   {stage:"repair-no-push",result:("head "+$sha+" unchanged after repair"),backend_failure:"worker: both backends failed: luna: fatal stderr pattern: authentication or quota error",at:"2026-11-09T08:20:00Z"},
   {stage:"repair-breaker",result:("head "+$sha+": 2 consecutive repair runs ended on it without a push"),at:"2026-11-09T08:20:00Z"}]}]}')"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 dispatch_supervisor_arbiters
-jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-7101") | not' "$WORKERS" >/dev/null || fail "a backend-failed repair-breaker must not get a model run: $(jq -c '.workers' "$WORKERS")"
-[[ "$(field pr-7101 '[.history[].stage] | contains(["supervisor-requeue"])')" == true ]] || fail "a backend-failed repair-breaker must be requeued: $(jq -c '.units[0].history[-3:]' "$UNITS")"
-[[ "$(field pr-7101 .parked_reason)" == null && "$(field pr-7101 .stage)" != parked ]] || fail "the requeued unit must leave the park: $(jq -c '.units[0] | {stage,parked_reason}' "$UNITS")"
+jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-7101")' "$WORKERS" >/dev/null || fail "a backend-failed repair-breaker must get arbitration: $(jq -c '.workers' "$WORKERS")"
+[[ "$(field pr-7101 '[.history[].stage] | contains(["supervisor-requeue"])')" == false ]] || fail "a backend-failed repair-breaker must not bypass the evidence gate: $(jq -c '.units[0].history[-3:]' "$UNITS")"
+[[ "$(field pr-7101 .parked_reason)" == null && "$(field pr-7101 .stage)" == supervisor-review ]] || fail "the arbitrated unit must return to supervisor-review: $(jq -c '.units[0] | {stage,parked_reason}' "$UNITS")"
 
 # A repair-breaker without a backend failure takes the normal verdict: selected, dispatched to a supervise worker, back at supervisor-review.
 units "$(jq -cn --arg sha "$SHA2" '{units:[{id:"pr-7102",lane:"pr",pr:7102,branch:"agent/issue-7102",stage:"parked",parked_reason:"repair-breaker",unpark_condition:"a supervisor decision",

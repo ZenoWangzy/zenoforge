@@ -31,6 +31,11 @@ premise they shared, one other known problem it could be, the sign that tells
 them apart; test that first. A `needs-info` QUESTION is one business question,
 the same test `triage` applies before it asks a reporter.
 
+After a `repair-breaker` event, a same-head requeue needs new evidence. Start
+same-head GUIDANCE with `New fix:` and name a concrete change, or start it with
+`Waive repair breaker:` and give the reason. A generic continuation stays
+parked. A changed head can requeue normally.
+
 ## Decision rules (in order; the first match stops)
 
 **Rule 0 (no-approve line)**: real red or rollback evidence anywhere in the
