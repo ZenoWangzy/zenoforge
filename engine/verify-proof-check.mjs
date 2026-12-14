@@ -272,7 +272,7 @@ function readGitObjects(shas, cwd) {
   return offset === out.stdout.length ? objects : null;
 }
 
-function isCommentOnlyDiff(base, head, repo) {
+function isCommentOnlyDiff({ base, head, repo }) {
   const range = `${base}...${head}`;
   const raw = gitOutput(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--raw', '--no-abbrev', '-z', range], repo);
   const patch = gitOutput(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--unified=0', range], repo);
@@ -307,10 +307,10 @@ function isCommentOnlyDiff(base, head, repo) {
   return changedLineCount > 0;
 }
 
-function proofResultForDiff(proofResult, plan, base, head, repo) {
+function proofResultForDiff(proofResult, plan, diffContext) {
   if (proofResult.status === 'ok' || proofResult.status === 'not-required') return proofResult;
   if (!Array.isArray(plan?.matched_features) || plan.matched_features.length === 0) return proofResult;
-  if (!isCommentOnlyDiff(base, head, repo)) return proofResult;
+  if (!isCommentOnlyDiff(diffContext)) return proofResult;
   return result('not-required', {}, ['diff changes only comments or blank lines']);
 }
 
@@ -343,6 +343,7 @@ function resolvePerformanceBudgetPath() {
 
 export function runCli(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
+  const diffContext = { base: args.base, head: args.head, repo: args.repo };
   let plan;
   try {
     plan = JSON.parse(readFileSync(args.plan, 'utf8'));
@@ -358,16 +359,16 @@ export function runCli(argv = process.argv.slice(2)) {
     const output = functional.status === 'ok'
       ? result('invalid', functional.features, ['performance budget file could not be resolved: ' + error.message])
       : functional;
-    process.stdout.write(JSON.stringify(proofResultForDiff(output, plan, args.base, args.head, args.repo)) + '\n');
+    process.stdout.write(JSON.stringify(proofResultForDiff(output, plan, diffContext)) + '\n');
     return;
   }
   if (!budgetPath) {
     console.error('verify-proof-check: no performance budget file; performance checks skipped');
-    process.stdout.write(JSON.stringify(proofResultForDiff(functional, plan, args.base, args.head, args.repo)) + '\n');
+    process.stdout.write(JSON.stringify(proofResultForDiff(functional, plan, diffContext)) + '\n');
     return;
   }
   if (functional.status !== 'ok') {
-    process.stdout.write(JSON.stringify(proofResultForDiff(functional, plan, args.base, args.head, args.repo)) + '\n');
+    process.stdout.write(JSON.stringify(proofResultForDiff(functional, plan, diffContext)) + '\n');
     return;
   }
   let budgetText;
@@ -375,11 +376,11 @@ export function runCli(argv = process.argv.slice(2)) {
     budgetText = readFileSync(budgetPath, 'utf8');
   } catch (error) {
     const output = result('invalid', functional.features, ['performance budget file could not be read: ' + error.message]);
-    process.stdout.write(JSON.stringify(proofResultForDiff(output, plan, args.base, args.head, args.repo)) + '\n');
+    process.stdout.write(JSON.stringify(proofResultForDiff(output, plan, diffContext)) + '\n');
     return;
   }
   const proof = checkProof(plan, proofText, args.head, budgetText);
-  process.stdout.write(JSON.stringify(proofResultForDiff(proof, plan, args.base, args.head, args.repo)) + '\n');
+  process.stdout.write(JSON.stringify(proofResultForDiff(proof, plan, diffContext)) + '\n');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(SCRIPT_PATH)) {
