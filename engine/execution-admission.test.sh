@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 trap 'rm -rf -- "$test_env_root"' EXIT
-python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/execution-admission.test.py"
+python3 -u "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/execution-admission.test.py" -v
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 poll_harness="$test_env_root/poll-harness"
