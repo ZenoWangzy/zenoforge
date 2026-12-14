@@ -616,7 +616,7 @@ EOT
   }
   run_post_read_case outside
   run_post_read_case inside
-  state_read() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"manual","release_condition":"manual hold"}}'; }
+  state_read() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"guarded-recut-repeat","release_condition":"guarded recut repeat"}}'; }
   state_requeue() { return 1; }
   assert_rule_refusal pre-ruling-release 1 hold_cli_main --rule issue-6570 --recut --comment 9
   grep -Fq 'pre-ruling hold release failed' "$test_env_root/pre-ruling-release.err" || { echo 'FAIL: pre-ruling state release refusal was silent or unexplained' >&2; exit 1; }
