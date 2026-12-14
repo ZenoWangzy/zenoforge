@@ -114,8 +114,108 @@ if (( brief_read_only )); then
 fi
 d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
-rm -f "$d/stopped-by"
-printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
+rm -f "$d/stopped-by" "$d/started"
+model=${CODEX_MODEL:-gpt-6-luna}
+round_model=$model
+model_fallbacks=''
+declare -A unsupported_models=()
+model_started=0
+roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
+[[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || roi_home="$ZF_FACTORY_STATE_ROOT"
+[[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
+roi_attempts=0
+roi_run=''
+worker_owner_pid=$BASHPID
+worker_mark_started() {
+  local backend=$1
+  (( model_started )) && return 0
+  [[ -e $d/started ]] || return 0
+  model_started=1
+  printf '[%s] factory=%s worker=%s started backend=%s\n' \
+    "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" "$backend" >> "$d/placement.log"
+}
+trap 'round_rc=$?
+  if [[ $BASHPID == "$worker_owner_pid" ]]; then
+    [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
+    printf "%s\n" "$round_rc" > "$d/rc"
+    if (( model_started )); then
+      if (( round_rc != 143 )); then
+        printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
+      fi
+    else
+      printf "[%s] factory=%s worker=%s ended before started rc=%s\n" \
+        "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" "$round_rc" >> "$d/placement.log"
+    fi
+    if [[ -n $roi_run ]]; then
+      python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf '%s\n' "worker: ROI collection failed; see roi-error.log" >&2
+    fi
+  fi
+  exit "$round_rc"
+' EXIT
+worker_previous_round_reason() {
+  local file job_id verdict command rc_file rc
+  [[ "${ZF_LAUNCH_ORIGIN:-}" != session ]] || { printf 'session-relaunch brief=%s\n' "$(basename -- "$prompt")"; return; }
+  for file in "$d"/ci-*-failures "$d"/ci-*-failures/* "$prompt"; do
+    [[ -f $file ]] || continue
+    case "${file##*/}" in
+      ci-*-failures) ;;
+      *) grep -Eiq '(CI|check(s)?)[^[:cntrl:]]{0,80}(red|fail)' "$file" || continue ;;
+    esac
+    job_id=$(jq -r '.. | objects | (.job_id? // .jobId? // empty) | tostring | select(test("^[0-9]+$"))' "$file" 2>/dev/null | head -n 1 || true)
+    if [[ -z $job_id ]]; then
+      job_id=$(grep -Eio 'job[_ -]?id["[:space:]]*[:=]["[:space:]]*[0-9]+' "$file" 2>/dev/null | grep -Eo '[0-9]+' | head -n 1 || true)
+    fi
+    [[ $job_id =~ ^[1-9][0-9]*$ ]] || continue
+    printf 'ci-red job_id=%s\n' "$job_id"
+    return
+  done
+  if [[ -r $d/last.md ]]; then
+    verdict=$(jq -er 'if type == "object" then (.verdict // .review.verdict // empty) else empty end | strings' "$d/last.md" 2>/dev/null | head -n 1 || true)
+    if [[ -z $verdict ]]; then
+      verdict=$(sed -nE 's/^[[:space:]]*(review[[:space:]]+)?verdict:[[:space:]]*([A-Za-z0-9._-]+).*/\2/ip' "$d/last.md" | head -n 1)
+    fi
+    if [[ $verdict =~ ^[A-Za-z0-9._-]+$ ]]; then
+      printf 'review verdict=%s\n' "$verdict"
+      return
+    fi
+  fi
+  if [[ -r $d/events.jsonl ]]; then
+    command=$(jq -sr '[.[] | select(.item.type == "command_execution") | select((.item.aggregated_output // "") | test("command.{0,30}(refused|denied|not permitted)|policy-denied"; "i")) | .item.command] | last // empty' "$d/events.jsonl" 2>/dev/null | head -n 1 || true)
+    if [[ -n $command ]]; then
+      printf -v command '%q' "$command"
+      printf 'command-refused command=%s\n' "$command"
+      return
+    fi
+  fi
+  if grep -Eiq 'command.{0,80}(refused|denied|not permitted|not allowed|blocked)|policy[- ]denied|rejected.{0,40}command' \
+    "$d/stderr.log" "$d/backend-run.stderr.log" "$d/failover" 2>/dev/null; then
+    printf 'command-refused\n'
+    return
+  fi
+  if grep -Eiq 'timed? out|timeout|deadline exceeded|no progress for [0-9]+s|model retry stalled for [0-9]+s|queued at the capacity gate for [0-9]+s' \
+    "$d/stderr.log" "$d/backend-run.stderr.log" "$d/failover" 2>/dev/null; then
+    for rc_file in "$d/rc" "$d/rc.prev"; do
+      [[ -r $rc_file ]] || continue
+      if IFS= read -r rc < "$rc_file" 2>/dev/null && [[ $rc =~ ^[0-9]+$ ]]; then
+        printf 'timeout rc=%s\n' "$rc"
+        return
+      fi
+    done
+    printf 'timeout\n'
+    return
+  fi
+  for rc_file in "$d/rc" "$d/rc.prev"; do
+    [[ -r $rc_file ]] || continue
+    if IFS= read -r rc < "$rc_file" 2>/dev/null && [[ $rc =~ ^[0-9]+$ ]]; then
+      printf 'worker-rc rc=%s\n' "$rc"
+      return
+    fi
+  done
+  printf 'unknown\n'
+}
+previous_round_reason=$(worker_previous_round_reason)
+printf '[%s] factory=%s worker=%s prepared; previous_reason=%s\n' \
+  "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" "$previous_round_reason" >> "$d/placement.log"
 worker_model_policy_config() {
   source "$B/../config.sh" >/dev/null 2>&1 || return 1
   printf '%s\n%s\n%s\n' "$ZF_ENGINE_DIR" "$ZF_CONFIG_ROOT" "$(zf_config_file model-policy.default.json 2>/dev/null || true)"
@@ -136,17 +236,6 @@ fallback_model_allowed() {
     MODEL_POLICY_DEFAULT="$MODEL_POLICY_DEFAULT" MODEL_POLICY_FILE="$MODEL_POLICY_FILE" \
     model_policy_model_allowed_for_role "$1" work
 }
-model=${CODEX_MODEL:-gpt-6-luna}
-round_model=$model
-model_fallbacks=''
-declare -A unsupported_models=()
-model_started=0
-roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
-[[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || roi_home="$ZF_FACTORY_STATE_ROOT"
-[[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
-roi_attempts=0
-roi_run=''
-worker_owner_pid=$BASHPID
 if (( brief_read_only )); then
   printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
 elif (( brief_roi_skip )); then
@@ -155,18 +244,7 @@ else
   roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
   [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
 fi
-trap 'round_rc=$?
-  if [[ $BASHPID == "$worker_owner_pid" ]]; then
-    [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
-    if (( model_started && round_rc != 143 )); then
-      printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
-    fi
-    if [[ -n $roi_run ]]; then
-      python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
-    fi
-  fi
-  exit "$round_rc"
-' EXIT
+
 model_not_found_cache="$S/luna/${factory_cache_prefix}model-not-found.cache"
 model_not_found_cached() {
   local candidate=$1 now
@@ -521,7 +599,7 @@ run_backend() {
   [[ -s $d/stderr.log ]] && mv "$d/stderr.log" "$d/stderr.$attempt_prev.$attempt_stamp.log"
   [[ -s $d/backend-run.stderr.log ]] && mv "$d/backend-run.stderr.log" "$d/backend-run.stderr.$attempt_prev.$attempt_stamp.log"
   echo "$backend" > "$d/attempt-backend"
-  rm -f "$d/rc" "$d/codex.pid" "$d/backend-run.pid" "$d/last.md" "$d/gate-wait" "$d/test-gate-heartbeat" "$d/fatal-evidence" \
+  rm -f "$d/rc" "$d/codex.pid" "$d/started" "$d/backend-run.pid" "$d/last.md" "$d/gate-wait" "$d/test-gate-heartbeat" "$d/fatal-evidence" \
     "$d/stderr.log" "$d/backend-run.stdout.log" "$d/backend-run.stderr.log"
   previous_worktree=$(worktree_state)
   previous_events=$(file_state "$d/events.jsonl")
@@ -541,10 +619,10 @@ run_backend() {
       cat "$prompt"
       [[ -n $schema ]] && printf '\n\nYour final message must be exactly one JSON object that matches this JSON Schema, with no prose and no code fence:\n%s\n' "$(cat "$schema")"
     } > "$zc_prompt"
-    backend_cmd=(env "${backend_access[@]}" ZC_OUT_ROOT="$S/luna" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
+    backend_cmd=(env "${backend_access[@]}" ZC_OUT_ROOT="$S/luna" ZF_WORKER_STARTED_FILE="$d/started" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
   else
     round_model=$model
-    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
+    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_STARTED_FILE="$d/started" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
   fi
   [[ ! -e "$d/stopped-by" ]] || exit 143
   setsid --wait bash -c 'pid_file=$1; shift; printf "%s\n" "$$" > "$pid_file"; exec "$@"' \
@@ -552,9 +630,10 @@ run_backend() {
     >"$d/backend-run.stdout.log" 2>"$d/backend-run.stderr.log" &
   pid=$!
   backend_pid=$pid
-  trap '[[ -z ${sleep_pid:-} ]] || kill "$sleep_pid" 2>/dev/null || true; stop_backend_group "$backend_pid"; exit 143' TERM INT HUP
+  trap 'worker_mark_started "$backend"; [[ -z ${sleep_pid:-} ]] || kill "$sleep_pid" 2>/dev/null || true; stop_backend_group "$backend_pid"; exit 143' TERM INT HUP
 
   while kill -0 "$pid" 2>/dev/null; do
+    worker_mark_started "$backend"
     # Builtin read, not $(cat): a TERM to the worker's group kills the substitution and would blank backend_pid, so the TERM trap would signal no group and orphan the backend.
     [[ ! -s $d/backend-run.pid ]] || { read -r group_pid < "$d/backend-run.pid" && [[ $group_pid =~ ^[0-9]+$ ]] && backend_pid=$group_pid; } || true
     if [[ $backend == luna && -s $d/rc ]] && IFS= read -r backend_rc < "$d/rc" && [[ $backend_rc =~ ^[0-9]+$ ]]; then
@@ -635,7 +714,7 @@ run_backend() {
   fi
   trap - TERM INT HUP
   rm -f "$d/backend-run.pid"
-  [[ ! -s $d/codex.pid ]] || model_started=1
+  worker_mark_started "$backend"
   if (( run_stop_failed )); then
     run_rc=1; run_reason=''; printf '%s\n' 'worker: backend session did not stop; refusing to relaunch' >&2
   elif [[ -n $monitor_reason ]]; then run_reason=$monitor_reason
