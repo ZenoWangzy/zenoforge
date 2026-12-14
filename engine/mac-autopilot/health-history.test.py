@@ -13,6 +13,7 @@ import health_history
 import harvest_health
 import ledger_history
 import node_health
+import release_queue
 import release_deps_health
 import scheduler_cpu_health
 import station_health
@@ -93,6 +94,76 @@ class HealthHistoryTest(unittest.TestCase):
                 events = station_health.outs([], str(runtime), str(home), NOW, [], detail)
             self.assertEqual(events['release'], [(NOW - timedelta(minutes=1), 1)])
             self.assertEqual(detail[0]['source'], 'release-retained')
+
+    def test_release_queues_use_open_census_and_production_ancestry(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
+            runtime.mkdir()
+            (home / 'state').mkdir(parents=True)
+            deployed_sha = subprocess.run(
+                ['git', '-C', str(HERE.parents[1]), 'rev-parse', 'HEAD'],
+                text=True, capture_output=True, check=True).stdout.strip()
+
+            def write_state(number, changed_at, merge_sha):
+                state = {'state': 'awaiting-release', 'deploy_state': 'pending',
+                         'state_changed_at': stamp(changed_at),
+                         'run': {'evidence': {'merged_pr': {'merge_sha': merge_sha}}}}
+                (home / 'state' / f'{number}.json').write_text(json.dumps(state))
+
+            write_state(201, NOW - timedelta(days=3), 'f' * 40)
+            write_state(202, NOW - timedelta(days=2), 'e' * 40)
+            write_state(203, NOW - timedelta(days=1), deployed_sha)
+            (runtime / 'awaiting-release-census.json').write_text(json.dumps({
+                'schema': 1, 'created_at': NOW.timestamp(), 'complete': True,
+                'issues': [{'number': 202, 'state': 'OPEN'}, {'number': 203, 'state': 'OPEN'}],
+            }))
+            (home / 'state' / 'live-sha.json').write_text(json.dumps({
+                'sha': deployed_sha, 'at': stamp(NOW), 'source': 'test',
+            }))
+
+            class Clock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+            argv = ['station_health.py', '--runtime', str(runtime), '--agent-home', str(home)]
+            with patch.object(station_health, 'datetime', Clock), patch.object(sys, 'argv', argv), \
+                    patch.object(station_health, 'production_deployments', return_value=[]):
+                station_health.main()
+
+            sample = json.loads((runtime / 'station-health.json').read_text())
+            self.assertEqual(sample['stations']['release']['waiting'], 2)
+            queues = sample['release_queue']
+            self.assertEqual(queues['waiting'], 2)
+            self.assertEqual(queues['merged_not_deployed'], {'count': 1, 'oldest_wait_hours': 48.0})
+            self.assertEqual(queues['deployed_not_closed'], {'count': 1, 'oldest_wait_hours': 24.0})
+
+    def test_node_release_report_keeps_queue_visible_when_batch_wait_is_zero(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
+            runtime.mkdir()
+            (home / 'state').mkdir(parents=True)
+            deployed_sha = subprocess.run(
+                ['git', '-C', str(HERE.parents[1]), 'rev-parse', 'HEAD'],
+                text=True, capture_output=True, check=True).stdout.strip()
+            (runtime / 'awaiting-release-census.json').write_text(json.dumps({
+                'schema': 1, 'created_at': NOW.timestamp(), 'complete': True,
+                'issues': [{'number': 204, 'state': 'OPEN'}],
+            }))
+            (home / 'state' / 'live-sha.json').write_text(json.dumps({
+                'sha': deployed_sha, 'at': stamp(NOW), 'source': 'test',
+            }))
+            (home / 'state' / '204.json').write_text(json.dumps({
+                'state': 'awaiting-release', 'deploy_state': 'pending',
+                'state_changed_at': stamp(NOW - timedelta(days=3)),
+                'run': {'evidence': {'merged_pr': {'merge_sha': 'f' * 40}}},
+            }))
+
+            summary = release_queue.read_summary(str(runtime), str(home), NOW)
+            report = release_queue.report_line(summary)
+            self.assertEqual(summary['waiting'], 1)
+            self.assertEqual(summary['oldest_wait_hours'], 72.0)
+            self.assertEqual(report, 'release queue: waiting=1 oldest=72h merged-not-deployed=1/72h deployed-not-closed=0/none')
 
     def test_archived_scheduler_lines_include_retained_logs_and_exclude_future(self):
         with tempfile.TemporaryDirectory() as root:
