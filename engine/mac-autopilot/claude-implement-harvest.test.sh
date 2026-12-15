@@ -119,7 +119,7 @@ seed_report_only_requeue() { # unit report started → implement worker with a s
   TICK_PRS="$(jq -cn --argjson pr "$report_only_pr" --arg head "$report_only_head" '[{number:$pr,headRefOid:$head,headRefName:"agent/report-only",isDraft:false}]')"
 }
 seed_report_only_requeue "$report_only_unit" "$report_only_report" "$report_only_started" \
-  $'## how\nRewrote only the report for the unchanged head.\n\n## why\nThe report needed the required sections for #742.\n\n## decision-log\nTried: checked the report headings.\nFailure: the prior report was incomplete.\nChoice: keep the code and rewrite the report only.\nVerification: all report gates pass for the existing head.'
+  $'## how\nRewrote only the report for the unchanged head.\n\n## why\nThe report needed the required sections for #742.\n\n## decision-log\nTried: checked the report headings.\nFailure: the prior report was incomplete.\nChoice: keep the code and rewrite the report only.\nVerification: all report gates pass for the existing head.\nNext lever: none'
 harvest_workers || :
 jq -e '.units[0] | .stage == "review-pending" and .implementation_report == "report-only-pass.md"' "$UNITS" >/dev/null \
   || fail "valid report-only requeue did not return its unchanged PR to review: $(jq -c '.units[0]' "$UNITS")"
@@ -137,7 +137,7 @@ report_only_repair_absent_tick_pr() {
   local started=2026-11-11T14:01:00Z report=report-only-repair.md
   printf '%s\n' '## how' 'Rewrote the report for #742.' '' '## why' 'The report needed the required sections for #742.' '' \
     '## decision-log' 'Tried: checked the report headings.' 'Failure: the prior report was incomplete.' \
-    'Choice: keep the code and rewrite the report only.' 'Verification: report gates pass for the existing head.' > "$sup/$report"
+    'Choice: keep the code and rewrite the report only.' 'Verification: report gates pass for the existing head.' 'Next lever: none' > "$sup/$report"
   jq -cn --arg unit issue-report-only-repair --argjson pr "$report_only_pr" --arg head "$report_only_head" --arg started "$started" --arg report "$report" \
     '{units:[{id:$unit,pr:$pr,branch:"agent/report-only",lane:"pr",stage:"repair",implementation_report:$report,ci_rerun_sha:$head,
       history:[{stage:"repair-no-push",result:("head "+$head+" unchanged after repair")},
