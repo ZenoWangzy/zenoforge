@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$here/../lib.d/transport.sh"
 unset GH_TOKEN
 
 state="${ZF_HOTFIX_STATE:-$HOME/.zenoforge/state/hotfix-live}"
