@@ -82,7 +82,7 @@ dead_park_exit_candidates() { # PR census → id<TAB>exit-class
                 and all($h[]; .stage != "dead-park-exit" or (((.at // "") | sub("\\.[0-9]+Z$"; "Z") | (fromdateiso8601? // 0)) < $since))
                 and (
                   (.parked_reason == "repair-breaker" and $l.stage == "repair-breaker")
-                  or ((.parked_reason | IN("supervisor-budget", "ticket-stop-loss")) and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")))
+                  or (.parked_reason == "supervisor-budget" and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")))
                   or (.parked_reason == "supervisor-budget" and any($h[]; .stage == "supervisor-cap-default"))
                 )
               )
@@ -95,7 +95,7 @@ dead_park_exit_candidates() { # PR census → id<TAB>exit-class
     | (if .stage == "supervisor-review" then "reopened-cap-review"
        elif .parked_reason == "token-hard-park" then "token-hard-park"
        elif .parked_reason == "repair-breaker" and $l.stage == "repair-breaker" then "repair-breaker"
-       elif (.parked_reason | IN("supervisor-budget", "ticket-stop-loss")) and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")) then
+       elif .parked_reason == "supervisor-budget" and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")) then
          (if any($h[]; .stage == "supervisor-cap-default") then "cap-default"
           elif $l.stage == "supervisor-budget-park" and (($l.result // "") | test($re)) and
               (.pr as $p | $open_prs | index($p) != null) and

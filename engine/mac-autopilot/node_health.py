@@ -31,6 +31,7 @@ import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_hea
 import watch_alerts
 import health_standards
 import worker_cost, explore_health
+import park_health
 import workorder_cost
 import usage_reader
 from config_paths import zf_config_file, zf_host_ops_file, zf_incident_guards, zf_mechanism_registry, zf_scheduler_config, zcode_bin_missing
@@ -118,10 +119,6 @@ CRITERIA = {**ci_queue_wait.CRITERIA, **arbiter_health.CRITERIA, **harvest_healt
     # one supervisor-inbox event per episode (--inbox); regular samples reach the dashboard.
     "flow.merge_rate_per_hour": ("flow", "merges per hour vs the measured 3/h healthy standard over 24 h (starved queue has no value)", 3.0, 1.5, True),
     "flow.wip_age_stage_p90_hours": ("flow", "worst per-stage p90 age of open units, hours", 4, 12, False),
-    # Units parked on purpose (blocked-external, parked) stay out of the worst-stage pick; their own row
-    # shows how long they have waited. Bounds: 699 completed holds (2026-11-07), p90 80 h and 2x it.
-    "flow.wait_stage_p90_hours": ("flow", "p90 age of units waiting on a predecessor or a park, hours", 80, 160, False),
-    "flow.wait_stage_units":   ("flow", "units waiting on a predecessor or a park (measured, no bound)", 0, -1, True),
     "flow.slot_idle_hours":    ("flow", "hours units queued for a repair/rereview worker while none of that phase ran", 0.25, 1, False),
     "flow.main_red_hours":     ("flow", "hours main was red (bisect sessions) in the window", 1, 3, False),
     "flow.in_out_imbalance":   ("flow", "|units entered - units merged/landed| in the window", 5, 15, False),
@@ -191,8 +188,6 @@ MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.M
     "intake.closed_units_open_issues": "issue 开着且 ready-for-agent、但单元都已结束的张数。intake 的 terminal 跳过不派 worker，也不逐行报，所以这类票会静默停住；非 0 时看体检输出列出的号（11-06 查出 8 张）。",
     "flow.merge_rate_per_hour": "过去 24 小时内 merged/landed 的工厂单元数（不含人工 PR 与账本外的 PR）÷ 24，对照实测标准：健康 ≥ 3/h，不健康 ≤ 1.5/h。窗口里没有在制品也没进单（无积压）时不计值。",
     "flow.wip_age_stage_p90_hours": "每张在途单在当前阶段已停留的小时（按阶段分组取 p90，取最差阶段；分组明细在 scorecard 的 flow.wip_age）。高 = 流动卡在某个阶段，去单元表找是哪几张。",
-    "flow.wait_stage_p90_hours": "units.json 中 blocked-external（等前序单）与 parked（止损挂起）的在途单，自进入该阶段的最后事件起算的 p90 小时；不计入上一行的最差阶段。高 = 有一串单长期等同一个前序，去单元表找前序。",
-    "flow.wait_stage_units": "同上两个阶段的在途单数，只计数，不设阈值。",
     "flow.slot_idle_hours": "有单排队等返工/复检 worker、而该阶段一个 worker 都没在跑的小时数：这是派发停摆（槽位空转），不是产能不足（那会表现为 worker 全忙）。",
     "flow.main_red_hours": "main 处在红的小时数（#4356 二分会话覆盖）：红一次并自动回滚是设计内；持续红 = 二分卡住或回滚 PR 未合并。",
     "flow.in_out_imbalance": "|窗口内进入的单数 − 完成合入的单数|：进出守恒。持续不等 = 单在系统里堆积或凭空消失（WIP 泄漏 / 孤儿单）。",
@@ -259,8 +254,6 @@ SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOUR
     "intake.closed_units_open_issues": "intake-candidates.json 的候选行里，单元全部处于终态且交接 episode 已消费的 issue 数；没有候选快照时为空",
     "flow.merge_rate_per_hour": "units.json 与 units-archive.json 的 merged/landed 事件 ÷ 24 h；无积压判定：窗口内没有任何在途或新进入的单",
     "flow.wip_age_stage_p90_hours": "units.json 在途单（stage 非终态）当前 stage 的最后事件时间 → now，按 stage 分组取 p90",
-    "flow.wait_stage_p90_hours": "units.json 在途单 stage 为 blocked-external 或 parked：最后事件时间 → now，取 p90",
-    "flow.wait_stage_units": "units.json 在途单 stage 为 blocked-external 或 parked 的个数",
     "flow.slot_idle_hours": "units.json 触发事件 + scheduler.log dispatch 行给出排队区间（同 time_sinks），worker_cost 运行区间给出同阶段在跑区间，取无人在跑的净空转",
     "flow.main_red_hours": "$AGENT_HOME/main-red/*.json 二分会话（created_at → updated_at，未终态会话算到 now），按窗口裁剪",
     "flow.in_out_imbalance": "units.json 首个事件落在窗口内 = 进入，merged/landed 落在窗口内 = 完成",
@@ -282,7 +275,7 @@ for part in (line_holds, intake_laneless_health, flow_unstarted_health, station_
     CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 CRITERIA.update(worker_cost.TOKEN_EFFICIENCY_CRITERIA); MEANING.update(worker_cost.TOKEN_EFFICIENCY_MEANING); SOURCE.update(worker_cost.TOKEN_EFFICIENCY_SOURCE)
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
-for part in (release_age, release_retained, release_batch, ci_spend_health, explore_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
+for part in (release_age, release_retained, release_batch, ci_spend_health, explore_health, park_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
 # (description, statistic, healthy minutes, unhealthy minutes, meaning)
 TIME_SINK_HOURS = 24
@@ -1348,7 +1341,13 @@ def main():
     queue = release_queue.read_summary(a, agent_home, now)
     since = now - timedelta(hours=args.hours)
     criteria, minimums, standard_bases, invalid_standards = resolve_health_standards(); sample_counts = {}
-    daily_budget = zf_scheduler_config(a, agent_home).get("daily_token_budget")
+    scheduler_config = zf_scheduler_config(a, agent_home)
+    park_limits = park_health.limits_from_config(scheduler_config)
+    park_health.install_limits(criteria, park_limits)
+    for category in park_health.CATEGORIES:
+        invalid_standards.discard(park_health.metric_id(category, "oldest_hours"))
+        standard_bases.pop(park_health.metric_id(category, "oldest_hours"), None)
+    daily_budget = scheduler_config.get("daily_token_budget")
     if type(daily_budget) is int and daily_budget >= 0 and "tokens.worker_per_day" not in standard_bases:
         node, desc, _, _, higher = criteria["tokens.worker_per_day"]
         criteria["tokens.worker_per_day"] = (node, desc, daily_budget, daily_budget + 1, higher)
@@ -1358,6 +1357,7 @@ def main():
     token_efficiency = worker_cost.token_efficiency_kpis(cost_rows, units, now)
     runs = worker_runs(cost_rows, since, now)
     metrics = {"efficiency.fresh_tokens_per_merged_7d": token_efficiency["fresh_tokens_per_merged"], "efficiency.unmerged_waste_pct_7d": token_efficiency["waste_pct"], "efficiency.first_pass_yield_pct_7d": token_efficiency["first_pass_pct"], "efficiency.repair_phase_pct_7d": token_efficiency["repair_pct"], "review.same_provider_per_day": token_efficiency["same_provider_reviews_per_day"]}
+    metrics.update(park_health.collect(a, now))
     # Implement and repair run minutes are per-run samples (no time weighting): a 5 h window held 20 to 45 runs
     # and swung on the model mix, so they read the 24 h window.
     day_runs = worker_runs(cost_rows, now - timedelta(hours=WALL_WINDOW_HOURS), now)

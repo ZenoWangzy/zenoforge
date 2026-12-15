@@ -197,7 +197,14 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
 fi
-CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1; source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1
+CFG="$(jqf -c --argjson defaults "$(jqf -c '.park_expiry_hours' "$HERE/config.template.json")" '(.park_expiry_hours // {}) as $configured | .park_expiry_hours = ($defaults * $configured)' <<<"$CFG")" || exit 1
+source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+PARK_EXPIRY_HOURS_JSON="${SCHED_CONFIG[PARK_EXPIRY_HOURS_JSON]-}"
+if ! jqf -e --argjson limits "$PARK_EXPIRY_HOURS_JSON" 'type == "object" and all(["session-owned","issue-held","on-hold","ticket-stop-loss","recut-children","dep-dead-repeat"][]; . as $reason | ($limits[$reason] | type == "number" and . > 0 and . == floor))' <<<"$PARK_EXPIRY_HOURS_JSON" >/dev/null; then
+  echo "scheduler config invalid park_expiry_hours" >&2
+  exit 1
+fi
 SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT="${SCHED_CONFIG[SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT]-}"
 [[ "$SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT" =~ ^[1-9][0-9]*$ ]] || SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT=3
 ISSUE_INTAKE_REMOTE_READ_CAP="${SCHED_CONFIG[ISSUE_INTAKE_REMOTE_READ_CAP]-}"

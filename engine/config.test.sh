@@ -8,6 +8,16 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
 
+python3 - "$SCRIPT_DIR/mac-autopilot/config.template.json" <<'CHECK' || fail 'park expiry category defaults changed'
+import json, sys
+config = json.load(open(sys.argv[1]))
+assert config["park_expiry_hours"] == {
+    "session-owned": 24, "issue-held": 168, "on-hold": 168,
+    "ticket-stop-loss": 72, "recut-children": 168, "dep-dead-repeat": 72,
+}, config.get("park_expiry_hours")
+print("ok - park expiry category limits have one default each")
+CHECK
+
 factory_identity_root="$test_env_root/factory-identity"
 factory_identity_home="$factory_identity_root/host"
 factory_alpha_state="$factory_identity_root/alpha-state"
