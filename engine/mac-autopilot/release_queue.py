@@ -66,7 +66,11 @@ def summarize(states, open_issues, agent_home, repo_root, now):
     if open_issues is None:
         return unavailable()
     live = live_delivery.read_live_sha(agent_home)
-    ancestors = live_delivery.ancestor_shas(repo_root, live["sha"]) if live else set()
+    if live is None:
+        return unavailable()
+    ancestors = live_delivery.ancestor_shas(repo_root, live["sha"])
+    if ancestors is None:
+        return unavailable()
     ages = {"merged_not_deployed": [], "deployed_not_closed": []}
     counts = {"merged_not_deployed": 0, "deployed_not_closed": 0}
     for number, state in states:
