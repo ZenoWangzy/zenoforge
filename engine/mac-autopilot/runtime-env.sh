@@ -3,15 +3,14 @@
 # repo、commit-pinned 版本与过渡期的旧 autopi 副本都可 source；
 # 环境变量显式给出的路径优先（测试与 systemd 单元用）。
 _ap_here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-_ap_factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+source "$_ap_here/runtime-paths.sh"
 _ap_repo_dir_was_set="${ZF_REPO_DIR+x}"
 _ap_repo_dir_value="${ZF_REPO_DIR-}"
 _ap_config_root_was_set="${ZF_CONFIG_ROOT+x}"
 _ap_config_root_value="${ZF_CONFIG_ROOT-}"
 _ap_config_root_was_derived=0
 [[ -z "${_AGENT_CONFIG_ROOT_DERIVED:-}" || "${ZF_CONFIG_ROOT:-}" != "$_AGENT_CONFIG_ROOT_DERIVED" ]] || _ap_config_root_was_derived=1
-if [[ -f "$_ap_here/../deploy.env" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || -e "$_ap_factory_config_file" \
-  || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+if autopilot_factory_config_present "$_ap_here"; then
   _ap_engine_dir_was_set="${ZF_ENGINE_DIR+x}"
   _ap_engine_dir_value="${ZF_ENGINE_DIR-}"
   source "$_ap_here/../config.sh"
@@ -44,24 +43,9 @@ if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
   MAC_AUTOPILOT_ROOT="$ZF_REPO_DIR"
   export ZF_REPO_DIR ZF_CONFIG_ROOT ZF_ENGINE_LIVE ZF_ENGINE_DIR MAC_AUTOPILOT_ROOT
 fi
-unset _ap_factory_config_file _ap_engine_dir_was_set _ap_engine_dir_value _ap_repo_dir_was_set _ap_repo_dir_value \
+unset _ap_engine_dir_was_set _ap_engine_dir_value _ap_repo_dir_was_set _ap_repo_dir_value \
   _ap_config_root_was_set _ap_config_root_value _ap_config_root_was_derived _ap_factory_checkout
-if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
-  case "$_ap_here" in
-    */.scratch-supervisor/autopi-versions/*/engine/mac-autopilot) MAC_AUTOPILOT_ROOT="${_ap_here%/.scratch-supervisor/autopi-versions/*}" ;;
-    */.scratch-supervisor/autopi) MAC_AUTOPILOT_ROOT="${_ap_here%/.scratch-supervisor/autopi}" ;;
-    */engine/mac-autopilot) MAC_AUTOPILOT_ROOT="${_ap_here%/engine/mac-autopilot}" ;;
-    *) MAC_AUTOPILOT_ROOT="${ZF_REPO_DIR:-$_ap_here}" ;; # engine outside the target checkout: the target is ZF_REPO_DIR
-  esac
-fi
-if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
-  MAC_AUTOPILOT_SUPERVISOR_DIR="$ZF_FACTORY_STATE_ROOT/.scratch-supervisor"
-  MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
-else
-  MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$MAC_AUTOPILOT_ROOT/.scratch-supervisor}"
-  MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi}"
-fi
-export MAC_AUTOPILOT_ROOT MAC_AUTOPILOT_SUPERVISOR_DIR MAC_AUTOPILOT_RUNTIME_DIR
+autopilot_runtime_paths "$_ap_here" true || return $?
 # Linux/systemd keeps its existing PATH; macOS resolves the GNU toolchain before the shared process helpers load.
 source "$_ap_here/../platform-env.sh"; platform_require
 source "$_ap_here/../proc.sh"
@@ -69,7 +53,6 @@ source "$_ap_here/../proc.sh"
 UNIT_PREFIX="${ZF_UNIT_PREFIX:-zenoforge}"
 UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
 # 状态根（PAUSE、计量开关）：与 lib.sh/config.sh 同一优先级，部署环境（导出后 ZF_HOME）不改代码即可移走。
-AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
 export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin"
 source "$_ap_here/../lib.d/repo-state-scope.sh"
 ZF_STATE_DIR="${STATE_DIR:-${ZF_FACTORY_HOST_STATE_ROOT:-$AGENT_HOME}/state}"

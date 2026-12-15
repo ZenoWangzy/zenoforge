@@ -23,13 +23,16 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
       ci-admission) SCHEDULER_PAUSE_LABEL='ci station'; SCHEDULER_PAUSE_REASON='no admission' ;;
     esac
     if [[ -n "$SCHEDULER_PAUSE_LABEL" ]]; then
-      AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
-      PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$AGENT_HOME/PAUSE}"
-      if [[ -e "$PAUSE_FILE" ]]; then
-        A="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-${MAC_AUTOPILOT_ROOT:-${HERE%/engine/mac-autopilot}}/.scratch-supervisor}/autopi}"
+      source "$HERE/runtime-paths.sh"
+      if autopilot_runtime_paths "$HERE" && [[ -e "$PAUSE_FILE" ]]; then
+        A="$MAC_AUTOPILOT_RUNTIME_DIR"
         LOG="$A/scheduler.log"
         STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         mkdir -p -- "$A"
+        case "$SCHEDULER_STATION_CPU_MODE" in
+          existing-walk) date +%s > "$A/.existing-walk-epoch" ;;
+          ci-admission) date +%s > "$A/.ci-station-epoch" ;;
+        esac
         source "$HERE/../lib.d/scheduler-log.sh"
         scheduler_log_append "$LOG" "[$STAMP] $SCHEDULER_PAUSE_LABEL paused by $PAUSE_FILE: $SCHEDULER_PAUSE_REASON"
         exit 0
@@ -71,7 +74,6 @@ SESSION_TZ="${SESSION_TZ:-America/Los_Angeles}"
 TODAY="$(TZ="$SESSION_TZ" date +%Y-%m-%d)"
 TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 NOW_EPOCH="$(date +%s)"
-PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-${AGENT_HOME:-${HOME:-}/.zenoforge}/PAUSE}"
 # 每拍 gh 调用计数（#4725）：48h 审计里 scheduler.log 没有任何 gh 调用数，REST 配额被谁吃掉不可见。
 # 函数在本进程（含子 shell）内拦截 gh；计数文件按进程命名，慢阶段让锁期间并行的 refill 不会互相清零。
 GH_TICK_CALLS_FILE=""

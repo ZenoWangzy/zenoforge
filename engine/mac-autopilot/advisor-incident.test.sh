@@ -119,6 +119,7 @@ if [[ "${1:-}" == --plant-old ]]; then
   mkdir -p "$tmp/lib.d"
   cp "$repo_root/engine/lib.d/scheduler-log.sh" "$tmp/lib.d/"
   cp "$script_dir/runtime-env.sh" "$tmp/legacy-bell/runtime-env.sh"
+  cp "$script_dir/runtime-paths.sh" "$tmp/legacy-bell/runtime-paths.sh"
   legacy_bell="$tmp/legacy-bell/bell.sh"
   sed '/^advisor_incident_scan; main_ci_incident_scan/d' "$bell" > "$legacy_bell"
   chmod +x "$legacy_bell"
