@@ -2,6 +2,8 @@
 import json
 import os
 
+from intake_backlog import summarize_factory_clearable_backlog
+
 
 CLASS_INFO = {
     "tracker": ("前置跟踪票", "跟踪票交付或相关 PR 合入后自动继续。"),
@@ -136,6 +138,7 @@ def summarize(total, ready_issue_numbers, units, read_json, agent_home):
         return None
     held = {}
     active = set()
+    factory_clearable_backlog = summarize_factory_clearable_backlog(units)["count"]
     for unit in units:
         issue = _issue_number(unit.get("issue"))
         if issue not in ready_numbers:
@@ -158,6 +161,7 @@ def summarize(total, ready_issue_numbers, units, read_json, agent_home):
     held_count = len(held)
     active_count = len(active)
     return {"total": total, "dispatchable": total - held_count - active_count,
+            "factory_clearable_backlog": factory_clearable_backlog,
             "active": active_count, "held": held_count, "classes": classes}
 
 

@@ -268,4 +268,96 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
     && fail 'legacy_unmarked_overlap_restored_before_upstream_cap: the stale overlap still produced an upstream hold'
   printf '%s\n' 'legacy_unmarked_overlap_restored_before_upstream_cap: pass'
 )
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[
+    {id:"blocked-prerequisite",issue:800,stage:"blocked-external",blocked_on:901},
+    {id:"park-main-red",issue:801,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {id:"park-ticket-stop-loss",issue:802,stage:"parked",parked_reason:"ticket-stop-loss",awaiting_release_pending:false,history:[{stage:"supervisor-budget-park",at:"2026-12-14T00:00:00Z"}]},
+    {id:"park-founder",issue:803,stage:"parked",parked_reason:"supervisor-cap-founder",supervisor_cap_retry:null,hold_handoff_waiting:false},
+    {id:"park-no-answer",issue:804,stage:"parked",parked_reason:"supervisor-cap-exhausted",cap_exhausted_by:"no-answer",history:[{stage:"supervisor-cap-exhausted"}]},
+    {id:"park-token",issue:805,stage:"parked",parked_reason:"token-hard-park"},
+    {id:"park-token-exit",issue:814,stage:"parked",parked_reason:"token-hard-park",history:[{stage:"token-park",result:"hard: 2400000 lifetime fresh tokens"}]},
+    {id:"blocked-stacked",issue:806,stage:"blocked-external",blocked_on:910,size_recut_pending:true,stacked_on:"outside-pr"},
+    {id:"park-merge-head-moved",issue:807,stage:"parked",parked_reason:"merge-head-moved"},
+    {id:"park-merge-transient",issue:808,stage:"parked",parked_reason:"merge-transient-exhausted"},
+    {id:"park-supervisor",issue:809,stage:"parked",parked_reason:"supervisor-park",history:[{stage:"supervisor-park",at:"2026-12-14T00:00:00Z"}]},
+    {id:"blocked-size-recut",issue:815,stage:"blocked-external",size_recut_pending:true},
+    {id:"blocked-size-recut-no-issue",stage:"blocked-external",size_recut_pending:true},
+    {id:"park-state-reconcile",issue:816,stage:"parked",parked_reason:"state-reconcile",size_recut_pending:true},
+    {id:"park-environment",issue:817,stage:"parked",parked_reason:"self-check environment failure: target missing",stop_loss_environment_pin:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+    {id:"park-same-failure",issue:818,stage:"parked",parked_reason:"stop-loss same failure: Pipeline suites",stop_loss_park_epoch:1,stop_loss_park_main:"cccccccccccccccccccccccccccccccccccccccc",stop_loss_park_head:"dddddddddddddddddddddddddddddddddddddddd"},
+    {id:"park-same-failure-no-head",issue:819,stage:"parked",parked_reason:"stop-loss same failure: Pipeline suites",stop_loss_park_epoch:1,stop_loss_park_main:"cccccccccccccccccccccccccccccccccccccccc",stop_loss_park_head:""},
+    {id:"ready",stage:"ready-to-merge"},
+    {id:"landing",stage:"landing"},
+    {id:"awaiting-release",stage:"awaiting-release"},
+    {id:"merged-awaiting-release",stage:"merged-awaiting-release"}
+  ]}' > "$UNITS"
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  gh_graphql_cached_with() {
+    printf '%s\n' '{"data":{"repository":{"i901":{"number":901,"title":"prerequisite","body":"","state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}]},"blockedBy":{"nodes":[]},"subIssuesSummary":{"total":0}}}}}'
+  }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'any(.units[]; .id=="issue-901" and .stage=="implement-pending") and all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail "clearable_backlog_holds_ordinary_intake_but_admits_a_prerequisite: $(cat "$LOG"); units=$(jqf -c . "$UNITS")"
+  grep -Fq 'intake held: backlog 9 >= 3 (blocked-prerequisite=1 blocked-size-recut=1 environment-retry=1 main-red=1 same-failure-retry=1 state-reconcile=1 supervisor-park=1 ticket-stop-loss=1 token-hard-park=1)' "$LOG" \
+    || fail 'clearable_backlog_default_cap_or_class_counts_were_not_logged'
+  printf '%s\n' 'clearable_backlog_holds_ordinary_intake_but_admits_a_prerequisite: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":2,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[
+    {id:"park-main-red",issue:810,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {id:"park-supervisor-budget",issue:811,stage:"parked",parked_reason:"supervisor-budget",history:[{stage:"supervisor-budget-park",at:"2026-12-14T00:00:00Z"}]},
+    {id:"park-ticket-stop-loss",issue:812,stage:"parked",parked_reason:"ticket-stop-loss"},
+    {id:"park-token",issue:813,stage:"parked",parked_reason:"token-hard-park"}
+  ]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail 'clearable_backlog_uses_its_configured_cap'
+  grep -Fq 'intake held: backlog 2 >= 2 (main-red=1 supervisor-budget=1)' "$LOG" \
+    || fail 'clearable_backlog_configured_cap_or_class_counts_were_not_logged'
+  printf '%s\n' 'clearable_backlog_uses_its_configured_cap: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[
+    {id:"active-one",issue:820,stage:"implement"},
+    {id:"active-two",issue:821,stage:"repair"},
+    {id:"park-main-red",issue:822,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  ]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null || fail 'backlog_and_total_ceiling_hold_new_intake'
+  grep -Fq 'intake held: backlog 1 >= 1 (main-red=1)' "$LOG" \
+    || fail 'backlog_hold_was_hidden_by_the_total_upstream_ceiling'
+  grep -Fq 'intake held: 2 total units upstream (ceiling 2)' "$LOG" \
+    || fail 'the_total_upstream_ceiling_must_remain_enforced'
+  printf '%s\n' 'backlog_hold_logs_when_the_total_upstream_ceiling_also_applies: pass'
+)
+(
+  jq -n '{units:[
+    {id:"blocked-delivery",stage:"blocked-external",dep_wait_delivery:901},
+    {id:"parked-predecessor",stage:"parked",parked_reason:"waiting-predecessor",blocked_on:902},
+    {id:"parked-dead-repeat",stage:"parked",parked_reason:"dep-dead-repeat",dep_wait_delivery:903},
+    {id:"unrelated-park",stage:"parked",parked_reason:"token-hard-park",dep_wait_delivery:904}
+  ]}' > "$UNITS"
+  unset -f predecessor_candidates
+  source "$script_dir/scheduler.d/intake.sh"
+  gh_graphql_cached_with() {
+    printf '%s\n' '{"data":{"repository":{"i901":{"number":901,"title":"prerequisite","body":"","state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}]},"blockedBy":{"nodes":[]}}}}}'
+  }
+  rows="$(predecessor_candidates)"
+  [[ "$(cut -f1 <<<"$rows")" == 901 ]] || fail 'dep_wait_delivery_without_blocked_on_must_admit_its_prerequisite'
+  printf '%s\n' 'delivery_wait_admits_its_prerequisite_candidate: pass'
+)
 echo 'intake-wip.test.sh: pass'

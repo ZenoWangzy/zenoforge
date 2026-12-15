@@ -119,8 +119,8 @@ check "declaring a tool as config does not bypass the engine code guard" \
 
 factory="$test_env_root/factory"
 mkdir -p "$factory/home/mac-autopilot" "$factory/runtime" "$factory/target" "$factory/repo"
-printf '%s\n' '{"engine":{"canary_ticks":2},"daily_token_budget":100,"supervisor_arbiter":{"cap_triage":true}}' > "$factory/runtime/config.json"
-printf '%s\n' '{"engine":{"canary_ticks":5},"daily_token_budget":200,"supervisor_arbiter":{"cap_triage":false}}' > "$factory/home/mac-autopilot/config.template.json"
+printf '%s\n' '{"engine":{"canary_ticks":2},"daily_token_budget":100,"supervisor_arbiter":{"cap_triage":true},"issue_intake":{"max_clearable_backlog":7}}' > "$factory/runtime/config.json"
+printf '%s\n' '{"engine":{"canary_ticks":5},"daily_token_budget":200,"supervisor_arbiter":{"cap_triage":false},"issue_intake":{"max_clearable_backlog":null}}' > "$factory/home/mac-autopilot/config.template.json"
 env AGENT_HOME="$factory/home" ZF_REPO_DIR="$factory/repo" MAC_AUTOPILOT_ROOT="$factory/repo" \
   MAC_AUTOPILOT_SUPERVISOR_DIR="$factory" MAC_AUTOPILOT_RUNTIME_DIR="$factory/runtime" \
   bash "$SCRIPT_DIR/mac-autopilot/engine-canary.sh" record-swap old new old-engine new-engine old-autopi new-autopi
@@ -135,6 +135,13 @@ rows, silent = mechanism_heartbeat([{"id": "fixture", "desc": "fixture", "superv
 print(f"{rows[0]['held']}|{silent}")
 PY
 )" 'True|0'
+check "scheduler config preserves the clearable backlog cap" \
+  "$(env AGENT_HOME="$factory/home" ZF_ENGINE_DIR="$SCRIPT_DIR" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 - "$factory/runtime" "$factory/home" <<'PY'
+import sys
+from config_paths import zf_scheduler_config
+print(zf_scheduler_config(sys.argv[1], sys.argv[2])["issue_intake"]["max_clearable_backlog"])
+PY
+)" 7
 mkdir -p "$factory/bin"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$factory/bin/gh"
 chmod +x "$factory/bin/gh"

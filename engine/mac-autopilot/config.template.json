@@ -34,6 +34,7 @@
   "issue_intake": {
     "enabled": true,
     "max_upstream": null,
+    "max_clearable_backlog": null,
     "max_ready": 30,
     "labels": [],
     "product_labels": ["ready-for-agent"],
