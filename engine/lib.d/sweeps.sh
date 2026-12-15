@@ -459,7 +459,7 @@ sweep_closed_issue_list_is_valid() {
 }
 
 sweep_incomplete_closed_issues_impl() {
-  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n hour hour_start hour_end start_time end_time hourly_issues hourly_count minute minute_start minute_end minute_time minute_end_time minute_issues minute_count second second_start second_end second_time second_end_time second_issues second_count start_hour start_minute start_second failure=0 max_reopens max_queries
+  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n hour hour_start hour_end start_time end_time hourly_issues hourly_count minute minute_start minute_end minute_time minute_end_time minute_issues minute_count second second_start second_end second_time second_end_time second_issues second_count start_hour start_minute start_second failure=0 max_reopens max_queries row_index pending_day
   max_reopens="${ZF_INCOMPLETE_CLOSURE_MAX_REOPENS:-5}"
   max_queries="${ZF_INCOMPLETE_CLOSURE_MAX_QUERIES:-200}"
   [[ "$max_reopens" =~ ^[1-9][0-9]{0,5}$ ]] || { echo 'sweep_incomplete_closed_issues: invalid ZF_INCOMPLETE_CLOSURE_MAX_REOPENS' >&2; return 1; }
@@ -672,11 +672,23 @@ sweep_incomplete_closed_issues_impl() {
     fi
     closed_issues="$daily_issues"
   fi
-  [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" != 1 ]] || return "$failure"
+  if [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]]; then
+    pending_day="$(jq -r '[.[] | .closedAt[0:10]] | min // empty' <<< "$daily_issues")" || return 1
+    if [[ -n "$pending_day" ]]; then
+      sweep_incomplete_closure_cursor_save "$pending_day" day 0 0 0 || return 1
+    fi
+    return "$failure"
+  fi
+  row_index=0
   while IFS= read -r row; do
+    row_index=$((row_index + 1))
     if [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 \
       || ( "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 && "$SWEEP_INCOMPLETE_CLOSURE_STOP_REASON" != query\ limit* ) ]]; then break; fi
     if (( SWEEP_INCOMPLETE_CLOSURE_REOPEN_COUNT >= SWEEP_INCOMPLETE_CLOSURE_MAX_REOPENS )); then
+      pending_day="$(jq -r --argjson index "$((row_index - 1))" '.[$index:] | map(.closedAt[0:10]) | min // empty' <<< "$closed_issues")" || return 1
+      if [[ -n "$pending_day" ]]; then
+        sweep_incomplete_closure_cursor_save "$pending_day" day 0 0 0 || return 1
+      fi
       sweep_incomplete_closure_stop "reopen limit $SWEEP_INCOMPLETE_CLOSURE_MAX_REOPENS reached"
       break
     fi
@@ -689,6 +701,13 @@ sweep_incomplete_closed_issues_impl() {
     if ! coord_with_ticket "issue-$n" -- sweep_incomplete_closed_issue "$row"; then
       echo "sweep_incomplete_closed_issues: could not process #$n" >&2
       failure=1
+    fi
+    if [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]]; then
+      pending_day="$(jq -r --argjson index "$((row_index - 1))" '.[$index:] | map(.closedAt[0:10]) | min // empty' <<< "$closed_issues")" || return 1
+      if [[ -n "$pending_day" ]]; then
+        sweep_incomplete_closure_cursor_save "$pending_day" day 0 0 0 || return 1
+      fi
+      break
     fi
   done < <(jq -c '.[]' <<< "$closed_issues")
   SWEEP_INCOMPLETE_CLOSURE_ACTIVE=0

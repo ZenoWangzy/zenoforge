@@ -30,10 +30,20 @@ if [[ "$1 ${2:-}" == "issue list" && "$*" == *"--state closed"* ]]; then
     echo "HTTP ${FAKE_GH_RATE_LIMIT_STATUS:-429}: API rate limit exceeded" >&2
     exit 1
   fi
+  if [[ -n "${FAKE_GH_RATE_LIMIT_DAY:-}" && "$*" == *"--search closed:$FAKE_GH_RATE_LIMIT_DAY"* ]]; then
+    echo 'HTTP 403: API rate limit exceeded' >&2
+    exit 1
+  fi
   if [[ -n "${FAKE_SATURATED_MINUTE:-}" && "$*" == *"closed:>=$FAKE_SATURATED_MINUTE closed:<$FAKE_SATURATED_MINUTE_END"* ]]; then
     cat "$FAKE_SATURATED_MINUTE_ISSUES"
   elif [[ -n "${FAKE_SATURATED_HOUR:-}" && "$*" == *"closed:>=$FAKE_SATURATED_HOUR closed:<$FAKE_SATURATED_HOUR_END"* ]]; then
     cat "$FAKE_SATURATED_HOUR_ISSUES"
+  elif [[ "${FAKE_DAILY_ISSUES_BY_DAY:-0}" == 1 && "$*" == *'--search closed:'* && "$*" != *'--search closed:>='* ]]; then
+    if [[ "$*" == *"--search closed:$FAKE_DAILY_TARGET_DAY"* ]]; then
+      cat "$FAKE_DAILY_TARGET_ISSUES"
+    else
+      cat "$FAKE_DAILY_EMPTY_ISSUES"
+    fi
   elif [[ -n "${FAKE_DAILY_ISSUES_ALL:-}" && "$*" == *'--search closed:'* && "$*" != *'--search closed:>='* ]]; then
     cat "$FAKE_DAILY_ISSUES_ALL"
   elif [[ -n "${FAKE_HOURLY_ISSUES:-}" && "$*" == *'closed:>='*T* ]]; then
@@ -149,14 +159,15 @@ race_status=0
 PATH="$test_root/bin:$PATH" AGENT_HOME="$coord_race_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
   REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/coord-race-closed.json" \
   FAKE_GH_LOG="$coord_race_log" FAKE_GH_REOPEN_BARRIER="$coord_race_reopen_barrier" \
-  bash -c 'source "$1/lib.sh"; source "$1/coord.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" &
+  bash -c 'source "$1/lib.sh"; source "$1/coord.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/coord-race-first.stderr" &
 first_sweep_pid=$!
 for attempt in {1..100}; do
   [[ -f "$coord_race_log" ]] && grep -q '^issue reopen 760001 ' "$coord_race_log" && break
   sleep 0.05
 done
 [[ -f "$coord_race_log" ]] && grep -q '^issue reopen 760001 ' "$coord_race_log" \
-  || { echo 'not ok - first overlapping sweep did not reach reopen' >&2; exit 1; }
+  || { [[ ! -f "$coord_race_log" ]] || cat "$coord_race_log" >&2; cat "$test_root/coord-race-first.stderr" >&2; echo 'not ok - first overlapping sweep did not reach reopen' >&2; exit 1; }
 PATH="$test_root/bin:$PATH" AGENT_HOME="$coord_race_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
   REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/coord-race-closed.json" \
   FAKE_GH_LOG="$coord_race_log" FAKE_GH_VIEW_READY_FILE="$coord_race_view_ready" \
@@ -256,6 +267,39 @@ PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/configured-budget-agent" AGEN
 [[ "$(grep -c '^issue reopen ' "$test_root/configured-budget-gh.log")" == 2 ]] \
   || { echo 'not ok - configured per-tick reopen limit was not enforced' >&2; exit 1; }
 
+reopen_capped_day="$(date -u -d '1 day ago' +%Y-%m-%d)"
+jq -n --arg day "$reopen_capped_day" '
+  [range(0;6) | {number:(765001 + .),state:"CLOSED",stateReason:"COMPLETED",body:"## Acceptance\n- [ ] Finish this work.",closedAt:($day+"T00:30:00Z"),comments:[]}]
+  + [range(0;194) | {number:(766000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:($day+"T00:30:00Z"),comments:[]}]
+' > "$test_root/reopen-capped-initial.json"
+printf '[]\n' > "$test_root/reopen-capped-empty-day.json"
+reopen_capped_log="$test_root/reopen-capped-gh.log"
+reopen_capped_agent="$test_root/reopen-capped-agent"
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$reopen_capped_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/reopen-capped-initial.json" \
+  FAKE_DAILY_ISSUES_BY_DAY=1 FAKE_DAILY_TARGET_DAY="$reopen_capped_day" \
+  FAKE_DAILY_TARGET_ISSUES="$test_root/reopen-capped-initial.json" \
+  FAKE_DAILY_EMPTY_ISSUES="$test_root/reopen-capped-empty-day.json" FAKE_GH_LOG="$reopen_capped_log" \
+  ZF_INCOMPLETE_CLOSURE_MAX_REOPENS=5 ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=8 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - first capped reopen sweep returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen ' "$reopen_capped_log")" == 5 ]] \
+  || { echo 'not ok - first capped reopen sweep exceeded its action budget' >&2; exit 1; }
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$reopen_capped_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/reopen-capped-initial.json" \
+  FAKE_DAILY_ISSUES_BY_DAY=1 FAKE_DAILY_TARGET_DAY="$reopen_capped_day" \
+  FAKE_DAILY_TARGET_ISSUES="$test_root/reopen-capped-initial.json" \
+  FAKE_DAILY_EMPTY_ISSUES="$test_root/reopen-capped-empty-day.json" FAKE_GH_LOG="$reopen_capped_log" \
+  ZF_INCOMPLETE_CLOSURE_MAX_REOPENS=5 ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=8 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - resumed capped reopen sweep returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen ' "$reopen_capped_log")" == 6 ]] \
+  || { echo 'not ok - candidate fetched before the query cap was lost after the reopen cap' >&2; exit 1; }
+
 jq -n --arg recent "$recent_closed_at" '
   [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]
   + [range(0;199) | {number:(720000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
@@ -318,6 +362,45 @@ PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rate-limit-recovery-agent" AG
   || { echo 'not ok - next tick did not start fresh after HTTP 403' >&2; exit 1; }
 [[ "$(grep -c '^issue reopen 3823 ' "$test_root/rate-limit-recovery-gh.log")" == 1 ]] \
   || { echo 'not ok - next tick did not process a candidate after HTTP 403' >&2; exit 1; }
+
+rate_resume_day="$(date -u -d '6 days ago' +%Y-%m-%d)"
+rate_resume_closed_at="$(date -u -d "$rate_resume_day 12:00:00" +%Y-%m-%dT%H:%M:%SZ)"
+rate_resume_stop_day="$(date -u -d "$rate_resume_day + 1 day" +%Y-%m-%d)"
+jq -n --arg closedAt "$rate_resume_closed_at" '
+  [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$closedAt,comments:[]}]
+  + [range(0;199) | {number:(770100 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$closedAt,comments:[]}]
+' > "$test_root/rate-resume-initial.json"
+jq -n --arg closedAt "$rate_resume_closed_at" \
+  '[{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$closedAt,comments:[]}]' \
+  > "$test_root/rate-resume-candidate.json"
+printf '[]\n' > "$test_root/rate-resume-empty.json"
+rate_resume_agent="$test_root/rate-resume-agent"
+rate_resume_log="$test_root/rate-resume-gh.log"
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$rate_resume_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/rate-resume-initial.json" \
+  FAKE_DAILY_ISSUES_BY_DAY=1 FAKE_DAILY_TARGET_DAY="$rate_resume_day" \
+  FAKE_DAILY_TARGET_ISSUES="$test_root/rate-resume-candidate.json" \
+  FAKE_DAILY_EMPTY_ISSUES="$test_root/rate-resume-empty.json" \
+  FAKE_GH_RATE_LIMIT_DAY="$rate_resume_stop_day" FAKE_GH_LOG="$rate_resume_log" \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rate-resume-first.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - mid-sweep HTTP 403 returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue list --repo' "$rate_resume_log")" == 4 ]] \
+  || { echo 'not ok - mid-sweep HTTP 403 did not stop after four queries' >&2; exit 1; }
+[[ "$(grep -c '^issue reopen ' "$rate_resume_log" 2>/dev/null || true)" == 0 ]] \
+  || { echo 'not ok - mid-sweep HTTP 403 processed candidates after stopping' >&2; exit 1; }
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$rate_resume_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/rate-resume-initial.json" \
+  FAKE_DAILY_ISSUES_BY_DAY=1 FAKE_DAILY_TARGET_DAY="$rate_resume_day" \
+  FAKE_DAILY_TARGET_ISSUES="$test_root/rate-resume-candidate.json" \
+  FAKE_DAILY_EMPTY_ISSUES="$test_root/rate-resume-empty.json" FAKE_GH_LOG="$rate_resume_log" \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rate-resume-second.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - next tick after mid-sweep HTTP 403 returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 3823 ' "$rate_resume_log")" == 1 ]] \
+  || { echo 'not ok - next tick lost a candidate fetched before HTTP 403' >&2; exit 1; }
 
 jq -n --arg recent "$recent_closed_at" '
   [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]
