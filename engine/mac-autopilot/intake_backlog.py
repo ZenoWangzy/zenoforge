@@ -14,7 +14,6 @@ CLEARABLE_PARKED_REASONS = {
     "obsolete-close-failed",
     "state-reconcile",
 }
-# zenoforge#3906 adds machine exits for recut-children and dep-dead-repeat; count them again when it lands.
 
 
 def _integer(value):
