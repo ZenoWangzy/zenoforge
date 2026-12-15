@@ -121,6 +121,19 @@ env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_BRIEF_READ_ONLY=1 ZF_WORKER_S
   > "$root/exec-failure.stdout" 2> "$root/exec-failure.stderr" || status=$?
 [[ $status == 126 ]] || { printf 'read-only exec failure returned %s\n' "$status" >&2; exit 1; }
 [[ ! -e "$started_marker" ]] || { printf 'read-only exec failure recorded a backend start\n' >&2; exit 1; }
+started_marker="$root/reports/write-started"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_STARTED_FILE="$started_marker" \
+  "$bin/agent-sandbox-run" codex write "$root/worktree" "$capture" -- /bin/true \
+  > "$root/write-start.stdout" 2> "$root/write-start.stderr" || status=$?
+[[ $status == 0 && -f "$started_marker" ]] || { printf 'writable command start returned %s without a marker\n' "$status" >&2; exit 1; }
+started_marker="$root/reports/write-exec-failure-started"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_STARTED_FILE="$started_marker" \
+  "$bin/agent-sandbox-run" codex write "$root/worktree" "$capture" -- "$failing_command" \
+  > "$root/write-exec-failure.stdout" 2> "$root/write-exec-failure.stderr" || status=$?
+[[ $status == 126 ]] || { printf 'writable exec failure returned %s\n' "$status" >&2; exit 1; }
+[[ ! -e "$started_marker" ]] || { printf 'writable exec failure recorded a backend start\n' >&2; exit 1; }
 status=0
 env HOME="$root/home" TMPDIR="$root/tmp" PATH="$root/bin:$PATH" \
   python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" \
@@ -175,6 +188,19 @@ BRIEF
   [[ -f "$root/scratch/luna/read-only-$backend/started" ]] || { printf '%s worker did not record backend start\n' "$backend" >&2; exit 1; }
   grep -Fq 'ROI skipped; reason=read-only brief' "$root/scratch/luna/read-only-$backend/placement.log"
 done
+python3 - "$bin/worker-remote.py" "$bin/worker-exec.py" "$bin/worker-read-only.py" <<'PY'
+import importlib.util
+from pathlib import Path
+import sys
+
+remote_path = Path(sys.argv[1]).resolve()
+spec = importlib.util.spec_from_file_location("worker_remote", remote_path)
+remote = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(remote)
+required = {"bin/worker-exec.py", "bin/worker-read-only.py"}
+assert required <= set(remote.RUNTIME_FILES), "remote runtime bundle omits worker launch helpers"
+assert all((remote_path.parent / name.removeprefix("bin/")).is_file() for name in required)
+PY
 bwrap_report="$root/reports/bwrap.txt"
 bwrap_brief="$root/home/.zenoforge/briefs/bwrap.md"
 cat > "$bwrap_brief" <<BRIEF

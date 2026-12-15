@@ -40,6 +40,8 @@ fi
 
 if [[ ${ZF_WORKER_BRIEF_READ_ONLY:-0} == 1 ]]; then
   python3 "$(dirname -- "${BASH_SOURCE[0]}")/worker-read-only.py" "$provider" "$repo" "$capture" "$@" <&0 &
+elif [[ -n ${ZF_WORKER_STARTED_FILE:-} ]]; then
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/worker-exec.py" "$@" <&0 &
 else
   "$@" <&0 &
 fi
@@ -47,12 +49,6 @@ child_pid=$!
 trap 'kill -TERM "$child_pid" 2>/dev/null || true' TERM
 trap 'kill -INT "$child_pid" 2>/dev/null || true' INT
 trap 'kill -HUP "$child_pid" 2>/dev/null || true' HUP
-if [[ -n ${ZF_WORKER_STARTED_FILE:-} && ${ZF_WORKER_BRIEF_READ_ONLY:-0} != 1 ]] && ! : > "$ZF_WORKER_STARTED_FILE"; then
-  printf '%s\n' 'agent-sandbox-run: cannot record backend start' >&2
-  kill -TERM "$child_pid" 2>/dev/null || true
-  wait "$child_pid" 2>/dev/null || true
-  exit 74
-fi
 status=0
 wait "$child_pid" || status=$?
 trap - TERM INT HUP
