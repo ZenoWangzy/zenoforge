@@ -116,6 +116,93 @@ printf '#!/usr/bin/env bash\ncodex_fake "$@"\n' > "$fixture/bin/codex"
 chmod +x "$fixture/bin/codex"
 export PATH="$fixture/bin:$PATH"
 
+register_supervisor_worker() {
+  workers_update --argjson pid "$1" --arg unit "$2" --arg report "$3" --arg log "$4" --arg started "$5" \
+    --arg provider "$6" --argjson cap_triage "$7" \
+    '.workers += [{pid:$pid,unit:$unit,type:"supervise",report:$report,log:$log,started:$started,provider:$provider,cap_triage:$cap_triage,harvested:false}]'
+}
+
+HARVEST_REPLY_SEQUENCE=0
+
+test_supervisor_worker_harvested_twice_applies_action_once() (
+  local id=arbiter-harvest-once issue=6398 pid=99999991 started=2026-12-14T12:55:49Z report=supervise-arbiter-harvest-once.md worker first_status=0 before_gh after_gh before_actions after_actions first_harvested
+  units "$(jq -cn --arg id "$id" --arg report "$report" --arg started "$started" --argjson issue "$issue" \
+    '{units:[{id:$id,issue:$issue,pr:$issue,lane:"pr",stage:"supervisor-review",supervise_report:$report,
+      history:[{stage:"review-request-changes",result:"F1",at:"2026-12-14T12:50:00Z"},
+               {stage:"supervisor-arbiter",result:"dispatched",at:$started}]}]}')"
+  mkdir -p "$AGENT_HOME/state"
+  printf '%s\n' '{"state":"needs-advisor","recut_children":[],"recut_comment_scanned":true}' > "$AGENT_HOME/state/$issue.json"
+  printf '%s\n' 'ACTION: requeue' 'REASON: stale review report' 'EVIDENCE: missing verdict' 'REJECTED: close' 'GUIDANCE: rerun review' > "$sup/$report"
+  printf '%s\n' "$(jq -cn --argjson pid "$pid" --arg id "$id" --arg report "$report" --arg started "$started" \
+    '{workers:[{pid:$pid,unit:$id,type:"supervise",report:$report,log:"arbiter-harvest-once.log",started:$started,harvested:false}]}')" > "$WORKERS"
+  worker="$(jq -cn --argjson pid "$pid" --arg id "$id" --arg report "$report" --arg started "$started" \
+    '{pid:$pid,unit:$id,type:"supervise",report:$report,log:"arbiter-harvest-once.log",started:$started,model:"profile:terra"}')"
+  mv() {
+    [[ "${2:-}" != "$UNITS" ]] || ! jq -e --arg id "$id" \
+      'any(.units[]; .id==$id and .stage!="supervisor-review" and .history[-1].stage=="supervisor-requeue")' "$1" >/dev/null 2>&1 || return 1
+    command mv "$@"
+  }
+  before_gh="$(grep -c '^gh issue edit 6398 ' "$GH_CALLS" || true)"
+  before_actions="$(grep -Fc "supervisor arbitration unit=$id action=requeue" "$LOG" || true)"
+  OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
+  harvest_supervisor_arbiter "$worker" || first_status=$?
+  [[ "$first_status" != 0 ]] || fail 'the fixture must fail after the requeue side effect and before the worker is harvested'
+  first_harvested="$(jqf -r --argjson pid "$pid" '.workers[] | select(.pid==$pid) | .harvested' "$WORKERS")"
+  harvest_supervisor_arbiter "$worker"
+  after_gh="$(grep -c '^gh issue edit 6398 ' "$GH_CALLS" || true)"
+  [[ "$((after_gh - before_gh))" == 1 ]] || fail 'harvesting the same supervise worker twice must apply its requeue once'
+  after_actions="$(grep -Fc "supervisor arbitration unit=$id action=requeue" "$LOG" || true)"
+  [[ "$((after_actions - before_actions))" == 1 ]] || fail 'the same report must not enter action application twice'
+  [[ "$first_harvested" == true ]] || fail 'the supervise worker must be claimed before its action is applied'
+)
+
+test_newer_supervisor_ruling_wins_over_stale_harvest() (
+  local id=arbiter-stale-report pid=99999992 started=2026-12-14T12:55:49Z ruling_at=2026-12-14T13:01:20Z report=supervise-arbiter-stale-report.md worker
+  local cap_id=arbiter-stale-cap-report cap_pid=99999993 cap_report=supervise-arbiter-stale-cap-report.md cap_worker
+  units "$(jq -cn --arg id "$id" --arg report "$report" --arg started "$started" --arg ruling_at "$ruling_at" \
+    '{units:[{id:$id,issue:6399,pr:6399,lane:"pr",stage:"ready-to-merge",supervise_report:$report,
+      history:[{stage:"supervisor-arbiter",result:"dispatched",at:$started},
+               {stage:"supervisor-approve",result:"supervisor ruling via hold.sh --rule: comment 7699739147",at:$ruling_at}]}]}')"
+  printf '%s\n' 'ACTION: requeue' 'REASON: stale review report' 'EVIDENCE: missing verdict' 'REJECTED: close' 'GUIDANCE: rerun review' > "$sup/$report"
+  printf '%s\n' "$(jq -cn --argjson pid "$pid" --arg id "$id" --arg report "$report" --arg started "$started" \
+    '{workers:[{pid:$pid,unit:$id,type:"supervise",report:$report,log:"arbiter-stale-report.log",started:$started,harvested:false}]}')" > "$WORKERS"
+  worker="$(jq -cn --argjson pid "$pid" --arg id "$id" --arg report "$report" --arg started "$started" \
+    '{pid:$pid,unit:$id,type:"supervise",report:$report,log:"arbiter-stale-report.log",started:$started,model:"profile:terra"}')"
+  harvest_supervisor_arbiter "$worker"
+  [[ "$(field "$id" .stage)" == ready-to-merge ]] || fail 'a supervisor ruling after worker start must remain applied'
+  [[ "$(field "$id" '[.history[] | select(.stage=="supervisor-requeue")] | length')" == 0 ]] || fail 'a stale arbiter action must not requeue over the ruling'
+  [[ "$(grep -Fc "supervisor arbitration unit=$id: skipped action=requeue; newer ruling=supervisor-approve at=$ruling_at" "$LOG")" == 1 ]] \
+    || fail 'the skip log must name the newer supervisor ruling once'
+  units "$(jq -cn --arg id "$cap_id" --arg report "$cap_report" --arg started "$started" --arg ruling_at "$ruling_at" \
+    '{units:[{id:$id,issue:6400,stage:"ready-to-merge",supervise_report:$report,
+      history:[{stage:"supervisor-arbiter",result:"dispatched",at:$started},
+               {stage:"supervisor-approve",result:"supervisor ruling via hold.sh --rule: comment 7699739147",at:$ruling_at}]}]}')"
+  printf '%s\n' 'REASON: stale cap report' 'EVIDENCE: earlier escalation' 'VERDICT: RECUT' > "$sup/$cap_report"
+  register_supervisor_worker "$cap_pid" "$cap_id" "$cap_report" arbiter-stale-cap-report.log "$started" "" true
+  cap_worker="$(jq -cn --argjson pid "$cap_pid" --arg id "$cap_id" --arg report "$cap_report" --arg started "$started" \
+    '{pid:$pid,unit:$id,type:"supervise",report:$report,log:"arbiter-stale-cap-report.log",started:$started,cap_triage:true,model:"profile:terra"}')"
+  harvest_supervisor_arbiter "$cap_worker"
+  [[ "$(field "$cap_id" .stage)" == ready-to-merge ]] || fail 'cap triage must not replace a newer supervisor ruling'
+  [[ "$(field "$cap_id" '[.history[] | select(.stage=="supervisor-cap-triage-recut")] | length')" == 0 ]] \
+    || fail 'a stale cap verdict must not apply its recut'
+  [[ "$(grep -Fc "supervisor arbitration unit=$cap_id: skipped cap verdict=RECUT; newer ruling=supervisor-approve at=$ruling_at" "$LOG")" == 1 ]] \
+    || fail 'the cap-triage skip log must name the newer supervisor ruling once'
+)
+
+run_harvest_regression_cases() {
+  local failed=0 regression
+  for regression in test_supervisor_worker_harvested_twice_applies_action_once test_newer_supervisor_ruling_wins_over_stale_harvest; do
+    if "$regression"; then :; else failed=$((failed + 1)); fi
+  done
+  (( failed == 0 )) || fail "$failed supervisor harvest regression test(s) failed"
+}
+
+run_harvest_regression_cases
+if [[ "${SUPERVISOR_ARBITER_REGRESSION_ONLY:-false}" == true ]]; then
+  echo 'supervisor-arbiter.test.sh: harvest regression cases passed'
+  exit 0
+fi
+
 SHA1=1111111111111111111111111111111111111111
 SHA2=2222222222222222222222222222222222222222
 SHA3=3333333333333333333333333333333333333333
@@ -324,9 +411,11 @@ echo '{"units":[]}' > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"
 # ---- 回收：六个动作逐个断言对外效果 ----
 harvest_with_reply() { # unit report-body → 用一个已死 worker 回收
   local unit="$1" reply="$2" started
-  local report="supervise-$unit-reply.md"
+  HARVEST_REPLY_SEQUENCE=$((HARVEST_REPLY_SEQUENCE + 1))
+  local report="supervise-$unit-reply-$HARVEST_REPLY_SEQUENCE.md"
   printf '%s\n' "$reply" > "$sup/$report"; set_unit "$unit" "$(hist supervisor-arbiter 'dispatched to profile terra') | .supervise_report=$(js "$report")"
   started="$(field "$unit" '.history[-1].at')"
+  register_supervisor_worker 99999999 "$unit" "$report" "supervise-$unit.worker.log" "$started" "" false
   harvest_supervisor_arbiter "$(jq -cn --arg unit "$unit" --arg report "$report" --arg log "supervise-$unit.worker.log" \
     --arg started "$started" '{pid:99999999,unit:$unit,type:"supervise",log:$log,report:$report,started:$started,model:"profile:terra"}')"
 }
@@ -462,14 +551,14 @@ REJECTED: park'
 # flight it only records the ruling, as before.
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-7638",issue:7638,pr:7701,lane:"pr",stage:"parked",parked_reason:"supervisor-budget",unpark_condition:"a supervisor decision",
   reviewed_sha:$sha,reviewed_pr_head:$sha,history:[{stage:"review-request-changes",result:"F2",at:"2026-11-22T05:07:24Z"}]}]}')"
-rule_entry pr-7638 approve 7075514567 || fail "the approve ruling must land"
+rule_entry pr-7638 approve 7075514567 "" "" "" "" apply false || fail "the approve ruling must land"
 jq -e --arg sha "$SHA1" '.units[0] | .stage == "ready-to-merge" and .approved_sha == $sha and (has("parked_reason") | not) and .history[-1].stage == "supervisor-approve"' "$UNITS" >/dev/null \
   || fail "an approve ruling on a parked unit must reach ready-to-merge at the reviewed head: $(jq -c '.units[0]' "$UNITS")"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-7639",pr:7639,lane:"pr",stage:"supervisor-review",main_red:true,reviewed_sha:$sha,reviewed_pr_head:$sha,history:[]}]}')"
-rule_entry pr-7639 approve 7075514568 || :
+rule_entry pr-7639 approve 7075514568 "" "" "" "" apply false || :
 [[ "$(field pr-7639 .stage)" == parked ]] || fail "an approve ruling must keep the main-red guard, got $(field pr-7639 .stage)"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-7640",pr:7640,lane:"pr",stage:"repair",reviewed_sha:$sha,reviewed_pr_head:$sha,history:[]}]}')"
-rule_entry pr-7640 approve 7075514569 || fail "an approve ruling on a unit in flight must still record"
+rule_entry pr-7640 approve 7075514569 "" "" "" "" apply false || fail "an approve ruling on a unit in flight must still record"
 [[ "$(field pr-7640 .stage)" == repair && "$(field pr-7640 '.history[-1].stage')" == supervisor-approve ]] \
   || fail "an approve ruling on a unit in flight must only record: $(jq -c '.units[0]' "$UNITS")"
 
@@ -574,7 +663,9 @@ harvest_with_reply pr-619 '我觉得应该再修一轮。'
 jq -e '.units[] | select(.id=="pr-619") | any(.history[]; .stage=="supervisor-arbiter" and .verdict=="invalid")' "$UNITS" >/dev/null \
   || fail "an unparseable reply must mark the arbiter verdict invalid"
 units "$(jq -cn '{units:[{id:"pr-620",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"x",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-arbiter",at:"2026-10-27T00:00:00Z",verdict:"pending"}]}]}')"
-printf '%s\n' '{"error":{"code":"model_not_found"}}' > "$sup/supervise-pr-620.worker.log"; harvest_supervisor_arbiter "$(jq -cn '{pid:99999999,unit:"pr-620",type:"supervise",log:"supervise-pr-620.worker.log",report:"supervise-pr-620-missing.md",started:"2026-10-27T00:00:00Z",model:"profile:terra"}')"
+printf '%s\n' '{"error":{"code":"model_not_found"}}' > "$sup/supervise-pr-620.worker.log"
+register_supervisor_worker 99999999 pr-620 supervise-pr-620-missing.md supervise-pr-620.worker.log 2026-10-27T00:00:00Z "" false
+harvest_supervisor_arbiter "$(jq -cn '{pid:99999999,unit:"pr-620",type:"supervise",log:"supervise-pr-620.worker.log",report:"supervise-pr-620-missing.md",started:"2026-10-27T00:00:00Z",model:"profile:terra"}')"
 [[ "$(field pr-620 '.history[-1].stage')" == supervisor-arbiter-no-output ]] && grep -Eq '^gpt-6\.1-terra[[:space:]]+[0-9]+$' "$WORKER_SCRATCH_ROOT/luna/model-not-found.cache" || fail "a report-less terra arbiter must record its model-not-found cache entry"
 jq -e '.units[] | select(.id=="pr-620") | .history[-2].verdict=="missing"' "$UNITS" >/dev/null \
   || fail "a report-less arbiter run must record a missing verdict"
@@ -692,8 +783,13 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 dispatch_supervisor_arbiters
 [[ "$(grep -c 'cap-exhausted unit=pr-691' "$AGENT_HOME/supervisor-inbox")" == 1 ]] || fail "a held terminal park must alert exactly once"
 
 # ---- No answer: backoff, then a terminal park that an answering provider lifts ----
+no_answer_pid=99999998
 no_answer() { # unit: one dead worker that left no report
-  harvest_supervisor_arbiter "$(jq -cn --arg unit "$1" '{pid:99999998,unit:$unit,type:"supervise",log:"none.log",report:("none-" + $unit + ".md"),started:"2026-10-27T00:00:00Z",model:"profile:terra"}')"
+  local pid=$((no_answer_pid + 1)) report="none-$1.md" started=2026-10-27T00:00:00Z
+  no_answer_pid="$pid"
+  register_supervisor_worker "$pid" "$1" "$report" none.log "$started" "" false
+  harvest_supervisor_arbiter "$(jq -cn --argjson pid "$pid" --arg unit "$1" --arg report "$report" --arg started "$started" \
+    '{pid:$pid,unit:$unit,type:"supervise",log:"none.log",report:$report,started:$started,model:"profile:terra"}')"
 }
 review_unit() { jq -cn --arg id "$1" '{id:$id,lane:"pr",stage:"supervisor-review",supervisor_cap_return_stage:"repair-pending",history:[]}'; }
 units "$(jq -cn --argjson a "$(review_unit pr-681)" --argjson b "$(review_unit pr-682)" '{units:[$a,$b]}')"
@@ -802,6 +898,7 @@ jq -e '.hold.holder == "head-hold"' "$AGENT_HOME/state/683.json" >/dev/null || f
 units "$(jq -cn '{units:[{id:"pr-682",issue:683,pr:682,lane:"pr",branch:"agent/issue-682",stage:"supervisor-review",supervisor_cap_return_stage:"repair-pending",history:[{stage:"supervisor-arbiter",result:"dispatched to profile terra"}]}]}')"
 printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head-hold","release_condition":"the external review completes","expires_at":"2099-01-01T00:00:00Z"}}' > "$AGENT_HOME/state/683.json"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$sup/supervise-pr-682-held-rule.md"
+register_supervisor_worker 99999997 pr-682 supervise-pr-682-held-rule.md none.log 2026-10-27T00:00:00Z "" true
 harvest_supervisor_arbiter "$(jq -cn '{pid:99999997,unit:"pr-682",type:"supervise",log:"none.log",report:"supervise-pr-682-held-rule.md",started:"2026-10-27T00:00:00Z",cap_triage:true}')"
 [[ "$(field pr-682 .stage)" == parked && "$(field pr-682 .parked_reason)" == issue-held ]] || fail "a held RULE must park the unit"
 [[ "$(field pr-682 '.history[-1].stage')" == supervisor-cap-rule-held ]] || fail "a held RULE must write the decision history entry"
@@ -1283,7 +1380,7 @@ units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"arbiter-vm-reroute",issue:94
   history:[{stage:"pr-opened",result:"PR#99411",at:"2026-11-21T17:20:00Z"},{stage:"verdict-missing",result:"review-99411-1.md",at:"2026-11-21T17:26:00Z"},
            {stage:"supervisor-escalated",result:"review report review-99411-2.md has no single VERDICT line (twice)",at:"2026-11-21T18:22:00Z"},
            {stage:"supervisor-requeue",result:"rerun the review on the current head",at:"2026-11-21T18:43:00Z"}]}]}')"
-rule_entry arbiter-vm-reroute reroute 6737000001 "rerun the review on the current head" || fail "the reroute ruling must land"
+rule_entry arbiter-vm-reroute reroute 6737000001 "rerun the review on the current head" "" "" "" apply false || fail "the reroute ruling must land"
 [[ "$(field arbiter-vm-reroute .stage)" == review-pending ]] || fail "a reroute on a no-verdict escalation must return the unit to review, got $(field arbiter-vm-reroute .stage)"
 [[ "$(field arbiter-vm-reroute .task)" == "original task" ]] || fail "a reroute to review must not append the ruling to .task, got $(field arbiter-vm-reroute .task)"
 jq -e '.units[] | select(.id=="arbiter-vm-reroute") | .reviewed_sha == null and .reviewed_pr_head == null and .history[-1].stage == "supervisor-reroute"' "$UNITS" >/dev/null \
@@ -1295,7 +1392,7 @@ units "$(jq -cn '{units:[{id:"arbiter-vm-other",issue:9412,pr:99412,lane:"pr",br
   history:[{stage:"pr-opened",result:"PR#99412",at:"2026-11-21T17:20:00Z"},
            {stage:"supervisor-escalated",result:"repair breaker: three repairs without a new head",at:"2026-11-21T18:22:00Z"},
            {stage:"supervisor-requeue",result:"resume the repair",at:"2026-11-21T18:43:00Z"}]}]}')"
-rule_entry arbiter-vm-other reroute 6737000002 "resume the implement round" || fail "the reroute ruling must land"
+rule_entry arbiter-vm-other reroute 6737000002 "resume the implement round" "" "" "" apply false || fail "the reroute ruling must land"
 [[ "$(field arbiter-vm-other .stage)" == implement-pending ]] || fail "an escalation for another reason keeps the task+branch route, got $(field arbiter-vm-other .stage)"
 [[ "$(field arbiter-vm-other .task)" == *"supervisor ruling 6737000002"* ]] || fail "the task+branch route must still append the ruling, got $(field arbiter-vm-other .task)"
 
@@ -1304,7 +1401,7 @@ printf '%s\n' '{"state":"ready-for-agent"}' > "$issue_states/9413.json"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"arbiter-vm-review",issue:9413,pr:99413,lane:"pr",branch:"agent/issue-9413",stage:"supervisor-review",reviewed_sha:$sha,reviewed_pr_head:$sha,
   history:[{stage:"pr-opened",result:"PR#99413",at:"2026-11-21T17:20:00Z"},{stage:"verdict-missing",result:"review-99413-1.md",at:"2026-11-21T17:26:00Z"},
            {stage:"supervisor-escalated",result:"review report review-99413-2.md has no single VERDICT line (twice)",at:"2026-11-21T18:22:00Z"}]}]}')"
-rule_entry arbiter-vm-review requeue 6737000003 "rerun the review" || fail "the requeue ruling must land"
+rule_entry arbiter-vm-review requeue 6737000003 "rerun the review" "" "" "" apply false || fail "the requeue ruling must land"
 [[ "$(field arbiter-vm-review .stage)" == review-pending ]] || fail "a requeue on the escalated no-verdict unit must return it to review, got $(field arbiter-vm-review .stage)"
 jq -e '.units[] | select(.id=="arbiter-vm-review") | .reviewed_sha == null and .reviewed_pr_head == null and .history[-1].stage == "supervisor-requeue"' "$UNITS" >/dev/null \
   || fail "the requeue must clear the reviewed pair and record its verdict: $(jq -c '.units[0]' "$UNITS")"
@@ -1483,16 +1580,15 @@ jq -cn '{units:[range(1;4) as $i | {id:("pr-92\($i)"),issue:(9200+$i),pr:(9200+$
 [[ "$(supervisor_arbiter_candidates | jq -r .id | tr '\n' ' ')" == "pr-922 pr-923 pr-921 " ]] || fail "equal-age candidates must go by held dependents, higher first: $(supervisor_arbiter_candidates | jq -r .id | tr '\n' ' ')"
 
 # ---- 决策类 park（"a supervisor decision"，非 cap park）：repair-breaker 与无 PR 的 stop-loss 进仲裁 ----
-# A repair-breaker whose no-push rounds died in the backend is requeued by the existing path, with no model run.
 units "$(jq -cn --arg sha "$SHA1" '{units:[{id:"pr-7101",lane:"pr",pr:7101,branch:"agent/issue-7101",stage:"parked",parked_reason:"repair-breaker",unpark_condition:"a supervisor decision",
   reviewed_sha:$sha,reviewed_pr_head:$sha,note:"breaker",history:[{stage:"review-request-changes",result:"F1",at:"2026-11-09T08:00:00Z"},
   {stage:"repair-no-push",result:("head "+$sha+" unchanged after repair"),backend_failure:"worker: both backends failed: luna: fatal stderr pattern: authentication or quota error",at:"2026-11-09T08:10:00Z"},
   {stage:"repair-no-push",result:("head "+$sha+" unchanged after repair"),backend_failure:"worker: both backends failed: luna: fatal stderr pattern: authentication or quota error",at:"2026-11-09T08:20:00Z"},
   {stage:"repair-breaker",result:("head "+$sha+": 2 consecutive repair runs ended on it without a push"),at:"2026-11-09T08:20:00Z"}]}]}')"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 dispatch_supervisor_arbiters
-jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-7101") | not' "$WORKERS" >/dev/null || fail "a backend-failed repair-breaker must not get a model run: $(jq -c '.workers' "$WORKERS")"
-[[ "$(field pr-7101 '[.history[].stage] | contains(["supervisor-requeue"])')" == true ]] || fail "a backend-failed repair-breaker must be requeued: $(jq -c '.units[0].history[-3:]' "$UNITS")"
-[[ "$(field pr-7101 .parked_reason)" == null && "$(field pr-7101 .stage)" != parked ]] || fail "the requeued unit must leave the park: $(jq -c '.units[0] | {stage,parked_reason}' "$UNITS")"
+jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-7101")' "$WORKERS" >/dev/null || fail "a backend-failed repair-breaker must get arbitration: $(jq -c '.workers' "$WORKERS")"
+[[ "$(field pr-7101 '[.history[].stage] | contains(["supervisor-requeue"])')" == false ]] || fail "a backend-failed repair-breaker must not bypass the evidence gate: $(jq -c '.units[0].history[-3:]' "$UNITS")"
+[[ "$(field pr-7101 .parked_reason)" == null && "$(field pr-7101 .stage)" == supervisor-review ]] || fail "the arbitrated unit must return to supervisor-review: $(jq -c '.units[0] | {stage,parked_reason}' "$UNITS")"
 
 # A repair-breaker without a backend failure takes the normal verdict: selected, dispatched to a supervise worker, back at supervisor-review.
 units "$(jq -cn --arg sha "$SHA2" '{units:[{id:"pr-7102",lane:"pr",pr:7102,branch:"agent/issue-7102",stage:"parked",parked_reason:"repair-breaker",unpark_condition:"a supervisor decision",
@@ -1732,6 +1828,7 @@ cat > "$sup/supervise-pr-640.worker.log" <<JSONL
 {"type":"result","subtype":"success","is_error":false,"api_error_status":null,"result":"ACTION: requeue\nREASON: 评审报告缺结论行，可重跑\nEVIDENCE: no VERDICT\nREJECTED: close（产出仍需要）\nGUIDANCE: 先 git merge origin/main","session_id":"$claude_arb_sid","usage":{"input_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":40}}
 JSONL
 rm -f "$sup/supervise-pr-640-claude.md"
+register_supervisor_worker 99999996 pr-640 supervise-pr-640-claude.md supervise-pr-640.worker.log 2026-10-27T00:00:00Z claude false
 harvest_supervisor_arbiter "$(jq -cn '{pid:99999996,unit:"pr-640",type:"supervise",provider:"claude",log:"supervise-pr-640.worker.log",report:"supervise-pr-640-claude.md",started:"2026-10-27T00:00:00Z",model:"profile:claude"}')"
 [[ "$(field pr-640 .tokens)" == 143 ]] || fail "a Claude arbiter run must count its fresh tokens on the unit, got $(field pr-640 .tokens)"
 grep -q '^ACTION: requeue$' "$sup/supervise-pr-640-claude.md" || fail "a Claude arbiter answer must become the report: $(cat "$sup/supervise-pr-640-claude.md" 2>/dev/null)"

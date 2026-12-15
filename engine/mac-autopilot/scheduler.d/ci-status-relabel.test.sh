@@ -139,6 +139,8 @@ ADOPT_BLOCKER=9002
 retire_landed_pr_units
 jq -e '.units | length == 1 and .[0].issue == 9001 and .[0].stage == "merged" and .[0].pr == 19001 and .[0].merge_sha == "0000000000000000000000000000000000009001"' "$UNITS" >/dev/null \
   || fail "an untracked merged Refs issue was not adopted: $(jq -c . "$UNITS")"
+jq -e '.schema == 1 and .complete == true and ([.issues[].number] | sort) == [9001,9002,9003,9004]' \
+  "$A/awaiting-release-census.json" >/dev/null || fail 'the batched open awaiting-release census was not saved for health reporting'
 [[ "$(cat "$adopt_gh_calls")" == $'search 9001\npull 9001' ]] \
   || fail "blockers and holds must be checked before PR reads: $(cat "$adopt_gh_calls")"
 cp "$UNITS" "$fixture/adopted-units.json"

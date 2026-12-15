@@ -9,7 +9,7 @@ if [[ $rc == 2 && $real == *'is not installed'* && -z ${CI:-} && -z ${TEST_RECEI
   printf 'SKIP comment-ratchet.test.sh: %s\n' "${real//$'\n'/; }"; exit 0
 fi
 (( rc == 0 )) || fail "current tree fails: $real"
-unexpected="$(grep -Ev '^(NOTE .*: the post-merge ratchet bot will (lower|remove) the baseline\.|comment-ratchet ok)$' <<< "$real" || true)"
+unexpected="$(grep -Ev '^(NOTE .*: the next batch landing will (lower|remove) the baseline\.|comment-ratchet ok)$' <<< "$real" || true)"
 [[ -z "$unexpected" && "$(grep -xc 'comment-ratchet ok' <<< "$real")" == 1 ]] || fail "current tree reported unexpected output: $real"
 
 repo="$test_env_root/comment-ratchet"

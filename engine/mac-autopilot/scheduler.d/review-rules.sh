@@ -246,17 +246,30 @@ incident_report_harvest_target() { # unit-id worker-type unit-json worker-report
 # Row 977: a recovered unit the repair breaker then parked while the gate still failed (the breaker counted report-only no-push
 # rounds) gets one more pass, on its unit report.
 report_gate_stale_recover() {
-  local id wr uj target next reason hint
+  local id wr uj target next reason hint rc
   while IFS=$'\t' read -r id wr; do
     [[ -n "$id" && -s "$SUP/$wr" ]] || continue
-    uj="$(harvest_unit_snapshot "$id")"
-    [[ -s "$SUP/$(jqf -r '.implementation_report // empty' <<<"$uj")" ]] || continue
+    if harvest_station_active; then
+      harvest_station_cas_begin "$id" || continue
+      uj="$HARVEST_CAS_UNIT_SNAPSHOT"
+      jqf -e --arg wr "$wr" '
+        (.stage == "supervisor-review" or .stage == "parked") and
+        (([.history[]? | select(.stage == "report-gate-recovered")] | length) == 0
+          and (([.history[]? | select(.stage == "supervisor-escalated")] | last | .result // "")
+            | test("^implementation report gate failed [0-9]+ times in a row with the same reason: .*; worker report [^)]+\\)$"))
+          or (.stage == "parked" and .parked_reason == "repair-breaker" and .report_gate_fail != null and .implementation_report == $wr))
+      ' <<<"$uj" >/dev/null || { harvest_station_cas_end; continue; }
+    else
+      uj="$(harvest_unit_snapshot "$id")"
+    fi
+    [[ -s "$SUP/$(jqf -r '.implementation_report // empty' <<<"$uj")" ]] || { harvest_station_cas_end; continue; }
     target="$(incident_report_harvest_target "$id" repair "$uj" "$wr" "$SUP/$wr")"
     reason="$(incident_report_reason "$uj" "$SUP/$target")"; next=repair-pending; [[ -n "$reason" ]] || next=rereview-pending
     [[ "$(jqf -r '.parked_reason // ""' <<<"$uj")" != repair-breaker ]] || reason="$(jqf -r '.report_gate_fail.reason' <<<"$uj")" # the gate's reason on the last delivery, not the stale pointer's
     hint="The implementation report gate says: ${reason}. Complete the report sections only (no code change is needed for this); an escalation record from head or the advisor, if any, is in the issue comments: cite its URL as 'Escalation reference: <URL>'."
-    set_unit "$id" "$(hist report-gate-recovered "gate re-run on $wr (judged $target): $next") | .stage=$(js "$next") | del(.report_gate_fail) | del(.parked_reason)${reason:+ | .repair_hint=$(js "$hint")}" || continue
+    harvest_station_cas_update "$id" "$(hist report-gate-recovered "gate re-run on $wr (judged $target): $next") | .stage=$(js "$next") | del(.report_gate_fail) | del(.parked_reason)${reason:+ | .repair_hint=$(js "$hint")}" || { rc=$?; harvest_station_cas_end; [[ "$rc" == 2 ]] && continue; return "$rc"; }
     say "report-gate-recover unit=$id report=$target -> $next"
+    harvest_station_cas_end
   done < <(jqf -r '.units[] | select(.stage == "supervisor-review" or .stage == "parked")
     | ([.history[]? | select(.stage == "report-gate-recovered")] | length) as $k
     | ([.history[]? | select(.stage == "supervisor-escalated")] | last | .result // "") as $r

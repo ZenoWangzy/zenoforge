@@ -47,6 +47,8 @@ on:
       - engine/systemd/zenoforge-roi-collector.service
       - engine/systemd/zenoforge-supervisor.service
   workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
@@ -54,9 +56,10 @@ concurrency:
 
 jobs:
   select:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule'))
     permissions:
       actions: read
+      checks: read
       contents: read
       pull-requests: read
     # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
@@ -67,8 +70,11 @@ jobs:
       suites: ${{ steps.select.outputs.suites }}
       shard_count: ${{ steps.select.outputs.shard_count }}
       shards: ${{ steps.select.outputs.shards }}
-      full_suite: ${{ steps.select.outputs.full_suite }}
+      full_suite: ${{ github.event_name == 'schedule' && steps.schedule_check.outputs.full_suite || steps.select.outputs.full_suite }}
       update_branch_reuse: ${{ steps.select.outputs.update_branch_reuse }}
+      batch_squash: ${{ steps.batch_squash_check.outputs.batch_squash }}
+      skip_suites: ${{ github.event_name == 'schedule' && steps.schedule_check.outputs.skip_suites || steps.batch_squash_check.outputs.skip_suites }}
+      full_green_sha: ${{ steps.schedule_check.outputs.full_green_sha || steps.select.outputs.full_green_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,16 +96,55 @@ jobs:
           fi
       - name: Check main-only jobs have a PR-side check or a reason
         run: node engine/workflow-pr-skip-lint.mjs
+      - id: batch_squash_check
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Check batch squash suite reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message || '' }}
+        run: node tools/main-push-batch-squash.mjs
+      - id: schedule_check
+        if: github.event_name == 'schedule'
+        name: Check last full-green main SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          artifacts='{"artifacts":[]}'
+          if response="$(gh api --paginate --jq '.artifacts[]' "repos/$GITHUB_REPOSITORY/actions/artifacts?name=engine-tests-full-green&per_page=100" 2>/dev/null | jq -s '{artifacts: .}')"; then
+            artifacts="$response"
+          else
+            echo 'Full-green artifact history is unavailable; schedule will run the full suite.'
+          fi
+          plan="$(node engine/main-ci-full-suite.mjs --schedule-plan "$HEAD_SHA" <<< "$artifacts")"
+          printf 'full_suite=%s\nshard_count=%s\nshards=%s\nskip_suites=%s\nfull_green_sha=%s\n' \
+            "$(jq -r '.full_suite' <<< "$plan")" \
+            "$(jq -r '.shard_count' <<< "$plan")" \
+            "$(jq -c '.shards' <<< "$plan")" \
+            "$(jq -r '.skip_suites' <<< "$plan")" \
+            "$(jq -r '.last_full_green_sha // "none"' <<< "$plan")" >> "$GITHUB_OUTPUT"
       - id: select
+        if: steps.batch_squash_check.outputs.skip_suites != 'true' && steps.schedule_check.outputs.skip_suites != 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           HEAD_REF: ${{ github.head_ref }}
+          BATCH_SQUASH: ${{ steps.batch_squash_check.outputs.batch_squash }}
+          SCHEDULE_FULL_SUITE: ${{ steps.schedule_check.outputs.full_suite }}
+          SCHEDULE_SHARD_COUNT: ${{ steps.schedule_check.outputs.shard_count }}
+          SCHEDULE_SHARDS: ${{ steps.schedule_check.outputs.shards }}
+          SCHEDULE_FULL_GREEN_SHA: ${{ steps.schedule_check.outputs.full_green_sha }}
           GH_TOKEN: ${{ github.token }}
           ZF_PUBLIC_TEXT_DENYLIST: ''
         run: |
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            printf 'suites=[]\nshard_count=%s\nshards=%s\nfull_suite=%s\nfull_green_sha=%s\nskip_suites=false\nupdate_branch_reuse=false\n' \
+              "$SCHEDULE_SHARD_COUNT" "$SCHEDULE_SHARDS" "$SCHEDULE_FULL_SUITE" "$SCHEDULE_FULL_GREEN_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           full_suite=false
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_sha="$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")"
@@ -110,6 +155,8 @@ jobs:
               printf 'suites=[]\nshard_count=0\nshards=[]\nfull_suite=false\nupdate_branch_reuse=true\n' >> "$GITHUB_OUTPUT"
               exit 0
             fi
+          elif [[ "$BATCH_SQUASH" == true ]]; then
+            full_suite=true
           else
             if verified_runs="$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/actions/workflows/engine-tests.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1" 2>/dev/null)"; then
               base_sha="$(node engine/main-ci-selection-base.mjs "$HEAD_SHA" <<< "$verified_runs" 2>/dev/null || true)"
@@ -182,7 +229,7 @@ jobs:
           if-no-files-found: ignore
   suites:
     needs: select
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || (needs.select.outputs.suites != '[]' && github.event.pull_request.draft == false)))) }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && needs.select.outputs.skip_suites != 'true' && (github.event_name != 'pull_request' || (needs.select.outputs.suites != '[]' && github.event.pull_request.draft == false)))) }}
     # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.ZF_LINUX_RUNNER || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     # Max healthy run: 47917226818 (shard 1, 74m); 1.5x rounded up = 111m.
@@ -195,6 +242,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Initialize shard failure list
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: ': > "engine-test-failures-${SHARD}.txt"'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -230,14 +281,20 @@ jobs:
           SHARD_COUNT: ${{ needs.select.outputs.shard_count }}
           SELECTED_SUITES: ${{ needs.select.outputs.suites }}
           FULL_SUITE_RUN: ${{ needs.select.outputs.full_suite }}
+          LAST_FULL_GREEN_SHA: ${{ needs.select.outputs.full_green_sha || 'none' }}
         run: |
+          status=0
           if [[ "$EVENT_NAME" != workflow_dispatch && "$FULL_SUITE_RUN" != true ]]; then
             suite_file="$RUNNER_TEMP/engine-suites.txt"
             node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.parse(process.argv[2]).join("\n") + "\n")' "$suite_file" "$SELECTED_SUITES"
-            ZF_SUITES_FILE="$suite_file" bash tools/run-engine-tests.sh "$SHARD" "$SHARD_COUNT"
+            ZF_SUITES_FILE="$suite_file" bash tools/run-engine-tests.sh "$SHARD" "$SHARD_COUNT" || status=$?
           else
-            bash tools/run-engine-tests.sh "$SHARD" 8
+            bash tools/run-engine-tests.sh "$SHARD" 8 || status=$?
           fi
+          if [[ "$EVENT_NAME" == schedule && "$status" -ne 0 ]]; then
+            printf 'MAIN_RED_RANGE=%s..%s\n' "$LAST_FULL_GREEN_SHA" "$GITHUB_SHA"
+          fi
+          exit "$status"
       - if: ${{ github.event_name == 'pull_request' && matrix.shard == 0 }}
         name: Tighten ratchet baselines
         env:
@@ -255,82 +312,55 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
-  tighten-ratchet-baselines:
-    needs: suites
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}
-    permissions:
-      contents: write
+  main-red-report:
+    needs: [select, suites]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.select.result == 'success' && needs.select.outputs.full_suite == 'true' && needs.suites.result == 'failure' }}
     runs-on: ubuntu-24.04
-    # 50 successful runs across PR/main variants: max 81s; 1.5x rounded up = 3m.
-    # The PR-side ratchet check is suites shard 0's "Tighten ratchet baselines" step; this job only commits lowered baselines to main.
-    # pr-check: suites
-    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - name: Install comment-ratchet tools
-        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
-      - name: Tighten ratchet baselines
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: failures-*
+          path: ${{ runner.temp }}/engine-test-failures
+          merge-multiple: true
+      - name: Publish main-red report
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          LAST_FULL_GREEN_SHA: ${{ needs.select.outputs.full_green_sha || 'none' }}
+          FAILURE_DIR: ${{ runner.temp }}/engine-test-failures
         run: |
-          node tools/comment-ratchet.mjs --tighten
-          bash tools/size-ratchet.sh --tighten
-      - name: Commit lowered ratchet baselines
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add tools/comment-baseline.txt tools/size-baseline.txt tools/size-baseline.d
-          if git diff --cached --quiet; then
-            echo 'ratchet baselines already current'
-            exit 0
-          fi
-          ratchet_main_notice() {
-            printf 'main moved past %s; the run at the new tip tightens the baselines\n' "$GITHUB_SHA"
-          }
-          if ! git fetch origin main:refs/remotes/origin/main; then
-            echo 'ratchet baseline push could not fetch origin/main before commit' >&2
-            exit 1
-          fi
-          origin_main_sha="$(git rev-parse refs/remotes/origin/main)"
-          if [[ "$origin_main_sha" != "$GITHUB_SHA" ]]; then
-            ratchet_main_notice
-            exit 0
-          fi
-          git commit -m 'chore: tighten ratchet baselines'
-          ratchet_commit_sha="$(git rev-parse HEAD)"
-          for attempt in 1 2 3; do
-            if push_output="$(git push origin HEAD:main 2>&1)"; then
-              printf '%s\n' "$push_output"
-              exit 0
-            else
-              push_status=$?
-              printf '%s\n' "$push_output" >&2
-            fi
-            if ! grep -Eiq 'non-fast-forward|fetch first|cannot lock ref' <<< "$push_output"; then
-              echo "ratchet baseline push failed for a non-race reason (attempt $attempt/3, rc $push_status)" >&2
-              exit 1
-            fi
-            if [[ "$attempt" == 3 ]]; then
-              ratchet_main_notice
-              exit 0
-            fi
-            if ! git fetch origin main:refs/remotes/origin/main; then
-              echo 'ratchet baseline push could not fetch origin/main before retry' >&2
-              exit 1
-            fi
-            origin_main_sha="$(git rev-parse refs/remotes/origin/main)"
-            if [[ "$origin_main_sha" == "$GITHUB_SHA" ]]; then
-              continue
-            fi
-            if [[ "$origin_main_sha" == "$ratchet_commit_sha" ]]; then
-              echo 'ratchet baseline commit is already on origin/main'
-              exit 0
-            fi
-            ratchet_main_notice
-            exit 0
-          done
+          mkdir -p "$FAILURE_DIR"
+          find "$FAILURE_DIR" -maxdepth 1 -type f -name 'engine-test-failures-*.txt' -print0 | xargs -0 -r cat > "$RUNNER_TEMP/engine-test-failure-entries.txt"
+          node engine/main-ci-full-suite.mjs --report "$HEAD_SHA" "$LAST_FULL_GREEN_SHA" \
+            < "$RUNNER_TEMP/engine-test-failure-entries.txt" \
+            | tee "$RUNNER_TEMP/main-red-report.txt" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: main-red-${{ github.run_id }}
+          path: ${{ runner.temp }}/main-red-report.txt
+          retention-days: 90
+  record-full-green:
+    needs: [select, suites]
+    if: ${{ always() && ((needs.suites.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.select.outputs.full_suite == 'true')) || (github.event_name == 'schedule' && needs.select.outputs.skip_suites == 'true')) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - if: github.ref == 'refs/heads/main'
+        run: printf '%s\n' "$GITHUB_SHA" > engine-tests-full-green.txt
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: engine-tests-full-green
+          path: engine-tests-full-green.txt
+          retention-days: 90

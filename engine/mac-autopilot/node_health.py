@@ -21,7 +21,7 @@ from pathlib import Path
 from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
 import health_history, line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health, ci_wall_health, dashboard_factory_live
-import release_age, ci_spend_health
+import release_age, ci_spend_health, release_queue
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
 import release_retained
@@ -1345,6 +1345,7 @@ def main():
     sup = os.path.dirname(os.path.abspath(a))
     now = ts(args.now) if args.now else datetime.now(timezone.utc)
     if args.now: return health_history.replay_node(args, now, CRITERIA)
+    queue = release_queue.read_summary(a, agent_home, now)
     since = now - timedelta(hours=args.hours)
     criteria, minimums, standard_bases, invalid_standards = resolve_health_standards(); sample_counts = {}
     daily_budget = zf_scheduler_config(a, agent_home).get("daily_token_budget")
@@ -1480,17 +1481,7 @@ def main():
     metrics["scheduler.tick_gap_p50"] = pct([(b - x).total_seconds() for x, b in zip(ticks, ticks[1:])], .5); sample_counts["scheduler.tick_gap_p50"] = max(0, len(ticks) - 1)
     metrics.update({"scheduler.merge_pass_gap_min": merge_pass_gap_min(units, ledger_history.live_ledger_readable(a), a, now), **harvest_health.metrics(log_rows, since, now, ts, pct, sample_counts), **existing_walk_health.metrics(log_rows, since, now, ts, pct, sample_counts), **release_deps_health.metrics(log_rows, since, now, ts, pct, sample_counts)})
 
-    train = read_json(os.path.join(a, "release-train.json"))
-    if not train:
-        metrics["release.hours_waiting"] = None
-    elif train.get("status") in ("released", "no-image-change"):
-        metrics["release.hours_waiting"] = 0
-    else:
-        waiting_since = ts(train.get("started_at"))
-        metrics["release.hours_waiting"] = (
-            max(0, (now - waiting_since).total_seconds() / 3600) if waiting_since else None
-        )
-    release_retained.collect(metrics, a, now, ts(train.get("started_at")) if train else None); release_batch.collect(metrics, a, now)
+    release_batch.collect_train_metrics(metrics, a, now, ts)
     blockers = read_json(os.path.join(a, "release-blockers.json"))
     metrics["release.hotpatch_blockers"] = len(blockers["blockers"]) if isinstance(blockers.get("blockers"), list) else None
     line_holds.collect(metrics, a, agent_home, now)
@@ -1510,6 +1501,7 @@ def main():
     short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), pause_states)
     future_note = f" future_stamped={future_stamped}" if future_stamped else ""
     print(f"node health {now:%Y-%m-%dT%H:%MZ} window={args.hours:g}h tokens={tokens} runs={len(runs)}{future_note}")
+    print("  " + release_queue.report_line(queue))
     print(f"  {'node':<12} {'metric':<48} {'value':>7}  healthy  unhealthy  status")
     for node, mid, desc, v, healthy, unhealthy, higher, status in rows:
         shown = "-" if v is None else (ci_spend_health.display_percent(v, healthy) if mid == "ci.pr_failed_cancelled_runner_pct" else f"{v:.0f}")
@@ -1538,6 +1530,7 @@ def main():
         for node, mid, desc, v, healthy, unhealthy, higher, status in rows]
     doc = {"generated": sampled_at, "generated_at": sampled_at,
            "source_commit": source_commit(here), "paused": ({key: pause_states["zenoforge_factory"][key] for key in ("since", "reason")} if pause_states["zenoforge_factory"]["paused"] is True else None),
+           "release_queue": queue,
            "window_hours": args.hours, "release_batch_info": {"failed_14d": metrics.get(release_batch.FAILED_14D)},
            "future_stamped": future_stamped, "github_budget": gh_budget_health.hourly_rollup(agent_home),
            "metrics": scorecard_metrics, "trend_metrics": [m for m in scorecard_metrics if "_30d" in m["id"]],

@@ -8,7 +8,7 @@ reads as its age so far. A batch that ended with no verdict is not counted in mi
 counted in release.batch_failed_no_verdict (0 is OK, 1 or more is UNHEALTHY and goes to the node-health alert).
 Bounds are TENTATIVE (head, 2026-11-08): re-derive after 10 batches with a verdict.
 """
-import bisect, os, subprocess
+import bisect, json, os, subprocess
 from datetime import datetime, timedelta
 
 import release_retained
@@ -122,3 +122,24 @@ def collect(metrics, runtime, now, runs=None, active=None):
     active = _active(unit) if active is None else active
     metrics[METRIC] = batch_minutes(_starts(runs), verdicts, now, active)
     metrics[FAILED], metrics[FAILED_14D] = failed_no_verdict(runs, verdicts, now - timedelta(days=14))
+
+
+def collect_train_metrics(metrics, runtime, now, parse_time):
+    try:
+        with open(os.path.join(runtime, "release-train.json"), encoding="utf-8") as source:
+            train = json.load(source)
+    except (OSError, ValueError):
+        train = {}
+    if not isinstance(train, dict):
+        train = {}
+    if not train:
+        metrics["release.hours_waiting"] = None
+    elif train.get("status") in ("released", "no-image-change"):
+        metrics["release.hours_waiting"] = 0
+    else:
+        waiting_since = parse_time(train.get("started_at"))
+        metrics["release.hours_waiting"] = (
+            max(0, (now - waiting_since).total_seconds() / 3600) if waiting_since else None
+        )
+    release_retained.collect(metrics, runtime, now, parse_time(train.get("started_at")) if train else None)
+    collect(metrics, runtime, now)

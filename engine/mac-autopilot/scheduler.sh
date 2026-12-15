@@ -117,6 +117,7 @@ source "$HERE/scheduler.d/clones.sh"
 source "$HERE/scheduler.d/dispatch.sh"
 source "$HERE/scheduler.d/lib-bridge.sh"
 source "$HERE/scheduler.d/footprint.sh"
+source "$HERE/scheduler.d/harvest-station.sh"
 source "$HERE/scheduler.d/self-check.sh"
 source "$HERE/scheduler.d/evals-arbiter.sh"
 source "$HERE/scheduler.d/supervisor-arbiter.sh"
@@ -134,7 +135,6 @@ source "$HERE/scheduler.d/stop-loss.sh"
 source "$HERE/scheduler.d/dispatch-queue.sh"; source "$HERE/scheduler.d/dispatch-station.sh"
 source "$HERE/scheduler.d/ci-status.sh"
 source "$HERE/scheduler.d/ci-admission.sh"
-source "$HERE/scheduler.d/harvest-station.sh"
 source "$HERE/scheduler.d/existing-walk-station.sh"
 source "$HERE/scheduler.d/intake-judge-station.sh"
 source "$HERE/scheduler.d/release-deps-station.sh"
@@ -631,7 +631,7 @@ run_refill_intake_dispatch_phases() {
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
-  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used measure_snapshot=""
+  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used measure_snapshot="" paused=false
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   tick_cgroup_begin
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
@@ -659,6 +659,7 @@ refill_tick() {
   harvest_station_fresh || phase precheck_harvest
   harvest_station_fresh || phase recover_orphans
   if [[ -e "$PAUSE_FILE" ]]; then
+    paused=true
     say "factory=$ZF_FACTORY_NAME refill paused by $PAUSE_FILE: no dispatch"
   else
     # 补派进程看不到慢拍的标记结果：自己先跑 supervisor-owned 标记（开关关时不发任何 GitHub 请求），
@@ -681,8 +682,12 @@ refill_tick() {
   GH_TICK_CALLS_FILE=""
   TICK_INTAKE_READS_FILE=""
   live="$(live_workers)"
-  metrics="$(refill_dispatch_metrics "$refill_log_offset" "$live")" \
-    || metrics='free_slots=unknown pending=unknown skips=footprint:unknown,handoff:unknown,memory:unknown'
+  if [[ "$paused" == true || -e "$PAUSE_FILE" ]]; then
+    metrics='free_slots=unknown pending=unknown skips=footprint:unknown,handoff:unknown,memory:unknown'
+  else
+    metrics="$(refill_dispatch_metrics "$refill_log_offset" "$live")" \
+      || metrics='free_slots=unknown pending=unknown skips=footprint:unknown,handoff:unknown,memory:unknown'
+  fi
   rest_used="$(tick_rest_usage_summary)"
   say "refill done live=$live $metrics secs=$SECONDS ended=$(date -u +%H:%M:%SZ) $gh_calls $rest_used${TICK_PHASES:+ slow:$TICK_PHASES}"
 }
@@ -818,7 +823,7 @@ case "${1:-}" in
   --tick-step) SCHED_STATION=true; tick_step_run "${2:-}" ;;
   --unretire) UNIT_RETIRE_DISABLED=true; acquire_scheduler_lock_wait; unretire_all_units; unretire_rc=$?; release_scheduler_lock; exit "$unretire_rc" ;; # back out retirement; set UNIT_RETIRE_DISABLED or revert before the next tick
   --size-waiver-check) size_waiver_range_check "${2:-}" ;; # hold.sh --rule --size-waiver: refuse a bad max_lines before any hold is released
-  --rule) rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" ;;
-  --rule-check) rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" check ;;
+  --rule) rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" apply false ;;
+  --rule-check) rule_entry "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" check "${9:-false}" ;;
   *) main "$@" ;;
 esac

@@ -58,7 +58,7 @@ test('main pushes select from the last verified head and run all shards when sel
     script.indexOf('main-ci-selection-base.mjs') < selectorGuard && selectorGuard < selectionRun,
     'selection base and input changes must resolve before choosing shards',
   );
-  assert.match(selection, /full_suite: \$\{\{ steps\.select\.outputs\.full_suite \}\}/);
+  assert.match(selection, /full_suite: \$\{\{ github\.event_name == 'schedule' && steps\.schedule_check\.outputs\.full_suite \|\| steps\.select\.outputs\.full_suite \}\}/);
   for (const input of [
     '.github/workflows/engine-tests.yml',
     'engine/main-ci-selection-base.mjs',
@@ -76,6 +76,15 @@ test('main pushes select from the last verified head and run all shards when sel
   }
   assert.match(script, /full_suite=true/);
   assert.match(script, /\[0,1,2,3,4,5,6,7\]/);
+});
+
+test('main pushes do not add a baseline-only ratchet commit after engine tests', () => {
+  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
+  assert.match(suites, /github\.event_name == 'pull_request' && matrix\.shard == 0/);
+  assert.match(suites, /node tools\/comment-ratchet\.mjs --tighten/);
+  assert.match(suites, /bash tools\/size-ratchet\.sh --tighten/);
+  assert.doesNotMatch(workflow, /^  tighten-ratchet-baselines:$/m);
+  assert.doesNotMatch(workflow, /git push origin HEAD:main/);
 });
 
 test('main push runs use exact-SHA groups so a newer push cannot replace a pending run', () => {
@@ -103,7 +112,7 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
 test('workflow dispatch uses the full suite matrix and empty main-push selections retain one suite job', () => {
   const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
-  assert.match(selection, /if: github\.event_name == 'pull_request' \|\| \(github\.event_name == 'push'/);
+  assert.match(selection, /if: github\.event_name == 'pull_request' \|\| \(github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'schedule'\)\)/);
   assert.match(suites, /FULL_SUITE_RUN: \$\{\{ needs\.select\.outputs\.full_suite \}\}/);
   assert.match(suites, /if \[\[ "\$EVENT_NAME" != workflow_dispatch && "\$FULL_SUITE_RUN" != true \]\]/);
   assert.match(suites, /needs: select/);

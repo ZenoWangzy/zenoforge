@@ -13,7 +13,7 @@ RUNS="$(jq -cn --arg head "$head_sha" --arg older "$older_sha" '[
   {databaseId:11,workflowName:"engine-tests",conclusion:"success",headSha:$older,createdAt:"2026-12-06T13:35:00Z"},
   {databaseId:8,workflowName:"engine-tests",conclusion:"failure",headSha:$older,createdAt:"2026-12-06T13:10:00Z"}
 ]')"
-LOG=$'suites (2)\tRun\t2026-12-06T13:40:00Z FAIL engine/x.test.sh rc=1\nsuites (2)\tRun\t2026-12-06T13:40:00Z     not ok - secret assertion text\n'
+LOG=$'suites (2)\tRun\t2026-12-06T13:40:00Z FAIL engine/x.test.sh rc=1\nsuites (2)\tRun\t2026-12-06T13:40:00Z MAIN_RED_RANGE='"$older_sha"'..'"$head_sha"'\nsuites (2)\tRun\t2026-12-06T13:40:00Z     not ok - secret assertion text\n'
 API_CALLS="$TMPDIR/zf-main-ci-api-calls"
 gh_timeout() {
   if [[ $4 == api && $5 == "repos/$ENGINE_INCIDENT_REPO/git/ref/heads/main" ]]; then
@@ -41,6 +41,7 @@ zf_main_ci_scan
 [[ ${events[0]} == 'high|zf-main-red:dddddddddddd|'* ]] || fail "incident must name the current main head: ${events[0]}"
 [[ ${events[0]} == *'engine-tests: engine/x.test.sh'* && ${events[0]} == *'cli-tests: engine/x.test.sh'* ]] \
   || fail "both current-head workflow failures must be summarized: ${events[0]}"
+[[ ${events[0]} == *"range=${older_sha}..${head_sha}"* ]] || fail "the full-suite green-to-red range must reach the main-red signal: ${events[0]}"
 [[ ${events[0]} != *'secret assertion text'* ]] || fail 'log line leaked'
 [[ ${events[0]} == *'engine/mac-autopilot/zf-main-ci.sh'* ]] || fail 'evidence must route to the engine repo'
 jq -e --argjson now "$now" '.main_ci_runs_seen["zf:12"] == $now and .main_ci_runs_seen["zf:13"] == $now and (.main_ci_runs_seen | has("zf:8") | not)' <<<"$STATE_JSON" >/dev/null \

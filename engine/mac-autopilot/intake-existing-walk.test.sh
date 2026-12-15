@@ -204,3 +204,22 @@ jq -e 'length == 1 and .[0].number == 9418 and .[0].headRefName == "agent/issue-
   || { echo "not ok - body-carrying snapshot changed: $HANDOFF_PR_CENSUS" >&2; exit 1; }
 [[ "$TICK_PR_BODY_FETCHES" == 0 ]] || { echo 'not ok - intake fetched a body already in its open-PR snapshot' >&2; exit 1; }
 echo 'ok - intake reuses the body-carrying open-PR snapshot'
+
+PAUSE_FILE="$A/PAUSE"
+mkdir -p "$A"
+touch "$PAUSE_FILE"
+PAUSED_JQF_CALLS="$fixture/paused-jqf-calls"
+PAUSED_GH_CALLS="$fixture/paused-gh-calls"
+: > "$PAUSED_JQF_CALLS"; : > "$PAUSED_GH_CALLS"
+jqf_definition="$(declare -f jqf)"
+eval "${jqf_definition/jqf/paused_intake_real_jqf}"
+jqf() { printf '%s\n' "$*" >> "$PAUSED_JQF_CALLS"; paused_intake_real_jqf "$@"; }
+intake_gh_read() { printf '%s\n' "$*" >> "$PAUSED_GH_CALLS"; return 97; }
+register_new_issues 0 true
+[[ ! -s "$PAUSED_JQF_CALLS" && ! -s "$PAUSED_GH_CALLS" ]] \
+  || { echo 'not ok - paused intake read candidates' >&2; exit 1; }
+now="$(date +%s)"
+jq -cn --argjson now "$now" '{schema:4,created_at:$now,rows:"9418\tpr\tpaused candidate"}' > "$A/intake-candidates.json"
+paused_candidates="$(intake_candidates true)"
+[[ -z "$paused_candidates" ]] || { echo "not ok - intake returned a cached candidate while paused: $paused_candidates" >&2; exit 1; }
+echo 'ok - paused intake does not read its candidate cache'
