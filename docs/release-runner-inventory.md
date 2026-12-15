@@ -4,9 +4,9 @@
 
 This inventory uses VectA main commit 34b7df32d296a207757b394648fa7e266336888e. The commit is the current VectA main head and includes vecta#9265. Its scripts/release/run-release.sh has 10,703 lines. Issue #3912 records 10,196 lines, so that count is stale for this snapshot.
 
-The Contents API lists 68 files under scripts/release/, including four files in mac-autopilot/. All 68 fetched blobs matched their API SHA. The snapshot has 29 implementation files with 16,478 lines and 39 test files with 21,863 lines. The function tables cover 492 named functions and methods across the implementation files. They include named shell functions, JavaScript declarations, named arrow bindings, and named class or object methods. Test fixture helpers are excluded because they are not runner code.
+The Contents API lists 68 files under scripts/release/, including four files in mac-autopilot/. All 68 fetched blobs matched their API SHA. The snapshot has 29 implementation files with 16,478 lines and 39 test files with 21,863 lines. The function tables cover 496 named functions and methods across the implementation files. They include named shell functions, JavaScript declarations, named arrow bindings, and named class or object methods. Test fixture helpers are excluded because they are not runner code.
 
-At the selected commit, run-release.sh sources fruit-chain-restore.sh, release-candidate.sh, and mypc-deploy-lock.sh. It invokes release-drift-carried.sh, release-drift-capture.sh, fruit-chain-unaccepted-drift.sh, fruit-runtime-coverage.sh, retain-release-image-tags.sh, release-hotfix-snapshot.sh, timestamp-log-lines.sh, post-deploy-migrations.mjs, release-reconcile.sh, changed-images.mjs, verify-open-webui-wrapper.sh, open-webui-compose-limits.sh, prod-e2e.mjs, and reads fruit-migrate.mjs from the candidate SHA. The other implementation files are adjacent release tools, not direct run-release.sh dependencies.
+At commit 34b7df32, run-release.sh sources three scripts: fruit-chain-restore.sh, release-candidate.sh, and mypc-deploy-lock.sh. It calls release-drift-carried.sh, release-drift-capture.sh, fruit-chain-unaccepted-drift.sh, fruit-runtime-coverage.sh, and retain-release-image-tags.sh. It also calls release-hotfix-snapshot.sh, timestamp-log-lines.sh, post-deploy-migrations.mjs, release-reconcile.sh, changed-images.mjs, verify-open-webui-wrapper.sh, open-webui-compose-limits.sh, and prod-e2e.mjs. It reads fruit-migrate.mjs from the candidate SHA. S8 has file-level ownership rows for the five called command scripts without named functions. release-fleet-actual.sh remains an adjacent tool.
 
 The current Zenoforge base is 521de4b3. Its engine/release/ directory has eight implementation files, seven test files, and 675 implementation lines. This is newer than the 281-line state recorded in #3912. The final table field names an equivalent implementation in engine/release/ where one exists; “partial” identifies a shared substep without claiming full equivalence, and “—” means no corresponding implementation is present.
 
@@ -84,6 +84,7 @@ Use these proposed keys for facts that the runner currently embeds in shell logi
 | --- | --- | --- | --- | --- |
 |`release-candidate.sh:4`|`release_candidate_invalidate`|Marks the retained candidate unusable after a release state change.|EG|—|
 |`release-candidate.sh:15`|`release_candidate_bind`|Acquires the candidate lock and records the selected candidate SHA.|EG|—|
+|`release-candidate.sh:29`|`release_candidate_requested_is_live`|Checks whether the requested candidate image is already running on a changed service.|EG+F(images,fleet)|—|
 |`release-candidate.sh:60`|`release_candidate_images_present`|Checks that all candidate images needed for deployment are available.|EG|—|
 |`release-candidate.sh:76`|`deploy_block_clear_command`|Builds the command that clears a deployment block after state is verified.|EG|—|
 |`release-candidate.sh:80`|`release_candidate_bind_unlocked`|Binds the selected candidate after the caller has acquired the candidate lock.|EG|—|
@@ -117,6 +118,8 @@ Use these proposed keys for facts that the runner currently embeds in shell logi
 |`run-release.sh:5889`|`release_preflight_nexus_npm`|Checks npm package-source availability from the deployment host.|EG|—|
 |`run-release.sh:5906`|`release_preflight_bind_mounts`|Checks running containers for expected bind mounts.|EG|—|
 |`run-release.sh:5929`|`release_preflight_image_dependencies`|Checks that required workspace packages are available to candidate images.|EG+F(images)|—|
+|`run-release.sh:6028`|`resolvePackageManifest`|Finds a dependency package.json from the importing workspace package.|EG+F(images)|—|
+|`run-release.sh:6039`|`isMissingRootEntry`|Distinguishes a missing package root entry from other package-resolution failures.|EG+F(images)|—|
 |`run-release.sh:6112`|`release_collect_all_preflight`|Runs and collects the complete release preflight set.|EG|—|
 |`run-release.sh:6147`|`release_deploy_preflight`|Applies release admission rules and runs the deployment preflight set.|EG|—|
 |`run-release.sh:7518`|`fruit_up_before_gateway`|Starts Fruit services before bringing the Gateway back online.|PH+F(fleet,migration)|—|
@@ -255,6 +258,7 @@ Use these proposed keys for facts that the runner currently embeds in shell logi
 |`run-release.sh:7099`|`fruit_v4_ontology_ready`|Checks whether the Fruit V4 ontology is ready for service startup.|PH+F(migration)|—|
 |`run-release.sh:7239`|`fruit_v4_role_env`|Builds the environment for V4 role .|PH+F(migration)|—|
 |`run-release.sh:7242`|`fruit_importer_role_env`|Builds the environment for importer role .|PH+F(migration)|—|
+|`run-release.sh:7325`|`roleUrl`|Builds a connection URL for a Fruit database role and password.|PH+F(migration.schema)|—|
 |`run-release.sh:7348`|`release`|Provides a no-op connection release method during migration rehearsal.|PH+F(migration.schema)|—|
 |`run-release.sh:7422`|`run_old_role_provisioning`|Restores the previous runtime-role grants before rollback.|PH|—|
 |`run-release.sh:7430`|`run_old_canary_role_provisioning`|Restores the previous canary-role grants before rollback.|PH|—|
@@ -496,7 +500,7 @@ Use these proposed keys for facts that the runner currently embeds in shell logi
 |`run-release.sh:8858`|`rollback_dbos_restore_report`|Builds a report for rollback DBOS restore .|PH+F(rollback,repository)|—|
 |`run-release.sh:8865`|`rollback_dbos_restore`|Restores DBOS queue state captured before deployment.|PH+F(rollback)|—|
 
-## S8: Adjacent release tools and hook boundaries
+## S8: Adjacent tools, runner dependencies, and hook boundaries
 
 | Source and line | Function | Purpose | Class | Existing engine/release implementation |
 | --- | --- | --- | --- | --- |
@@ -572,6 +576,16 @@ Use these proposed keys for facts that the runner currently embeds in shell logi
 |`restore-during-release.sh:42`|`known_version`|Checks whether a file digest matches a known version.|PH+F(migration,rollback)|—|
 |`restore-during-release.sh:52`|`add_container`|Adds a container to the drift check when its file state is unknown.|PH+F(migration,rollback)|—|
 
+### Runner-called command scripts
+
+| File | run-release.sh call sites | Purpose | Class | Slice | Migration proof |
+| --- | --- | --- | --- | --- | --- |
+|`fruit-chain-unaccepted-drift.sh`|`2225`|Filters Fruit hook and skill drift against accepted baselines and live image revisions.|PH+F(migration,runtime,repository)|S8|Feed matching drift rows, Git history, and fake SSH image revisions. Compare retained rows and exit status.|
+|`fruit-runtime-coverage.sh`|`2229`|Checks mapped Fruit employee containers for the hook and runtime skill at their active home.|PH+F(fleet,migration,runtime)|S8|Feed identical employee targets and Docker or SSH results. Compare coverage rows and exit status.|
+|`retain-release-image-tags.sh`|`2496, 2497`|Removes old local release tags while retaining requested, recent, and container-used tags.|EG+F(images)|S3|Feed the same image inventory, container image IDs, and retained refs. Compare kept refs and removal calls.|
+|`timestamp-log-lines.sh`|`3648, 3963, 4959, 7026`|Prefixes each input line with a UTC timestamp.|EG|S1|Feed identical lines, normalize timestamp prefixes, and compare the prefixed payload lines.|
+|`verify-open-webui-wrapper.sh`|`6886`|Confirms the container wrapper matches the candidate file and bind mount source.|PH|S8|Use the same candidate file and fake Docker responses. Compare the match or refusal result, exit code, and diagnostics.|
+
 ## Current engine/release implementation map
 
 | File | Lines | Function names or responsibility | Vecta match |
@@ -594,13 +608,13 @@ Each function is assigned to one slice in the tables above. This makes each slic
 | Slice | Function set | Equivalence proof | Estimated moved lines |
 | --- | --- | --- | ---: |
 | 1. Config and transport | S1 function table (33 functions). | Compare loaded config, SSH command sequence, retry outcome, image lookup, and normalized plan header. | 300–500 |
-| 2. Admission | S2 function table (39 functions). | Use fixtures for missing dependencies, unsafe migrations, failed preflight, and candidate rejection; compare decision and refusal reason. | 800–1,200 |
+| 2. Admission | S2 function table (42 functions). | Use fixtures for missing dependencies, unsafe migrations, failed preflight, and candidate rejection; compare decision and refusal reason. | 800–1,200 |
 | 3. Candidate and drift planning | S3 function table (53 functions). | Give both runners the same image contract, prior image state, carried-drift registry, and Compose diff; compare chosen images and staged files. | 1,000–1,500 |
-| 4. Migration plan and product hooks | S4 function table (88 functions). | Use the same migration journal and synthetic hook responses; compare migration SQL, phase order, and hook arguments. | 1,000–1,500 |
+| 4. Migration plan and product hooks | S4 function table (89 functions). | Use the same migration journal and synthetic hook responses; compare migration SQL, phase order, and hook arguments. | 1,000–1,500 |
 | 5. Apply and readback | S5 function table (68 functions). | Fake SSH and Docker responses for each Compose project; compare ordered up, health, readback, and cleanup actions. | 1,500–2,000 |
 | 6. Acceptance and close | S6 function table (93 functions). | Supply identical acceptance reports and issue states; compare evidence records, hold decisions, comments, labels, and close candidates. | 1,300–1,800 |
 | 7. Rollback and reconciliation | S7 function table (47 functions). | Use identical saved Compose sources and prior image IDs; compare rollback commands, refusal cases, and resulting state. | 900–1,300 |
-| 8. Adjacent tools | S8 function table (71 functions). | Prove the engine calls only declared hooks; run each unchanged standalone tool on synthetic input and compare output. | 0 runner lines; hooks stay in Vecta |
+| 8. Adjacent tools | S8 function table (71 functions). | Run each declared Vecta hook and each unchanged standalone tool with synthetic input. Compare output and exit status. | 0 runner lines; hooks stay in Vecta |
 | 9. Runner switch | No function rows; change .release.runner only after S1–S8 comparisons pass. | Run a complete synthetic dry-run through the engine entrypoint and prove the station no longer invokes the Vecta monolith. | 50–100 |
 
 The estimates count code moved into engine/release/, not the current Vecta source ranges. Hook bodies that stay in Vecta are excluded. The runner switch is the completion condition. Disable the old entrypoint and add the Vecta no-pipeline guard in the final slice.
@@ -611,10 +625,5 @@ The estimates count code moved into engine/release/, not the current Vecta sourc
 
 ## Procedural release files without named functions
 
-These implementation files are command scripts with no named functions, so they have no function rows:
-- `fruit-chain-unaccepted-drift.sh`
-- `fruit-runtime-coverage.sh`
+The five runner-called command scripts have file-level ownership rows in S8. The remaining adjacent command script has no named functions:
 - `release-fleet-actual.sh`
-- `retain-release-image-tags.sh`
-- `timestamp-log-lines.sh`
-- `verify-open-webui-wrapper.sh`
