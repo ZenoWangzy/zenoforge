@@ -109,6 +109,7 @@ new_engine=$(git -C "$engine_repo" rev-parse HEAD)
 git init -q --bare "$tmp/engine-origin.git"
 git -C "$engine_repo" remote add origin "$tmp/engine-origin.git"
 git -C "$engine_repo" push -q -u origin main
+git -C "$engine_repo" update-ref refs/remotes/origin/main "$new_engine"
 channel_store="$tmp/channel-store.git"
 git init --bare -q "$channel_store"
 ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$script_dir/../engine/release/channel.sh" init \
@@ -227,6 +228,8 @@ run_pin() {
   PIN_CALLS="$calls" PIN_SCOPE_CALLS="$scopes" PIN_GH_CALLS="$tmp/gh.calls" \
     AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" ZF_ENGINE_CHANNEL_REMOTE="$channel_store" \
     ZF_ENGINE_SYNC="$tmp/bin/engine-sync" PIN_EXPECTED_ENGINE="$engine_sha" \
+    ZF_OVERRIDE_CHANGE_CONTEXT="${ZF_OVERRIDE_CHANGE_CONTEXT:-}" \
+    ZF_OVERRIDE_CHANGE_BASE="${ZF_OVERRIDE_CHANGE_BASE:-}" \
     PIN_PREFLIGHT_CHANGED="$preflight_changed" PIN_PREFLIGHT_FAIL="$preflight_fail" \
     PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" PIN_CAPTURE_BUILD="$capture_build" ZF_LOCAL_CLONE="$engine_repo" \
     bash "$pin_script" "$engine_selection" "$pin_argument" "$@"
@@ -687,6 +690,67 @@ grep -Fq 'echo engine-only line' "$override_snapshot/build/pack/scripts/agent/ho
 grep -Fq 'echo local pack line' "$override_snapshot/build/pack/scripts/agent/hotfix/one.sh" || fail 'local pack edit was missing from the pin snapshot'
 assert_target_unchanged "$override_target" "$tmp/override-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'clean override merge is preflighted in scratch and leaves VectA unchanged'
+
+git -C "$engine_repo" checkout -q --detach "$new_engine"
+printf 'echo candidate engine line\necho shared line\n' > "$engine_repo/engine/hotfix/one.sh"
+git -C "$engine_repo" add engine/hotfix/one.sh
+git -C "$engine_repo" commit -qm 'fixture: PR changes overridden file A'
+override_change_a=$(git -C "$engine_repo" rev-parse HEAD)
+override_change_a_blob=$(git -C "$engine_repo" rev-parse "$override_change_a:engine/hotfix/one.sh")
+git -C "$engine_repo" checkout -q --detach "$new_engine"
+printf 'echo unrelated engine line\n' > "$engine_repo/engine/hotfix/two.sh"
+git -C "$engine_repo" add engine/hotfix/two.sh
+git -C "$engine_repo" commit -qm 'fixture: PR changes unrelated file B'
+override_change_b=$(git -C "$engine_repo" rev-parse HEAD)
+git -C "$engine_repo" checkout -q main
+
+setup_stale_override_target() {
+  local name=$1 target
+  target=$(setup_target "$name")
+  printf 'hotfix/one.sh\t%s\tPACK\toverride\n' "$old_blob" > "$target/.zenoforge/build/overrides.tsv"
+  printf 'echo pack-only line\necho shared line\n' \
+    > "$target/.zenoforge/build/pack/scripts/agent/hotfix/one.sh"
+  git -C "$target" add -A
+  git -C "$target" commit -qm 'fixture: already-red local pack override'
+  git -C "$target" push -q origin main
+  printf '%s\n' "$target"
+}
+
+stale_a_target=$(setup_stale_override_target stale-alert-a)
+stale_a_agent=$(setup_agent stale-alert-a)
+stale_a_calls="$tmp/stale-alert-a.calls"
+stale_a_scopes="$tmp/stale-alert-a.scopes"
+: > "$stale_a_calls"
+: > "$stale_a_scopes"
+: > "$tmp/gh.calls"
+set +e
+ZF_OVERRIDE_CHANGE_CONTEXT='PR #9221' PIN_ENGINE_SHA="$override_change_a" \
+  run_pin "$stale_a_calls" "$stale_a_scopes" "$stale_a_agent" "$stale_a_target" --override-check \
+  > "$tmp/stale-alert-a.out" 2>&1
+stale_a_status=$?
+set -e
+((stale_a_status == 1)) || fail 'already-red override A did not refuse the changed engine PR'
+grep -Fq "pin-vecta: alert: stale override base file=hotfix/one.sh recorded_base=$old_blob new_blob=$override_change_a_blob change=PR #9221" \
+  "$tmp/stale-alert-a.out" || fail 'engine PR change to already-red override A did not report its stale base and new blob'
+ok 'engine PR change to an already-red override reports file, base, new blob and PR'
+
+stale_b_target=$(setup_stale_override_target stale-alert-b)
+stale_b_agent=$(setup_agent stale-alert-b)
+stale_b_calls="$tmp/stale-alert-b.calls"
+stale_b_scopes="$tmp/stale-alert-b.scopes"
+: > "$stale_b_calls"
+: > "$stale_b_scopes"
+: > "$tmp/gh.calls"
+set +e
+ZF_OVERRIDE_CHANGE_CONTEXT='PR #9222' PIN_ENGINE_SHA="$override_change_b" \
+  run_pin "$stale_b_calls" "$stale_b_scopes" "$stale_b_agent" "$stale_b_target" --override-check \
+  > "$tmp/stale-alert-b.out" 2>&1
+stale_b_status=$?
+set -e
+((stale_b_status == 1)) || fail 'already-red override fixture did not remain red for unrelated file B'
+! grep -Fq 'pin-vecta: alert: stale override base' "$tmp/stale-alert-b.out" \
+  || fail 'unrelated engine change to file B raised a stale override alert for file A'
+ok 'unrelated engine change to file B raises no stale override alert for already-red file A'
 
 reseed_target=$(setup_target reseed)
 printf 'policy v1\n' > "$reseed_target/.zenoforge/policy.txt"
