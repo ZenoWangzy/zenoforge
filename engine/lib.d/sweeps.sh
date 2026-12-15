@@ -297,7 +297,7 @@ sweep_closed_issue_list_is_valid() {
 }
 
 sweep_incomplete_closed_issues() {
-  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n closed_at closed_epoch body last_comment unchecked hour hour_start hour_end start_time end_time hourly_issues hourly_count failure=0
+  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n closed_at closed_epoch body last_comment unchecked hour hour_start hour_end start_time end_time hourly_issues hourly_count minute minute_start minute_end minute_time minute_end_time minute_issues minute_count second second_start second_end second_time second_end_time second_issues second_count failure=0
   now_epoch="$(date +%s)" || return 1
   since_epoch=$((now_epoch - 7 * 24 * 60 * 60))
   since_date="$(date -u -d "@$since_epoch" +%Y-%m-%d)" || return 1
@@ -342,15 +342,55 @@ sweep_incomplete_closed_issues() {
           }
           hourly_count="$(jq 'length' <<< "$hourly_issues")" || return 1
           if (( hourly_count >= 1000 )); then
-            echo "sweep_incomplete_closed_issues: issue list for $start_time reached 1000-record cap" >&2
-            failure=1
+            echo "sweep_incomplete_closed_issues: splitting saturated $start_time results by UTC minute" >&2
+            for minute in {0..59}; do
+              minute_start=$((hour_start + minute * 60))
+              minute_end=$((minute_start + 60))
+              minute_time="$(date -u -d "@$minute_start" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+              minute_end_time="$(date -u -d "@$minute_end" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+              minute_issues="$(gh issue list --repo "$REPO" --state closed --search "closed:>=$minute_time closed:<$minute_end_time" --limit 1000 --json number,body,comments,closedAt 2>/dev/null)" || {
+                echo "sweep_incomplete_closed_issues: could not list issues closed between $minute_time and $minute_end_time" >&2
+                return 1
+              }
+              sweep_closed_issue_list_is_valid "$minute_issues" || {
+                echo "sweep_incomplete_closed_issues: issue list for $minute_time has invalid shape" >&2
+                return 1
+              }
+              minute_count="$(jq 'length' <<< "$minute_issues")" || return 1
+              if (( minute_count >= 1000 )); then
+                echo "sweep_incomplete_closed_issues: splitting saturated $minute_time results by UTC second" >&2
+                for second in {0..59}; do
+                  second_start=$((minute_start + second))
+                  second_end=$((second_start + 1))
+                  second_time="$(date -u -d "@$second_start" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+                  second_end_time="$(date -u -d "@$second_end" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+                  second_issues="$(gh issue list --repo "$REPO" --state closed --search "closed:>=$second_time closed:<$second_end_time" --limit 1000 --json number,body,comments,closedAt 2>/dev/null)" || {
+                    echo "sweep_incomplete_closed_issues: could not list issues closed between $second_time and $second_end_time" >&2
+                    return 1
+                  }
+                  sweep_closed_issue_list_is_valid "$second_issues" || {
+                    echo "sweep_incomplete_closed_issues: issue list for $second_time has invalid shape" >&2
+                    return 1
+                  }
+                  second_count="$(jq 'length' <<< "$second_issues")" || return 1
+                  if (( second_count >= 1000 )); then
+                    echo "sweep_incomplete_closed_issues: issue list for $second_time reached 1000-record cap" >&2
+                    failure=1
+                  fi
+                  daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$second_issues" | jq -sc 'add | unique_by(.number)')" || return 1
+                done
+                continue
+              fi
+              daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$minute_issues" | jq -sc 'add | unique_by(.number)')" || return 1
+            done
+            continue
           fi
-          daily_issues="$(jq -cn --argjson all "$daily_issues" --argjson hour "$hourly_issues" '$all + $hour | unique_by(.number)')" || return 1
+          daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$hourly_issues" | jq -sc 'add | unique_by(.number)')" || return 1
         done
         query_day="$(date -u -d "$query_day + 1 day" +%Y-%m-%d)" || return 1
         continue
       fi
-      daily_issues="$(jq -cn --argjson all "$daily_issues" --argjson day "$closed_issues" '$all + $day | unique_by(.number)')" || return 1
+      daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$closed_issues" | jq -sc 'add | unique_by(.number)')" || return 1
       query_day="$(date -u -d "$query_day + 1 day" +%Y-%m-%d)" || return 1
     done
     closed_issues="$daily_issues"

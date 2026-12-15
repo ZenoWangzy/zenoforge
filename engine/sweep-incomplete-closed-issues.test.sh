@@ -21,7 +21,11 @@ cat > "$test_root/bin/gh" <<'CLOSED_INTEGRITY_GH'
 set -euo pipefail
 if [[ "$1 ${2:-}" == "issue list" && "$*" == *"--state closed"* ]]; then
   printf '%s\n' "$*" >> "$FAKE_GH_LOG"
-  if [[ -n "${FAKE_HOURLY_ISSUES:-}" && "$*" == *'closed:>='*T* ]]; then
+  if [[ -n "${FAKE_SATURATED_MINUTE:-}" && "$*" == *"closed:>=$FAKE_SATURATED_MINUTE closed:<$FAKE_SATURATED_MINUTE_END"* ]]; then
+    cat "$FAKE_SATURATED_MINUTE_ISSUES"
+  elif [[ -n "${FAKE_SATURATED_HOUR:-}" && "$*" == *"closed:>=$FAKE_SATURATED_HOUR closed:<$FAKE_SATURATED_HOUR_END"* ]]; then
+    cat "$FAKE_SATURATED_HOUR_ISSUES"
+  elif [[ -n "${FAKE_HOURLY_ISSUES:-}" && "$*" == *'closed:>='*T* ]]; then
     cat "$FAKE_HOURLY_ISSUES"
   elif [[ -n "${FAKE_DAILY_ISSUES:-}" && "$*" == *"closed:$FAKE_SATURATED_DAY"* ]]; then
     cat "$FAKE_DAILY_ISSUES"
@@ -105,12 +109,20 @@ status=0
 PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/hourly-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
   REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/saturated-closed.json" \
   FAKE_DAILY_ISSUES="$test_root/saturated-day.json" FAKE_HOURLY_ISSUES="$test_root/saturated-hour.json" \
+  FAKE_MINUTE_ISSUES="$test_root/saturated-hour.json" FAKE_SECOND_ISSUES="$test_root/saturated-hour.json" \
+  FAKE_SATURATED_HOUR_ISSUES="$test_root/saturated-day.json" \
+  FAKE_SATURATED_MINUTE_ISSUES="$test_root/saturated-day.json" \
   FAKE_SATURATED_DAY="$(date -u -d "$recent_closed_at" +%Y-%m-%d)" FAKE_GH_LOG="$test_root/hourly-gh.log" \
+  FAKE_SATURATED_HOUR="$(date -u -d "$recent_closed_at" +%Y-%m-%dT%H:00:00Z)" \
+  FAKE_SATURATED_HOUR_END="$(date -u -d "$(date -u -d "$recent_closed_at" +%Y-%m-%dT%H:00:00Z) + 1 hour" +%Y-%m-%dT%H:%M:%SZ)" \
+  FAKE_SATURATED_MINUTE="$(date -u -d "$recent_closed_at" +%Y-%m-%dT%H:%M:00Z)" \
+  FAKE_SATURATED_MINUTE_END="$(date -u -d "$(date -u -d "$recent_closed_at" +%Y-%m-%dT%H:%M:00Z) + 1 minute" +%Y-%m-%dT%H:%M:%SZ)" \
   bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
   || status=$?
 [[ "$status" == 0 ]] || { echo "not ok - hourly split sweep returned $status" >&2; exit 1; }
-[[ "$(grep -c '^issue list --repo' "$test_root/hourly-gh.log")" == 33 ]] \
-  || { echo 'not ok - saturated date did not split into 24 UTC hour queries' >&2; exit 1; }
+query_count="$(grep -c '^issue list --repo' "$test_root/hourly-gh.log")"
+[[ "$query_count" == 153 ]] \
+  || { echo "not ok - saturated date, hour, and minute made $query_count queries instead of 153" >&2; exit 1; }
 [[ "$(cat "$test_root/hourly-gh.log")" == *"issue reopen 3823"* ]] \
   || { echo 'not ok - hourly split skipped the unchecked issue' >&2; exit 1; }
 echo 'closed incomplete issue sweep: PASS'
