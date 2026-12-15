@@ -541,7 +541,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   return 1
 }
 
-luna_wait_priority_rank() { # keep aligned with higher_priority_waiting: hotfix > opt > normal
+luna_wait_priority_rank() {
   case "$1" in hotfix) LUNA_WAIT_PRIORITY_RANK=0 ;; opt) LUNA_WAIT_PRIORITY_RANK=1 ;; normal) LUNA_WAIT_PRIORITY_RANK=2 ;; low) LUNA_WAIT_PRIORITY_RANK=3 ;; *) LUNA_WAIT_PRIORITY_RANK=2 ;; esac
 }
 luna_wait_ticket_time() {
