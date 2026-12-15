@@ -202,7 +202,7 @@ SH
 cat > "$retry_live/start.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SYNC_START_CALLS"
-exit 1
+exit "${SYNC_START_STATUS:-1}"
 SH
 chmod +x "$retry_engine/engine-pin.sh" "$retry_live/start.sh"
 printf '%s\n' "$retry_pin" > "$retry_fixture/active-pin"
@@ -246,6 +246,83 @@ retry_notifications="$retry_fixture/notifications"
     || fail 'failure notifications did not use distinct HEAD and pin keys'
   [[ "$(cat "$A/.sync-failed-key")" == "$retry_head:$retry_pin_next" ]] \
     || fail 'updated failed key did not record the active pin change'
+)
+
+unknown_fixture="$fixture/unknown-pin"
+unknown_repo="$unknown_fixture/repo"
+unknown_engine="$unknown_fixture/engine"
+unknown_live="$unknown_fixture/live"
+unknown_runtime="$unknown_fixture/runtime"
+unknown_agent="$unknown_fixture/agent"
+mkdir -p "$unknown_repo" "$unknown_engine/mac-autopilot" "$unknown_live" "$unknown_runtime" "$unknown_agent"
+git -C "$unknown_repo" init -q
+git -C "$unknown_repo" -c user.name=t -c user.email=t@e commit -qm first --allow-empty
+cat > "$unknown_engine/engine-pin.sh" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == current && -r "${ACTIVE_PIN_FILE:-}" ]] || exit 1
+cat -- "$ACTIVE_PIN_FILE"
+SH
+cat > "$unknown_engine/lib.sh" <<'SH'
+supervisor_inbox_append_once() {
+  printf '%s\t%s\n' "$1" "$2" >> "$SYNC_NOTIFY_CALLS"
+}
+SH
+cat > "$unknown_live/start.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SYNC_START_CALLS"
+exit "${SYNC_START_STATUS:-17}"
+SH
+chmod +x "$unknown_engine/engine-pin.sh" "$unknown_live/start.sh"
+unknown_calls="$unknown_fixture/start-calls"
+unknown_notifications="$unknown_fixture/notifications"
+: > "$unknown_calls"
+: > "$unknown_notifications"
+: > "$unknown_runtime/scheduler.log"
+unknown_failures=()
+(
+  AUTOPI_LOOP_LIBRARY_ONLY=true source "$script_dir/loop.sh"
+  HERE="$unknown_engine/mac-autopilot"
+  A="$unknown_runtime"
+  LIVE="$unknown_live"
+  MAC_AUTOPILOT_ROOT="$unknown_repo"
+  AGENT_HOME="$unknown_agent"
+  ACTIVE_PIN_FILE="$unknown_fixture/missing-active-pin"
+  SYNC_START_CALLS="$unknown_calls"
+  SYNC_NOTIFY_CALLS="$unknown_notifications"
+  export HERE A LIVE MAC_AUTOPILOT_ROOT AGENT_HOME ACTIVE_PIN_FILE SYNC_START_CALLS SYNC_NOTIFY_CALLS
+  sync_from_main
+  unknown_head="$(git -C "$unknown_repo" rev-parse HEAD)"
+  [[ "$(wc -l < "$unknown_calls" | tr -d '[:space:]')" == 1 ]] \
+    || unknown_failures+=("unreadable active pin skipped start.sh --sync-only")
+  [[ ! -e "$A/.sync-failed-key" ]] || unknown_failures+=("unreadable active pin wrote a failed key")
+  [[ "$(grep -Fc 'SYNC-FAIL runtime from main' "$A/scheduler.log" || true)" == 1 ]] \
+    || unknown_failures+=("unreadable active pin did not log one sync failure")
+  grep -Fq "SYNC-FAIL runtime from main key=$unknown_head rc=17" "$A/scheduler.log" \
+    || unknown_failures+=("unreadable active pin did not use HEAD alone in the failure log")
+  [[ "$(wc -l < "$unknown_notifications" | tr -d '[:space:]')" == 1 ]] \
+    || unknown_failures+=("unreadable active pin failure was not reported once")
+  grep -Fq 'pin=unknown rc=17' "$unknown_notifications" \
+    || unknown_failures+=("unknown-pin report did not identify the missing pin")
+  ! grep -Fq "$unknown_head" "$unknown_notifications" \
+    || unknown_failures+=("unknown-pin report used HEAD outside the failure log")
+
+  printf '%s:%s\n' "$unknown_head" "$(printf '9%.0s' {1..40})" > "$A/.sync-failed-key"
+  git -C "$unknown_repo" -c user.name=t -c user.email=t@e commit -qm second --allow-empty
+  unknown_next_head="$(git -C "$unknown_repo" rev-parse HEAD)"
+  : > "$ACTIVE_PIN_FILE"
+  SYNC_START_STATUS=0 sync_from_main
+  [[ "$(wc -l < "$unknown_calls" | tr -d '[:space:]')" == 2 ]] \
+    || unknown_failures+=("successful sync after a recorded failure did not run start.sh")
+  [[ ! -e "$A/.sync-failed-key" ]] || unknown_failures+=("successful sync did not clear the recorded failure")
+  [[ "$(cat "$A/.synced-head" 2>/dev/null || true)" == "$unknown_next_head" ]] \
+    || unknown_failures+=("successful sync after a recorded failure did not record the new HEAD")
+  [[ "$(grep -Fc 'SYNC runtime from main' "$A/scheduler.log" || true)" == 1 ]] \
+    || unknown_failures+=("successful sync after a recorded failure was not logged once")
+
+  if ((${#unknown_failures[@]})); then
+    printf 'start-sync-only.test.sh: FAIL: %s\n' "${unknown_failures[@]}" >&2
+    exit 1
+  fi
 )
 
 echo 'start-sync-only.test.sh: PASS'

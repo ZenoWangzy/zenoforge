@@ -217,7 +217,7 @@ sync_from_main_report_failure() {
 }
 sync_from_main() {
   local src="$MAC_AUTOPILOT_ROOT/engine/mac-autopilot" head active_engine_sha engine_dir failed_key failed_key_file \
-    failed_key_temp sync_status=0
+    failed_key_temp failure_report_key failure_report_message sync_status=0
   # Immutable 部署在 checkout 里不留 engine 副本（版本目录 + engine-live 才是部署物，2026-10-30 起）：这里的
   # 早退让 .synced-head 冻结在旧 head，每拍空转。没有 checkout 副本时，用 live runtime 自己的 start.sh 同步
   # （经 ZF_ENGINE_DIR 走 engine-versions 版本目录）。
@@ -225,11 +225,13 @@ sync_from_main() {
   [[ -f "$src/start.sh" ]] || return 0
   head="$(git -C "$MAC_AUTOPILOT_ROOT" rev-parse HEAD 2>/dev/null)" || return 0
   engine_dir="$HERE/.."
-  active_engine_sha="$(bash "$engine_dir/engine-pin.sh" current 2>/dev/null)" || return 0
-  [[ -n "$active_engine_sha" ]] || return 0
+  active_engine_sha="$(bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)"
   failed_key_file="$A/.sync-failed-key"
-  failed_key="$head:$active_engine_sha"
-  [[ "$(cat "$failed_key_file" 2>/dev/null || true)" == "$failed_key" ]] && return 0
+  failed_key="$head"
+  if [[ -n "$active_engine_sha" ]]; then
+    failed_key="$head:$active_engine_sha"
+    [[ "$(cat "$failed_key_file" 2>/dev/null || true)" == "$failed_key" ]] && return 0
+  fi
   [[ "$head" == "$(cat "$A/.synced-head" 2>/dev/null)" ]] && return 0
   if bash "$src/start.sh" --sync-only >> "$A/loop.out" 2>&1; then
     echo "$head" > "$A/.synced-head"
@@ -237,15 +239,23 @@ sync_from_main() {
     scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC runtime from main $head"
   else
     sync_status=$?
-    failed_key_temp="$failed_key_file.tmp.$$"
-    if ! printf '%s\n' "$failed_key" > "$failed_key_temp" \
-      || ! mv -f -- "$failed_key_temp" "$failed_key_file"; then
-      rm -f -- "$failed_key_temp"
-      scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC-FAIL could not persist failed key=$failed_key"
+    if [[ -n "$active_engine_sha" ]]; then
+      failed_key_temp="$failed_key_file.tmp.$$"
+      if ! printf '%s\n' "$failed_key" > "$failed_key_temp" \
+        || ! mv -f -- "$failed_key_temp" "$failed_key_file"; then
+        rm -f -- "$failed_key_temp"
+        scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC-FAIL could not persist failed key=$failed_key"
+      fi
     fi
     scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC-FAIL runtime from main key=$failed_key rc=$sync_status"
-    sync_from_main_report_failure "$engine_dir" "sync-from-main-failed:$failed_key" \
-      "SYNC-FAIL runtime from main key=$failed_key rc=$sync_status"
+    failure_report_key="sync-from-main-failed:$failed_key"
+    failure_report_message="SYNC-FAIL runtime from main key=$failed_key rc=$sync_status"
+    if [[ -z "$active_engine_sha" ]]; then
+      failure_report_key=sync-from-main-pin-unknown
+      failure_report_message="SYNC-FAIL runtime from main pin=unknown rc=$sync_status"
+    fi
+    sync_from_main_report_failure "$engine_dir" "$failure_report_key" \
+      "$failure_report_message"
   fi
 }
 # A full tick that found the scheduler lock held (exit 75) did nothing. Waiting out a whole tick window after it made the gap a multiple of

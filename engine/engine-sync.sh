@@ -630,9 +630,11 @@ engine_sync_run_hook() {
   local staging_root="$1" hook_status=0 staging
   shift
   declare -A staging_before=()
-  for staging in "$staging_root"/.build.*; do [[ ! -e "$staging" ]] || staging_before["$staging"]=1; done
+  if [[ -n "$staging_root" ]]; then
+    for staging in "$staging_root"/.build.*; do [[ ! -e "$staging" ]] || staging_before["$staging"]=1; done
+  fi
   "$hook_file" "$@" || hook_status=$?
-  if [[ "$hook_status" != 0 ]]; then
+  if [[ "$hook_status" != 0 && -n "$staging_root" ]]; then
     for staging in "$staging_root"/.build.*; do
       [[ -d "$staging" && -z "${staging_before[$staging]:-}" ]] || continue
       chmod -R u+w -- "$staging" 2>/dev/null || :
@@ -686,15 +688,17 @@ if [[ "${1:-}" == --converge ]]; then
   fi
   exit "$hook_status"
 fi
-hook_staging_root="$engine_versions"
-hook_expect_out=0
-for hook_arg in "$@"; do
-  if [[ "$hook_expect_out" == 1 ]]; then
-    hook_staging_root="$hook_arg"
-    break
-  fi
-  [[ "$hook_arg" != --out ]] || hook_expect_out=1
-done
+hook_staging_root=''
+if [[ "${1:-}" == --build ]]; then
+  hook_expect_out=0
+  for hook_arg in "$@"; do
+    if [[ "$hook_expect_out" == 1 ]]; then
+      hook_staging_root="$hook_arg"
+      break
+    fi
+    [[ "$hook_arg" != --out ]] || hook_expect_out=1
+  done
+fi
 hook_status=0
 engine_sync_run_hook "$hook_staging_root" "$@" || hook_status=$?
 exit "$hook_status"

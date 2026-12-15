@@ -201,6 +201,57 @@ build_stage_success_output=$(STAGING_OUTCOME=success AGENT_HOME="$build_stage_ro
 build_stage_success_dir="$(tail -n 1 <<<"$build_stage_success_output")"
 [[ -d "$build_stage_success_dir" && "$(cat "$build_stage_success_dir/output")" == success ]] \
   || { echo 'FAIL: successful --build hook lost its staging output' >&2; exit 1; }
+check_stage_root="$test_env_root/check-stage-leak"
+check_stage_versions="$check_stage_root/agent/engine-versions"
+mkdir -p "$check_stage_root/target/.zenoforge" "$check_stage_root/target/bin" "$check_stage_versions"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_next" > "$check_stage_root/target/.zenoforge/build.json"
+cat > "$check_stage_root/target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --check)
+    : > "$CHECK_STARTED"
+    while [[ ! -e "$CHECK_RELEASE" ]]; do sleep 0.01; done
+    exit 23
+    ;;
+  --build)
+    mkdir -p "$AGENT_HOME/engine-versions/.build.no-out"
+    exit 23
+    ;;
+esac
+HOOK
+chmod +x "$check_stage_root/target/bin/build"
+check_started="$check_stage_root/check-started"
+check_release="$check_stage_root/check-release"
+env AGENT_HOME="$check_stage_root/agent" ZF_STATE_HOME="$check_stage_root/state" \
+  ZF_REPO_DIR="$check_stage_root/target" ZF_CONFIG_ROOT="$check_stage_root/target/.zenoforge" \
+  CHECK_STARTED="$check_started" CHECK_RELEASE="$check_release" \
+  "$here/engine-sync.sh" --check "$check_stage_root/target/.zenoforge" \
+  > "$check_stage_root/check.log" 2>&1 &
+check_pid=$!
+for _ in $(seq 1 500); do [[ -e "$check_started" ]] && break; sleep 0.01; done
+if [[ ! -e "$check_started" ]]; then
+  touch "$check_release"
+  wait "$check_pid" 2>/dev/null || :
+  echo 'FAIL: --check hook did not start' >&2
+  exit 1
+fi
+mkdir -p "$check_stage_versions/.build.concurrent"
+touch "$check_stage_versions/.build.concurrent/output"
+touch "$check_release"
+check_status=0
+if wait "$check_pid"; then check_status=0; else check_status=$?; fi
+[[ "$check_status" == 23 ]] || { echo "FAIL: --check returned $check_status after hook failure" >&2; exit 1; }
+[[ -d "$check_stage_versions/.build.concurrent" ]] \
+  || { echo 'FAIL: failed --check removed staging created after it started' >&2; exit 1; }
+if AGENT_HOME="$check_stage_root/agent" ZF_STATE_HOME="$check_stage_root/state" \
+  ZF_REPO_DIR="$check_stage_root/target" ZF_CONFIG_ROOT="$check_stage_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" >/dev/null 2>&1; then
+  echo 'FAIL: --build without --out hid the failed hook status' >&2
+  exit 1
+fi
+[[ -d "$check_stage_versions/.build.no-out" ]] \
+  || { echo 'FAIL: --build without --out cleaned the default staging root' >&2; exit 1; }
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"
