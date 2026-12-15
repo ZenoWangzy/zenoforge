@@ -150,6 +150,7 @@ worker_owner_pid=$BASHPID
 worker_prompt_dir=''
 rm_f_style_refusal_count=0
 rm_f_style_refusal_event_counted=1
+worker_end_reason=''
 count_rm_f_style_refusals() {
   [[ -f $1 ]] || { printf '0\n'; return; }
   awk 'index($0, "exec_command failed") && index($0, "rm -f style commands are not permitted") { count++ } END { print count + 0 }' "$1" 2>/dev/null
@@ -177,6 +178,7 @@ trap 'round_rc=$?
     fi
     [[ -z $worker_prompt_dir ]] || rm -rf -- "$worker_prompt_dir"
     printf "WORKER-END-REFUSALS key=%s rm_f_style_refusals=%s\n" "$key" "$rm_f_style_refusal_count" >> "$d/worker-end.log" || :
+    [[ -z $worker_end_reason ]] || printf '%s\n' "$worker_end_reason" >> "$d/worker-end.log" || :
   fi
   exit "$round_rc"
 ' EXIT
@@ -358,6 +360,16 @@ gate_queue_seconds=${WORKER_GATE_QUEUE_SECONDS:-}
 if [[ $gate_queue_seconds =~ ^[1-9][0-9]{0,6}$ ]]; then
   queue_after=$((10#$gate_queue_seconds))
 fi
+backend_unreachable_backoff=${WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS:-60}
+if [[ ! $backend_unreachable_backoff =~ ^[0-9]{1,3}$ ]]; then
+  echo 2 > "$d/rc"
+  worker_startup_failure 2 'worker: WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS must be an integer from 0 to 60'
+fi
+backend_unreachable_backoff=$((10#$backend_unreachable_backoff))
+if (( backend_unreachable_backoff > 60 )); then
+  echo 2 > "$d/rc"
+  worker_startup_failure 2 'worker: WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS must be an integer from 0 to 60'
+fi
 
 worktree_state() {
   local status head
@@ -438,6 +450,14 @@ locked_db_failure() {
   # No -q: grep reads all of $failed, so printf can never die on SIGPIPE under pipefail.
   printf '%s' "$failed" | grep -E '"code"[[:space:]]*:[[:space:]]*"ERR_SQLITE_ERROR"' >/dev/null &&
     printf '%s' "$failed" | grep -E '"message"[[:space:]]*:[[:space:]]*"database is locked"' >/dev/null
+}
+workspace_routing_timeout_failure() {
+  local events=$1
+  [[ -r $events ]] || return 1
+  jq -e -s '
+    any(.[]; .type == "turn.failed" and .error.message == "workspace routing discovery timed out")
+    and all(.[]; .type != "item.completed")
+  ' "$events" >/dev/null 2>&1
 }
 output_has_meaningful_delta() {
   local file=$1 previous=$2 kind=${3:-output} current delta line meaningful=0
@@ -735,6 +755,10 @@ run_with_model_fallback() {
       run_backend luna
       (( run_stop_failed )) && return
       (( run_rc != 0 )) || return
+      if workspace_routing_timeout_failure "$d/events.jsonl"; then
+        retry_luna_backend_unreachable "$d" "$backend_unreachable_backoff"
+        return
+      fi
       [[ $run_reason != 'model retry stalled for '* ]] || return
       reason=$(model_failure_reason || true)
       [[ -n $reason ]] || return
@@ -778,6 +802,24 @@ run_with_model_fallback() {
   done
 }
 
+retry_luna_backend_unreachable() {
+  local run_dir=$1 backoff_base=$2 retry=0 delay_window delay
+  while (( retry < 5 )); do
+    delay_window=$((backoff_base * (1 << retry)))
+    (( delay_window <= backoff_base * 15 )) || delay_window=$((backoff_base * 15))
+    delay=$((RANDOM % (delay_window + 1)))
+    printf '[%s] backend=luna failed; reason=BACKEND-UNREACHABLE; retry=%s/5 delay=%ss max_delay=%ss\n' "$(date -u +%FT%TZ)" "$((retry + 1))" "$delay" "$delay_window" >> "$run_dir/failover"
+    (( delay == 0 )) || sleep "$delay"
+    run_backend luna
+    (( run_stop_failed )) && return
+    (( run_rc == 0 )) && return
+    workspace_routing_timeout_failure "$run_dir/events.jsonl" || return
+    retry=$((retry + 1))
+  done
+  run_rc=75
+  run_reason='BACKEND-UNREACHABLE: workspace routing discovery timed out after five retries (30-minute backoff cap)'
+}
+
 # The next attempt starts with no memory of this one: 10-29 #4486 opened a second PR for the same ticket after failover.
 resume_prompt_for() { # reason -> prompt becomes the resume prompt for the next attempt
   local resume="$S/tmp/$key.resume.md"
@@ -799,6 +841,14 @@ if (( run_stop_failed )); then
   printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
   printf '%s\n' "$final_reason" >&2
   echo 75 > "$d/rc"; exit 75
+fi
+if [[ $run_reason == BACKEND-UNREACHABLE:* ]]; then
+  final_reason=$run_reason
+  worker_end_reason="BACKEND-UNREACHABLE key=$key rc=75 retries=5 reason=${final_reason#BACKEND-UNREACHABLE: }"
+  printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
+  printf '%s\nreason=%s\n' 75 "$final_reason" > "$d/rc"
+  printf 'worker: %s\n' "$final_reason" >&2
+  exit 75
 fi
 final_backend=$b
 if [[ -n $run_reason ]]; then
