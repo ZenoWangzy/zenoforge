@@ -72,7 +72,7 @@ assert_true "blocker roots run last in the suffix" grep -Eq 'suffix_steps=\(.*ba
 # put the already-read hold first and reuse its pending marker body on the next sweep.
 FAKE_GH_LOG="$AGENT_HOME/gh.log" FAKE_GH_MARKERS="$AGENT_HOME/comments"
 mkdir -p "$FAKE_GH_MARKERS"
-FAKE_GH_NOW_FILE="$AGENT_HOME/gh-now" FAKE_GH_FAIL_ISSUE="" FAKE_GH_SHUFFLE_RUN=0
+FAKE_GH_NOW_FILE="$AGENT_HOME/gh-now" FAKE_GH_FAIL_ISSUE="" FAKE_GH_FAIL_EDIT_ISSUE="" FAKE_GH_SHUFFLE_RUN=0
 FAKE_GH_LIST_IDS=(910810 910811 910812)
 printf '1800000000000\n' > "$FAKE_GH_NOW_FILE"
 fake_advance_ms() { printf '%s\n' "$(( $(cat "$FAKE_GH_NOW_FILE") + $1 ))" > "$FAKE_GH_NOW_FILE"; }
@@ -141,7 +141,9 @@ gh() {
       cat "$body" > "$FAKE_GH_MARKERS/$n"
       fake_advance_ms 1000
       ;;
-    issue:edit) fake_advance_ms 1000 ;;
+    issue:edit)
+      if [[ "$3" == "$FAKE_GH_FAIL_EDIT_ISSUE" ]]; then echo 'simulated issue edit API failure' >&2; return 1; fi
+      fake_advance_ms 1000 ;;
     *) return 0 ;;
   esac
 }
@@ -264,5 +266,14 @@ assert_contains "needs-info expiry comment includes the bot disclaimer" "$(cat "
 assert_contains "needs-info expiry comment explains the hold release" "$(cat "$FAKE_GH_MARKERS/910842")" 'Hold expired.'
 assert_contains "needs-info expiry comment says how to resume" "$(cat "$FAKE_GH_MARKERS/910842")" 'Reply to the existing needs-info question'
 assert_contains "needs-info expiry records the issue and rule" "$(cat "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log")" 'needs-info-attempt issue=#910842 rule=hold-expired'
+
+FAKE_GH_LIST_IDS=(910843)
+FAKE_GH_FAIL_EDIT_ISSUE=910843
+state_merge 910843 '.state = "on-hold" | .hold = {kind:"manual",holder:"supervisor",release_condition:"approval pending",expires_at:"2026-10-31T00:00:00Z",stage_before:"needs-info",durable_record:true}' >/dev/null
+status=0; hold_sweep 2> "$AGENT_HOME/needs-info-release-failure.err" || status=$?
+assert_eq "a failed needs-info hold release returns sweep failure" 1 "$status"
+assert_eq "a failed needs-info hold release stays held" on-hold "$(jq -r '.state' "$AGENT_HOME/state/910843.json")"
+assert_eq "a failed needs-info hold release records its refusal" release-failed "$(jq -r '.hold_sweep_refusal.reason' "$AGENT_HOME/state/910843.json")"
+assert_not_contains "a failed needs-info hold release has no missing-argument error" "$(cat "$AGENT_HOME/needs-info-release-failure.err")" 'unbound variable'
 
 lib_case_exit

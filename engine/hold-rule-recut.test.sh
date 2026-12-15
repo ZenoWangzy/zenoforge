@@ -72,7 +72,7 @@ assert_needs_recut() {
 
 write_hold scheduler-stop-loss stop-loss
 rc=0
-rule_entry issue-1202 recut 'https://github.com/test/repo/issues/1202#issuecomment-9' recut \
+rule_entry issue-1202 recut 'https://github.com/test/repo/issues/1202#issuecomment-9' recut '' '' '' apply false \
   > "$test_env_root/direct-recut.out" 2>&1 || rc=$?
 [ "$rc" = 0 ] || { echo 'FAIL: scheduler recut ruling on a stop-loss hold was refused' >&2; cat "$test_env_root/direct-recut.out" >&2; exit 1; }
 assert_needs_recut
