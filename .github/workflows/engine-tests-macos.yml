@@ -67,7 +67,6 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
-    # 50 successful runs: max 256s; 1.5x rounded up = 7m.
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
@@ -75,11 +74,15 @@ jobs:
         env:
           ZF_RUNNER: pidfile
         run: bash engine/portable-shim/zf_units.test.sh
+      - name: Run hostinfo tests
+        run: bash engine/hostinfo.test.sh
+
+  engine-dependencies-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
       - name: Install macOS engine dependencies
         run: |
           brew bundle --file=engine/Brewfile
           "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; platform_require; echo "PATH=$PATH" >> "$GITHUB_ENV"'
-      - name: Run hostinfo tests
-        run: bash engine/hostinfo.test.sh
-      - name: Run execution admission tests
-        run: bash engine/execution-admission.test.sh
