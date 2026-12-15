@@ -240,6 +240,10 @@ dispatch_order_row_stream() {
   ' <<<"$1"
 }
 dispatch_pending_pass() {
+  if [[ -n "${PAUSE_FILE:-}" && -e "$PAUSE_FILE" ]]; then
+    say "dispatch pass paused by $PAUSE_FILE: no candidate read"
+    return 0
+  fi
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
     scheduler_scope_lib gh-key-cache || return 1
   elif ! declare -F gh_key_cache_repo >/dev/null 2>&1; then
@@ -863,7 +867,12 @@ $deliver"
   dispatch_why_save
   dispatch_steps_say
 }
-dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run dispatch_pending "$@"; return $?; fi
+dispatch_pending() {
+  if [[ -n "${PAUSE_FILE:-}" && -e "$PAUSE_FILE" ]]; then
+    say "dispatch pass paused by $PAUSE_FILE: no candidate read"
+    return 0
+  fi
+  if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run dispatch_pending "$@"; return $?; fi
   local TICK_STEP_LOCK_RESULT="" rc=0
   if declare -F tick_step_lock_run >/dev/null 2>&1; then
     tick_step_lock_run dispatch_pending dispatch_pending_pass_without_step_lock "$@" || rc=$?
