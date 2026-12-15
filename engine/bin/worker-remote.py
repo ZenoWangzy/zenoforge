@@ -25,6 +25,7 @@ import worker_remote_admission
 RUNTIME_FILES = (
     "bin/luna",
     "bin/luna-worker-lifecycle.sh",
+    "bin/worker-events.py",
     "bin/worker-stop",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
@@ -524,7 +525,7 @@ def remote_run(staging):
     scratch = Path(gitdir_text) / "zf-worker-scratch"
     out = scratch / "luna" / job["key"]
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("events.jsonl", "last.md", "rc", "codex.pid", "stderr.log", "remote.scope", "gate-wait", "test-gate-heartbeat"):
+    for name in ("events.jsonl", "last.md", "rc", "codex.pid", "started", "stderr.log", "remote.scope", "gate-wait", "test-gate-heartbeat"):
         try:
             (out / name).unlink()
         except FileNotFoundError:
@@ -544,6 +545,7 @@ def remote_run(staging):
         "ZF_WORKER_HOST": "local",
         "ZF_WORKER_REMOTE_INNER": "1", "ZF_AGENT_ACCESS": job.get("access", "read"),
         "ZF_WORKER_REMOTE_SCOPE_NAME": job["scope"],
+        "ZF_WORKER_STARTED_FILE": str(out / "started"),
         "ZF_WORKER_SLICE": "zf-remote.slice",
         "LUNA_MEM_HIGH": job["memory_max"],
         "LUNA_MEM_MAX": job["memory_max"],
@@ -605,7 +607,7 @@ def remote_sync(output, events_offset, stderr_offset):
                 with path.open("rb") as stream:
                     stream.seek(start)
                     add_bytes(archive, stem + ".delta", stream.read(size - start))
-        for name in ("last.md", "rc", "codex.pid", "remote.scope", "worker-end.log"):
+        for name in ("last.md", "rc", "codex.pid", "started", "remote.scope", "worker-end.log"):
             path = output / name
             if path.is_file():
                 archive.add(path, arcname=name, recursive=False)
@@ -670,7 +672,7 @@ def sync_remote(host, sync_script, remote_out, local_out, offsets):
                             if line and line not in known:
                                 stream.write(line + "\n")
                                 known.add(line)
-                elif member.name in {"last.md", "rc", "codex.pid", "remote.scope"}:
+                elif member.name in {"last.md", "rc", "codex.pid", "started", "remote.scope"}:
                     atomic_write(local_out / member.name, data)
                 elif member.name == "test-gate-heartbeat.state":
                     heartbeat = local_out / "test-gate-heartbeat"
@@ -733,7 +735,7 @@ def command_run(host, key, cwd, prompt, schema, backend, task_resume_file):
     scratch_root = Path(os.environ.get("WORKER_SCRATCH_ROOT", str(Path.home() / ".zenoforge/scratch")))
     local_out = Path(os.environ.get("ZC_OUT_ROOT") or scratch_root / "luna") / key
     local_out.mkdir(parents=True, exist_ok=True)
-    for name in ("events.jsonl", "last.md", "rc", "codex.pid", "stderr.log",
+    for name in ("events.jsonl", "last.md", "rc", "codex.pid", "started", "stderr.log",
                  "remote-refused", "remote.host", "remote.scope", "gate-wait", "test-gate-heartbeat"):
         try:
             (local_out / name).unlink()

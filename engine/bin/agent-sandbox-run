@@ -47,6 +47,12 @@ child_pid=$!
 trap 'kill -TERM "$child_pid" 2>/dev/null || true' TERM
 trap 'kill -INT "$child_pid" 2>/dev/null || true' INT
 trap 'kill -HUP "$child_pid" 2>/dev/null || true' HUP
+if [[ -n ${ZF_WORKER_STARTED_FILE:-} ]] && ! : > "$ZF_WORKER_STARTED_FILE"; then
+  printf '%s\n' 'agent-sandbox-run: cannot record backend start' >&2
+  kill -TERM "$child_pid" 2>/dev/null || true
+  wait "$child_pid" 2>/dev/null || true
+  exit 74
+fi
 status=0
 wait "$child_pid" || status=$?
 trap - TERM INT HUP
