@@ -140,11 +140,15 @@ echo 2026-11-07T02:00:00Z > "$R/intake-held-since"
 cat > "$R/scheduler.log" <<'LOG'
 [2026-11-07T05:40:00Z] intake held: startable pending 8 meets target 8 (live 0 max 8)
 [2026-11-07T05:50:00Z] intake held: 23 units upstream (max_upstream 16)
+[2026-11-07T05:52:00Z] intake held: backlog 18 >= 16 (blocked-prerequisite=8 main-red=10)
 LOG
 run
-jq -e '.stations.intake | .status == "STALLED" and .held_by == "merge" and .hold_reason == "[2026-11-07T05:50:00Z] intake held: 23 units upstream (max_upstream 16)"' "$R/station-health.json" >/dev/null || fail 'WIP-held intake must identify the downstream station and latest hold line'
+jq -e '.stations.intake | .status == "STALLED" and .held_by == "merge" and .hold_reason == "[2026-11-07T05:52:00Z] intake held: backlog 18 >= 16 (blocked-prerequisite=8 main-red=10)"' "$R/station-health.json" >/dev/null || fail 'backlog-held intake must identify the downstream station and latest hold line'
 grep -Fq 'held-by=merge held-by-last-out=2026-11-07T00:20:00Z' "$R/alerts/node-health.md" || fail 'intake alert must name merge and its last output'
-grep -Fq 'intake held: 23 units upstream (max_upstream 16)' "$R/station-health.txt" || fail 'text view must include the hold reason'
+grep -Fq 'intake held: backlog 18 >= 16 (blocked-prerequisite=8 main-red=10)' "$R/station-health.txt" || fail 'text view must include the backlog hold reason'
+printf '%s\n' '[2026-11-07T05:53:00Z] intake held: could not count factory-clearable backlog' >> "$R/scheduler.log"
+run
+jq -e '.stations.intake.hold_reason == "[2026-11-07T05:53:00Z] intake held: could not count factory-clearable backlog"' "$R/station-health.json" >/dev/null || fail 'a failed backlog count must remain visible as the intake hold reason'
 
 echo 2026-11-07T05:00:00Z > "$R/intake-held-since"
 : > "$R/alerts/node-health.md"

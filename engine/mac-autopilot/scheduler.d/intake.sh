@@ -33,7 +33,7 @@ intake_gh_read() {
 }
 intake_promote_capacity_candidates() (
   local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
-  local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
+  local lock_wait="${7:-${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
   local empty_cache_file="${cache_file}.capacity-empty" empty_cache_tmp empty_checked_at cache_now
   local -a candidate_labels=()
   [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
@@ -142,8 +142,8 @@ intake_capacity_candidates_log_promoted() {
   [[ -z "$promoted" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted" | sed 's/,$//')"
 }
 intake_promote_capacity_bypasses() {
-  local promoted
-  promoted="$(intake_promote_capacity_candidates 0 "$1" "$2" "$3" "$4" "$5")" || promoted=""
+  local lock_wait="${6:-${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}}" promoted
+  promoted="$(intake_promote_capacity_candidates 0 "$1" "$2" "$3" "$4" "$5" "$lock_wait")" || promoted=""
   intake_capacity_candidates_log_promoted "$promoted"
 }
 issue_unit_task() { # issue [fetched issue JSON | require-ready] → implement 任务文本
@@ -276,7 +276,11 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
   local -a deps=() deps_filtered=() chunk=()
   local -A issue_in_ledger=()
   skip_labels="$(issue_skip_labels)"
-  mapfile -t deps < <(jqf -r '[.units[] | select(.stage=="blocked-external" and .blocked_on != null) | .blocked_on] | unique | .[]' "$UNITS")
+  if [[ -n "${intake_backlog_snapshot:-}" ]]; then
+    mapfile -t deps < <(jqf -r '.prerequisites[]?' <<<"$intake_backlog_snapshot")
+  else
+    mapfile -t deps < <(python3 "${BASH_SOURCE[0]%/*}/../intake_backlog.py" prerequisites "$UNITS")
+  fi
   while IFS= read -r issue; do [[ "$issue" =~ ^[0-9]+$ ]] && issue_in_ledger["$issue"]=1; done \
     < <(jqf -r '[.units[].issue | numbers] | unique | .[]' <(units_history_index))
   for dep in "${deps[@]}"; do
@@ -286,13 +290,14 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
     chunk=("${deps_filtered[@]:start:20}"); q=""
     for dep in "${chunk[@]}"; do
       [[ "$dep" =~ ^[0-9]+$ ]] || continue
-      q+=" i$dep: issue(number: $dep) { number title body state labels(first: 100) { nodes { name } } blockedBy(first: 50) { nodes { number state } } }"
+      q+=" i$dep: issue(number: $dep) { number title body state labels(first: 100) { nodes { name } } blockedBy(first: 50) { nodes { number state } } subIssuesSummary { total } }"
     done
     [[ -n "$q" ]] || continue
     response="$(gh_graphql_cached_with intake_gh_read api graphql -F owner='{owner}' -F name='{repo}' -f query="query(\$owner: String!, \$name: String!) { repository(owner: \$owner, name: \$name) {$q} }" 2>/dev/null)" || continue
     jqf -r --argjson skip "$skip_labels" '
       [.data.repository | to_entries[] | .value | select(type=="object")
-        | {number,title,body:(.body // ""),state,labels:[.labels.nodes[]? | {name}],blockedBy}]
+        | {number,title,body:(.body // ""),state,labels:[.labels.nodes[]? | {name}],blockedBy}
+          + (if (.subIssuesSummary.total | type) == "number" then {subIssuesSummary} else {} end)]
       | sort_by(.number)[] | select(.state=="OPEN")
       | select(([.labels[].name] - $skip) == [.labels[].name])
       | "\(.number)\tpr\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
@@ -302,6 +307,9 @@ declare -F footprint_waiters_revalidate >/dev/null 2>&1 || source "${BASH_SOURCE
 source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
 
 intake_eligible_filter() { issue_intake_upstream_filter; }
+intake_factory_clearable_backlog_summary() {
+  python3 "${BASH_SOURCE[0]%/*}/../intake_backlog.py" summary "$UNITS"
+}
 startable_pending_count() { # pending units eligible to start under intake's #153 capacity predicate
   footprint_waiters_revalidate || return 1
   jqf "[.units[] | select(.stage | test(\"-pending$\")) $(intake_eligible_filter)] | length" "$UNITS"
@@ -332,10 +340,12 @@ register_new_issues_pass() {
     return 0
   fi
   local enabled live pending upstream total_upstream total_room max_up ready_q max_ready want promotion_slots added=0 n lane title labels task_record task body_blocked_by branch busy handoff state_file acceptance
+  local backlog_cap backlog_count backlog_classes backlog_summary intake_backlog_snapshot
   local episode existing_id existing_pr prior_pr pr_changed pr_state lane_policy handoff_all handoff_pr handoff_branch recovery_sha
   local cached_prs busy_prs issue64
-  local existing_only="${1:-0}" only_pred=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
+  local existing_only="${1:-0}" only_pred=0 backlog_held=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
   local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value promoted_capacity_candidates=''
+  local footprint_promotion_lock_wait=5
   local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room priority_only=0 priority_pending=0 priority_upstream=0 reporter_label='' intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
   local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at candidate_ready_since intake_candidate_rows intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
   local l_ambiguous wait_ops='' wait_ops_on=1 ix_sig='' ix_ok=0 cx_src=$'\001' cx_ok=0 lookup_fast=0 known_prs known_list=() hotfix_prs l_amb l_hot l_count l_first_pr l_first_head l_ids l_hotpath row_consumed lookup_rc
@@ -394,21 +404,21 @@ register_new_issues_pass() {
   done < <(jqf -r '.units[].issue | numbers' "$UNITS")
   footprint_waiters_revalidate || {
     say "intake held: could not revalidate footprint waiters"
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
     return 0
   }
   intake_footprint_owners="$(intake_footprint_snapshot)" || {
     say "intake held: could not refresh footprint owners"
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
     return 0
   }
   intake_footprint_waiters_reconcile "$intake_footprint_owners" || {
     say "intake held: could not reconcile footprint waiters"
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
     return 0
   }
   intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || {
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
     return 0
   }
   say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"
@@ -433,8 +443,22 @@ register_new_issues_pass() {
   upstream="$(issue_intake_upstream_count "$UNITS")"
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
-  (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
+  backlog_cap="$(jqf -r '.issue_intake.max_clearable_backlog // 160' <<<"$CFG")"; [[ "$backlog_cap" =~ ^-?[0-9]+$ ]] || { say "intake backlog gate: invalid max_clearable_backlog=$backlog_cap, using 160"; backlog_cap=160; }
+  if (( backlog_cap <= 0 )); then
+    say "intake backlog gate disabled: max_clearable_backlog=$backlog_cap"
+  else
+    intake_backlog_snapshot="$(intake_factory_clearable_backlog_summary)" || { intake_hold_mark; say 'intake held: could not count factory-clearable backlog'; return 0; }
+    backlog_count="$(jqf -r '.count' <<<"$intake_backlog_snapshot")" || return 0
+    backlog_classes="$(jqf -r '[.classes[] | "\(.name)=\(.count)"] | join(" ")' <<<"$intake_backlog_snapshot")" || return 0
+    if (( backlog_count >= backlog_cap )); then
+      backlog_held=1
+      only_pred=1
+      intake_hold_mark
+      say "intake held: backlog $backlog_count >= $backlog_cap (${backlog_classes:-none=0})"
+    fi
+  fi
+  (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
   upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
   if (( ready_q >= max_ready )); then
@@ -444,18 +468,18 @@ register_new_issues_pass() {
   else
     if (( ! existing_only )); then
       promotion_slots="$want"
-      (( ! priority_only && upstream_room > 0 )) || promotion_slots=0
+      (( ! priority_only && upstream_room > 0 && !backlog_held )) || promotion_slots=0
       if (( promotion_slots > 0 )); then
         promoted_capacity_candidates="$(intake_promote_capacity_candidates "$promotion_slots" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
         intake_capacity_candidates_log_promoted "$promoted_capacity_candidates"
-      elif (( priority_only || upstream_room <= 0 )); then
+      elif (( priority_only || upstream_room <= 0 || backlog_held )); then
         intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
       fi
     fi
-    (( upstream_room < want )) && want=$upstream_room
+    (( upstream_room < want && !backlog_held )) && want=$upstream_room
   fi
   (( want > 0 )) || { intake_hold_mark; say "intake held: $upstream units upstream (max_upstream $max_up)"; return 0; }
-  (( priority_only )) || rm -f -- "$A/intake-held-since"
+  (( priority_only || backlog_held )) || rm -f -- "$A/intake-held-since"
   # 已有 open PR 的 issue 不再收（#3957 已由 #3958 实现，分支名却不是 agent/issue-N）：看分支、标题和正文里是否提到它。
   # Now (intake_open_pr_holds): the branch is agent/issue-N, or a body line starts with Refs/Fixes/Closes/Resolves #N. A title or prose mention holds nothing.
   if [[ -n "${HANDOFF_PR_CENSUS:-}" && "${HANDOFF_CENSUS_PARTIAL:-0}" != 1 ]]; then

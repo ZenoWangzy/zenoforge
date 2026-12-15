@@ -240,10 +240,13 @@ grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fai
   [[ "$(grep -c '^take$' "$lock_log")" == 1 ]] || fail 'empty candidate lookup did not take the admission lock once'
   [[ "$(grep -c -- '--label capacity-candidate' "$read_log")" == 1 ]] || fail 'empty candidate lookup did not list candidates once'
   [[ -s "$empty_cache" ]] || fail 'empty candidate lookup did not write its TTL cache'
+  test_now="$(date +%s)"
+  date() { printf '%s\n' "$test_now"; }
+  printf '%s\n' "$((test_now - 29))" > "$empty_cache"
   : > "$lock_log"; : > "$read_log"
   intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
-  [[ ! -s "$lock_log" ]] || fail 'empty candidate cache still attempted the admission lock'
-  [[ ! -s "$read_log" ]] || fail 'empty candidate cache still called the issue-list API'
+  [[ ! -s "$lock_log" ]] || fail '29-second no-bypass cache attempted the admission lock'
+  [[ ! -s "$read_log" ]] || fail '29-second no-bypass cache called the issue-list API'
 
   candidate_rows='[{"number":1001,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"regular candidate"}]'
   rm -- "$empty_cache"
@@ -258,7 +261,7 @@ grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fai
   [[ ! -s "$lock_log" ]] || fail 'regular-only candidate cache still attempted the admission lock'
   [[ ! -s "$read_log" ]] || fail 'regular-only candidate cache still called the issue-list API'
 
-  printf '%s\n' "$(( $(date +%s) - 31 ))" > "$empty_cache"
+  printf '%s\n' "$((test_now - 31))" > "$empty_cache"
   : > "$lock_log"; : > "$read_log"
   intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
   [[ "$(grep -c '^take$' "$lock_log")" == 1 ]] || fail 'expired no-bypass cache did not retry the admission lock'
