@@ -519,8 +519,21 @@ run_previous_reason_case() {
     stale_timeout) printf 'worker timed out in an older round\n' > "$d/stderr.luna.090000.1.log"; printf '9\n' > "$d/rc" ;;
     stall_timeout) printf '[2026-12-14T00:00:00Z] rc=75 reason=no progress for 90s: events/output unchanged\n' > "$d/failover"; printf '75\n' > "$d/rc" ;;
     queue_timeout) printf '[2026-12-14T00:00:00Z] rc=75 reason=queued at the capacity gate for 90s: no backend process started\n' > "$d/failover"; printf '75\n' > "$d/rc" ;;
+    stale_ci_review)
+      printf 'CI red job_id=987654321\n' > "$d/ci-987654321-failures"
+      printf '{"verdict":"NOT_READY"}\n' > "$d/last.md"
+      touch -t 200001010000 "$d/ci-987654321-failures"
+      touch -t 200001020000 "$d/last.md"
+      ;;
+    stale_ci_rc)
+      printf 'CI red job_id=987654321\n' > "$d/ci-987654321-failures"
+      printf '9\n' > "$d/rc"
+      touch -t 200001010000 "$d/ci-987654321-failures"
+      touch -t 200001020000 "$d/rc"
+      ;;
+    session) printf 'prior round\n' > "$d/placement.log" ;;
   esac
-  if [[ "$source" == session ]]; then
+  if [[ "$source" == session || "$source" == session-initial ]]; then
     ZF_LAUNCH_ORIGIN=session run_case "$name" 0 success success 8 20 luna gpt-6-luna "test-$name"
   else
     run_case "$name" 0 success success 8 20 luna gpt-6-luna "test-$name"
@@ -538,7 +551,10 @@ run_previous_reason_case previous-reason-timeout 'timeout rc=124' timeout
 run_previous_reason_case previous-reason-stale-timeout 'worker-rc rc=9' stale_timeout
 run_previous_reason_case previous-reason-stall-timeout 'timeout rc=75' stall_timeout
 run_previous_reason_case previous-reason-queue-timeout 'timeout rc=75' queue_timeout
+run_previous_reason_case previous-reason-stale-ci-review 'review verdict=NOT_READY' stale_ci_review
+run_previous_reason_case previous-reason-stale-ci-rc 'worker-rc rc=9' stale_ci_rc
 run_previous_reason_case previous-reason-session 'session-relaunch brief=brief.md' session
+run_previous_reason_case previous-reason-session-initial unknown session-initial
 printf 'PASS worker placement records the previous round cause from its files\n'
 
 run_case prestart-failure 37 success prestart_failure 8 20 luna gpt-6-luna test-prestart-failure

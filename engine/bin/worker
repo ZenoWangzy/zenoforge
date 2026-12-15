@@ -152,11 +152,23 @@ trap 'round_rc=$?
   fi
   exit "$round_rc"
 ' EXIT
+worker_ci_failure_is_current() {
+  local scratch=$1 candidate=$2 state_file
+  for state_file in "$scratch/placement.log" "$scratch/last.md" "$scratch/rc"; do
+    [[ ! -e $state_file || $candidate -nt $state_file ]] || return 1
+  done
+}
 worker_previous_round_reason() {
   local file job_id verdict command rc_file rc
-  [[ "${ZF_LAUNCH_ORIGIN:-}" != session ]] || { printf 'session-relaunch brief=%s\n' "$(basename -- "$prompt")"; return; }
+  if [[ "${ZF_LAUNCH_ORIGIN:-}" == session && -s $d/placement.log ]]; then
+    printf 'session-relaunch brief=%s\n' "$(basename -- "$prompt")"
+    return
+  fi
   for file in "$d"/ci-*-failures "$d"/ci-*-failures/* "$prompt"; do
     [[ -f $file ]] || continue
+    if [[ $file == "$d"/ci-*-failures || $file == "$d"/ci-*-failures/* ]]; then
+      worker_ci_failure_is_current "$d" "$file" || continue
+    fi
     case "${file##*/}" in
       ci-*-failures) ;;
       *) grep -Eiq '(CI|check(s)?)[^[:cntrl:]]{0,80}(red|fail)' "$file" || continue ;;
