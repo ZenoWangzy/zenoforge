@@ -344,8 +344,11 @@ A `STATION-STALLED station=... waiting=... stall-min=... bound-min=...` line is 
 once per station per hour. Its active episode records a `factory.control.action` no-actuator event and stays active
 until a later station sample observes `OK`; that recovery is recorded before the active alert state is cleared.
 
-Intake can take nothing on purpose: `register_new_issues` prints `intake held: ...` when startable pending meets the target, the
-total ceiling is reached, or upstream has no room. The first such pass writes the time to the runtime file `intake-held-since` and
+Intake can hold ordinary new work on purpose: `register_new_issues` prints `intake held: ...` when startable pending meets the target, the
+total ceiling is reached, upstream has no room, or factory-clearable blocked and parked units reach
+`issue_intake.max_clearable_backlog` (default 160, from the current live count rounded up to the next ten). Lower the cap as the
+clearable count falls. A value at or below zero disables this gate and logs that state once per intake pass. A backlog hold still admits issues that unblock a prerequisite.
+The first such pass writes the time to the runtime file `intake-held-since` and
 later held passes keep it (a marker file, so the station reads one small file, not `scheduler.log`); a pass that gets past those
 checks removes it. While the marker is younger than 2 x the intake bound (180 min at the default 90) an intake that would be
 `STALLED` reports `HELD` and raises no alert; past that it is `STALLED` again, so a hold cannot hide a real stop. The hold is
