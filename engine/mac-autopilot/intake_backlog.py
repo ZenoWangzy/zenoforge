@@ -43,13 +43,18 @@ def _full_sha(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
 
 
+def _parked_reason(unit):
+    reason = unit.get("parked_reason")
+    return reason if isinstance(reason, str) else None
+
+
 def _active_stack_wait(unit):
     return unit.get("stage") == "blocked-external" and unit.get("stacked_on") is not None and unit.get("stacked_on_released") is not True
 
 
 def prerequisite_issue(unit):
     stage = unit.get("stage")
-    reason = unit.get("parked_reason")
+    reason = _parked_reason(unit)
     if _active_stack_wait(unit):
         return None
     waiting = stage == "blocked-external" or (
@@ -66,7 +71,7 @@ def prerequisite_issue(unit):
 
 def factory_clearable_backlog_class(unit):
     stage = unit.get("stage")
-    reason = unit.get("parked_reason")
+    reason = _parked_reason(unit)
     if stage == "blocked-external":
         if _active_stack_wait(unit):
             return None

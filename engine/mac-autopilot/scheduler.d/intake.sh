@@ -325,17 +325,19 @@ register_new_issues_pass() {
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
-  backlog_cap="$(jqf -r '.issue_intake.max_clearable_backlog // 0' <<<"$CFG")"; [[ "$backlog_cap" =~ ^-?[0-9]+$ ]] || backlog_cap=0
-  intake_backlog_snapshot="$(intake_factory_clearable_backlog_summary)" || { intake_hold_mark; say 'intake held: could not count factory-clearable backlog'; return 0; }
-  backlog_count="$(jqf -r '.count' <<<"$intake_backlog_snapshot")" || return 0
-  backlog_classes="$(jqf -r '[.classes[] | "\(.name)=\(.count)"] | join(" ")' <<<"$intake_backlog_snapshot")" || return 0
-  if (( backlog_cap > 0 && backlog_count >= backlog_cap )); then
-    backlog_held=1
-    only_pred=1
-    intake_hold_mark
-    say "intake held: backlog $backlog_count >= $backlog_cap (${backlog_classes:-none=0})"
-  elif (( backlog_cap <= 0 )); then
+  backlog_cap="$(jqf -r '.issue_intake.max_clearable_backlog // 160' <<<"$CFG")"; [[ "$backlog_cap" =~ ^-?[0-9]+$ ]] || backlog_cap=0
+  if (( backlog_cap <= 0 )); then
     say "intake backlog gate disabled: max_clearable_backlog=$backlog_cap"
+  else
+    intake_backlog_snapshot="$(intake_factory_clearable_backlog_summary)" || { intake_hold_mark; say 'intake held: could not count factory-clearable backlog'; return 0; }
+    backlog_count="$(jqf -r '.count' <<<"$intake_backlog_snapshot")" || return 0
+    backlog_classes="$(jqf -r '[.classes[] | "\(.name)=\(.count)"] | join(" ")' <<<"$intake_backlog_snapshot")" || return 0
+    if (( backlog_count >= backlog_cap )); then
+      backlog_held=1
+      only_pred=1
+      intake_hold_mark
+      say "intake held: backlog $backlog_count >= $backlog_cap (${backlog_classes:-none=0})"
+    fi
   fi
   (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
   upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room

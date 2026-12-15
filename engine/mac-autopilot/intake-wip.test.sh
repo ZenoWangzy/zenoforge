@@ -46,6 +46,15 @@ write_candidate_cache() {
   done
   jq -cn --arg rows "$rows" --argjson created_at "$(date +%s)" '{schema:4,created_at:$created_at,rows:$rows}' > "$A/intake-candidates.json"
 }
+(
+  units_file="$test_env_root/intake-nonstring-parked-reason.json"
+  jq -n '{units:[{id:"parked-list-reason",issue:900,stage:"parked",parked_reason:["bad"],blocked_on:901}]}' > "$units_file"
+  summary="$(python3 "$script_dir/intake_backlog.py" summary "$units_file")" \
+    || fail 'a list parked_reason made the backlog classifier fail'
+  jq -e '.count == 1 and .classes == [{name:"blocked-prerequisite",count:1}] and .prerequisites == [901]' \
+    <<<"$summary" >/dev/null || fail 'a nonstring parked_reason was not treated as null'
+  printf '%s\n' 'clearable_backlog_nonstring_parked_reason_is_null: pass'
+)
 waiters 16
 register_new_issues 0 true
 jq -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null || fail '16 footprint waiters blocked intake'
@@ -342,6 +351,43 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
       || fail "backlog_cap_$backlog_cap must log its disabled gate once"
   done
   printf '%s\n' 'clearable_backlog_nonpositive_cap_disables_gate_once: pass'
+)
+(
+  malformed_units="$test_env_root/intake-malformed-units.json"
+  printf '{' > "$malformed_units"
+  if python3 "$script_dir/intake_backlog.py" summary "$malformed_units" >/dev/null 2>&1; then
+    fail 'malformed_units_fixture_must_fail_the_backlog_classifier'
+  fi
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":0,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  intake_factory_clearable_backlog_summary() {
+    python3 "$script_dir/intake_backlog.py" summary "$malformed_units"
+  }
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  ! grep -Fq 'intake held:' "$LOG" || fail 'a disabled backlog gate held intake after classifier failure'
+  jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+    || fail 'a disabled backlog gate blocked ordinary intake after classifier failure'
+  grep -Fq 'intake backlog gate disabled: max_clearable_backlog=0' "$LOG" \
+    || fail 'a failed classifier hid the disabled backlog gate'
+  printf '%s\n' 'clearable_backlog_disabled_gate_skips_a_failed_classifier: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[range(0;160) | {id:("park-"+tostring),issue:(1000+.),stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail 'a missing max_clearable_backlog key did not use the 160 default'
+  grep -Fq 'intake held: backlog 160 >= 160 (main-red=160)' "$LOG" \
+    || fail 'a missing max_clearable_backlog key did not enforce the 160 default'
+  printf '%s\n' 'clearable_backlog_missing_cap_key_defaults_to_160: pass'
 )
 (
   CFG='{"issue_intake":{"enabled":true,"max_upstream":1,"max_clearable_backlog":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
