@@ -154,7 +154,9 @@ elif [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then cpu_weight=2000
 elif [[ ${LUNA_PRIORITY:-} == hotfix ]]; then cpu_weight=1000; fi
 codex_mcp_context_mode_sentinel_dir "$TMPDIR" && PATH="$engine_bin_dir/install-guard:$root/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
   systemd-run "${systemd_args[@]}" -p TimeoutStopSec="${ZF_WORKER_SCOPE_STOP_SEC:-15}" -p MemoryHigh="${mem_high:-1536M}" -p MemoryMax="${mem_max:-2G}" -p CPUQuota="${LUNA_CPU_QUOTA:-${AGENT_WORKER_CPU_QUOTA:-200%}}" -p CPUWeight="$cpu_weight" -p TasksMax="${AGENT_WORKER_TASKS_MAX:-500}" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
-  "$engine_dir/bin/worker-pid-namespace" "$agent_sandbox" codex "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "$out/last.md" -- codex ${CODEX_SEARCH:+--search} "${args[@]}" - <"$prompt_input" >"$out/events.jsonl" 2>"$out/stderr.log" &
+  env ZF_WORKER_STARTED_FILE="$out/started" python3 "$engine_bin_dir/worker-events.py" -- \
+  "$engine_dir/bin/worker-pid-namespace" "$agent_sandbox" codex "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "$out/last.md" -- codex ${CODEX_SEARCH:+--search} "${args[@]}" - \
+  <"$prompt_input" >"$out/events.jsonl" 2>"$out/stderr.log" &
 cpid=$!; echo "$cpid" >"$out/codex.pid"; sleep 3; rm -f -- "$wait_f" "$out/gate-wait"
 # Sample the scope's memory.peak while it lives: systemd reaps the cgroup the moment the run ends (11-21: four
 # ended runs had no scope dir left at a read after wait), so the peak must come from a read made during the run.
