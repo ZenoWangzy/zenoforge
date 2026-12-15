@@ -626,6 +626,50 @@ if [[ "${1:-}" == --converge ]] && engine_failed_marker; then
   exit 0
 fi
 
+engine_sync_run_hook() {
+  local staging_root="$1" hook_status=0 staging lock_file='' lock_fd='' lock_status=0
+  shift
+  declare -A staging_before=()
+  if [[ -n "$staging_root" ]]; then
+    if ! mkdir -p -- "$staging_root"; then
+      printf 'engine-sync: could not create staging root %s\n' "$staging_root" >&2
+      return 1
+    fi
+    lock_file="$staging_root/.engine-sync-build.lock"
+    if ! exec {lock_fd}>>"$lock_file"; then
+      printf 'engine-sync: could not open build lock %s\n' "$lock_file" >&2
+      return 1
+    fi
+    if flock -x -w 240 -E 75 "$lock_fd"; then
+      :
+    else
+      lock_status=$?
+      exec {lock_fd}>&-
+      if [[ "$lock_status" == 75 ]]; then
+        printf 'engine-sync: build lock wait timed out after 240s: %s\n' "$lock_file" >&2
+      else
+        printf 'engine-sync: could not acquire build lock %s (flock status %s)\n' "$lock_file" "$lock_status" >&2
+      fi
+      return "$lock_status"
+    fi
+    for staging in "$staging_root"/.build.*; do [[ ! -e "$staging" ]] || staging_before["$staging"]=1; done
+  fi
+  if [[ -n "$staging_root" ]]; then
+    "$hook_file" "$@" {lock_fd}>&- || hook_status=$?
+  else
+    "$hook_file" "$@" || hook_status=$?
+  fi
+  if [[ "$hook_status" != 0 && -n "$staging_root" ]]; then
+    for staging in "$staging_root"/.build.*; do
+      [[ -d "$staging" && -z "${staging_before[$staging]:-}" ]] || continue
+      chmod -R u+w -- "$staging" 2>/dev/null || :
+      rm -rf -- "$staging"
+    done
+  fi
+  [[ -z "$staging_root" ]] || exec {lock_fd}>&-
+  return "$hook_status"
+}
+
 if [[ "${1:-}" == --converge ]]; then
   autopi_root="$ZF_REPO_DIR"
   [[ "${ZF_PIN_PATH:-}" != 1 || -n "${MAC_AUTOPILOT_SUPERVISOR_DIR:-}" ]] || autopi_root="$AGENT_HOME/checkout"
@@ -635,17 +679,8 @@ if [[ "${1:-}" == --converge ]]; then
   old_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   old_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
-  declare -A staging_before=()
-  for staging in "$engine_versions"/.build.*; do [[ ! -e "$staging" ]] || staging_before[$staging]=1; done
   hook_status=0
-  ZF_ENGINE_SYNC_CONVERGE=1 "$hook_file" "$@" || hook_status=$?
-  if [[ "$hook_status" != 0 ]]; then
-    for staging in "$engine_versions"/.build.*; do
-      [[ -d "$staging" && -z "${staging_before[$staging]:-}" ]] || continue
-      chmod -R u+w -- "$staging" 2>/dev/null || :
-      rm -rf -- "$staging"
-    done
-  fi
+  ZF_ENGINE_SYNC_CONVERGE=1 engine_sync_run_hook "$engine_versions" "$@" || hook_status=$?
   new_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   new_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   new_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
@@ -679,4 +714,17 @@ if [[ "${1:-}" == --converge ]]; then
   fi
   exit "$hook_status"
 fi
-exec "$hook_file" "$@"
+hook_staging_root=''
+if [[ "${1:-}" == --build ]]; then
+  hook_expect_out=0
+  for hook_arg in "$@"; do
+    if [[ "$hook_expect_out" == 1 ]]; then
+      hook_staging_root="$hook_arg"
+      break
+    fi
+    [[ "$hook_arg" != --out ]] || hook_expect_out=1
+  done
+fi
+hook_status=0
+engine_sync_run_hook "$hook_staging_root" "$@" || hook_status=$?
+exit "$hook_status"
