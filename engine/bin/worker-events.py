@@ -7,29 +7,29 @@ import sys
 
 def write_events(lines):
     for line in lines:
-        line = line.rstrip("\r\n")
-        if not line.strip():
-            continue
         try:
             event = json.loads(line)
-        except json.JSONDecodeError:
-            print(f"worker-events: non-JSON line: {line}", file=sys.stderr)
-            continue
-        if not isinstance(event, dict):
-            print(f"worker-events: non-JSON line: {line}", file=sys.stderr)
-            continue
-        event["ts"] = (
-            datetime.now(timezone.utc)
-            .isoformat(timespec="milliseconds")
-            .replace("+00:00", "Z")
-        )
-        sys.stdout.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
-        sys.stdout.flush()
+            if isinstance(event, dict) and "ts" not in event:
+                closing = line.rfind(b"}")
+                if closing < 0:
+                    raise ValueError("JSON object has no closing brace")
+                timestamp = (
+                    datetime.now(timezone.utc)
+                    .isoformat(timespec="milliseconds")
+                    .replace("+00:00", "Z")
+                    .encode("ascii")
+                )
+                separator = b"," if event else b""
+                line = line[:closing] + separator + b'"ts":"' + timestamp + b'"' + line[closing:]
+        except Exception:
+            pass
+        sys.stdout.buffer.write(line)
+        sys.stdout.buffer.flush()
 
 
 def run(command):
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE)
     except OSError as error:
         print(f"worker-events: backend start failed ({type(error).__name__})", file=sys.stderr)
         return 127
@@ -44,7 +44,7 @@ def run(command):
 
 
 if len(sys.argv) == 1:
-    write_events(sys.stdin)
+    write_events(sys.stdin.buffer)
 elif sys.argv[1] == "--" and len(sys.argv) > 2:
     raise SystemExit(run(sys.argv[2:]))
 else:

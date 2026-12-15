@@ -51,73 +51,61 @@ import subprocess
 import sys
 
 script = Path(sys.argv[1])
-source = '\n'.join((
-    '{"type":"item.completed","ts":"not-a-utc-timestamp","item":{"type":"command_execution","command":"printf ok","exit_code":0}}',
-    '{"type":"turn.completed","turn_id":"turn-1"}',
-    '',
-))
-result = subprocess.run([sys.executable, str(script)], input=source, text=True, capture_output=True, check=True)
-events = [json.loads(line) for line in result.stdout.splitlines()]
-assert len(events) == 2
-assert events[0]["type"] == "item.completed"
-assert events[0]["item"] == {"type": "command_execution", "command": "printf ok", "exit_code": 0}
-assert events[1]["type"] == "turn.completed" and events[1]["turn_id"] == "turn-1"
-assert all(set(event) >= {"type", "ts"} for event in events)
-assert all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["ts"]) for event in events)
-assert all(set(event) == {"type", "item", "ts"} if "item" in event else set(event) == {"type", "turn_id", "ts"} for event in events)
-command_result = subprocess.run(
-    [sys.executable, str(script), "--", sys.executable, "-c", "import json,sys; print(json.dumps({'type':'turn.completed'})); sys.exit(23)"],
-    text=True,
+def stamped_line(original, actual):
+    match = re.search(rb'"ts":"([^"\\]+)"', actual)
+    assert match, actual
+    assert re.fullmatch(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", match[1]), actual
+    ending = b"\n" if original.endswith(b"\n") else b""
+    raw = original[:-1] if ending else original
+    separator = b"," if json.loads(original) else b""
+    expected = raw[:-1] + separator + b'"ts":"' + match[1] + b'"}' + ending
+    assert actual == expected, (actual, expected)
+    assert "ts" in json.loads(actual)
+
+payload = (
+    b'{"type":"turn.started"}\n\nrate limit 429\n\xff\n'
+    b'{"s":"\\ud800"}\n[1,2]\n{"type":"turn.completed"}'
+)
+backend_code = "import sys; sys.stdout.buffer.write(" + repr(payload) + "); sys.exit(23)"
+backend = subprocess.run(
+    [sys.executable, str(script), "--", sys.executable, "-c", backend_code],
     capture_output=True,
 )
-assert command_result.returncode == 23, "worker event wrapper did not preserve backend rc"
-wrapped_event = json.loads(command_result.stdout)
-assert wrapped_event["type"] == "turn.completed" and re.fullmatch(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", wrapped_event["ts"]
+assert backend.returncode == 23, (backend.returncode, backend.stderr)
+assert backend.stderr == b"", backend.stderr
+lines = backend.stdout.splitlines(keepends=True)
+assert len(lines) == 7, backend.stdout
+stamped_line(b'{"type":"turn.started"}\n', lines[0])
+assert lines[1] == b"\n"
+assert lines[2] == b"rate limit 429\n"
+assert lines[3] == b"\xff\n"
+stamped_line(b'{"s":"\\ud800"}\n', lines[4])
+assert json.loads(lines[4])["s"] == "\ud800"
+assert lines[5] == b"[1,2]\n"
+stamped_line(b'{"type":"turn.completed"}', lines[6])
+assert not lines[6].endswith(b"\n")
+
+source = (
+    b'{"type":"item.completed","ts":"not-a-utc-timestamp","item":{"type":"command_execution","command":"printf ok","exit_code":0}}\n'
+    b'{"type":"turn.completed","turn_id":"turn-1"}\n\nrate limit 429\n\xff\n[1,2]\n'
 )
-noisy_backend = subprocess.run(
-    [
-        sys.executable,
-        str(script),
-        "--",
-        sys.executable,
-        "-c",
-        "import json,sys; print(json.dumps({'type':'turn.started'})); print(); print('backend notice'); print(json.dumps({'type':'turn.completed'})); sys.exit(19)",
-    ],
-    text=True,
-    capture_output=True,
-)
-assert noisy_backend.returncode == 19, noisy_backend.stderr
-noisy_lines = noisy_backend.stdout.splitlines()
-assert len(noisy_lines) == 2 and all(line.startswith('{') for line in noisy_lines), noisy_backend.stdout
-noisy_events = [json.loads(line) for line in noisy_lines]
-assert [event["type"] for event in noisy_events] == ["turn.started", "turn.completed"]
-assert all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["ts"]) for event in noisy_events)
-assert noisy_backend.stderr == "worker-events: non-JSON line: backend notice\n", noisy_backend.stderr
-stdin_result = subprocess.run(
-    [sys.executable, str(script)],
-    input="\n".join((
-        '{"type":"turn.started"}',
-        "",
-        "backend notice",
-        "[1,2]",
-        '{"type":"turn.completed"}',
-        "",
-    )),
-    text=True,
-    capture_output=True,
-)
+stdin_result = subprocess.run([sys.executable, str(script)], input=source, capture_output=True)
 assert stdin_result.returncode == 0, stdin_result.stderr
-stdin_lines = stdin_result.stdout.splitlines()
-assert len(stdin_lines) == 2 and all(line.startswith("{") for line in stdin_lines), stdin_result.stdout
-stdin_events = [json.loads(line) for line in stdin_lines]
-assert [event["type"] for event in stdin_events] == ["turn.started", "turn.completed"]
-assert all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["ts"]) for event in stdin_events)
-assert stdin_result.stderr == (
-    "worker-events: non-JSON line: backend notice\n"
-    "worker-events: non-JSON line: [1,2]\n"
-), stdin_result.stderr
-print("PASS worker event wrapper adds UTC timestamps without changing Codex fields")
+assert stdin_result.stderr == b"", stdin_result.stderr
+source_lines = source.splitlines(keepends=True)
+stdin_lines = stdin_result.stdout.splitlines(keepends=True)
+assert len(stdin_lines) == 6
+assert stdin_lines[0] == source_lines[0]
+stamped_line(source_lines[1], stdin_lines[1])
+assert json.loads(stdin_lines[1])["turn_id"] == "turn-1"
+assert stdin_lines[2:] == [b"\n", b"rate limit 429\n", b"\xff\n", b"[1,2]\n"]
+
+empty_result = subprocess.run([sys.executable, str(script)], input=b"{}", capture_output=True)
+assert empty_result.returncode == 0, empty_result.stderr
+assert empty_result.stderr == b"", empty_result.stderr
+stamped_line(b"{}", empty_result.stdout)
+assert not empty_result.stdout.endswith(b"\n")
+print("PASS worker event wrapper timestamps JSON objects and preserves all other bytes")
 PY
 
 fixture="$test_env_root/luna-worker-lifecycle"
