@@ -134,6 +134,9 @@ test('the practices index covers its source rules, lints, and links', () => {
     .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
   const fragmentsDir = path.join(repo, 'docs/agents/practices.d');
   const fragmentFiles = readdirSync(fragmentsDir).filter((file) => file.endsWith('.md') && file !== 'README.md');
+  const scheduledFullSuitePractice = readFileSync(path.join(fragmentsDir, 'issue-3848-periodic-main-engine-full-suite.md'), 'utf8');
+  assert.match(scheduledFullSuitePractice, /Every six hours, the main schedule runs all eight shards/);
+  assert.match(scheduledFullSuitePractice, /scheduled red publishes failed test files and the last-full-green-to-current commit range/);
   const links = [...index.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]);
   const sourceAnchors = links
     .map((href) => {
