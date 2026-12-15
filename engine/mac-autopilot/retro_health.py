@@ -17,9 +17,11 @@ STATION_CPU = re.compile(r"station-cpu mode=\S+ secs=\d+ cpu=(\d+\.\d{3})$")
 STAMP = re.compile(r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\]")
 SYNC_FAIL = re.compile(r"\bSYNC-FAIL\b.*\bkey=(\S+)")
 DISPATCH = re.compile(r"\bdispatch\b.*\btype=(?:implement|repair|review|rereview)\b.*\bunit=(\S+)")
-ARBITER_DISPATCH = re.compile(r"supervisor arbitration dispatched .* unit=(\S+) .*?\breport=(\S+)(?:\s|$)")
-ARBITER_ACTION = re.compile(r"supervisor arbitration unit=(\S+) action=\S+ report=(\S+)(?:\s|$)")
-ARBITER_CAP_ACTION = re.compile(r"supervisor cap triage unit=(\S+) verdict=\S+ report=(\S+)(?:\s+applied=(\S+))?(?:\s|$)")
+ARBITER_DISPATCH = re.compile(r"supervisor arbitration dispatched .* unit=(\S+)(?: .*?\breport=(\S+))?(?:\s|$)")
+ARBITER_DISPATCH_REPORT = re.compile(r"supervisor arbitration dispatch-report unit=(\S+) report=(\S+)(?:\s|$)")
+ARBITER_ACTION = re.compile(r"supervisor arbitration unit=(\S+) action=(\S+)(?: .*?\breport=(\S+))?(?:\s|$)")
+ARBITER_APPLIED_ACTION = re.compile(r"supervisor arbitration applied unit=(\S+) action=(\S+) report=(\S+) applied=(true|false)(?:\s|$)")
+ARBITER_CAP_ACTION = re.compile(r"supervisor cap triage unit=(\S+) verdict=(\S+)(?:\s+report=(\S+))?(?:\s+applied=(\S+))?(?:\s|$)")
 PENDING = {"implement-pending", "review-pending", "rereview-pending", "repair-pending"}
 PARK_ENTRY = re.compile(r"(?:^|-)park$")
 RECUT_ENTRY = re.compile(r"(?:^|-)recut(?:-(?:completed|blocked-on|held|reconcile))?$")
@@ -67,12 +69,6 @@ def _time(value):
 def _recent_history(history, since, now):
     if not isinstance(history, list):
         return []
-    valid_history = [event for event in history if isinstance(event, dict)]
-    if not valid_history:
-        return []
-    latest = _time(valid_history[-1].get("at"))
-    if not latest or latest < since:
-        return []
     recent = []
     for index in range(len(history) - 1, -1, -1):
         event = history[index]
@@ -80,12 +76,12 @@ def _recent_history(history, since, now):
             recent.append(None)
             continue
         at = _time(event.get("at"))
-        if at and at < since:
-            break
-        if at and at <= now:
-            recent.append(event)
-        else:
+        if not at:
             recent.append(None)
+            continue
+        if at < since:
+            break
+        recent.append(event if at <= now else None)
     recent.reverse()
     return recent
 
@@ -174,8 +170,7 @@ def _dispatch_eligible(unit):
 
 
 def _double_harvests(log_rows, since, now):
-    dispatched, used = Counter(), Counter()
-    duplicates = 0
+    dispatches, actions = [], []
     rows = log_rows or []
     start = 0
     for index in range(len(rows) - 1, -1, -1):
@@ -191,19 +186,51 @@ def _double_harvests(log_rows, since, now):
             continue
         if match := ARBITER_DISPATCH.search(line):
             unit, report = match.groups()
-            dispatched[(unit, report)] += 1
-        match = ARBITER_ACTION.search(line)
-        if not match:
-            match = ARBITER_CAP_ACTION.search(line)
-            if match and match.group(3) not in (None, "true"):
-                match = None
+            dispatches.append({"unit": unit, "report": report})
+            continue
+        if match := ARBITER_DISPATCH_REPORT.search(line):
+            unit, report = match.groups()
+            previous = next((event for event in reversed(dispatches)
+                             if event["unit"] == unit and event["report"] is None), None)
+            if previous is None:
+                dispatches.append({"unit": unit, "report": report})
+            else:
+                previous["report"] = report
+            continue
+        if match := ARBITER_ACTION.search(line):
+            unit, action, report = match.groups()
+            actions.append({"unit": unit, "action": action, "report": report, "applied": None})
+            continue
+        match = ARBITER_APPLIED_ACTION.search(line)
         if match:
-            unit, report = match.group(1, 2)
-            key = (unit, report)
-            if used[key] < dispatched[key]:
-                used[key] += 1
-            elif dispatched[key] > 0:
-                duplicates += 1
+            unit, action, report, applied = match.groups()
+        else:
+            cap_match = ARBITER_CAP_ACTION.search(line)
+            if not cap_match:
+                continue
+            unit, action, report, applied = cap_match.groups()
+            if applied is None:
+                actions.append({"unit": unit, "action": action, "report": report, "applied": None})
+                continue
+        previous = next((event for event in reversed(actions)
+                         if event["unit"] == unit and event["action"] == action
+                         and event["report"] is None and event["applied"] is None), None)
+        if previous is None:
+            if applied == "true":
+                actions.append({"unit": unit, "action": action, "report": report, "applied": True})
+        else:
+            previous.update(report=report, applied=(applied == "true"))
+    dispatched = Counter((event["unit"], event["report"]) for event in dispatches)
+    used = Counter()
+    duplicates = 0
+    for event in actions:
+        if event["applied"] is False:
+            continue
+        key = (event["unit"], event["report"])
+        if used[key] < dispatched[key]:
+            used[key] += 1
+        elif dispatched[key] > 0:
+            duplicates += 1
     return duplicates
 
 
@@ -224,7 +251,9 @@ def collect(runtime, agent_home, units, log_rows, now, paused, paused_since, dis
     tier_ids = pending_ids | dispatched_ids
     by_id = {str(unit.get("id")): unit for unit in units or []
              if isinstance(unit, dict) and unit.get("id") is not None and str(unit.get("id")) in tier_ids}
-    tiers = (_dispatch_tiers(list(by_id.values()), dispatch_priority) if units is not None else None)
+    census_rows = dispatch_priority.get("refreshed_prs") if isinstance(dispatch_priority, dict) else None
+    tiers = (_dispatch_tiers(list(by_id.values()), dispatch_priority)
+             if units is not None and isinstance(census_rows, list) else None)
     oldest_by_tier = {}
     max_park_count = 0
     pin_park_count = 0

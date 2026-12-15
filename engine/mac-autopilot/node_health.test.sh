@@ -7,6 +7,15 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
+mkdir -p "$test_env_root/bin"
+node_health_journalctl="$test_env_root/bin/journalctl"
+cat > "$node_health_journalctl" <<'JOURNALCTL'
+#!/usr/bin/env bash
+exit 1
+JOURNALCTL
+chmod +x "$node_health_journalctl"
+export NODE_HEALTH_JOURNALCTL="$node_health_journalctl"
+export PATH="$test_env_root/bin:$PATH"
 if [[ "${NODE_HEALTH_TEST_RELEASE_QUEUE_ONLY:-}" == 1 ]]; then
   python3 - "$script_dir" "$repo_root" <<'CHECK'
 import datetime as dt, json, pathlib, subprocess, sys, tempfile
@@ -622,6 +631,24 @@ chmod +x "$test_env_root/bin/gh"
 export GH_CALLS="$test_env_root/gh.calls" FAKE_NEXT_ISSUE=99000 ISSUE_CREATE_BODY="$test_env_root/issue-create-body.md"
 export FAKE_ISSUE_TITLE='pipeline health: release.hotpatch_blockers unhealthy'
 export FAKE_ISSUE_BODY='Node health metric stayed unhealthy.'
+node_health_apply_metric_issue() {
+  python3 - "$script_dir" "$1" "$2" "$3" "$4" <<'CHECK'
+import sys
+sys.path.insert(0, sys.argv[1])
+import node_health as n
+runtime, report, metric_id, sampled_at = sys.argv[2:]
+doc = n.read_json(report)
+metric = next(row for row in doc["metrics"] if row["id"] == metric_id)
+n.file_issues(runtime, [(metric["node"], metric["id"], metric["desc"], metric["value"], metric["healthy"],
+                         metric["unhealthy"], metric["higher_is_better"], metric["status"])], n.ts(sampled_at))
+CHECK
+}
+node_health_sample_and_file_metric_issue() {
+  local runtime="$1" metric_id="$2" sampled_at="$3" report="$4"
+  PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$runtime" --audit "$audit" \
+    --hours 5 --now "$sampled_at" --json "$report" >/dev/null
+  node_health_apply_metric_issue "$runtime" "$report" "$metric_id" "$sampled_at"
+}
 cat > "$audit" <<'JSON'
 {"when":"2026-10-19T10:00:00Z","run_id":"deferred-1","repo":"example-maintainer/example-repo","reason":"ci deferred"}
 JSON
@@ -629,7 +656,7 @@ cat > "$prs" <<'JSON'
 [{"number":111,"head":{"ref":"agent/issue-111"},"labels":[{"name":"agent/ci-gated"}]},
  {"number":112,"head":{"ref":"agent/issue-112"},"labels":[{"name":"agent/ci-gated"}]}]
 JSON
-nh() { PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now "$1" --file-issues >/dev/null; }
+nh() { node_health_sample_and_file_metric_issue "$a" release.hotpatch_blockers "$1" "$a/node-health.json"; }
 rm -f "$a/node-health-state.json"; nh 2026-10-19T12:00:00Z
 ! grep -q 'issue create' "$test_env_root/gh.calls" || fail 'issue filed before the metric was unhealthy for 3 hours'
 nh 2026-10-19T15:10:00Z
@@ -923,10 +950,11 @@ jq -e '[.metrics[] | select(.id == "review.large_pr_pct")][0] | .value == 50 and
 # A window PR with no size row is left out of the share: 1 of the 3 PRs with data is over 800 lines, so 33.3 (not N/A).
 # A temporary failed size fetch must not reset an existing unhealthy episode.
 export FAKE_ISSUE_LIST='[]' FAKE_ISSUE_TITLE='pipeline health: review.large_pr_pct unhealthy'
-size_alert() { python3 "$script_dir/health-live-fixture.py" node_health --runtime "$window" --audit "$audit" --now "$1" --file-issues >/dev/null; }
+size_alert() { node_health_sample_and_file_metric_issue "$window" review.large_pr_pct "$1" "$window/result.json"; }
 size_alert 2026-10-19T12:00:00Z
 jq 'del(.nontest_added["5"])' "$window/pr-sizes.json" > "$window/sizes.tmp"; mv "$window/sizes.tmp" "$window/pr-sizes.json"
 python3 "$script_dir/health-live-fixture.py" node_health --runtime "$window" --audit "$audit" --now 2026-10-19T12:00:00Z --json "$window/result.json" >/dev/null
+node_health_apply_metric_issue "$window" "$window/result.json" review.large_pr_pct 2026-10-19T12:00:00Z
 jq -e '[.metrics[] | select(.id == "review.large_pr_pct")][0] | .value > 33.3 and .value < 33.4 and .status == "UNHEALTHY"' "$window/result.json" >/dev/null \
   || fail "a window PR without a size row must be left out of the share, not void it: $(jq -c '[.metrics[] | select(.id == "review.large_pr_pct")][0]' "$window/result.json")"
 size_alert 2026-10-19T13:00:00Z

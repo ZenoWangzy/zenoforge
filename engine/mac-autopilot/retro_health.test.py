@@ -2,7 +2,9 @@ import os
 import shutil
 import sys
 import tempfile
+from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -31,6 +33,12 @@ with patch.object(node_health.gh_caller, "run_gh", return_value=SimpleNamespace(
     gated_share, refreshed_prs = node_health.gated_agent_pr_census("owner/repo")
 assert gated_share == 50
 assert refreshed_prs[0]["author"]["login"] == "teammate-a" and refreshed_prs[0]["number"] == 77
+failed_census_reason = StringIO()
+with patch.object(node_health.gh_caller, "run_gh", return_value=SimpleNamespace(returncode=1, stdout="")):
+    with redirect_stderr(failed_census_reason):
+        failed_gated_share, failed_refreshed_prs = node_health.gated_agent_pr_census("owner/repo")
+assert failed_gated_share is None and failed_refreshed_prs is None
+assert "dispatch PR census unavailable" in failed_census_reason.getvalue()
 
 
 def assert_status(metric, value, expected):
@@ -70,6 +78,18 @@ with tempfile.TemporaryDirectory() as root:
         None,
         {"stage": ["supervisor-park"], "at": "2026-12-15T01:00:00Z"},
         {"stage": "supervisor-park", "at": "2026-12-15T02:00:00Z"},
+    ]}]
+    assert retro_health.collect(str(runtime), str(home), units, [], NOW, False,
+                                NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[PARK_LOOP_METRIC] == 1
+
+with tempfile.TemporaryDirectory() as root:
+    home = Path(root, "home")
+    runtime = Path(root, "autopi")
+    home.mkdir()
+    runtime.mkdir()
+    units = [{"id": "issue-missing-final-time", "history": [
+        {"stage": "supervisor-park", "at": "2026-12-15T10:00:00Z"},
+        {"stage": "write-start"},
     ]}]
     assert retro_health.collect(str(runtime), str(home), units, [], NOW, False,
                                 NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[PARK_LOOP_METRIC] == 1
@@ -124,6 +144,11 @@ with tempfile.TemporaryDirectory() as root:
     value = retro_health.collect(str(runtime), str(home), units, dispatch, NOW, False, NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[STARVATION_METRIC]
     assert value == 8
     assert_status(STARVATION_METRIC, value, "UNHEALTHY")
+    failed_census_value = retro_health.collect(
+        str(runtime), str(home), units, dispatch, NOW, False, NOW - timedelta(minutes=3),
+        {"refreshed_prs": failed_refreshed_prs}, [],
+    )[STARVATION_METRIC]
+    assert failed_census_value is None
     units[0]["labels"] = ["bug"]
     units[1]["labels"] = ["enhancement"]
     healthy_value = retro_health.collect(str(runtime), str(home), units, dispatch, NOW, False, NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[STARVATION_METRIC]
@@ -237,6 +262,25 @@ with tempfile.TemporaryDirectory() as root:
     legacy_value = retro_health.collect(str(runtime), str(home), units, legacy_dispatch, NOW, False,
                                         NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[DOUBLE_HARVEST_METRIC]
     assert legacy_value == 0
+    legacy_applied = [
+        "[2026-12-15T11:50:00Z] supervisor arbitration dispatched pid=7 unit=issue-1 profile=terra",
+        "[2026-12-15T11:55:00Z] supervisor arbitration unit=issue-1 action=requeue",
+        "[2026-12-15T11:56:00Z] supervisor arbitration unit=issue-1 action=requeue",
+    ]
+    legacy_applied_value = retro_health.collect(str(runtime), str(home), units, legacy_applied, NOW, False,
+                                                NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[DOUBLE_HARVEST_METRIC]
+    assert legacy_applied_value == 1
+    reported_applied = [
+        "[2026-12-15T11:50:00Z] supervisor arbitration dispatched pid=7 unit=issue-1 profile=terra",
+        "[2026-12-15T11:50:00Z] supervisor arbitration dispatch-report unit=issue-1 report=report-f.md",
+        "[2026-12-15T11:55:00Z] supervisor arbitration unit=issue-1 action=requeue",
+        "[2026-12-15T11:55:00Z] supervisor arbitration applied unit=issue-1 action=requeue report=report-f.md applied=true",
+        "[2026-12-15T11:56:00Z] supervisor arbitration unit=issue-1 action=requeue",
+        "[2026-12-15T11:56:00Z] supervisor arbitration applied unit=issue-1 action=requeue report=report-f.md applied=true",
+    ]
+    reported_applied_value = retro_health.collect(str(runtime), str(home), units, reported_applied, NOW, False,
+                                                  NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[DOUBLE_HARVEST_METRIC]
+    assert reported_applied_value == 1
     wrong_legacy_pair = [
         "[2026-12-15T11:40:00Z] supervisor arbitration dispatched pid=6 unit=issue-1 profile=terra",
         "[2026-12-15T11:45:00Z] supervisor arbitration dispatched pid=7 unit=issue-1 profile=terra report=report-new.md",
@@ -341,23 +385,30 @@ with tempfile.TemporaryDirectory() as root:
     runtime.mkdir()
     link = home / "live-current"
     os.symlink(f"engine-versions/{live}/engine", link)
-    os.environ["ZF_ENGINE_LIVE"] = str(link)
-    os.utime(link, (NOW.timestamp() - 7200, NOW.timestamp() - 7200), follow_symlinks=False)
-    units = [{"id": "issue-1", "stage": "parked", "parked_reason": "self-check environment failure: compiler",
-        "stop_loss_environment_pin": "a" * 40}]
-    passes = [
-        "[2026-12-15T10:01:00Z] tick done units=2 live=1",
-        "[2026-12-15T10:30:00Z] tick done units=2 live=1",
-        "[2026-12-15T11:00:00Z] tick done units=2 live=1",
-    ]
-    ticks, tick_times = retro_health.recent_ticks(passes, NOW - timedelta(hours=24))
-    assert len(ticks) == 3
-    assert tick_times == [datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc),
-                          datetime(2026, 12, 15, 11, 0, tzinfo=timezone.utc)]
-    symptom_value = retro_health.collect(str(runtime), str(home), units, passes, NOW, False,
-                                         NOW - timedelta(minutes=3), EMPTY_PRIORITY, tick_times)[PIN_PARK_METRIC]
-    healthy_value = retro_health.collect(str(runtime), str(home), units, passes[:1], NOW, False,
-                                         NOW - timedelta(minutes=3), EMPTY_PRIORITY, tick_times[:1])[PIN_PARK_METRIC]
-    assert symptom_value == 1 and healthy_value == 0
-    assert_status(PIN_PARK_METRIC, symptom_value, "UNHEALTHY")
-    assert_status(PIN_PARK_METRIC, healthy_value, "OK")
+    prior_engine_live = os.environ.get("ZF_ENGINE_LIVE")
+    try:
+        os.environ["ZF_ENGINE_LIVE"] = str(link)
+        os.utime(link, (NOW.timestamp() - 7200, NOW.timestamp() - 7200), follow_symlinks=False)
+        units = [{"id": "issue-1", "stage": "parked", "parked_reason": "self-check environment failure: compiler",
+            "stop_loss_environment_pin": "a" * 40}]
+        passes = [
+            "[2026-12-15T10:01:00Z] tick done units=2 live=1",
+            "[2026-12-15T10:30:00Z] tick done units=2 live=1",
+            "[2026-12-15T11:00:00Z] tick done units=2 live=1",
+        ]
+        ticks, tick_times = retro_health.recent_ticks(passes, NOW - timedelta(hours=24))
+        assert len(ticks) == 3
+        assert tick_times == [datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc),
+                              datetime(2026, 12, 15, 11, 0, tzinfo=timezone.utc)]
+        symptom_value = retro_health.collect(str(runtime), str(home), units, passes, NOW, False,
+                                             NOW - timedelta(minutes=3), EMPTY_PRIORITY, tick_times)[PIN_PARK_METRIC]
+        healthy_value = retro_health.collect(str(runtime), str(home), units, passes[:1], NOW, False,
+                                             NOW - timedelta(minutes=3), EMPTY_PRIORITY, tick_times[:1])[PIN_PARK_METRIC]
+        assert symptom_value == 1 and healthy_value == 0
+        assert_status(PIN_PARK_METRIC, symptom_value, "UNHEALTHY")
+        assert_status(PIN_PARK_METRIC, healthy_value, "OK")
+    finally:
+        if prior_engine_live is None:
+            os.environ.pop("ZF_ENGINE_LIVE", None)
+        else:
+            os.environ["ZF_ENGINE_LIVE"] = prior_engine_live

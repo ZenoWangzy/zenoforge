@@ -956,25 +956,21 @@ def load_prod_incidents(agent_home):
 
 
 def gated_agent_pr_census(repo):
-    """Return the open-PR gate share and author rows for retro dispatch tiering."""
     try:
-        # REST, not `gh pr list`: GraphQL is the rate-limited surface (#1038). node_health has no UNREADABLE state for
-        # other metrics, so a gh failure stays None (NO-DATA) as before.
         result = gh_caller.run_gh(
             ["gh", "api", f"repos/{repo}/pulls?state=open&per_page=100", "--paginate",
              "--jq", ".[] | {number, ref: .head.ref, author: {login: .user.login}, labels: [.labels[].name]}"],
             capture_output=True, text=True)
-        if result.returncode != 0:
-            return None, []
-        prs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-        active = [pr for pr in prs if isinstance(pr, dict) and
-                  str(pr.get("ref") or "").startswith("agent/issue-")]
-        if not active:
-            return None, prs
-        gated = sum("agent/ci-gated" in (pr.get("labels") or []) for pr in active)
-        return 100 * gated / len(active), prs
-    except (OSError, ValueError, TypeError):
-        return None, []
+        prs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()] if result.returncode == 0 else None
+        reason = None if prs is not None else f"gh exited rc={result.returncode}"
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        prs, reason = None, type(error).__name__
+    if prs is None:
+        print(f"node_health: dispatch PR census unavailable: {reason}", file=sys.stderr)
+        return None, None
+    active = [pr for pr in prs if isinstance(pr, dict) and str(pr.get("ref") or "").startswith("agent/issue-")]
+    gated = sum("agent/ci-gated" in (pr.get("labels") or []) for pr in active)
+    return (100 * gated / len(active) if active else None), prs
 
 
 def _record_delivery_unavailable(name, reason, details):
