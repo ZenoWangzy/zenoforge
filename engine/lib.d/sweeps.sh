@@ -1,4 +1,5 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/bot-comment-markers.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/issue-close-policy.sh"
 
 # Batch per-label reads and refresh within the existing GH call timeout. This
 # caps staleness at one live-read bound; our own issue edits invalidate cache.
@@ -204,6 +205,174 @@ has_label() {
   return 2
 }
 
+
+sweep_unchecked_acceptance_lines() {
+  jq -r '
+    (.body // "") | split("\n")
+    | reduce .[] as $line ({active:false,items:[]};
+        if ($line | test("^#{1,6}[[:space:]]+acceptance([[:space:]:-].*)?$"; "i")) then .active = true
+        elif ($line | test("^#{1,6}[[:space:]]+")) then .active = false
+        elif .active and ($line | test("^[[:space:]]*[-*+][[:space:]]+\\[[[:space:]]\\]")) then .items += [$line]
+        else . end)
+    | .items[]
+  ' <<< "$1"
+}
+
+sweep_incomplete_closed_issue() {
+  local n="$1" since_epoch="$2" now_epoch="$3" issue_json issue_state closed_at closed_epoch body last_comment unchecked handoff_lines followup_status marker comment_body event_at event_day event_dir event_file event_line
+  issue_json="$(gh issue view "$n" --repo "$REPO" --json number,state,body,closedAt,comments 2>/dev/null)" || {
+    echo "sweep_incomplete_closed_issues: cannot read issue #$n" >&2
+    return 1
+  }
+  jq -e --argjson number "$n" '
+    type == "object" and .number == $number and (.state | type == "string")
+    and (.body | type == "string") and (.closedAt | type == "string")
+    and (.comments | type == "array")
+    and all(.comments[]; type == "object" and (.body | type == "string"))
+  ' <<< "$issue_json" >/dev/null 2>&1 || {
+    echo "sweep_incomplete_closed_issues: malformed issue #$n" >&2
+    return 1
+  }
+  issue_state="$(jq -r '.state' <<< "$issue_json")" || return 1
+  [[ "$issue_state" == CLOSED || "$issue_state" == closed ]] || return 0
+  closed_at="$(jq -r '.closedAt' <<< "$issue_json")" || return 1
+  closed_epoch="$(date -u -d "$closed_at" +%s 2>/dev/null)" || {
+    echo "sweep_incomplete_closed_issues: invalid closedAt for #$n" >&2
+    return 1
+  }
+  (( closed_epoch >= since_epoch && closed_epoch <= now_epoch )) || return 0
+  body="$(jq -r '.body' <<< "$issue_json")" || return 1
+  last_comment="$(jq -r '.comments[-1].body // ""' <<< "$issue_json")" || return 1
+  unchecked="$(sweep_unchecked_acceptance_lines "$issue_json")" || return 1
+  if [[ -z "$unchecked" ]] && ! issue_close_comment_hands_off_work "$last_comment"; then
+    return 0
+  fi
+  if issue_close_has_open_followup "$REPO" "$body" "$last_comment"; then
+    return 0
+  else
+    followup_status=$?
+  fi
+  if (( followup_status != 1 )); then
+    echo "sweep_incomplete_closed_issues: cannot confirm follow-up issue state for #$n" >&2
+    return 1
+  fi
+  handoff_lines="$(grep -Ei "$ISSUE_CLOSE_HANDOFF_PATTERN" <<< "$last_comment" || true)"
+  marker='<!-- zf-incomplete-closure-sweep -->'
+  if ! jq -e --arg marker "$marker" 'any(.comments[]?; (.body // "") | contains($marker))' \
+    <<< "$issue_json" >/dev/null 2>&1; then
+    comment_body="$BOT_DISCLAIMER
+This issue closed with unfinished work and no open follow-up, so the sweep reopened it.
+
+Unchecked acceptance:
+${unchecked:-"(none)"}
+
+Closing comment handoff:
+${handoff_lines:-"(none)"}
+
+To complete this issue, change each finished criterion from \`- [ ]\` to \`- [x]\`, or add \`Follow-up: #<n>\` for an open issue carrying the remaining work.
+
+$marker"
+    guarded_write gh issue comment "$n" --repo "$REPO" --body "$comment_body" || return 1
+  fi
+  guarded_write gh issue reopen "$n" --repo "$REPO" || return 1
+  [[ "${AGENT_DRY_RUN:-0}" == 1 ]] && return 0
+  event_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  event_day="${event_at%%T*}"
+  event_dir="$AGENT_HOME/logs/incomplete-closure-reopens"
+  event_file="$event_dir/$event_day.jsonl"
+  mkdir -p "$event_dir" || return 1
+  event_line="$(jq -cn --arg at "$event_at" --argjson number "$n" '{at:$at,number:$number}')" || return 1
+  printf '%s\n' "$event_line" >> "$event_file" || return 1
+  find "$event_dir" -maxdepth 1 -type f -name '????-??-??.jsonl' -mmin +2880 -delete || return 1
+}
+
+sweep_closed_issue_list_is_valid() {
+  jq -e '
+    type == "array" and all(.[];
+      type == "object" and (.number | type == "number" and . > 0 and . == floor)
+      and (.body | type == "string") and (.closedAt | type == "string")
+      and (.comments | type == "array")
+      and all(.comments[]; type == "object" and (.body | type == "string")))
+  ' <<< "$1" >/dev/null 2>&1
+}
+
+sweep_incomplete_closed_issues() {
+  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n closed_at closed_epoch body last_comment unchecked hour hour_start hour_end start_time end_time hourly_issues hourly_count failure=0
+  now_epoch="$(date +%s)" || return 1
+  since_epoch=$((now_epoch - 7 * 24 * 60 * 60))
+  since_date="$(date -u -d "@$since_epoch" +%Y-%m-%d)" || return 1
+  closed_issues="$(gh issue list --repo "$REPO" --state closed --search "closed:>=$since_date" --limit 200 --json number,body,comments,closedAt 2>/dev/null)" || {
+    echo 'sweep_incomplete_closed_issues: could not list recently closed issues' >&2
+    return 1
+  }
+  sweep_closed_issue_list_is_valid "$closed_issues" || {
+    echo 'sweep_incomplete_closed_issues: recently closed issue list has invalid shape' >&2
+    return 1
+  }
+  count="$(jq 'length' <<< "$closed_issues")" || return 1
+  if (( count >= 200 )); then
+    echo 'sweep_incomplete_closed_issues: splitting a saturated seven-day issue list by UTC close date' >&2
+    today_date="$(date -u +%Y-%m-%d)" || return 1
+    daily_issues='[]'
+    query_day="$since_date"
+    while [[ "$query_day" < "$today_date" || "$query_day" == "$today_date" ]]; do
+      closed_issues="$(gh issue list --repo "$REPO" --state closed --search "closed:$query_day" --limit 1000 --json number,body,comments,closedAt 2>/dev/null)" || {
+        echo "sweep_incomplete_closed_issues: could not list issues closed on $query_day" >&2
+        return 1
+      }
+      sweep_closed_issue_list_is_valid "$closed_issues" || {
+        echo "sweep_incomplete_closed_issues: issue list for $query_day has invalid shape" >&2
+        return 1
+      }
+      daily_count="$(jq 'length' <<< "$closed_issues")" || return 1
+      if (( daily_count >= 1000 )); then
+        echo "sweep_incomplete_closed_issues: splitting saturated $query_day results by UTC hour" >&2
+        for hour in {0..23}; do
+          hour_start="$(date -u -d "$query_day $hour:00:00" +%s)" || return 1
+          hour_end=$((hour_start + 3600))
+          start_time="$(date -u -d "@$hour_start" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+          end_time="$(date -u -d "@$hour_end" +%Y-%m-%dT%H:%M:%SZ)" || return 1
+          hourly_issues="$(gh issue list --repo "$REPO" --state closed --search "closed:>=$start_time closed:<$end_time" --limit 1000 --json number,body,comments,closedAt 2>/dev/null)" || {
+            echo "sweep_incomplete_closed_issues: could not list issues closed between $start_time and $end_time" >&2
+            return 1
+          }
+          sweep_closed_issue_list_is_valid "$hourly_issues" || {
+            echo "sweep_incomplete_closed_issues: issue list for $start_time has invalid shape" >&2
+            return 1
+          }
+          hourly_count="$(jq 'length' <<< "$hourly_issues")" || return 1
+          if (( hourly_count >= 1000 )); then
+            echo "sweep_incomplete_closed_issues: issue list for $start_time reached 1000-record cap" >&2
+            failure=1
+          fi
+          daily_issues="$(jq -cn --argjson all "$daily_issues" --argjson hour "$hourly_issues" '$all + $hour | unique_by(.number)')" || return 1
+        done
+        query_day="$(date -u -d "$query_day + 1 day" +%Y-%m-%d)" || return 1
+        continue
+      fi
+      daily_issues="$(jq -cn --argjson all "$daily_issues" --argjson day "$closed_issues" '$all + $day | unique_by(.number)')" || return 1
+      query_day="$(date -u -d "$query_day + 1 day" +%Y-%m-%d)" || return 1
+    done
+    closed_issues="$daily_issues"
+  fi
+  while IFS= read -r row; do
+    n="$(jq -r '.number' <<< "$row")" || { failure=1; continue; }
+    closed_at="$(jq -r '.closedAt' <<< "$row")" || { failure=1; continue; }
+    closed_epoch="$(date -u -d "$closed_at" +%s 2>/dev/null)" || { failure=1; continue; }
+    (( closed_epoch >= since_epoch && closed_epoch <= now_epoch )) || continue
+    body="$(jq -r '.body' <<< "$row")" || { failure=1; continue; }
+    last_comment="$(jq -r '.comments[-1].body // ""' <<< "$row")" || { failure=1; continue; }
+    unchecked="$(sweep_unchecked_acceptance_lines "$row")" || { failure=1; continue; }
+    if [[ -z "$unchecked" ]] && ! issue_close_comment_hands_off_work "$last_comment"; then
+      continue
+    fi
+    if ! coord_with_ticket "issue-$n" -- sweep_incomplete_closed_issue "$n" "$since_epoch" "$now_epoch"; then
+      echo "sweep_incomplete_closed_issues: could not process #$n" >&2
+      failure=1
+    fi
+  done < <(jq -c '.[]' <<< "$closed_issues")
+  return "$failure"
+}
 
 sweep_reopened_issue_probe() {
   local since="$1" raw

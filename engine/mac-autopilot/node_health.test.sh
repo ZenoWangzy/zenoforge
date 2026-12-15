@@ -7,6 +7,37 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
+if [[ "${NODE_HEALTH_TEST_CLOSED_REOPENS_ONLY:-}" == 1 ]]; then
+  python3 - "$script_dir" <<'CLOSED_REOPEN_HEALTH'
+import datetime as dt, json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import health_standards, issue_integrity_health, node_health
+metric = "delivery.incomplete_closure_reopens_24h"
+now = dt.datetime(2026, 12, 15, 12, tzinfo=dt.timezone.utc)
+with tempfile.TemporaryDirectory() as root:
+    home, runtime = Path(root, "agent"), Path(root, "runtime")
+    path = home / "logs" / "incomplete-closure-reopens" / "2026-12-14.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("\n".join(json.dumps({"at": at, "number": number}) for at, number in (
+        ("2026-12-14T13:00:00Z", 3823),
+        ("2026-12-14T11:59:59Z", 1007),
+        ("2026-12-15T12:00:01Z", 7777),
+    )) + "\n")
+    assert issue_integrity_health.incomplete_closure_reopens(home, now) == 1
+    criteria = {metric: node_health.CRITERIA[metric]}
+    assert "incomplete-closure-reopens/YYYY-MM-DD.jsonl" in node_health.SOURCE[metric]
+    assert criteria[metric][2:] == (0, 1, False), criteria
+    assert node_health.score({metric: 0}, criteria)[0][-1] == "OK"
+    row = node_health.score({metric: 1}, criteria)[0]
+    assert row[-1] == "UNHEALTHY", row
+    health_standards.write_health_alerts(str(runtime), str(home), [row], now, str, lambda: "NODE-HEALTH.md")
+    alert = Path(runtime, "alerts", "node-health.md").read_text()
+    assert f"metric={metric}" in alert, alert
+print("node-health closed-issue reopen metric: PASS")
+CLOSED_REOPEN_HEALTH
+  exit 0
+fi
 if [[ "${NODE_HEALTH_TEST_RELEASE_QUEUE_ONLY:-}" == 1 ]]; then
   python3 - "$script_dir" "$repo_root" <<'CHECK'
 import datetime as dt, json, pathlib, subprocess, sys, tempfile

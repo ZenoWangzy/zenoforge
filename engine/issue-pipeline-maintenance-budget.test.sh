@@ -92,6 +92,7 @@ sweep_blocking_issue_roots() { CALLS+=(needs-info-blocker-roots); }
 sweep_unlabeled_issues() { CALLS+=(needs-info-unlabeled); }
 reconcile_needs_info_issues() { CALLS+=(needs-info-loop); }
 sweep_closed_ready_states() { CALLS+=(closed-state-sweep); }
+sweep_incomplete_closed_issues() { CALLS+=(closed-incomplete-sweep); }
 roadmap_completion_sweep() { [[ "${RECORD_COMPLETION_SWEEPS:-0}" != 1 ]] || CALLS+=(roadmap-completion-sweep); }
 hold_comment_review_sweep() { [[ "${RECORD_COMPLETION_SWEEPS:-0}" != 1 ]] || CALLS+=(hold-comment-review-sweep); }
 manual_pause_is_valid() { return 1; }
@@ -103,6 +104,9 @@ RECORD_COMPLETION_SWEEPS=1
 maintenance_run_optional_step roadmap-completion-sweep
 maintenance_run_optional_step hold-comment-review-sweep
 check 'maintenance runs both completion checks' "${CALLS[*]}" 'roadmap-completion-sweep hold-comment-review-sweep'
+CALLS=()
+maintenance_run_optional_step closed-incomplete-sweep
+check 'closed issue integrity sweep is a scheduled maintenance step' "${CALLS[*]}" 'closed-incomplete-sweep'
 RECORD_COMPLETION_SWEEPS=0
 CALLS=()
 TICK_UNIT_TIMEOUT_SECONDS=120
@@ -231,7 +235,7 @@ ROOTS_REACHED_AT=118; tick 20261107T000001Z
 check 'roots with under 40s left take the cursor instead of the deadline' "$(resume)" needs-info-blocker-roots
 [[ " ${CALLS[*]} " != *' needs-info-blocker-roots '* ]] || fail 'roots ran with no time for the read'
 check 'the short step before roots still ran' "${CALLS[*]: -2}" 'main-red-bisect batch-state'
-[[ " ${CALLS[*]} " == *' needs-info-loop closed-state-sweep main-red-bisect '* ]] || fail 'the tick never ran the closed ready-for-agent sweep'
+[[ " ${CALLS[*]} " == *' needs-info-loop closed-state-sweep closed-incomplete-sweep main-red-bisect '* ]] || fail 'the tick never ran both closed-issue recovery sweeps'
 
 tick 20261107T000002Z
 check 'the next tick gives roots its turn first and skips the prefix' "${CALLS[*]}" needs-info-blocker-roots
@@ -314,7 +318,7 @@ export -f maintenance_defer_optional_step maintenance_run_optional_step run_post
 export -f maintenance_step_mark maintenance_resume_cursor
 export -f slice_call checks_blocked_sweep hold_sweep supervisor_hold_sweep hand_completion_events_run_once
 export -f reconcile_maintainer_outcomes flush_maintainer_outcome_digest read_needs_info_email_replies
-export -f sweep_reopened_issues sweep_unlabeled_issues reconcile_needs_info_issues main_red_bisect_sweep
+export -f sweep_reopened_issues sweep_incomplete_closed_issues sweep_unlabeled_issues reconcile_needs_info_issues main_red_bisect_sweep
 export -f roadmap_completion_sweep hold_comment_review_sweep
 export -f sweep_batch_state sweep_blocking_issue_roots profile_mark manual_pause_is_valid
 slice_scheduler="$test_env_root/maintenance-slice-scheduler.sh"
@@ -375,5 +379,19 @@ check 'the slice runner reads the teammate census once, before the stage deadlin
 check 'the census prefetch gets a 150 s attempt (it takes 51-64 s in vecta-agent.service)' \
   "$(awk '{print $NF}' "$census_calls")" 150
 unset -f teammate_open_pr_census
+
+CALLS=()
+checks_blocked_sweep() { CALLS+=(checks-blocked-sweep); }
+read_needs_info_email_replies() { CALLS+=(needs-info-email); }
+sweep_reopened_issues() { CALLS+=(needs-info-recovery); }
+rm -f "$AGENT_HOME/night/maintenance-resume" "$AGENT_HOME/night/maintenance-current-step"
+SECONDS=0
+run_post_dispatch_maintenance
+if [[ " ${CALLS[*]} " == *' closed-incomplete-sweep '* ]]; then
+  CLOSED_INCOMPLETE_SCHEDULED=1
+else
+  CLOSED_INCOMPLETE_SCHEDULED=0
+fi
+check 'the maintenance suffix schedules closed-issue integrity recovery' "$CLOSED_INCOMPLETE_SCHEDULED" 1
 
 echo 'issue-pipeline-maintenance-budget.test.sh: PASS'
