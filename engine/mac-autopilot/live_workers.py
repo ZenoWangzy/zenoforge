@@ -133,7 +133,7 @@ def _pid_alive(pid):
 
 
 def _waiter_rows(luna_dir, slots, by_issue, now):
-    priority_rank = {"hotfix": 0, "opt": 1, "normal": 2}
+    priority_rank = {"hotfix": 0, "opt": 1, "normal": 2, "low": 3}
     tickets = {}
     for ticket in glob.glob(os.path.join(slots, "wait-*-*")):
         name = os.path.basename(ticket)

@@ -86,12 +86,14 @@ ROI: skip
     pf = f'{work}/prompt.md'
     with open(pf, 'w', encoding='utf-8') as f:
         f.write(prompt)
-    env = dict(os.environ, WORKER_BACKEND='luna', LUNA_PRIORITY='low')
+    env = dict(os.environ, WORKER_BACKEND='luna', LUNA_PRIORITY='normal')
     p = subprocess.Popen([WORKER, key, work, pf], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    timeout_seconds = TIMEOUT if timeout is None else timeout
     try:
-        out, err = p.communicate(timeout=timeout or TIMEOUT)
+        out, err = p.communicate(timeout=timeout_seconds)
         return p.returncode, '\n'.join(((out or '') + (err or '')).strip().splitlines()[-40:])[-6000:]
     except subprocess.TimeoutExpired:
+        gate_waited = gate_wait_duration_seconds(key)
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(p.pid, sig)
@@ -100,7 +102,34 @@ ROI: skip
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 pass
         stop_scopes(key)
-        return 124, f'worker timeout after {timeout or TIMEOUT}s'
+        if gate_waited is not None:
+            return 124, f'闸口等待超时：等待了 {gate_waited}s（预算 {timeout_seconds}s）'
+        return 124, f'worker timeout after {timeout_seconds}s'
+
+
+def gate_wait_duration_seconds(key):
+    root = os.environ.get('WORKER_SCRATCH_ROOT', f'{HOME}/.zenoforge/scratch')
+    output = f'{root}/luna/{key}'
+    marker = f'{output}/gate-wait'
+    try:
+        marker_stat = os.stat(marker)
+    except OSError:
+        return None
+    if os.path.exists(f'{output}/codex.pid'):
+        return None
+    try:
+        with open(marker, encoding='utf-8') as f:
+            started_text = f.readline().strip()
+            state = f.readline().strip()
+    except OSError:
+        return None
+    if state == 'admitted':
+        return None
+    try:
+        started = int(started_text)
+    except ValueError:
+        started = marker_stat.st_mtime
+    return max(int(time.time() - started), 0)
 
 
 def stop_scopes(key):

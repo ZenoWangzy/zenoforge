@@ -21,23 +21,45 @@ cat > "$fx/bin/worker" <<'EOF'
 key="$1" work="$2" prompt="$3"
 echo x >> "$OC_TEST_CALLS"
 printf '%s\n' "${WORKER_BACKEND:-}" > "$OC_TEST_CALLS.backend"
+printf '%s\n' "${LUNA_PRIORITY:-}" > "$OC_TEST_CALLS.priority"
 ls "$work/snapshots" > "$OC_TEST_CALLS.snaps"
 cp "$prompt" "$OC_TEST_CALLS.prompt"
 cp "$work/material.json" "$OC_TEST_CALLS.material"
 case "$OC_TEST_MODE" in
   fail) exit 1 ;;
   hang) sleep 120 ;;
+  gate_wait) exec "$OC_TEST_GATE" "$key" ;;
+  gate_pass) "$OC_TEST_GATE" "$key" pass || exit $? ;;
+  gate_setup_hang) exec "$OC_TEST_GATE" "$key" admitted_hang ;;
   nofile) printf 'stub-tail-%s\n' $(seq 1 60); exit 0 ;;  # rc 0, nothing written (the 2026-11-08 run)
   retry) [[ "$(wc -l < "$OC_TEST_CALLS")" -ge 2 ]] || exit 0 ;;  # first run writes nothing, the second answers
 esac
 printf '%s' "$OC_TEST_ROWS" > "$work/causes.jsonl"
 echo done
 EOF
+cat > "$fx/bin/gate" <<'EOF'
+#!/usr/bin/env bash
+out="$WORKER_SCRATCH_ROOT/luna/$1"
+mode="${2:-wait}"
+mkdir -p "$out"
+printf '%s\n' "$(( $(date +%s) - OC_TEST_GATE_AGE ))" > "$out/gate-wait"
+case "$mode" in
+  pass)
+    printf 'admitted\n' >> "$out/gate-wait"
+    sleep 1
+    printf '%s\n' "$$" > "$out/codex.pid"
+    rm -f "$out/gate-wait"
+    exit 0
+    ;;
+  admitted_hang) printf 'admitted\n' >> "$out/gate-wait" ;;
+esac
+sleep 120
+EOF
 cat > "$fx/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$OC_TEST_SYSTEMCTL_LOG"
 EOF
-chmod +x "$fx/bin/mail.sh" "$fx/bin/worker" "$fx/bin/systemctl"
+chmod +x "$fx/bin/mail.sh" "$fx/bin/worker" "$fx/bin/gate" "$fx/bin/systemctl"
 for d in 2026-10-30 2026-10-31 2026-11-01 2026-11-02 2026-11-03 2026-11-04 2026-11-05 2026-11-06 2026-11-07 2026-11-08; do
   printf '{"schema":1,"day":"%s","at":1,"figures":{}}\n' "$d" > "$fx/snaps/$d.json"
 done
@@ -49,9 +71,9 @@ missing_error="$(cat "$fx/missing.err")"
 [[ "$missing_rc" != 0 && "$missing_error" == *OC_WORKER* ]] || fail "missing worker must fail closed and name OC_WORKER: rc=$missing_rc stderr=$missing_error"
 
 run() { # <mode> <rows> <material> -> rc; fresh state and out dirs per case
-  rm -rf "$fx/state" "$fx/out" "$fx"/calls*
-  OC_TEST_MODE="$1" OC_TEST_ROWS="$2" OC_TEST_MATERIAL="$3" OC_TEST_CALLS="$fx/calls" OC_TEST_SYSTEMCTL_LOG="$fx/systemctl.log" \
-    OC_STATE="$fx/state" OC_OUT_DIR="$fx/out" OC_WORKER="$fx/bin/worker" OC_MAIL="$fx/bin/mail.sh" OC_SYSTEMCTL="$fx/bin/systemctl" \
+  rm -rf "$fx/state" "$fx/out" "$fx/scratch" "$fx"/calls*
+  OC_TEST_MODE="$1" OC_TEST_ROWS="$2" OC_TEST_MATERIAL="$3" OC_TEST_CALLS="$fx/calls" OC_TEST_GATE="$fx/bin/gate" OC_TEST_GATE_AGE="${OC_TEST_GATE_AGE:-0}" OC_TEST_SYSTEMCTL_LOG="$fx/systemctl.log" \
+    OC_STATE="$fx/state" OC_OUT_DIR="$fx/out" OC_WORKER="$fx/bin/worker" OC_MAIL="$fx/bin/mail.sh" OC_SYSTEMCTL="$fx/bin/systemctl" WORKER_SCRATCH_ROOT="$fx/scratch" \
     AGENT_HOME="$fx/home" ZF_OWNER_REPORT_SNAPSHOT_DIR="$fx/snaps" OC_TIMEOUT="${OC_TIMEOUT_TEST:-60}" \
     python3 -I "$job" > "$fx/run.out" 2>&1
 }
@@ -124,4 +146,25 @@ OC_TIMEOUT_TEST=3 run hang '' "$material" && fail 'a hung worker must fail the r
 [[ -z "$(outfile)" ]] || fail 'a timed-out worker writes no file'
 grep -q -- '--user stop luna-zc-owncause-.*\.scope' "$fx/systemctl.log" || fail "the worker scopes are stopped on timeout: $(cat "$fx/systemctl.log" 2>/dev/null)"
 echo 'ok - timeout stops the worker and its scopes'
+
+run gate_pass "$rows" "$material" || fail "a worker passing the gate failed: $(cat "$fx/run.out")"
+[[ "$(jq -r '.rows | length' "$(outfile)")" == 1 ]] || fail 'a worker passing the gate writes the causes file'
+[[ "$(cat "$fx/calls.priority")" == normal ]] || fail 'a worker passing the gate uses normal priority'
+echo 'ok - normal gate pass writes causes'
+
+gate_age=10
+OC_TEST_GATE_AGE="$gate_age" OC_TIMEOUT_TEST=1 run gate_setup_hang '' "$material" && fail 'a worker timing out after gate admission must fail the run'
+log="$(cat "$fx"/state/*.md)"
+[[ "$log" == *'worker timeout after 1s'* && "$log" != *'闸口等待超时'* ]] || fail "post-admission setup time is not reported as gate wait: $log"
+echo 'ok - post-admission setup timeout remains a worker timeout'
+
+OC_TEST_GATE_AGE="$gate_age" OC_TIMEOUT_TEST=1 run gate_wait '' "$material" && fail 'a gate wait past the budget must fail the run'
+[[ -z "$(outfile)" ]] || fail 'a gate-wait timeout writes no causes file'
+log="$(cat "$fx"/state/*.md)"
+[[ "$log" == *'闸口等待超时'* ]] || fail "a capacity-gate timeout is named in the run log: $log"
+[[ "$log" != *'worker timeout after'* ]] || fail "a capacity-gate timeout is not logged as a worker timeout: $log"
+gate_waited="$(sed -n 's/.*闸口等待超时：等待了 \([0-9][0-9]*\)s.*/\1/p' <<<"$log")"
+[[ "$gate_waited" =~ ^[0-9]+$ ]] && (( gate_waited >= gate_age )) || fail "the elapsed gate wait exceeds the budget and is recorded: $log"
+[[ "$(cat "$fx/calls.priority")" == normal ]] || fail 'the owner report uses the normal capacity-gate priority'
+echo 'ok - gate-wait timeout is named and normal priority is used'
 echo 'PASS owner-report-causes'

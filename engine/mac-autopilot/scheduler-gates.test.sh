@@ -46,7 +46,7 @@ command git -C "$gr" update-ref refs/remotes/origin/main "$g3"
 [[ "$(ROOT="$gr" gate_eval_sha | tr '\n' ' ')" == "$g3 $g2 $g1 " ]] || fail "gate chain did not walk past product commits: $(ROOT="$gr" gate_eval_sha | tr '\n' ' ')"
 
 fail() { echo "scheduler-gates.test.sh: $*" >&2; exit 1; }
-units() { reset_gate_fixture_reads; local report="$sup/review-implementation.md"; if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.test-reset"; fi; printf '## decision-log\nTried the scheduler fixture, kept the expected state transition, and verified the result.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$report"; jq --arg report "$report" '.units |= map(if has("implementation_report") then . else . + {implementation_report:$report} end)' <<<"$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
+units() { reset_gate_fixture_reads; local report="$sup/review-implementation.md"; if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.test-reset"; fi; printf '## decision-log\nTried the scheduler fixture, kept the expected state transition, and verified the result.\nNext lever: none\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$report"; jq --arg report "$report" '.units |= map(if has("implementation_report") then . else . + {implementation_report:$report} end)' <<<"$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 command_arg() { local flag="$1" i; for ((i=0; i<${#CODEX_COMMAND[@]}; i++)); do [[ "${CODEX_COMMAND[i]}" == "$flag" ]] && { printf '%s' "${CODEX_COMMAND[i + 1]:-}"; return 0; }; done; return 1; }
 
@@ -183,7 +183,7 @@ priority_admission_pacing_case() {
   cpu_busy() { printf '0\n'; }
   mkdir -p "$gate" "$LUNA_WORKER_SLICE_DIR"
   printf 'MemAvailable: 8192000 kB\n' > "$mem"
-  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=5 avg60=1 avg300=0 total=0\n' > "$psi"
   rm -f -- "$stamp"
   priority_admission_has_room normal 0 luna reserve || fail "scheduler room reservation failed: $BOX_ROOM_WHY"
   [[ ! -e "$stamp" ]] || fail 'scheduler room reservation consumed the worker admission window'

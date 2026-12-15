@@ -583,22 +583,7 @@ else
   lint_status=$?
   [[ "$lint_status" == 1 ]] || fail "could not scan engine paths for the lint (git grep rc=$lint_status): $forbidden_paths"
 fi
-checkout_engine_paths_added() {
-  local root="$1" base_ref="$2" base diff head_parents
-  head_parents="$(git -C "$root" show -s --format=%P HEAD)" || return 2
-  if [[ "$head_parents" == *' '* ]] \
-    && [[ "$(git -C "$root" rev-parse "$base_ref")" != "$(git -C "$root" rev-parse HEAD)" ]]; then
-    base="$(git -C "$root" rev-parse "${head_parents%% *}")" || return 2
-  else
-    base="$(git -C "$root" merge-base "$base_ref" HEAD)" || {
-      [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] || return 2
-      base="$base_ref"
-    }
-  fi
-  diff="$(git -C "$root" diff --unified=0 "$base" HEAD -- engine ':!**/*.test.*')" || return 2
-  grep -nE '^\+[^+].*(\$\{[A-Za-z_][A-Za-z_0-9]*[^}]*\}"?/engine/|\$[A-Za-z_][A-Za-z_0-9]*"?/engine/)' <<<"$diff" \
-    | grep -vE '(\$\{live_artifact\}|\$live_artifact)/engine/'
-}
+checkout_engine_paths_lint="$SCRIPT_DIR/checkout-engine-paths-lint.mjs"
 lint_fixture="$test_env_root/checkout-engine-lint"
 git init -q -b main "$lint_fixture"
 git -C "$lint_fixture" config user.email test@example.com
@@ -610,21 +595,22 @@ git -C "$lint_fixture" commit -q -m seed
 printf '%s\n' 'source "$other_checkout/engine/config.sh"' 'source "${another_checkout}"/engine/lib.sh' > "$lint_fixture/engine/new.sh"
 git -C "$lint_fixture" add engine/new.sh
 git -C "$lint_fixture" commit -q -m added
-if fixture_path="$(checkout_engine_paths_added "$lint_fixture" HEAD^ 2>&1)"; then
-  [[ "$fixture_path" == *'$other_checkout/engine/'* ]] || fail "checkout-path lint returned an unrelated fixture line: $fixture_path"
-  [[ "$fixture_path" == *'${another_checkout}"/engine/'* ]] || fail "checkout-path lint missed a quoted checkout root: $fixture_path"
+if fixture_path="$(node "$checkout_engine_paths_lint" --repo "$lint_fixture" --base HEAD^ --head HEAD 2>&1)"; then
+  fail "checkout-path lint accepted alternate checkout roots: $fixture_path"
 else
   lint_status=$?
-  fail "checkout-path lint missed an alternate checkout root (rc=$lint_status)"
+  [[ "$lint_status" == 1 ]] || fail "checkout-path lint could not inspect alternate checkout roots (rc=$lint_status): $fixture_path"
+  [[ "$fixture_path" == *'$other_checkout/engine/'* ]] || fail "checkout-path lint returned an unrelated fixture line: $fixture_path"
+  [[ "$fixture_path" == *'${another_checkout}"/engine/'* ]] || fail "checkout-path lint missed a quoted checkout root: $fixture_path"
 fi
 printf 'runner="$live_artifact/engine/pin-build.sh"\n' > "$lint_fixture/engine/safe.sh"
 git -C "$lint_fixture" add engine/safe.sh
 git -C "$lint_fixture" commit -q -m live-artifact-path
-if fixture_path="$(checkout_engine_paths_added "$lint_fixture" HEAD^ 2>&1)"; then
-  fail "checkout-path lint marked the live artifact as a target checkout: $fixture_path"
+if fixture_path="$(node "$checkout_engine_paths_lint" --repo "$lint_fixture" --base HEAD^ --head HEAD 2>&1)"; then
+  [[ -z "$fixture_path" ]] || fail "checkout-path lint printed an unrelated live-artifact result: $fixture_path"
 else
   lint_status=$?
-  [[ "$lint_status" == 1 ]] || fail "checkout-path lint could not inspect a live artifact path (rc=$lint_status): $fixture_path"
+  fail "checkout-path lint marked the live artifact as a target checkout (rc=$lint_status): $fixture_path"
 fi
 merge_lint_fixture="$test_env_root/checkout-engine-merge-lint"
 git init -q -b main "$merge_lint_fixture"
@@ -634,29 +620,21 @@ mkdir -p "$merge_lint_fixture/engine"
 printf 'seed\n' > "$merge_lint_fixture/engine/seed.sh"
 git -C "$merge_lint_fixture" add engine/seed.sh
 git -C "$merge_lint_fixture" commit -q -m seed
-merge_lint_base="$(git -C "$merge_lint_fixture" rev-parse HEAD)"
 git -C "$merge_lint_fixture" switch -q -c base-update
 printf 'source "$ENGINE_ROOT/engine/base.sh"\n' > "$merge_lint_fixture/engine/base.sh"
 git -C "$merge_lint_fixture" add engine/base.sh
 git -C "$merge_lint_fixture" commit -q -m base-update
+merge_lint_base="$(git -C "$merge_lint_fixture" rev-parse HEAD)"
 git -C "$merge_lint_fixture" switch -q -c pull-request "$merge_lint_base"
 printf 'safe\n' > "$merge_lint_fixture/engine/pr.sh"
 git -C "$merge_lint_fixture" add engine/pr.sh
 git -C "$merge_lint_fixture" commit -q -m pull-request
 git -C "$merge_lint_fixture" switch -q base-update
 git -C "$merge_lint_fixture" merge -q --no-ff pull-request -m merged
-if merge_fixture_path="$(checkout_engine_paths_added "$merge_lint_fixture" "$merge_lint_base" 2>&1)"; then
-  fail "checkout-path lint attributed a base-only path to the pull request: $merge_fixture_path"
+if merge_fixture_path="$(node "$checkout_engine_paths_lint" --repo "$merge_lint_fixture" --base "$merge_lint_base" --head HEAD 2>&1)"; then
+  [[ -z "$merge_fixture_path" ]] || fail "checkout-path lint printed an unrelated merged-fixture result: $merge_fixture_path"
 else
   lint_status=$?
-  [[ "$lint_status" == 1 ]] || fail "checkout-path lint could not inspect a merged fixture (rc=$lint_status): $merge_fixture_path"
-fi
-lint_base_ref=origin/main
-git -C "$repo_root" rev-parse --verify "$lint_base_ref" >/dev/null 2>&1 || lint_base_ref=HEAD
-if forbidden_paths="$(checkout_engine_paths_added "$repo_root" "$lint_base_ref" 2>&1)"; then
-  fail "engine code added checkout-relative engine paths: $forbidden_paths"
-else
-  lint_status=$?
-  [[ "$lint_status" == 1 ]] || fail "could not scan added engine paths for the lint (rc=$lint_status): $forbidden_paths"
+  fail "checkout-path lint attributed a base-only path to the pull request (rc=$lint_status): $merge_fixture_path"
 fi
 echo "config.test.sh: PASS"
