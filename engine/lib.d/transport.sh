@@ -313,7 +313,7 @@ _gh_cleanup_temp_files() {
   local file
   for file in "$@"; do
     [[ -z "$file" ]] && continue
-    rm -- "$file"
+    rm -f -- "$file"
   done
 }
 

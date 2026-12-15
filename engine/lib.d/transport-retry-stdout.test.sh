@@ -2,9 +2,7 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../test-env.sh"
 engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-repo_dir="$(cd -- "$engine_dir/.." && pwd -P)"
-mkdir -p -- "$repo_dir/tmp"
-test_root="$(mktemp -d "$repo_dir/tmp/gh-retry-stdout.XXXXXX")"
+test_root="$test_env_root/gh-retry-stdout"
 mkdir -p -- "$test_root/tmp"
 export TMPDIR="$test_root/tmp"
 test_cleanup() {
@@ -87,5 +85,15 @@ assert_eq 'a failed single-call write preserves its status' 17 "$GH_CASE_STATUS"
 assert_eq 'a failed single-call write is not retried' 1 "$GH_CASE_COUNT"
 printf '%s' '{"partial":' > "$test_root/expected-single-failure.json"
 assert_file_eq 'a failed single call preserves origin main stdout' "$test_root/expected-single-failure.json" "$test_root/single-fail.out"
+
+removed_file="$test_root/removed-before-cleanup"
+: > "$removed_file"
+rm -- "$removed_file"
+if bash -e -c 'source "$1/lib.d/transport.sh"; _gh_cleanup_temp_files "$2"' _ "$engine_dir" "$removed_file"; then
+  cleanup_missing_status=0
+else
+  cleanup_missing_status=$?
+fi
+assert_eq 'cleanup succeeds under errexit when a temp file was already deleted' 0 "$cleanup_missing_status"
 
 [[ "$FAILURES" == 0 ]]
