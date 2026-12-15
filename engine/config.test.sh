@@ -611,11 +611,11 @@ mkdir -p "$merge_lint_fixture/engine"
 printf 'seed\n' > "$merge_lint_fixture/engine/seed.sh"
 git -C "$merge_lint_fixture" add engine/seed.sh
 git -C "$merge_lint_fixture" commit -q -m seed
-merge_lint_base="$(git -C "$merge_lint_fixture" rev-parse HEAD)"
 git -C "$merge_lint_fixture" switch -q -c base-update
 printf 'source "$ENGINE_ROOT/engine/base.sh"\n' > "$merge_lint_fixture/engine/base.sh"
 git -C "$merge_lint_fixture" add engine/base.sh
 git -C "$merge_lint_fixture" commit -q -m base-update
+merge_lint_base="$(git -C "$merge_lint_fixture" rev-parse HEAD)"
 git -C "$merge_lint_fixture" switch -q -c pull-request "$merge_lint_base"
 printf 'safe\n' > "$merge_lint_fixture/engine/pr.sh"
 git -C "$merge_lint_fixture" add engine/pr.sh

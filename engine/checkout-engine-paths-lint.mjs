@@ -7,14 +7,15 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const option = args[index];
     const value = args[index + 1];
-    if (!value || value.startsWith('--')) throw new Error('usage: checkout-engine-paths-lint.mjs --repo <path> --base <ref> --head <ref>');
+    if (value === undefined || value.startsWith('--')) throw new Error('usage: checkout-engine-paths-lint.mjs --repo <path> --base <ref> --head <ref>');
     if (option === '--repo') repo = value;
     else if (option === '--base') base = value;
     else if (option === '--head') head = value;
     else throw new Error(`unknown option: ${option}`);
     index += 1;
   }
-  if (!repo || !base || !head) throw new Error('usage: checkout-engine-paths-lint.mjs --repo <path> --base <ref> --head <ref>');
+  if (!repo || base === undefined || !head) throw new Error('usage: checkout-engine-paths-lint.mjs --repo <path> --base <ref> --head <ref>');
+  if (base.trim() === '' || /^0+$/.test(base)) throw new Error('--base must be a non-empty, non-zero commit reference');
   return { repo, base, head };
 }
 
@@ -35,10 +36,7 @@ function commit(repo, ref) {
 function lint({ repo, base, head }) {
   const baseCommit = commit(repo, base);
   const headCommit = commit(repo, head);
-  const parents = git(repo, ['rev-list', '--parents', '-n', '1', headCommit]).split(' ').slice(1);
-  const diffBase = parents.length > 1 && baseCommit !== headCommit
-    ? parents[0]
-    : git(repo, ['merge-base', baseCommit, headCommit]);
+  const diffBase = git(repo, ['merge-base', baseCommit, headCommit]);
   const diff = git(repo, [
     'diff', '--no-ext-diff', '--unified=0', diffBase, headCommit,
     '--', 'engine', ':!**/*.test.*',
