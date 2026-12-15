@@ -216,8 +216,8 @@ sync_from_main_report_failure() {
   fi
 }
 sync_from_main() {
-  local src="$MAC_AUTOPILOT_ROOT/engine/mac-autopilot" head active_engine_sha engine_dir failed_key failed_key_file \
-    failed_key_temp failure_report_key failure_report_message sync_status=0
+  local src="$MAC_AUTOPILOT_ROOT/engine/mac-autopilot" head
+  local active_engine_sha engine_dir failed_key failed_key_file failed_key_temp failure_report_key failure_report_message sync_status=0
   # Immutable 部署在 checkout 里不留 engine 副本（版本目录 + engine-live 才是部署物，2026-10-30 起）：这里的
   # 早退让 .synced-head 冻结在旧 head，每拍空转。没有 checkout 副本时，用 live runtime 自己的 start.sh 同步
   # （经 ZF_ENGINE_DIR 走 engine-versions 版本目录）。
