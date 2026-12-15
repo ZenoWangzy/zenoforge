@@ -307,17 +307,17 @@ a tick gap for its next walk (636 s median, 1151 s p90), measured 2026-11-08 07:
 
 The intake priority judge is a station (`scheduler.sh --intake-judge`, `scheduler.d/intake-judge-station.sh`): `loop.sh` starts
 a detached pass every 60 s (`AUTOPI_INTAKE_JUDGE_SECONDS`, minimum 30; killed after `AUTOPI_INTAKE_JUDGE_KILL_SECONDS`, default
-1200 s), while `zenoforge-intake-judge.timer` runs the same entrypoint independently every 60 s. Its service sets
-`AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true`, so the label-only pass continues while PAUSE suppresses dispatch. It queries the same
-configured intake labels as intake and keeps a station-local 10-minute snapshot in
+1200 s), while `zenoforge-intake-judge.timer` runs the same entrypoint independently every 60 s. A paused pass returns before
+resolving the repository or reading the candidate snapshot. While running, it queries the same configured intake labels as intake
+and keeps a station-local 10-minute snapshot in
 `.intake-judge-candidates.json`; each issue is removed after its judge call, and a short-lived completion record keeps a concurrent
 refresh or tick judge from reintroducing it. The next pass advances without rescanning GitHub.
 It then filters OPEN issues without
 `needs-triage` or a `priority:*` label and the existing six-hour skip cooldown. It judges oldest issue numbers first, at most
 `ZF_INTAKE_JUDGE_PER_PASS` per pass (default 25) with `ZF_INTAKE_JUDGE_PARALLEL` workers (default 4). Each issue has an atomic claim;
 claims older than the station kill timeout are reclaimed. The tick skips its in-intake judge while `.intake-judge-epoch` is fresh
-(`AUTOPI_INTAKE_JUDGE_FRESH_SECONDS`, default 1800 s) and retains that path when the station is stale. A normal pass observes PAUSE
-and the state schema gate; the dedicated service bypasses only PAUSE for this label-only entrypoint, while keeping the schema gate.
+(`AUTOPI_INTAKE_JUDGE_FRESH_SECONDS`, default 1800 s) and retains that path when the station is stale. Every pass observes PAUSE
+before it starts candidate work, then checks the state schema.
 Parallel skip stamps take `intake-skip-noted.tsv.lock` while rewriting the six-hour cooldown file. Each acquired pass logs one
 `intake-judge done secs= judged= applied= fallback= deferred= rc=` line; the operating standard is a 60 s
 start cadence, a 1800 s freshness window, and the 25-issue/four-worker pass bound.

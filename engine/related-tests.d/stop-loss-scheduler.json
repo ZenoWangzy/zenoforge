@@ -1,0 +1,12 @@
+{
+  "engine/mac-autopilot/scheduler.d/stop-loss.sh": [
+    "engine/mac-autopilot/node_health.test.sh",
+    "engine/mac-autopilot/rule-replay.test.mjs",
+    "engine/mac-autopilot/stop-loss-pr-head-outside-lock.test.sh",
+    "engine/mac-autopilot/scheduler.d/stop-loss-environment-pin.test.sh",
+    "engine/mac-autopilot/scheduler.d/supervisor-requeue-breaker.test.sh"
+  ],
+  "engine/related-tests.d/stop-loss-scheduler.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}

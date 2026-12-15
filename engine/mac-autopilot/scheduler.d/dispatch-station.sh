@@ -18,6 +18,10 @@ dispatch_station_fresh() {
 dispatch_station_tick() {
   local SCHED_STATION=true old batch limit started=$SECONDS gh_calls rest_used rc=0 DISPATCH_STATION_CANDIDATES=0 DISPATCH_STATION_ACTIVE=true DISPATCH_STATION_CURSOR=""
   local DISPATCH_STATION_LOCK="$A/.dispatch-station.lock" DISPATCH_STATION_CURSOR_FILE="$A/.dispatch-station-cursor" GH_ETAG_DIR="$A/.gh-etag-dispatch"
+  if [[ -e "$PAUSE_FILE" ]]; then
+    say "dispatch station paused by $PAUSE_FILE: no dispatch"
+    return 0
+  fi
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   if ! mkdir "$DISPATCH_STATION_LOCK" 2>/dev/null; then
     old="$(cat "$DISPATCH_STATION_LOCK/pid" 2>/dev/null || true)"
@@ -27,9 +31,7 @@ dispatch_station_tick() {
   fi
   echo "$BASHPID" > "$DISPATCH_STATION_LOCK/pid"
   DISPATCH_STATION_CURSOR="$(cat "$DISPATCH_STATION_CURSOR_FILE" 2>/dev/null || :)"
-  if [[ -e "$PAUSE_FILE" ]]; then
-    say "dispatch station paused by $PAUSE_FILE: no dispatch"
-  elif ! state_schema_ok; then
+  if ! state_schema_ok; then
     say 'state schema invalid; dispatch station stopped before external actions'
   else
     batch="${AUTOPI_DISPATCH_STATION_BATCH_SIZE:-8}"
