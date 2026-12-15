@@ -8,11 +8,11 @@ import ledger_history
 METRIC_ID = "delivery.incomplete_closure_reopens_24h"
 CRITERIA = {
     "intake.closed_units_open_issues": ("intake", "open ready-for-agent issues whose units all ended", 0, 10, False),
-    METRIC_ID: ("delivery", "issues reopened by incomplete-closure sweep, rolling 24 h", 0, 1, False),
+    METRIC_ID: ("delivery", "issues reopened by incomplete-closure sweep, rolling 24 h", 5, 6, False),
 }
 MEANING = {
     "intake.closed_units_open_issues": "issue 开着且 ready-for-agent、但单元都已结束的张数。intake 的 terminal 跳过不派 worker，也不逐行报，所以这类票会静默停住；非 0 时看体检输出列出的号（11-06 查出 8 张）。",
-    METRIC_ID: "过去 24 小时内，因验收未完成或交接无后续票而被 sweep 重新打开的 issue 数。非 0 表示关闭门槛仍有缺口。",
+    METRIC_ID: "过去 24 小时内，因验收未完成或显式 Follow-up 未开放而被 sweep 重新打开的 issue 数；达到 6 才不健康，超过默认单 tick 的 5 次上限。",
 }
 SOURCE = {
     "intake.closed_units_open_issues": "intake-candidates.json 的候选行里，单元全部处于终态且交接 episode 已消费的 issue 数；没有候选快照时为空",

@@ -27,9 +27,9 @@ with tempfile.TemporaryDirectory() as root:
     assert issue_integrity_health.incomplete_closure_reopens(home, now) == 1
     criteria = {metric: node_health.CRITERIA[metric]}
     assert "incomplete-closure-reopens/YYYY-MM-DD.jsonl" in node_health.SOURCE[metric]
-    assert criteria[metric][2:] == (0, 1, False), criteria
-    assert node_health.score({metric: 0}, criteria)[0][-1] == "OK"
-    row = node_health.score({metric: 1}, criteria)[0]
+    assert criteria[metric][2:] == (5, 6, False), criteria
+    assert node_health.score({metric: 5}, criteria)[0][-1] == "OK"
+    row = node_health.score({metric: 6}, criteria)[0]
     assert row[-1] == "UNHEALTHY", row
     health_standards.write_health_alerts(str(runtime), str(home), [row], now, str, lambda: "NODE-HEALTH.md")
     alert = Path(runtime, "alerts", "node-health.md").read_text()
