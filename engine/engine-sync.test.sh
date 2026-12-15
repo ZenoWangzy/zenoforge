@@ -168,6 +168,39 @@ fi
 [[ "$(find "$stage_root/agent/engine-versions" -maxdepth 1 -name '.build.*' | wc -l | tr -d '[:space:]')" == 1 \
   && -d "$stage_root/agent/engine-versions/.build.earlier" ]] \
   || { echo 'FAIL: failed hook build left its .build.* staging dir' >&2; exit 1; }
+build_stage_root="$test_env_root/build-stage-leak"
+build_stage_versions="$build_stage_root/custom-out"
+mkdir -p "$build_stage_root/target/.zenoforge" "$build_stage_root/target/bin" "$build_stage_root/agent" \
+  "$build_stage_versions/.build.earlier"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_next" > "$build_stage_root/target/.zenoforge/build.json"
+cat > "$build_stage_root/target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+stage="$(mktemp -d "${5:?}/.build.XXXXXX")"
+printf '%s\n' "$STAGING_OUTCOME" > "$stage/output"
+printf '%s\n' "$stage"
+[[ "$STAGING_OUTCOME" != fail ]] || exit 1
+HOOK
+chmod +x "$build_stage_root/target/bin/build"
+build_stage_failure_status=0
+if STAGING_OUTCOME=fail AGENT_HOME="$build_stage_root/agent" ZF_STATE_HOME="$build_stage_root/state" \
+  ZF_REPO_DIR="$build_stage_root/target" ZF_CONFIG_ROOT="$build_stage_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" --out "$build_stage_versions" \
+  > "$build_stage_root/failure.log" 2>&1; then
+  echo 'FAIL: --build hid the failed hook status' >&2; exit 1
+else
+  build_stage_failure_status=$?
+fi
+[[ "$build_stage_failure_status" == 1 ]] || { echo "FAIL: --build returned $build_stage_failure_status after hook failure" >&2; exit 1; }
+build_stage_dirs=("$build_stage_versions"/.build.*)
+[[ "${#build_stage_dirs[@]}" == 1 && "${build_stage_dirs[0]}" == "$build_stage_versions/.build.earlier" ]] \
+  || { echo 'FAIL: failed --build hook left new staging or removed pre-existing staging' >&2; exit 1; }
+build_stage_success_output=$(STAGING_OUTCOME=success AGENT_HOME="$build_stage_root/agent" ZF_STATE_HOME="$build_stage_root/state" \
+  ZF_REPO_DIR="$build_stage_root/target" ZF_CONFIG_ROOT="$build_stage_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" --out "$build_stage_versions")
+build_stage_success_dir="$(tail -n 1 <<<"$build_stage_success_output")"
+[[ -d "$build_stage_success_dir" && "$(cat "$build_stage_success_dir/output")" == success ]] \
+  || { echo 'FAIL: successful --build hook lost its staging output' >&2; exit 1; }
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"

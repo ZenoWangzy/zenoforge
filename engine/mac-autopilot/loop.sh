@@ -207,18 +207,45 @@ pid_running() { # read /proc directly: the 5s refill poll spawned one ps per wor
 }
 # 落到 main 的机制改动下一拍就生效（维护者：非产品代码做完马上生效）：run-tick 每拍 fast-forward 源 checkout，
 # 它的 HEAD 变了就发布 pinned 版本并切换 live 指针。10-22 之前只能手工 start.sh --sync-only，修好的 advisor 与冷却晚生效一小时。
+sync_from_main_report_failure() {
+  local engine_dir="$1" key="$2" message="$3"
+  if ! AGENT_HOME="$AGENT_HOME" ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" \
+    bash -c 'source "$ZF_ENGINE_DIR/lib.sh" && supervisor_inbox_append_once "$1" "$2"' \
+      sync-from-main "$key" "$message"; then
+    echo "sync_from_main: supervisor inbox append failed for $key" >> "$A/loop.out"
+  fi
+}
 sync_from_main() {
-  local src="$MAC_AUTOPILOT_ROOT/engine/mac-autopilot" head
+  local src="$MAC_AUTOPILOT_ROOT/engine/mac-autopilot" head active_engine_sha engine_dir failed_key failed_key_file \
+    failed_key_temp sync_status=0
   # Immutable 部署在 checkout 里不留 engine 副本（版本目录 + engine-live 才是部署物，2026-10-30 起）：这里的
   # 早退让 .synced-head 冻结在旧 head，每拍空转。没有 checkout 副本时，用 live runtime 自己的 start.sh 同步
   # （经 ZF_ENGINE_DIR 走 engine-versions 版本目录）。
   [[ -f "$src/start.sh" ]] || src="$LIVE"
   [[ -f "$src/start.sh" ]] || return 0
   head="$(git -C "$MAC_AUTOPILOT_ROOT" rev-parse HEAD 2>/dev/null)" || return 0
+  engine_dir="$HERE/.."
+  active_engine_sha="$(bash "$engine_dir/engine-pin.sh" current 2>/dev/null)" || return 0
+  [[ -n "$active_engine_sha" ]] || return 0
+  failed_key_file="$A/.sync-failed-key"
+  failed_key="$head:$active_engine_sha"
+  [[ "$(cat "$failed_key_file" 2>/dev/null || true)" == "$failed_key" ]] && return 0
   [[ "$head" == "$(cat "$A/.synced-head" 2>/dev/null)" ]] && return 0
   if bash "$src/start.sh" --sync-only >> "$A/loop.out" 2>&1; then
     echo "$head" > "$A/.synced-head"
+    rm -f -- "$failed_key_file"
     scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC runtime from main $head"
+  else
+    sync_status=$?
+    failed_key_temp="$failed_key_file.tmp.$$"
+    if ! printf '%s\n' "$failed_key" > "$failed_key_temp" \
+      || ! mv -f -- "$failed_key_temp" "$failed_key_file"; then
+      rm -f -- "$failed_key_temp"
+      scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC-FAIL could not persist failed key=$failed_key"
+    fi
+    scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC-FAIL runtime from main key=$failed_key rc=$sync_status"
+    sync_from_main_report_failure "$engine_dir" "sync-from-main-failed:$failed_key" \
+      "SYNC-FAIL runtime from main key=$failed_key rc=$sync_status"
   fi
 }
 # A full tick that found the scheduler lock held (exit 75) did nothing. Waiting out a whole tick window after it made the gap a multiple of

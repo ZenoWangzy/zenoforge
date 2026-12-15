@@ -178,4 +178,74 @@ run_sync || fail "sync of identical trees without BUILD-INFO failed (rc=$?)"
 [[ "$(readlink "$sup/autopi-live")" == "$home/engine-versions/$VID_C1/engine/mac-autopilot" ]] \
   || fail 'identical-tree sync (no BUILD-INFO) swapped the live pointer'
 
+retry_fixture="$fixture/sync-retry"
+retry_engine="$retry_fixture/engine"
+retry_repo="$retry_fixture/repo"
+retry_runtime="$retry_fixture/runtime"
+retry_live="$retry_fixture/live"
+retry_agent="$retry_fixture/agent"
+retry_pin="$(printf 'e%.0s' {1..40})"
+retry_pin_next="$(printf 'f%.0s' {1..40})"
+mkdir -p "$retry_engine/mac-autopilot" "$retry_repo" "$retry_runtime" "$retry_live" "$retry_agent"
+git -C "$retry_repo" init -q
+git -C "$retry_repo" -c user.name=t -c user.email=t@e commit -qm first --allow-empty
+cat > "$retry_engine/engine-pin.sh" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == current ]] || exit 2
+cat "$ACTIVE_PIN_FILE"
+SH
+cat > "$retry_engine/lib.sh" <<'SH'
+supervisor_inbox_append_once() {
+  printf '%s\t%s\n' "$1" "$2" >> "$SYNC_NOTIFY_CALLS"
+}
+SH
+cat > "$retry_live/start.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SYNC_START_CALLS"
+exit 1
+SH
+chmod +x "$retry_engine/engine-pin.sh" "$retry_live/start.sh"
+printf '%s\n' "$retry_pin" > "$retry_fixture/active-pin"
+retry_calls="$retry_fixture/start-calls"
+retry_notifications="$retry_fixture/notifications"
+(
+  AUTOPI_LOOP_LIBRARY_ONLY=true
+  source "$script_dir/loop.sh"
+  HERE="$retry_engine/mac-autopilot"
+  A="$retry_runtime"
+  LIVE="$retry_live"
+  MAC_AUTOPILOT_ROOT="$retry_repo"
+  AGENT_HOME="$retry_agent"
+  ZF_ENGINE_DIR="$retry_engine"
+  ACTIVE_PIN_FILE="$retry_fixture/active-pin"
+  SYNC_START_CALLS="$retry_calls"
+  SYNC_NOTIFY_CALLS="$retry_notifications"
+  export HERE A LIVE MAC_AUTOPILOT_ROOT AGENT_HOME ZF_ENGINE_DIR ACTIVE_PIN_FILE SYNC_START_CALLS SYNC_NOTIFY_CALLS
+  sync_from_main
+  sync_from_main
+  retry_head="$(git -C "$retry_repo" rev-parse HEAD)"
+  [[ "$(wc -l < "$retry_calls" | tr -d '[:space:]')" == 1 ]] || fail 'same failed HEAD and engine pin retried start.sh'
+  [[ "$(cat "$A/.sync-failed-key")" == "$retry_head:$retry_pin" ]] \
+    || fail 'failed key did not record HEAD and active engine pin'
+  [[ "$(wc -l < "$retry_notifications" | tr -d '[:space:]')" == 1 ]] \
+    || fail 'same failed HEAD and engine pin was reported more than once'
+  git -C "$retry_repo" -c user.name=t -c user.email=t@e commit -qm second --allow-empty
+  retry_head="$(git -C "$retry_repo" rev-parse HEAD)"
+  sync_from_main
+  sync_from_main
+  [[ "$(wc -l < "$retry_calls" | tr -d '[:space:]')" == 2 ]] || fail 'changed HEAD did not trigger one new start.sh call'
+  [[ "$(wc -l < "$retry_notifications" | tr -d '[:space:]')" == 2 ]] \
+    || fail 'changed HEAD failure was not reported once'
+  printf '%s\n' "$retry_pin_next" > "$ACTIVE_PIN_FILE"
+  sync_from_main
+  sync_from_main
+  [[ "$(wc -l < "$retry_calls" | tr -d '[:space:]')" == 3 ]] || fail 'changed active pin did not trigger one new start.sh call'
+  [[ "$(wc -l < "$retry_notifications" | tr -d '[:space:]')" == 3 ]] \
+    || fail 'changed active pin failure was not reported once'
+  [[ "$(cut -f1 "$retry_notifications" | sort -u | wc -l | tr -d '[:space:]')" == 3 ]] \
+    || fail 'failure notifications did not use distinct HEAD and pin keys'
+  [[ "$(cat "$A/.sync-failed-key")" == "$retry_head:$retry_pin_next" ]] \
+    || fail 'updated failed key did not record the active pin change'
+)
+
 echo 'start-sync-only.test.sh: PASS'
