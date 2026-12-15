@@ -38,7 +38,7 @@ def unit(number, end, admitted):
 
 
 class HealthHistoryTest(unittest.TestCase):
-    def test_release_queue_is_unavailable_without_repository_ancestry(self):
+    def test_release_queue_keeps_waiting_count_without_repository_ancestry(self):
         with tempfile.TemporaryDirectory() as root:
             home = Path(root) / 'agent'
             (home / 'state').mkdir(parents=True)
@@ -55,10 +55,14 @@ class HealthHistoryTest(unittest.TestCase):
             summary = release_queue.summarize(
                 [(301, state)], {301}, str(home), str(Path(root) / 'not-a-repository'), NOW)
 
-            self.assertFalse(summary['available'])
+            self.assertTrue(summary['available'])
+            self.assertEqual(summary['waiting'], 1)
             self.assertIsNone(summary['merged_not_deployed']['count'])
+            self.assertIsNone(summary['deployed_not_closed']['count'])
+            self.assertEqual(release_queue.report_line(summary),
+                             'release queue: waiting=1 oldest=0h merged-not-deployed=NO-DATA deployed-not-closed=NO-DATA')
 
-    def test_release_queue_is_unavailable_without_live_sha(self):
+    def test_release_queue_keeps_waiting_count_without_live_sha(self):
         with tempfile.TemporaryDirectory() as root:
             home = Path(root) / 'agent'
             (home / 'state').mkdir(parents=True)
@@ -69,8 +73,12 @@ class HealthHistoryTest(unittest.TestCase):
             summary = release_queue.summarize(
                 [(302, state)], {302}, str(home), str(HERE.parents[1]), NOW)
 
-            self.assertFalse(summary['available'])
+            self.assertTrue(summary['available'])
+            self.assertEqual(summary['waiting'], 1)
             self.assertIsNone(summary['merged_not_deployed']['count'])
+            self.assertIsNone(summary['deployed_not_closed']['count'])
+            self.assertEqual(release_queue.report_line(summary),
+                             'release queue: waiting=1 oldest=0h merged-not-deployed=NO-DATA deployed-not-closed=NO-DATA')
 
     def test_release_queue_splits_tickets_using_real_git_ancestry(self):
         with tempfile.TemporaryDirectory() as root:

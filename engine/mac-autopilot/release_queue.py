@@ -65,17 +65,29 @@ def _time(value):
 def summarize(states, open_issues, agent_home, repo_root, now):
     if open_issues is None:
         return unavailable()
-    live = live_delivery.read_live_sha(agent_home)
-    if live is None:
-        return unavailable()
-    ancestors = live_delivery.ancestor_shas(repo_root, live["sha"])
-    if ancestors is None:
-        return unavailable()
-    ages = {"merged_not_deployed": [], "deployed_not_closed": []}
-    counts = {"merged_not_deployed": 0, "deployed_not_closed": 0}
+    waiting = []
     for number, state in states:
         if number not in open_issues or state.get("state") != "awaiting-release":
             continue
+        entered = _time(state.get("state_changed_at"))
+        age = max(0.0, (now - entered).total_seconds() / 3600) if entered else None
+        waiting.append((state, age))
+    all_ages = [age for _, age in waiting if age is not None]
+    result = unavailable()
+    result.update({
+        "available": True,
+        "waiting": len(waiting),
+        "oldest_wait_hours": round(max(all_ages), 1) if all_ages else None,
+    })
+    live = live_delivery.read_live_sha(agent_home)
+    if live is None:
+        return result
+    ancestors = live_delivery.ancestor_shas(repo_root, live["sha"])
+    if ancestors is None:
+        return result
+    ages = {"merged_not_deployed": [], "deployed_not_closed": []}
+    counts = {"merged_not_deployed": 0, "deployed_not_closed": 0}
+    for state, age in waiting:
         run = state.get("run")
         evidence = run.get("evidence") if isinstance(run, dict) else None
         merge = evidence.get("merged_pr") if isinstance(evidence, dict) else None
@@ -84,17 +96,12 @@ def summarize(states, open_issues, agent_home, repo_root, now):
             live_delivery.valid_sha(merge_sha) and merge_sha in ancestors)
         queue = "deployed_not_closed" if deployed else "merged_not_deployed"
         counts[queue] += 1
-        entered = _time(state.get("state_changed_at"))
-        if entered:
-            ages[queue].append(max(0.0, (now - entered).total_seconds() / 3600))
-    result = {name: {"count": counts[name],
-                     "oldest_wait_hours": round(max(ages[name]), 1) if ages[name] else None}
-              for name in counts}
-    all_ages = [age for values in ages.values() for age in values]
+        if age is not None:
+            ages[queue].append(age)
     result.update({
-        "available": True,
-        "waiting": sum(counts.values()),
-        "oldest_wait_hours": round(max(all_ages), 1) if all_ages else None,
+        name: {"count": counts[name],
+               "oldest_wait_hours": round(max(ages[name]), 1) if ages[name] else None}
+        for name in counts
     })
     return result
 
@@ -115,8 +122,12 @@ def report_line(summary):
     def show_age(value):
         return "none" if value is None else f"{value:g}h"
 
+    def show_split(queue):
+        if queue["count"] is None:
+            return "NO-DATA"
+        return f"{queue['count']}/{show_age(queue['oldest_wait_hours'])}"
+
     merged = summary["merged_not_deployed"]
     deployed = summary["deployed_not_closed"]
     return (f"release queue: waiting={summary['waiting']} oldest={show_age(summary['oldest_wait_hours'])} "
-            f"merged-not-deployed={merged['count']}/{show_age(merged['oldest_wait_hours'])} "
-            f"deployed-not-closed={deployed['count']}/{show_age(deployed['oldest_wait_hours'])}")
+            f"merged-not-deployed={show_split(merged)} deployed-not-closed={show_split(deployed)}")
