@@ -16,7 +16,7 @@ fi
 now="${HF_NOW:-$(date -u +%s)}"
 [[ $now =~ ^[0-9]+$ ]] || { echo 'hf-live-age: HF_NOW must be an epoch timestamp' >&2; exit 2; }
 
-declare -A first_at row_count pr_state pr_age row_prs cached_state cached_duration cached_merge_epoch open_now failed_pr
+declare -A first_at first_epoch future_pr row_count pr_state pr_age row_prs cached_state cached_duration cached_merge_epoch open_now failed_pr
 declare -a prs=() durations=() candidates=() selected_prs=()
 valid_timestamp() {
   [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
@@ -78,6 +78,17 @@ if ((${#row_count[@]} == 0)); then
 fi
 mkdir -p "$state" || { echo "hf-live-age: cannot create state directory $state" >&2; exit 2; }
 mapfile -t prs < <(printf '%s\n' "${!row_count[@]}" | sort -n)
+for pr in "${prs[@]}"; do
+  first_epoch_value=$(date -u -d "${first_at[$pr]}" +%s 2>/dev/null) \
+    || { echo "hf-live-age: invalid timestamp for PR #$pr" >&2; exit 2; }
+  [[ $first_epoch_value =~ ^[0-9]+$ ]] \
+    || { echo "hf-live-age: invalid timestamp for PR #$pr" >&2; exit 2; }
+  first_epoch[$pr]=$first_epoch_value
+  if (( first_epoch_value > now )); then
+    future_pr[$pr]=1
+    echo "hf-live-age: PR #$pr has a future live timestamp; skipping"
+  fi
+done
 
 cache_file="$state/pr-cache.tsv"
 cursor_file="$state/read-cursor"
@@ -147,13 +158,21 @@ for pr in "${prs[@]}"; do
   case "${cached_state[$pr]-}" in
     MERGED) ;;
     OPEN) candidates+=( "$pr" ) ;;
-    CLOSED|*)
+    CLOSED)
       if [[ -n ${open_now[$pr]+present} ]]; then
         cached_state[$pr]=OPEN
         cached_duration[$pr]=-
         cached_merge_epoch[$pr]=-
         candidates+=( "$pr" )
       fi
+      ;;
+    *)
+      if [[ -n ${open_now[$pr]+present} ]]; then
+        cached_state[$pr]=OPEN
+        cached_duration[$pr]=-
+        cached_merge_epoch[$pr]=-
+      fi
+      candidates+=( "$pr" )
       ;;
   esac
 done
@@ -182,11 +201,9 @@ done
 read_attempts=0
 read_successes=0
 for pr in "${selected_prs[@]}"; do
+  [[ -n ${future_pr[$pr]+present} ]] && continue
   read_attempts=$((read_attempts + 1))
-  first_epoch_value=$(date -u -d "${first_at[$pr]}" +%s 2>/dev/null) \
-    || { echo "hf-live-age: invalid timestamp for PR #$pr" >&2; exit 2; }
-  [[ $first_epoch_value =~ ^[0-9]+$ ]] \
-    || { echo "hf-live-age: invalid timestamp for PR #$pr" >&2; exit 2; }
+  first_epoch_value=${first_epoch[$pr]}
   if ! metadata=$(gh pr view "$pr" --json state,mergedAt 2>/dev/null); then
     echo "hf-live-age: cannot read PR #$pr" >&2
     failed_pr[$pr]=1
@@ -223,7 +240,6 @@ for pr in "${selected_prs[@]}"; do
     continue
   fi
   age=$((now - first_epoch_value))
-  (( age >= 0 )) || { echo "hf-live-age: PR #$pr has a future live timestamp" >&2; exit 2; }
   cached_state[$pr]=$state_value
   cached_duration[$pr]=-
   cached_merge_epoch[$pr]=-
@@ -278,6 +294,7 @@ if (( (read_attempts > 0 && read_successes == 0) || (open_list_failed && read_at
 fi
 
 for pr in "${prs[@]}"; do
+  [[ -n ${future_pr[$pr]+present} ]] && continue
   [[ -n ${failed_pr[$pr]+present} ]] && continue
   [[ -n ${pr_state[$pr]+present} ]] && continue
   case "${cached_state[$pr]-}" in
@@ -294,12 +311,8 @@ for pr in "${prs[@]}"; do
       ;;
     *) continue ;;
   esac
-  first_epoch_value=$(date -u -d "${first_at[$pr]}" +%s 2>/dev/null) \
-    || { echo "hf-live-age: invalid timestamp for PR #$pr" >&2; exit 2; }
-  [[ $first_epoch_value =~ ^[0-9]+$ ]] \
-    || { echo "hf-live-age: invalid timestamp for PR #$pr" >&2; exit 2; }
+  first_epoch_value=${first_epoch[$pr]}
   age=$((now - first_epoch_value))
-  (( age >= 0 )) || { echo "hf-live-age: PR #$pr has a future live timestamp" >&2; exit 2; }
   pr_age[$pr]=$((age / 60))
 done
 
