@@ -580,6 +580,25 @@ LUNA_CPU_TARGET=101 LUNA_CPU_SAMPLE_TTL=999 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU
 LUNA_ADMIT_PACE_S=3
 printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+LUNA_ADMIT_PACE_S=90
+mkdir -p "$LUNA_GATE_HOME/state"
+printf '%s\n' "$(date +%s)" > "$LUNA_GATE_HOME/state/luna-admission.timestamp"
+if box_has_room 0 luna; then
+  printf 'PASS calm memory with ample headroom bypasses the admission pace\n'
+else
+  printf 'FAIL calm memory with ample headroom was paced: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=5 avg60=1 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+if box_has_room 0 luna || [[ "$BOX_ROOM_WHY" != *'admission pace'* ]]; then
+  printf 'FAIL rising memory PSI with ample headroom did not apply the admission pace: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+else
+  printf 'PASS rising memory PSI with ample headroom applies the admission pace\n'
+fi
+LUNA_ADMIT_PACE_S=3
+printf 'MemAvailable: 4100000 kB\n' > "$root/proc/meminfo"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
 rm -f -- "$LUNA_GATE_HOME/state/luna-admission.timestamp"
 if box_has_room 0 luna "" probe && [[ ! -e "$LUNA_GATE_HOME/state/luna-admission.timestamp" ]]; then
   printf 'PASS a scheduler capacity probe does not consume the admission window\n'
@@ -734,7 +753,7 @@ else
   printf 'FAIL removed gate env keys remained active: floor=%s pace=%s\n' "$LUNA_ADMISSION_FLOOR_MB" "${LUNA_ADMIT_PACE_S:-unset}"
   failures=$((failures + 1))
 fi
-printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
+printf 'MemAvailable: 4100000 kB\n' > "$root/proc/meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
 if box_has_room 0 luna || [[ "$BOX_ROOM_WHY" != *'needs 90s'* ]]; then
   printf 'FAIL removing the pace key did not restore the 90 second default: %s\n' "$BOX_ROOM_WHY"

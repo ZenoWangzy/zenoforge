@@ -8,15 +8,21 @@ merge_pr_pin_dry_tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -
 merge_pr_override_target() { printf '%s\n' "${ZF_OVERRIDE_TARGET:-${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}/checkout}"; }
 
 merge_pr_override_conflict() {
-  local pr="$1" root="$2" head_sha="$3" output reason target
+  local pr="$1" root="$2" head_sha="$3" main_sha="$4" output reason target pin_status
   target="$(merge_pr_override_target)"
   if [[ ! -d "$target" ]]; then
     merge_pr_refuse "$pr" "host alert: override target checkout $target is missing" 'restore the checkout (or set ZF_OVERRIDE_TARGET); every engine PR is blocked until then, so do not retry this PR'
     return 1
   fi
-  if output="$(ZF_LOCAL_CLONE="$root" bash "$merge_pr_pin_dry_tools_dir/pin-vecta.sh" "$head_sha" "$(merge_pr_override_target)" --override-check 2>&1)"; then
-    return 0
+  if output="$(ZF_LOCAL_CLONE="$root" ZF_OVERRIDE_CHANGE_BASE="$main_sha" \
+      ZF_OVERRIDE_CHANGE_CONTEXT="PR #$pr" \
+      bash "$merge_pr_pin_dry_tools_dir/pin-vecta.sh" "$head_sha" "$(merge_pr_override_target)" --override-check 2>&1)"; then
+    pin_status=0
+  else
+    pin_status=$?
   fi
+  grep '^pin-vecta: alert: stale override base ' <<<"$output" >&2 || true
+  if ((pin_status == 0)); then return 0; fi
   reason="$(grep -m1 '^pin-vecta: refusing pin: override ' <<<"$output" || true)"
   if grep -Eq '^pin-vecta: build.json (is absent|has no build hook)' <<<"$output"; then
     merge_pr_refuse "$pr" "host alert: override target checkout $target has no usable build.json: $(tail -n 1 <<<"$output")" 'repair the checkout; every engine PR is blocked until then, so do not retry this PR'
@@ -108,7 +114,7 @@ merge_pr_pin_dry_ok() (
     merge_pr_refuse "$pr" "selected sha=$head_sha: live engine artifact is unavailable"
     return 1
   fi
-  merge_pr_override_conflict "$pr" "$root" "$head_sha" || return 1
+  merge_pr_override_conflict "$pr" "$root" "$head_sha" "$main_sha" || return 1
   artifact_root="$(mktemp -d "${TMPDIR:-/tmp}/zf-merge-pin-dry.XXXXXXXX")" || {
     merge_pr_refuse "$pr" 'could not create an engine artifact workspace'
     return 1

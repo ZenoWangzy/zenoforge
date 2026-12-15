@@ -860,11 +860,13 @@ export function buildLessonLintVerdict({ lint, paths, readSource, ranking }) {
 }
 
 function parseArgs(args) {
-  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30, pr: '' };
+  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30, pr: '', allShellFiles: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--lifecycle') {
       options.lifecycle = true;
+    } else if (arg === '--all-shell-files') {
+      options.allShellFiles = true;
     } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days' || arg === '--pr') {
       const value = args[index + 1];
       if (!value) throw new Error(`${arg} requires a value`);
@@ -924,7 +926,8 @@ export function validateLessonLintRegistry(registry = lessonLintRegistry) {
   return registry;
 }
 
-export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = '', pullRequest = null, log = (line) => console.log(line) }) {
+export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = '', pullRequest = null, allShellFiles, log = (line) => console.log(line) }) {
+  if (typeof allShellFiles !== 'boolean') throw new TypeError('allShellFiles must be a boolean');
   validateLessonLintRegistry();
   const paths = git(repo, ['diff', '--name-only', `${base}...${head}`, '--']).split(/\r?\n/).filter(Boolean);
   const ranking = JSON.parse(git(repo, ['show', `${head}:${rankingPath}`]));
@@ -992,7 +995,10 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
       lesson: 'none', classTag: arraySubscriptLint.classTag, mode, verdict, head_sha: headSha, utc_time: new Date().toISOString(),
     }, log);
   }
-  if (paths.some(shellPath)) {
+  const capturedErrorPaths = allShellFiles
+    ? git(repo, ['ls-tree', '-r', '--name-only', head, 'engine']).split(/\r?\n/).filter(shellPath)
+    : paths.filter(shellPath);
+  if (capturedErrorPaths.length) {
     let hits = [];
     let baseline = new Map();
     try {
@@ -1003,7 +1009,7 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
     } catch {}
     try {
       const counts = new Map();
-      hits = capturedErrorFailures(paths, readSource).filter((hit) => {
+      hits = capturedErrorFailures(capturedErrorPaths, readSource).filter((hit) => {
         const file = hit.replace(/:\d+$/, '');
         const count = (counts.get(file) ?? 0) + 1;
         counts.set(file, count);
@@ -1123,6 +1129,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
         head: options.head,
         ledger: options.ledger && path.resolve(options.ledger),
         pr: options.pr,
+        allShellFiles: options.allShellFiles,
       });
       if (failed === 75) process.exitCode = 75;
       else if (failed > 0) process.exitCode = 1;

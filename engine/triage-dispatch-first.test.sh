@@ -6,19 +6,33 @@ TMP="$(mktemp -d)"; trap 'rm -rf -- "$TMP" "$test_env_root"' EXIT
 CALLS="${TRIAGE_EVENT_CALLS:-$TMP/calls}"
 [ "${1:-}" = --event-runner-only ] || : > "$CALLS"
 export CALLS
-unset MAC_AUTOPILOT_RUNTIME_DIR
+unset MAC_AUTOPILOT_RUNTIME_DIR STATE_DIR
+MAC_AUTOPILOT_RUNTIME_DIR="$TMP/triage-runtime"
+mkdir -p "$MAC_AUTOPILOT_RUNTIME_DIR"
+printf '%s\n' '{"units":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
+export MAC_AUTOPILOT_RUNTIME_DIR ZF_PIPELINE_ROADMAP_SWITCH=false
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/coord.sh"
 source "$SCRIPT_DIR/lib.d/issue-rest.sh"
 source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
 source "$SCRIPT_DIR/lib.d/triage-filter.sh"
+source "$SCRIPT_DIR/lib.d/triage-solo.sh"
+export ZF_CONFIG_ROOT='' ZF_ISSUE_STATE_DIR="$AGENT_HOME/state"
 export TEAMMATE_PR_CENSUS='[]'
 FAILED=0
 if [ "${1:-}" != --event-runner-only ]; then
   TRIAGE_QUEUE='[{"number":11,"createdAt":"2026-01-01T00:00:00Z","labels":[{"name":"needs-triage"}]},{"number":12,"createdAt":"2026-01-02T00:00:00Z","labels":[{"name":"needs-triage"},{"name":"founder-test"}]}]'
 fi
 export TRIAGE_QUEUE
-assert_eq() { if [ "$2" = "$3" ]; then echo "ok - $1"; else echo "not ok - $1 (expected [$2], got [$3])"; FAILED=1; fi; }
+assert_eq() {
+  if [ "$2" = "$3" ]; then
+    echo "ok - $1"
+  else
+    echo "not ok - $1 (expected [$2], got [$3])"
+    if [ -s "$TMP/err" ]; then sed 's/^/    stderr: /' "$TMP/err"; else echo '    stderr: <empty>'; fi
+    FAILED=1
+  fi
+}
 
 # The real run_intake_dispatch, with every collaborator stubbed.
 # run_intake_dispatch holds nested function definitions, so it ends at the line before its caller.
@@ -28,7 +42,8 @@ gh_call_now_ms() { echo $(( ${EPOCHREALTIME/./} / 1000 )); }
 profile_mark() { :; }; profile_finish() { :; }
 REPO=test/repo; PIPELINE_STAGE=triage; ROADMAP_ORDER_ENABLED=false; PIPELINE_SYSTEM_LABELS_JSON='[]'; TRIAGE_CAP=5
 TRIAGE_BATCH_CONCURRENCY=2
-cap_slots_remaining() { echo 5; }; stage_unit_count() { echo 0; }; stage_unit_active() { return 1; }
+cap_slots_remaining() { echo 5; }; triage_batch_unit_count() { echo 0; }
+stage_unit_count() { echo 0; }; stage_unit_active() { return 1; }
 hand_agent_issue_is_live_owned() { return 1; }; is_on_hold() { return 1; }
 issue_model_failure_backoff_remaining() { echo 0; }; triage_retry_deferred() { return 1; }
 pipeline_triage_skip_inflight() { return 1; }; stage_dispatch_allowed() { return 0; }
@@ -36,6 +51,7 @@ ensure_issue_roadmap_parent_for_dispatch() { echo "ensure $1" >> "$CALLS"; }
 state_read() { echo '{}'; }; triage_unmeasured_issue_ids() { :; }; triage_classification_status() { echo measured; }
 dispatch_gitnexus_refresh() { :; }
 dispatch_triage_batch() { echo "dispatch $*" >> "$CALLS"; }
+maintenance_scheduler_log() { :; }
 gh() {
   if [[ "$1" == api && "$2" == repos/*/issues\?* ]]; then
     if [[ "$2" == *'labels=needs-triage'* ]]; then

@@ -64,14 +64,14 @@ harvest_worker "$missing" implement
 
 # The re-ask saves its complete report at that path; the next harvest adopts it, and the gate passes.
 reask="$RESUME_REPORT"
-printf '## decision-log\nTried the report gate, kept the passing report, and verified the test.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## verification\nRan the focused test.\n\nVERDICT: READY\n' > "$sup/$reask"
+printf '## decision-log\nTried the report gate, kept the passing report, and verified the test.\nNext lever: none\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## verification\nRan the focused test.\n\nVERDICT: READY\n' > "$sup/$reask"
 harvest_worker "$reask" implement '{"incident_report_resume":true,"incident_report_resume_source_report":"'"$missing"'","incident_report_resume_source_type":"implement","incident_report_resume_pending_stage":"review-pending"}'
 [[ "$(jqf -r '.units[0].implementation_report' "$UNITS")" == "$reask" ]] || fail "re-ask report was not adopted (report=$(jqf -r '.units[0].implementation_report' "$UNITS"))"
 [[ "$(jqf -r '.units[0] | has("report_gate_fail")' "$UNITS")" == false ]] || fail 'a passing re-ask left a gate failure counter'
 [[ "$RESUMES" == 1 ]] || fail "adopting a passing re-ask dispatched another re-ask (resumes=$RESUMES)"
 
 guard_missing=impl-71004-guard.md
-printf '## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## decision-log\nTried it and verified it.\n\n## root-cause\nmerge conflict resolved\n\n## recurrence-guard\nThe guard is planted in the test.\n\n## prior-art\nSource: https://example.invalid/ref\n\nVERDICT: READY\n' > "$sup/$guard_missing"
+printf '## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## decision-log\nTried it and verified it.\nNext lever: none\n\n## root-cause\nmerge conflict resolved\n\n## recurrence-guard\nThe guard is planted in the test.\n\n## prior-art\nSource: https://example.invalid/ref\n\nVERDICT: READY\n' > "$sup/$guard_missing"
 RESUMES=0
 write_unit "$guard_missing" repair bug
 harvest_worker "$guard_missing" repair

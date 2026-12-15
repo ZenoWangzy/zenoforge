@@ -94,7 +94,8 @@ try:
         scope_dir = os.path.join(slice_dir, scope); os.makedirs(scope_dir)
         open(scope_dir + "/cgroup.procs", "w").write(str(child.pid))
     waiters = [("zen-wait", "normal", repos["zen"][0], int(time.time()) - 120),
-               ("other-ahead", "hotfix", repos["other"][0], int(time.time()) - 60)]
+               ("other-ahead", "hotfix", repos["other"][0], int(time.time()) - 60),
+               ("low-wait", "low", repos["zen"][0], int(time.time()) - 180)]
     for key, priority, slug, ticket_time in waiters:
         clone = hd + "/wait-" + key; os.makedirs(clone)
         subprocess.run(["git", "init", "-q", clone], check=True)
@@ -117,6 +118,7 @@ try:
     assert ("issue-77", "example-maintainer/other-repo", False, None) in actual, actual
     assert ("zen-wait", "example-owner/engine-fixture", True, "other-ahead") in actual, actual
     assert ("other-ahead", "example-maintainer/other-repo", True, None) in actual, actual
+    assert ("low-wait", "example-owner/engine-fixture", True, "zen-wait") in actual, actual
     assert all(isinstance(row.get("started_epoch"), int) for row in rows), rows
     assert all(row["model"] == "" for row in rows), rows
 finally:
