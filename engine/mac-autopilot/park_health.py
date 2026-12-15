@@ -24,6 +24,14 @@ SOURCE = {
     "flow.wait_stage_p90_hours": "units.json 在途单 stage 为 blocked-external 或 parked：最后事件时间 → now，取 p90",
     "flow.wait_stage_units": "units.json 在途单 stage 为 blocked-external 或 parked 的个数",
 }
+PARK_STAGES = {
+    "session-owned": ("session-owned-release",),
+    "issue-held": ("supervisor-issue-held",),
+    "on-hold": ("size-recut-held",),
+    "ticket-stop-loss": ("supervisor-budget-park",),
+    "recut-children": ("supervisor-budget-park",),
+    "dep-dead-repeat": ("supervisor-park",),
+}
 for category in CATEGORIES:
     slug = SLUGS[category]
     label = f"{category} park"
@@ -44,7 +52,7 @@ for category in CATEGORIES:
         SOURCE[metric] = (
             "units.json 当前 stage=parked 且 parked_reason 匹配该类别的行数"
             if measure == "count" else
-            "units.json 匹配类别的 parked 单元：now 减去最新 history.at"
+            "units.json 匹配类别的 parked 单元：now 减去设置该 parked_reason 的 history.at，或较新的 parked_at"
             if measure == "oldest_hours" else
             "units.json 与 units-archive.json 中按类别标记的 park-expiry-exit 历史，滚动 24 小时"
         )
@@ -94,10 +102,23 @@ def _time(value):
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
 
 
+def _history(unit):
+    history = unit.get("history")
+    return history if isinstance(history, list) else []
+
+
 def _unit_age(unit, now):
-    times = [_time(row.get("at")) for row in unit.get("history") or [] if isinstance(row, dict)]
-    times = [value for value in times if value is not None]
-    return max(0.0, (now - max(times)).total_seconds() / 3600) if times else None
+    stages = PARK_STAGES.get(unit.get("parked_reason"), ())
+    parked_times = [
+        _time(row.get("at"))
+        for row in _history(unit)
+        if isinstance(row, dict) and row.get("stage") in stages
+    ]
+    parked_times = [value for value in parked_times if value is not None]
+    parked_at = _time(unit.get("parked_at"))
+    if parked_at is not None and (not parked_times or parked_at > max(parked_times)):
+        parked_times.append(parked_at)
+    return max(0.0, (now - max(parked_times)).total_seconds() / 3600) if parked_times else None
 
 
 def collect(runtime, now):
@@ -118,7 +139,7 @@ def collect(runtime, now):
         units.update({unit.get("id"): unit for unit in live if isinstance(unit, dict) and unit.get("id")})
         exits = 0
         for unit in units.values():
-            for event in unit.get("history", []):
+            for event in _history(unit):
                 if not isinstance(event, dict) or event.get("stage") != "park-expiry-exit":
                     continue
                 if f"category={category} " not in f"{event.get('result', '')} ":

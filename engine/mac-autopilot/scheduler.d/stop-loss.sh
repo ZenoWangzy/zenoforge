@@ -1,4 +1,6 @@
 declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
+declare -F ticket_stage_is_label >/dev/null 2>&1 || source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/issue-state.sh"
+source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/holds.sh"
 
 recover_orphan_landing() { # landing 无活 land worker（被杀/重启）→ 回 ready-to-merge 重试
   local id wp has_live
@@ -966,9 +968,132 @@ park_expiry_record_exit() {
   fi
   set_unit "$id" "$(hist park-expiry-exit "category=$category action=$action") | del(.parked_reason,.unpark_condition,.issue_hold) $pending"
 }
+park_expiry_hold_live() {
+  local id="$1" category="$2" issue="$3" now="$4" state repo issue_json hold record archived payload hand_owner owner_status expiry expiry_epoch unit key
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
+  if ! declare -p ALL_STATE_LABELS >/dev/null 2>&1; then
+    declare -F scheduler_lib_context >/dev/null 2>&1 || return 2
+    scheduler_lib_context || return 2
+  fi
+  state="$(scheduler_issue_state "$issue" 2>/dev/null)" || return 2
+  jqf -e '.state == "on-hold" and (.hold | type) == "object"' <<<"$state" >/dev/null 2>&1 || return 1
+  repo="${REPO:-${ZF_REPO:-}}"
+  [[ -n "$repo" ]] || return 2
+  issue_json="$(issue_rest_view "$issue" "$repo" comments 2>/dev/null)" || return 2
+  jqf -e '(.state | ascii_downcase) == "open" and (.labels | type) == "array"
+    and any(.labels[]?; .name == "on-hold") and (.comments | type) == "array"' \
+    <<<"$issue_json" >/dev/null 2>&1 || return 1
+  hold="$(jqf -c '.hold' <<<"$state")" || return 2
+  if jqf -e '.durable_record == true' <<<"$hold" >/dev/null 2>&1 \
+    && hold_durable_record_valid "$hold"; then
+    record="$hold"
+  else
+    record="$(hold_durable_record_from_issue "$issue" "$issue_json" 2>/dev/null)" || return 2
+  fi
+  hold_durable_record_valid "$record" || return 2
+  expiry="$(jqf -r '.expires_at' <<<"$record")" || return 2
+  expiry_epoch="$(jqf -nr --arg expiry "$expiry" 'try ($expiry | fromdateiso8601) catch empty')" || return 2
+  [[ "$expiry_epoch" =~ ^[0-9]+$ ]] || return 2
+  (( expiry_epoch > now )) || return 1
+  if [[ "$category" == issue-held ]]; then
+    unit="$(unit_field "$id" '.')" || return 2
+    key="$(jqf -c '.issue_hold.key // empty' <<<"$unit")" || return 2
+    [[ -n "$key" ]] || return 1
+    jqf -e --argjson now "$now" '
+      (.holder | type == "string" and length > 0 and ascii_downcase != "unknown")
+      and (.kind | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$") and . != "backfill")
+      and (.release_condition | type == "string" and length > 0)
+      and (.expires_at | type == "string" and (try fromdateiso8601 catch null) > $now)
+    ' <<<"$key" >/dev/null 2>&1 || return 1
+    jqf -e --argjson key "$key" '
+      .holder == $key.holder and .kind == $key.kind
+      and .release_condition == $key.release_condition and .expires_at == $key.expires_at
+      and .created_at == $key.created_at
+    ' <<<"$record" >/dev/null 2>&1 || return 1
+  fi
+  hand_owner="$(hold_hand_owner_from_record "$record" 2>/dev/null || true)"
+  if [[ -n "$hand_owner" ]]; then
+    owner_status=0
+    hold_hand_owner_is_live "$hand_owner" "$now" || owner_status=$?
+    case "$owner_status" in
+      0) ;;
+      1) return 1 ;;
+      *) return 2 ;;
+    esac
+  fi
+  if [[ "$(jqf -r '.durable_record == true' <<<"$hold")" == true ]]; then
+    archived="$(hold_durable_record_from_issue "$issue" "$issue_json" 2>/dev/null)" || return 2
+    payload="$(hold_durable_record_payload "$hold")" || return 2
+    jqf -e --argjson expected "$payload" '. == $expected' <<<"$archived" >/dev/null 2>&1 || return 2
+  fi
+  return 0
+}
+park_expiry_owner_session_live() {
+  local id="$1" unit session_ids worker status found=false uncertain=false
+  unit="$(unit_field "$id" '.')" || return 2
+  session_ids="$(jqf -c 'if (.session_ids | type) == "object" then [.session_ids[] | select(type == "string" and length > 0)] else [] end' <<<"$unit")" || return 2
+  jqf -e 'type == "object" and (.workers | type) == "array"' "$WORKERS" >/dev/null 2>&1 || return 2
+  declare -F harvest_worker_alive >/dev/null 2>&1 || return 2
+  while IFS= read -r worker; do
+    [[ -n "$worker" ]] || continue
+    found=true
+    status=0
+    harvest_worker_alive "$worker" || status=$?
+    case "$status" in
+      0) return 0 ;;
+      1) ;;
+      *) uncertain=true ;;
+    esac
+  done < <(jqf -c --arg id "$id" --argjson session_ids "$session_ids" '
+    .workers[] | select((.unit == $id or ((.session_id // "") as $sid | ($session_ids | index($sid)) != null))
+      and .harvested != true and .lease_expired != true)
+  ' "$WORKERS")
+  [[ "$uncertain" != true ]] || return 2
+  [[ "$found" != true ]] || return 1
+  return 1
+}
+park_expiry_reset_age() {
+  local id="$1" now="$2" parked_at
+  parked_at="$(jqf -nr --argjson now "$now" '$now | todate')" || return 1
+  set_unit "$id" ".parked_at=$(js "$parked_at")"
+}
+park_expiry_exit_count() {
+  jqf -r 'if (.history | type) == "array" then [.history[] | select(.stage == "park-expiry-exit")] | length else 0 end' <<<"$1"
+}
+park_expiry_rows() {
+  local now="$1" limits="$2" ids="$3"
+  jqf -r --argjson now "$now" --argjson limits "$limits" --argjson ids "$ids" '
+    def park_at($category):
+      (if (.history | type) == "array" then .history else [] end) as $history
+      | ([$history[] | select(
+          if $category == "session-owned" then .stage == "session-owned-release"
+          elif $category == "issue-held" then .stage == "supervisor-issue-held"
+          elif $category == "on-hold" then .stage == "size-recut-held"
+          elif $category == "ticket-stop-loss" or $category == "recut-children" then .stage == "supervisor-budget-park"
+          elif $category == "dep-dead-repeat" then .stage == "supervisor-park"
+          else false end
+        ) | .at | select(type == "string")] | last // "") as $parked
+      | (if (.parked_at | type) == "string" then .parked_at else "" end) as $reset
+      | (try ($parked | fromdateiso8601) catch null) as $parked_epoch
+      | (try ($reset | fromdateiso8601) catch null) as $reset_epoch
+      | if $reset_epoch != null and ($parked_epoch == null or $reset_epoch > $parked_epoch) then $reset else $parked end;
+    .units[] | select(.stage == "parked") | (.parked_reason // "") as $category
+    | select($limits | has($category))
+    | select(($ids | length) == 0 or (.id as $id | ($ids | index($id)) != null))
+    | park_at($category) as $at
+    | (try ($now - ($at | fromdateiso8601)) catch -1) as $age
+    | select($age > ($limits[$category] * 3600))
+    | [.id,$category,$limits[$category]] | @tsv' "$UNITS"
+}
 park_expiry_arbiter() {
   local id="$1" category="$2" hours="$3" note unit entries arbiter_runs
   if [[ "$SUPERVISOR_ARBITER" != true ]]; then
+    if [[ "$category" == session-owned ]]; then
+      note="park expiry after ${hours}h: session-owned; owner session is inactive; sent to supervisor arbiter"
+      SUPERVISOR_CAP_TRIAGE=true to_supervisor "$id" "$note" || return 1
+      park_expiry_record_exit "$id" "$category" arbiter "$hours"
+      return $?
+    fi
     park_expiry_close_not_planned "$id" "$category" "$hours" true
     return $?
   fi
@@ -986,11 +1111,14 @@ park_expiry_arbiter() {
   park_expiry_record_exit "$id" "$category" arbiter "$hours"
 }
 park_expiry_close_not_planned() {
-  local id="$1" category="$2" hours="$3" record_exit="$4" issue pr pr_state repo state comment issue_state action reason history
+  local id="$1" category="$2" hours="$3" record_exit="$4" issue pr pr_state repo state comment issue_state action reason history limit_reason="${5:-}"
+  [[ -z "$limit_reason" ]] || limit_reason="Park-expiry limit reached: $limit_reason; the unit is closed as not planned to stop another expiry cycle."
   issue="$(unit_field "$id" '.issue // empty')"
   if [[ ! "$issue" =~ ^[1-9][0-9]*$ ]]; then
     comment="Automated park expiry: the $category park exceeded its configured ${hours}h limit and has no linked issue. Closing the orphaned unit ends the indefinite wait."
+    [[ -z "$limit_reason" ]] || comment="$comment $limit_reason"
     if [[ "$record_exit" == true ]]; then history="$(hist park-expiry-exit "category=$category action=orphan-closed")"
+    elif [[ "$record_exit" == limit ]]; then history="$(hist park-expiry-limit-close "category=$category action=close-not-planned limit=2 reason=$limit_reason")"
     else history="$(hist supervisor-close "park expiry arbiter outcome required human input; automatically closed not planned")"; fi
     set_unit "$id" "$history | .stage=\"closed\" | .note=$(js "$comment") | del(.parked_reason,.unpark_condition,.issue_hold,.blocked_on,.dep_wait_delivery,.park_expiry_pending)"
     return $?
@@ -999,6 +1127,7 @@ park_expiry_close_not_planned() {
   [[ -n "$repo" ]] || return 1
   state="$(gh issue view "$issue" --repo "$repo" --json state,stateReason 2>/dev/null)" || return 1
   comment="Automated park expiry: the $category park exceeded its configured ${hours}h limit. Closing this issue as not planned ends the indefinite wait."
+  [[ -z "$limit_reason" ]] || comment="$comment $limit_reason"
   issue_state="$(jqf -r '.state // empty' <<<"$state")"
   case "$issue_state" in OPEN|CLOSED) ;; *) return 1 ;; esac
   action=close-not-planned; reason='not planned'
@@ -1006,11 +1135,13 @@ park_expiry_close_not_planned() {
   if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then
     pr_state="$(tick_pr_state "$pr" 2>/dev/null)" || return 1
     case "$pr_state" in
-      OPEN) gh pr close "$pr" --comment "$comment" >/dev/null 2>&1 || return 1 ;;
+      OPEN) [[ "$category" == session-owned || "$record_exit" == limit ]] || gh pr close "$pr" --comment "$comment" >/dev/null 2>&1 || return 1 ;;
       CLOSED) ;;
       MERGED)
-        action=pr-already-merged; reason=completed
-        comment="Automated park expiry: the linked PR #$pr is merged. Closing issue #$issue as completed ends the stale park."
+        if [[ "$record_exit" != limit ]]; then
+          action=pr-already-merged; reason=completed
+          comment="Automated park expiry: the linked PR #$pr is merged. Closing issue #$issue as completed ends the stale park."
+        fi
         ;;
       *) return 1 ;;
     esac
@@ -1023,6 +1154,7 @@ park_expiry_close_not_planned() {
     action=issue-already-closed
   fi
   if [[ "$record_exit" == true ]]; then history="$(hist park-expiry-exit "category=$category action=$action")"
+  elif [[ "$record_exit" == limit ]]; then history="$(hist park-expiry-limit-close "category=$category action=$action limit=2 reason=$limit_reason")"
   else history="$(hist supervisor-close "park expiry arbiter outcome required human input; automatically closed not planned")"; fi
   set_unit "$id" "$history | .stage=\"closed\" | .note=$(js "$comment") | del(.parked_reason,.unpark_condition,.issue_hold,.blocked_on,.dep_wait_delivery,.park_expiry_pending)"
 }
@@ -1049,28 +1181,42 @@ park_expiry_recut() {
   park_expiry_record_exit "$id" "$category" recut "$hours"
 }
 park_expiry_sweep() {
-  local now="$1" limits="$2" expired expired_ids id category limit hours rc=0
+  local now="$1" limits="$2" expired expired_ids id category limit hours rc=0 hold_status owner_status unit exit_count
   jqf -e --argjson now "$now" --argjson limits "$limits" \
     '($now | type == "number" and . > 0 and . == floor) and ($limits | type == "object" and all(["session-owned","issue-held","on-hold","ticket-stop-loss","recut-children","dep-dead-repeat"][]; . as $reason | ($limits[$reason] | type == "number" and . > 0 and . == floor)))' \
     <<<"null" >/dev/null || return 2
-  expired="$(jqf -r --argjson now "$now" --argjson limits "$limits" '
-    .units[] | select(.stage == "parked") | (.parked_reason // "") as $category
-    | select($limits | has($category))
-    | ((.history // []) | map(.at // empty) | last // "") as $at
-    | (try ($now - ($at | fromdateiso8601)) catch -1) as $age
-    | select($age > ($limits[$category] * 3600)) | [.id,$category] | @tsv' "$UNITS")" || return 1
+  expired="$(park_expiry_rows "$now" "$limits" '[]')" || return 1
   [[ -n "$expired" ]] || return 0
   expired_ids="$(jqf -Rsc 'split("\n") | map(select(length > 0) | split("\t")[0])' <<<"$expired")" || return 1
-  expired="$(jqf -r --argjson now "$now" --argjson limits "$limits" --argjson ids "$expired_ids" '
-    .units[] | select(.id as $id | ($ids | index($id)) != null)
-    | select(.stage == "parked") | (.parked_reason // "") as $category
-    | select($limits | has($category))
-    | ((.history // []) | map(.at // empty) | last // "") as $at
-    | (try ($now - ($at | fromdateiso8601)) catch -1) as $age
-    | select($age > ($limits[$category] * 3600)) | [.id,$category,$limits[$category]] | @tsv' "$UNITS")" || return 1
+  expired="$(park_expiry_rows "$now" "$limits" "$expired_ids")" || return 1
   while IFS=$'\t' read -r id category limit; do
     [[ -n "$id" ]] || continue
     hours="$limit"
+    if [[ "$category" == session-owned ]]; then
+      owner_status=0
+      park_expiry_owner_session_live "$id" || owner_status=$?
+      case "$owner_status" in
+        0) park_expiry_reset_age "$id" "$now" || rc=1; continue ;;
+        1) ;;
+        *) rc=1; continue ;;
+      esac
+    fi
+    if [[ "$category" == issue-held || "$category" == on-hold ]]; then
+      issue="$(unit_field "$id" '.issue // empty')"
+      hold_status=0
+      park_expiry_hold_live "$id" "$category" "$issue" "$now" || hold_status=$?
+      case "$hold_status" in
+        0) continue ;;
+        1) ;;
+        *) rc=1; continue ;;
+      esac
+    fi
+    unit="$(unit_field "$id" '.')" || { rc=1; continue; }
+    exit_count="$(park_expiry_exit_count "$unit")" || { rc=1; continue; }
+    if (( exit_count >= 2 )); then
+      park_expiry_close_not_planned "$id" "$category" "$hours" limit "$exit_count park-expiry-exit entries reached limit=2" || rc=1
+      continue
+    fi
     case "$category" in
       session-owned|ticket-stop-loss) park_expiry_arbiter "$id" "$category" "$hours" || rc=1 ;;
       issue-held|on-hold|dep-dead-repeat) park_expiry_close_not_planned "$id" "$category" "$hours" true || rc=1 ;;

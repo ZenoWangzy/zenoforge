@@ -17,11 +17,23 @@ root.mkdir()
 now = dt.datetime(2026, 12, 15, 12, tzinfo=dt.timezone.utc)
 limits = {category: 24 + index for index, category in enumerate(park_health.CATEGORIES)}
 at = lambda hours: (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+park_stages = {
+    "session-owned": "session-owned-release",
+    "issue-held": "supervisor-issue-held",
+    "on-hold": "size-recut-held",
+    "ticket-stop-loss": "supervisor-budget-park",
+    "recut-children": "supervisor-budget-park",
+    "dep-dead-repeat": "supervisor-park",
+}
 live, archive = [], []
 for index, category in enumerate(park_health.CATEGORIES):
     live.extend([
-        {"id": f"old-{index}", "stage": "parked", "parked_reason": category, "history": [{"at": at(limits[category] + 2)}]},
-        {"id": f"fresh-{index}", "stage": "parked", "parked_reason": category, "history": [{"at": at(1)}]},
+        {"id": f"old-{index}", "stage": "parked", "parked_reason": category, "history": [
+            {"stage": park_stages[category], "at": at(limits[category] + 2)},
+            {"stage": "post-park-observation", "at": at(1)},
+        ]},
+        {"id": f"fresh-{index}", "stage": "parked", "parked_reason": category,
+         "history": [{"stage": park_stages[category], "at": at(1)}]},
     ])
     archive.append({"id": f"exit-{index}", "stage": "closed", "history": [
         {"stage": "park-expiry-exit", "result": f"category={category} action=arbiter", "at": at(1)}
@@ -45,6 +57,21 @@ for category in park_health.CATEGORIES:
 assert park_health.limits_from_config({"park_expiry_hours": limits}) == limits
 template = json.loads(pathlib.Path(sys.argv[1], "config.template.json").read_text())
 assert park_health.DEFAULT_LIMITS == template["park_expiry_hours"]
+malformed = [
+    {"id": "null-history", "stage": "parked", "parked_reason": "issue-held", "history": None},
+    {"id": "object-history", "stage": "parked", "parked_reason": "on-hold", "history": {"at": at(8)}},
+]
+(root / "units.json").write_text(json.dumps({"units": malformed}))
+(root / "units-archive.json").write_text(json.dumps({"units": [
+    {"id": "null-archive", "history": None},
+    {"id": "non-list-archive", "history": "invalid"},
+]}))
+metrics = park_health.collect(root, now)
+assert metrics[park_health.metric_id("issue-held", "count")] == 1
+assert metrics[park_health.metric_id("on-hold", "count")] == 1
+assert metrics[park_health.metric_id("issue-held", "oldest_hours")] is None
+assert metrics[park_health.metric_id("on-hold", "oldest_hours")] is None
+assert all(metrics[park_health.metric_id(category, "exits_24h")] == 0 for category in park_health.CATEGORIES)
 print("node_health park category metrics and limits: PASS")
 CHECK
 }

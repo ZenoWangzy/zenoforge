@@ -519,6 +519,10 @@ supervisor_apply_action() { # id action report-path —— 六动作落地，决
   evidence="supervisor arbitration report $(basename "$rep")"
   decision="$(decision_entry "Supervisor arbitration: $action" "${reason:-action $action}" "$evidence" "$rejected" supervisor)"
   pending="$(unit_field "$id" '.park_expiry_pending // empty')" || return 1
+  if [[ -n "$pending" && "$action" == close && "$(jqf -r '.category // empty' <<<"$pending")" == session-owned ]]; then
+    park_expiry_pending_close_not_planned "$id"
+    return $?
+  fi
   if [[ -n "$pending" && ( "$action" == park || "$action" == needs-info ) ]]; then
     park_expiry_pending_close_not_planned "$id"
     return $?
@@ -641,6 +645,11 @@ supervisor_apply_cap_verdict() { # id report-path verdict → cap-triage action
   reason="$(supervisor_cap_field_line "$rep" REASON)"
   evidence="$(supervisor_cap_field_line "$rep" EVIDENCE)"
   decision="$(decision_entry "Supervisor cap triage: $verdict" "$reason" "$evidence" '[]' supervisor)"
+  pending="$(unit_field "$id" '.park_expiry_pending // empty')" || return 1
+  if [[ -n "$pending" && "$verdict" == CLOSE && "$(jqf -r '.category // empty' <<<"$pending")" == session-owned ]]; then
+    park_expiry_pending_close_not_planned "$id"
+    return $?
+  fi
   # 记住最近一次有效终局裁决：终身触顶的默认决定（supervisor_cap_default）据此选 recut 分支。
   set_unit "$id" ".supervisor_cap_verdict=$(js "$verdict")"
   retry="$(unit_field "$id" '.supervisor_cap_retry // empty')"
