@@ -34,8 +34,9 @@ def _has_history(unit, stage):
 
 
 def _last_history_stage(unit, excluded):
-    return next((row.get("stage") for row in reversed(_history_rows(unit))
-                 if isinstance(row, dict) and row.get("stage") not in excluded), None)
+    stage = next((row.get("stage") for row in reversed(_history_rows(unit))
+                  if isinstance(row, dict) and row.get("stage") not in excluded), None)
+    return stage if isinstance(stage, str) else None
 
 
 def _full_sha(value):
@@ -105,7 +106,8 @@ def factory_clearable_backlog_class(unit):
         failure = unit.get("dispatch_command_failure")
         if not isinstance(failure, dict) or not _full_sha(failure.get("head_sha")):
             return None
-        if failure.get("pending_stage") not in {"implement-pending", "repair-pending", "review-pending", "rereview-pending"}:
+        pending_stage = failure.get("pending_stage")
+        if not isinstance(pending_stage, str) or pending_stage not in {"implement-pending", "repair-pending", "review-pending", "rereview-pending"}:
             return None
     if reason == "ticket-stop-loss":
         exit_stages = {"supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed"}

@@ -55,6 +55,19 @@ write_candidate_cache() {
     <<<"$summary" >/dev/null || fail 'a nonstring parked_reason was not treated as null'
   printf '%s\n' 'clearable_backlog_nonstring_parked_reason_is_null: pass'
 )
+(
+  units_file="$test_env_root/intake-nonstring-stage-fields.json"
+  jq -n '{units:[
+    {id:"build-list-stage",issue:902,stage:"parked",parked_reason:"worker-command-build-failed",dispatch_command_failure:{head_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",pending_stage:["implement-pending"]}},
+    {id:"stop-loss-list-history",issue:903,stage:"parked",parked_reason:"ticket-stop-loss",history:[{stage:["supervisor-budget-park"]}]},
+    {id:"build-ok",issue:904,stage:"parked",parked_reason:"worker-command-build-failed",dispatch_command_failure:{head_sha:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",pending_stage:"implement-pending"}}
+  ]}' > "$units_file"
+  summary="$(python3 "$script_dir/intake_backlog.py" summary "$units_file")" \
+    || fail 'a nonstring pending_stage or history stage made the backlog classifier fail'
+  jq -e '.count == 1 and .classes == [{name:"worker-command-build-failed",count:1}]' \
+    <<<"$summary" >/dev/null || fail 'nonstring stage fields were not treated as not clearable'
+  printf '%s\n' 'clearable_backlog_nonstring_stage_fields_not_clearable: pass'
+)
 waiters 16
 register_new_issues 0 true
 jq -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null || fail '16 footprint waiters blocked intake'
