@@ -339,7 +339,8 @@ until a later station sample observes `OK`; that recovery is recorded before the
 
 Intake can hold ordinary new work on purpose: `register_new_issues` prints `intake held: ...` when startable pending meets the target, the
 total ceiling is reached, upstream has no room, or factory-clearable blocked and parked units reach
-`issue_intake.max_clearable_backlog` (default `issue_intake.max_upstream`). A backlog hold still admits issues that unblock a prerequisite.
+`issue_intake.max_clearable_backlog` (default 160, from the current live count rounded up to the next ten). Lower the cap as the
+clearable count falls. A value at or below zero disables this gate and logs that state once per intake pass. A backlog hold still admits issues that unblock a prerequisite.
 The first such pass writes the time to the runtime file `intake-held-since` and
 later held passes keep it (a marker file, so the station reads one small file, not `scheduler.log`); a pass that gets past those
 checks removes it. While the marker is younger than 2 x the intake bound (180 min at the default 90) an intake that would be

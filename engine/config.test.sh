@@ -142,6 +142,8 @@ from config_paths import zf_scheduler_config
 print(zf_scheduler_config(sys.argv[1], sys.argv[2])["issue_intake"]["max_clearable_backlog"])
 PY
 )" 7
+check "config template sets the current clearable backlog cap" \
+  "$(jq -r '.issue_intake.max_clearable_backlog' "$SCRIPT_DIR/mac-autopilot/config.template.json")" 160
 mkdir -p "$factory/bin"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$factory/bin/gh"
 chmod +x "$factory/bin/gh"

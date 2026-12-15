@@ -5,11 +5,8 @@ import sys
 
 CLEARABLE_PARKED_REASONS = {
     "main-red",
-    "recut-children",
-    "dep-dead-repeat",
     "repair-breaker",
     "supervisor-arbitration-cap",
-    "supervisor-cap-triage-reask",
     "recut-refused-unpushed",
     "worker-command-build-failed",
     "supervisor-park",
@@ -17,6 +14,7 @@ CLEARABLE_PARKED_REASONS = {
     "obsolete-close-failed",
     "state-reconcile",
 }
+# zenoforge#3906 adds machine exits for recut-children and dep-dead-repeat; count them again when it lands.
 
 
 def _integer(value):
@@ -79,6 +77,12 @@ def factory_clearable_backlog_class(unit):
         return None
     if stage != "parked":
         return None
+    if reason in {"recut-children", "dep-dead-repeat"}:
+        return None
+    if reason == "token-hard-park" or (
+        isinstance(reason, str) and (reason.startswith("supervisor-budget") or reason.startswith("supervisor-cap-"))
+    ):
+        return None
     if reason == "main-red" and not _full_sha(unit.get("parked_main_red_sha")):
         return None
     if reason == "main-red-guard" and not _has_history(unit, "supervisor-park"):
@@ -88,10 +92,6 @@ def factory_clearable_backlog_class(unit):
     if reason == "obsolete-close-failed" and not (_integer(unit.get("issue")) and unit["issue"] > 0):
         return None
     if reason == "state-reconcile" and not (_positive_integer(unit.get("issue")) and unit.get("size_recut_pending") is True):
-        return None
-    if reason == "recut-children" and not (_integer(unit.get("issue")) and unit["issue"] > 0):
-        return None
-    if reason == "dep-dead-repeat" and not (_integer(unit.get("dep_wait_delivery")) and unit["dep_wait_delivery"] > 0):
         return None
     if reason == "repair-breaker" and not (_has_history(unit, "repair-breaker") or isinstance(unit.get("report_gate_fail"), dict)):
         return None
@@ -103,12 +103,6 @@ def factory_clearable_backlog_class(unit):
             return None
         if failure.get("pending_stage") not in {"implement-pending", "repair-pending", "review-pending", "rereview-pending"}:
             return None
-    if reason == "token-hard-park":
-        if not (_positive_integer(unit.get("issue")) and not _has_history(unit, "dead-park-exit")
-                and any(row.get("stage") == "token-park" and str(row.get("result", "")).startswith("hard")
-                        for row in _history_rows(unit) if isinstance(row, dict))):
-            return None
-        return reason
     if reason == "ticket-stop-loss":
         exit_stages = {"supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed"}
         if not (_positive_integer(unit.get("issue")) and unit.get("awaiting_release_pending") is not True
@@ -116,20 +110,8 @@ def factory_clearable_backlog_class(unit):
                 and _last_history_stage(unit, ()) in exit_stages):
             return None
         return reason
-    if reason == "supervisor-budget":
-        retry_stages = {"supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed"}
-        has_issue = _positive_integer(unit.get("issue"))
-        has_capped_pr = _positive_integer(unit.get("pr")) and _has_history(unit, "supervisor-cap-default")
-        if not ((has_issue or has_capped_pr) and unit.get("awaiting_release_pending") is not True
-                and unit.get("supervisor_owned") is not True and unit.get("hold_handoff_waiting") is not True
-                and _last_history_stage(unit, {"supervisor-cap-default"}) in retry_stages):
-            return None
-        return reason
     if reason in CLEARABLE_PARKED_REASONS:
         return reason
-    if reason == "supervisor-cap-exhausted" and unit.get("cap_exhausted_by") != "no-answer":
-        if _has_history(unit, reason):
-            return reason
     if isinstance(reason, str) and reason.startswith("self-check environment failure:"):
         report = unit.get("implementation_report") or unit.get("report")
         report_hash = unit.get("self_check_report_hash")

@@ -269,7 +269,7 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   printf '%s\n' 'legacy_unmarked_overlap_restored_before_upstream_cap: pass'
 )
 (
-  CFG='{"issue_intake":{"enabled":true,"max_upstream":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":3,"max_clearable_backlog":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
   jq -n '{units:[
     {id:"blocked-prerequisite",issue:800,stage:"blocked-external",blocked_on:901},
     {id:"park-main-red",issue:801,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
@@ -288,6 +288,8 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
     {id:"park-environment",issue:817,stage:"parked",parked_reason:"self-check environment failure: target missing",stop_loss_environment_pin:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
     {id:"park-same-failure",issue:818,stage:"parked",parked_reason:"stop-loss same failure: Pipeline suites",stop_loss_park_epoch:1,stop_loss_park_main:"cccccccccccccccccccccccccccccccccccccccc",stop_loss_park_head:"dddddddddddddddddddddddddddddddddddddddd"},
     {id:"park-same-failure-no-head",issue:819,stage:"parked",parked_reason:"stop-loss same failure: Pipeline suites",stop_loss_park_epoch:1,stop_loss_park_main:"cccccccccccccccccccccccccccccccccccccccc",stop_loss_park_head:""},
+    {id:"park-recut-children",issue:820,stage:"parked",parked_reason:"recut-children"},
+    {id:"park-dep-dead-repeat",issue:821,stage:"parked",parked_reason:"dep-dead-repeat",dep_wait_delivery:901},
     {id:"ready",stage:"ready-to-merge"},
     {id:"landing",stage:"landing"},
     {id:"awaiting-release",stage:"awaiting-release"},
@@ -302,31 +304,47 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   register_new_issues 0 true
   jqf -e 'any(.units[]; .id=="issue-901" and .stage=="implement-pending") and all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
     || fail "clearable_backlog_holds_ordinary_intake_but_admits_a_prerequisite: $(cat "$LOG"); units=$(jqf -c . "$UNITS")"
-  grep -Fq 'intake held: backlog 9 >= 3 (blocked-prerequisite=1 blocked-size-recut=1 environment-retry=1 main-red=1 same-failure-retry=1 state-reconcile=1 supervisor-park=1 ticket-stop-loss=1 token-hard-park=1)' "$LOG" \
+  grep -Fq 'intake held: backlog 8 >= 3 (blocked-prerequisite=1 blocked-size-recut=1 environment-retry=1 main-red=1 same-failure-retry=1 state-reconcile=1 supervisor-park=1 ticket-stop-loss=1)' "$LOG" \
     || fail 'clearable_backlog_default_cap_or_class_counts_were_not_logged'
   printf '%s\n' 'clearable_backlog_holds_ordinary_intake_but_admits_a_prerequisite: pass'
 )
 (
-  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":2,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
   jq -n '{units:[
-    {id:"park-main-red",issue:810,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
     {id:"park-supervisor-budget",issue:811,stage:"parked",parked_reason:"supervisor-budget",history:[{stage:"supervisor-budget-park",at:"2026-12-14T00:00:00Z"}]},
-    {id:"park-ticket-stop-loss",issue:812,stage:"parked",parked_reason:"ticket-stop-loss"},
-    {id:"park-token",issue:813,stage:"parked",parked_reason:"token-hard-park"}
+    {id:"park-supervisor-cap-exhausted",issue:812,stage:"parked",parked_reason:"supervisor-cap-exhausted",cap_exhausted_by:"budget",history:[{stage:"supervisor-cap-exhausted"}]},
+    {id:"park-supervisor-cap-triage-reask",issue:813,stage:"parked",parked_reason:"supervisor-cap-triage-reask"},
+    {id:"park-token",issue:814,stage:"parked",parked_reason:"token-hard-park",history:[{stage:"token-park",result:"hard: 2400000 lifetime fresh tokens"}]}
   ]}' > "$UNITS"
   unset -f predecessor_candidates
   load_real_intake_footprints
   tick_prs_rest_snapshot() { printf '[]\n'; }
   : > "$LOG"
   register_new_issues 0 true
-  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
-    || fail 'clearable_backlog_uses_its_configured_cap'
-  grep -Fq 'intake held: backlog 2 >= 2 (main-red=1 supervisor-budget=1)' "$LOG" \
-    || fail 'clearable_backlog_configured_cap_or_class_counts_were_not_logged'
-  printf '%s\n' 'clearable_backlog_uses_its_configured_cap: pass'
+  jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+    || fail 'founder_budget_gated_parks_must_not_consume_clearable_backlog_cap'
+  grep -Fq 'intake held: backlog' "$LOG" \
+    && fail 'founder_budget_gated_parks_must_not_hold_ordinary_intake'
+  printf '%s\n' 'clearable_backlog_excludes_founder_budget_gated_parks: pass'
 )
 (
-  CFG='{"issue_intake":{"enabled":true,"max_upstream":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  for backlog_cap in 0 -1; do
+    CFG="$(jq -nc --argjson cap "$backlog_cap" '{issue_intake:{enabled:true,max_upstream:16,max_clearable_backlog:$cap,max_ready:30,ready_buffer:0,refill_max:5}}')"
+    jq -n '{units:[{id:"park-main-red",issue:822,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
+    unset -f predecessor_candidates
+    load_real_intake_footprints
+    tick_prs_rest_snapshot() { printf '[]\n'; }
+    : > "$LOG"
+    register_new_issues 0 true
+    jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+      || fail "backlog_cap_$backlog_cap must disable the gate"
+    [[ "$(grep -Fc "intake backlog gate disabled: max_clearable_backlog=$backlog_cap" "$LOG")" == 1 ]] \
+      || fail "backlog_cap_$backlog_cap must log its disabled gate once"
+  done
+  printf '%s\n' 'clearable_backlog_nonpositive_cap_disables_gate_once: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":1,"max_clearable_backlog":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
   jq -n '{units:[
     {id:"active-one",issue:820,stage:"implement"},
     {id:"active-two",issue:821,stage:"repair"},
