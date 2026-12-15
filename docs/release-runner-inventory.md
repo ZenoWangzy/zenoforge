@@ -580,7 +580,7 @@ Use these proposed keys for facts that the runner currently embeds in shell logi
 
 ### Runner-called command scripts
 
-| File | run-release.sh call sites | Purpose | Class | Slice | Migration proof |
+| File | `run-release.sh` call sites | Purpose | Class | Slice | Migration proof |
 | --- | --- | --- | --- | --- | --- |
 |`fruit-chain-unaccepted-drift.sh`|`2225`|Filters Fruit hook and skill drift against accepted baselines and live image revisions.|PH+F(migration,runtime,repository)|S8|Feed matching drift rows, Git history, and fake SSH image revisions. Compare retained rows and exit status.|
 |`fruit-runtime-coverage.sh`|`2229`|Checks mapped Fruit employee containers for the hook and runtime skill at their active home.|PH+F(fleet,migration,runtime)|S8|Feed identical employee targets and Docker or SSH results. Compare coverage rows and exit status.|
