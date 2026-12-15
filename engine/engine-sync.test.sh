@@ -168,6 +168,148 @@ fi
 [[ "$(find "$stage_root/agent/engine-versions" -maxdepth 1 -name '.build.*' | wc -l | tr -d '[:space:]')" == 1 \
   && -d "$stage_root/agent/engine-versions/.build.earlier" ]] \
   || { echo 'FAIL: failed hook build left its .build.* staging dir' >&2; exit 1; }
+build_stage_root="$test_env_root/build-stage-leak"
+build_stage_versions="$build_stage_root/custom-out"
+mkdir -p "$build_stage_root/target/.zenoforge" "$build_stage_root/target/bin" "$build_stage_root/agent" \
+  "$build_stage_versions/.build.earlier"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_next" > "$build_stage_root/target/.zenoforge/build.json"
+cat > "$build_stage_root/target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+stage="$(mktemp -d "${5:?}/.build.XXXXXX")"
+printf '%s\n' "$STAGING_OUTCOME" > "$stage/output"
+printf '%s\n' "$stage"
+[[ "$STAGING_OUTCOME" != fail ]] || exit 1
+HOOK
+chmod +x "$build_stage_root/target/bin/build"
+build_stage_failure_status=0
+if STAGING_OUTCOME=fail AGENT_HOME="$build_stage_root/agent" ZF_STATE_HOME="$build_stage_root/state" \
+  ZF_REPO_DIR="$build_stage_root/target" ZF_CONFIG_ROOT="$build_stage_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" --out "$build_stage_versions" \
+  > "$build_stage_root/failure.log" 2>&1; then
+  echo 'FAIL: --build hid the failed hook status' >&2; exit 1
+else
+  build_stage_failure_status=$?
+fi
+[[ "$build_stage_failure_status" == 1 ]] || { echo "FAIL: --build returned $build_stage_failure_status after hook failure" >&2; exit 1; }
+build_stage_dirs=("$build_stage_versions"/.build.*)
+[[ "${#build_stage_dirs[@]}" == 1 && "${build_stage_dirs[0]}" == "$build_stage_versions/.build.earlier" ]] \
+  || { echo 'FAIL: failed --build hook left new staging or removed pre-existing staging' >&2; exit 1; }
+build_race_root="$test_env_root/build-stage-race"
+build_race_out="$build_race_root/out"
+mkdir -p "$build_race_root/target/.zenoforge" "$build_race_root/target/bin" "$build_race_root/agent" "$build_race_out"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_next" > "$build_race_root/target/.zenoforge/build.json"
+cat > "$build_race_root/target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$RACE_CALL" in
+  first)
+    mkdir -p "$RACE_OUT/.build.first"
+    : > "$RACE_FIRST_STARTED"
+    while [[ ! -e "$RACE_SECOND_CREATED" && ! -e "$RACE_FIRST_RELEASE" ]]; do sleep 0.01; done
+    exit 23
+    ;;
+  second)
+    mkdir -p "$RACE_OUT/.build.second"
+    : > "$RACE_SECOND_CREATED"
+    ;;
+  *) exit 2 ;;
+esac
+HOOK
+chmod +x "$build_race_root/target/bin/build"
+build_race_first_started="$build_race_root/first-started"
+build_race_second_created="$build_race_root/second-created"
+build_race_first_release="$build_race_root/first-release"
+RACE_CALL=first RACE_OUT="$build_race_out" RACE_FIRST_STARTED="$build_race_first_started" \
+  RACE_SECOND_CREATED="$build_race_second_created" RACE_FIRST_RELEASE="$build_race_first_release" \
+  AGENT_HOME="$build_race_root/agent" ZF_STATE_HOME="$build_race_root/state" \
+  ZF_REPO_DIR="$build_race_root/target" ZF_CONFIG_ROOT="$build_race_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" --out "$build_race_out" \
+  > "$build_race_root/first.log" 2>&1 &
+build_race_first_pid=$!
+for _ in $(seq 1 500); do [[ -e "$build_race_first_started" ]] && break; sleep 0.01; done
+if [[ ! -e "$build_race_first_started" ]]; then
+  touch "$build_race_first_release"
+  wait "$build_race_first_pid" 2>/dev/null || :
+  echo 'FAIL: first racing build hook did not start' >&2
+  exit 1
+fi
+RACE_CALL=second RACE_OUT="$build_race_out" RACE_FIRST_STARTED="$build_race_first_started" \
+  RACE_SECOND_CREATED="$build_race_second_created" RACE_FIRST_RELEASE="$build_race_first_release" \
+  AGENT_HOME="$build_race_root/agent" ZF_STATE_HOME="$build_race_root/state" \
+  ZF_REPO_DIR="$build_race_root/target" ZF_CONFIG_ROOT="$build_race_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" --out "$build_race_out" \
+  > "$build_race_root/second.log" 2>&1 &
+build_race_second_pid=$!
+for _ in $(seq 1 200); do [[ -e "$build_race_second_created" ]] && break; sleep 0.01; done
+[[ -e "$build_race_second_created" ]] || touch "$build_race_first_release"
+build_race_first_status=0
+if wait "$build_race_first_pid"; then build_race_first_status=0; else build_race_first_status=$?; fi
+build_race_second_status=0
+if wait "$build_race_second_pid"; then build_race_second_status=0; else build_race_second_status=$?; fi
+[[ "$build_race_first_status" == 23 ]] \
+  || { echo "FAIL: first racing build returned $build_race_first_status instead of hook status 23" >&2; exit 1; }
+[[ "$build_race_second_status" == 0 ]] \
+  || { echo "FAIL: second racing build returned $build_race_second_status" >&2; exit 1; }
+[[ -d "$build_race_out/.build.second" ]] \
+  || { echo 'FAIL: failed first build removed the second build staging dir' >&2; exit 1; }
+build_stage_success_output=$(STAGING_OUTCOME=success AGENT_HOME="$build_stage_root/agent" ZF_STATE_HOME="$build_stage_root/state" \
+  ZF_REPO_DIR="$build_stage_root/target" ZF_CONFIG_ROOT="$build_stage_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" --out "$build_stage_versions")
+build_stage_success_dir="$(tail -n 1 <<<"$build_stage_success_output")"
+[[ -d "$build_stage_success_dir" && "$(cat "$build_stage_success_dir/output")" == success ]] \
+  || { echo 'FAIL: successful --build hook lost its staging output' >&2; exit 1; }
+check_stage_root="$test_env_root/check-stage-leak"
+check_stage_versions="$check_stage_root/agent/engine-versions"
+mkdir -p "$check_stage_root/target/.zenoforge" "$check_stage_root/target/bin" "$check_stage_versions"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_next" > "$check_stage_root/target/.zenoforge/build.json"
+cat > "$check_stage_root/target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --check)
+    : > "$CHECK_STARTED"
+    while [[ ! -e "$CHECK_RELEASE" ]]; do sleep 0.01; done
+    exit 23
+    ;;
+  --build)
+    mkdir -p "$AGENT_HOME/engine-versions/.build.no-out"
+    exit 23
+    ;;
+esac
+HOOK
+chmod +x "$check_stage_root/target/bin/build"
+check_started="$check_stage_root/check-started"
+check_release="$check_stage_root/check-release"
+env AGENT_HOME="$check_stage_root/agent" ZF_STATE_HOME="$check_stage_root/state" \
+  ZF_REPO_DIR="$check_stage_root/target" ZF_CONFIG_ROOT="$check_stage_root/target/.zenoforge" \
+  CHECK_STARTED="$check_started" CHECK_RELEASE="$check_release" \
+  "$here/engine-sync.sh" --check "$check_stage_root/target/.zenoforge" \
+  > "$check_stage_root/check.log" 2>&1 &
+check_pid=$!
+for _ in $(seq 1 500); do [[ -e "$check_started" ]] && break; sleep 0.01; done
+if [[ ! -e "$check_started" ]]; then
+  touch "$check_release"
+  wait "$check_pid" 2>/dev/null || :
+  echo 'FAIL: --check hook did not start' >&2
+  exit 1
+fi
+mkdir -p "$check_stage_versions/.build.concurrent"
+touch "$check_stage_versions/.build.concurrent/output"
+touch "$check_release"
+check_status=0
+if wait "$check_pid"; then check_status=0; else check_status=$?; fi
+[[ "$check_status" == 23 ]] || { echo "FAIL: --check returned $check_status after hook failure" >&2; exit 1; }
+[[ -d "$check_stage_versions/.build.concurrent" ]] \
+  || { echo 'FAIL: failed --check removed staging created after it started' >&2; exit 1; }
+if AGENT_HOME="$check_stage_root/agent" ZF_STATE_HOME="$check_stage_root/state" \
+  ZF_REPO_DIR="$check_stage_root/target" ZF_CONFIG_ROOT="$check_stage_root/target/.zenoforge" \
+  "$here/engine-sync.sh" --build "$pin_next" "$pin_next" >/dev/null 2>&1; then
+  echo 'FAIL: --build without --out hid the failed hook status' >&2
+  exit 1
+fi
+[[ -d "$check_stage_versions/.build.no-out" ]] \
+  || { echo 'FAIL: --build without --out cleaned the default staging root' >&2; exit 1; }
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"
@@ -205,6 +347,7 @@ make_swap_fixture() {
   cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
   cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
   cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
+  cp "$here/mac-autopilot/runtime-paths.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
   mkdir -p "$CF_AGENT/engine-versions/$candidate_sha/engine/lib.d"
   cp "$here/lib.d/scheduler-log.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/lib.d/"
   cp "$here/lib.d/repo-state-scope.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/lib.d/"
@@ -612,6 +755,7 @@ make_gate_fixture() { # name, then the paths the pin's commit touches
     cp "$here/mac-autopilot/engine-canary.sh" "$dir/engine/mac-autopilot/"
     cp "$here/mac-autopilot/config-reconcile.sh" "$dir/engine/mac-autopilot/"
     cp "$here/mac-autopilot/runtime-env.sh" "$dir/engine/mac-autopilot/"
+    cp "$here/mac-autopilot/runtime-paths.sh" "$dir/engine/mac-autopilot/"
     cp "$here/lib.d/scheduler-log.sh" "$dir/engine/lib.d/"
     cp "$here/lib.d/repo-state-scope.sh" "$dir/engine/lib.d/"
     cp "$here/eval/decision-stages.sh" "$dir/engine/eval/"
@@ -796,6 +940,7 @@ jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" --arg alpha_engine "$a
 cp "$here/mac-autopilot/engine-canary.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
 cp "$here/mac-autopilot/config-reconcile.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
 cp "$here/mac-autopilot/runtime-env.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
+cp "$here/mac-autopilot/runtime-paths.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
 mkdir -p "$alpha_state/engine-versions/$alpha_new/engine/lib.d"
 cp "$here/lib.d/scheduler-log.sh" "$alpha_state/engine-versions/$alpha_new/engine/lib.d/"
 cp "$here/lib.d/repo-state-scope.sh" "$alpha_state/engine-versions/$alpha_new/engine/lib.d/"
