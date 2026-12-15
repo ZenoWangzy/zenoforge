@@ -147,6 +147,13 @@ roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
 roi_attempts=0
 roi_run=''
 worker_owner_pid=$BASHPID
+worker_prompt_dir=''
+rm_f_style_refusal_count=0
+rm_f_style_refusal_event_counted=1
+count_rm_f_style_refusals() {
+  [[ -f $1 ]] || { printf '0\n'; return; }
+  awk 'index($0, "exec_command failed") && index($0, "rm -f style commands are not permitted") { count++ } END { print count + 0 }' "$1" 2>/dev/null
+}
 if (( brief_read_only )); then
   printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
 elif (( brief_roi_skip )); then
@@ -164,6 +171,12 @@ trap 'round_rc=$?
     if [[ -n $roi_run ]]; then
       python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
     fi
+    if (( !rm_f_style_refusal_event_counted )); then
+      rm_f_style_refusal_count=$((rm_f_style_refusal_count + $(count_rm_f_style_refusals "$d/events.jsonl")))
+      rm_f_style_refusal_event_counted=1
+    fi
+    [[ -z $worker_prompt_dir ]] || rm -rf -- "$worker_prompt_dir"
+    printf "WORKER-END-REFUSALS key=%s rm_f_style_refusals=%s\n" "$key" "$rm_f_style_refusal_count" >> "$d/worker-end.log" || :
   fi
   exit "$round_rc"
 ' EXIT
@@ -520,7 +533,7 @@ run_backend() {
   local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
   local backend_rc='' backend_rc_ready=0
   local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
-  local attempt_prev attempt_stamp sleep_pid finished_pid wait_status backend_waited=0
+  local attempt_prev attempt_stamp sleep_pid finished_pid wait_status backend_waited=0 backend_prompt="$prompt" safe_key
   local -a backend_cmd backend_access=(ZF_AGENT_ACCESS=write ZF_WORKER_BRIEF_READ_ONLY=0)
   if (( brief_read_only )); then
     backend_access=(ZF_AGENT_ACCESS=read ZF_WORKER_BRIEF_READ_ONLY=1 "ZF_WORKER_REPORT=$brief_report" ZC_MODE=plan)
@@ -539,6 +552,7 @@ run_backend() {
   echo "$backend" > "$d/attempt-backend"
   rm -f "$d/rc" "$d/codex.pid" "$d/backend-run.pid" "$d/last.md" "$d/gate-wait" "$d/test-gate-heartbeat" "$d/fatal-evidence" \
     "$d/stderr.log" "$d/backend-run.stdout.log" "$d/backend-run.stderr.log"
+  rm_f_style_refusal_event_counted=0
   previous_worktree=$(worktree_state)
   previous_events=$(file_state "$d/events.jsonl")
   previous_last=$(file_state "$d/last.md")
@@ -560,7 +574,23 @@ run_backend() {
     backend_cmd=(env "${backend_access[@]}" ZC_OUT_ROOT="$S/luna" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
   else
     round_model=$model
-    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
+    safe_key=${key//[^A-Za-z0-9_-]/-}
+    if [[ -z $worker_prompt_dir ]]; then
+      worker_prompt_dir=$(mktemp -d "$S/tmp/luna-$safe_key-$worker_owner_pid.XXXXXX") || {
+        run_rc=1; run_reason='cannot create Codex prompt directory'; return 1
+      }
+    fi
+    backend_prompt="$worker_prompt_dir/prompt.md"
+    if ! cat "$prompt" > "$backend_prompt"; then
+      rm -rf -- "$worker_prompt_dir"; worker_prompt_dir=''
+      run_rc=1; run_reason='cannot compose Codex prompt'; return 1
+    fi
+    if [[ -s $backend_prompt && -n $(tail -c 1 "$backend_prompt") ]]; then printf '\n' >> "$backend_prompt"; fi
+    if ! printf '%s\n' 'Keep temporary files in the clone’s `tmp/` directory; remove a known file with `rm -- <file>`, or let the wrapper clean it. Avoid `rm -f`.' >> "$backend_prompt"; then
+      rm -rf -- "$worker_prompt_dir"; worker_prompt_dir=''
+      run_rc=1; run_reason='cannot compose Codex prompt'; return 1
+    fi
+    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$backend_prompt" "$schema")
   fi
   [[ ! -e "$d/stopped-by" ]] || exit 143
   setsid --wait bash -c 'pid_file=$1; shift; printf "%s\n" "$$" > "$pid_file"; exec "$@"' \
@@ -683,6 +713,8 @@ run_backend() {
     run_rc=1
     run_reason=''
   fi
+  rm_f_style_refusal_count=$((rm_f_style_refusal_count + $(count_rm_f_style_refusals "$d/events.jsonl")))
+  rm_f_style_refusal_event_counted=1
   printf '%s\n' "$run_rc" > "$d/rc"
 }
 

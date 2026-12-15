@@ -24,4 +24,10 @@ grep -Eq '^ExecStartPre=.*git -C "\$\{ZF_AUTO_PIN_CLONE\}" show origin/main:tool
   "$repo/tools/zf-auto-pin.service" || fail "zf-auto-pin.service must install tools/auto-pin.sh from origin/main into a new file"
 grep -Eq 'mv %h/\.zenoforge/bin/zf-auto-pin\.new %h/\.zenoforge/bin/zf-auto-pin' "$repo/tools/zf-auto-pin.service" \
   || fail "zf-auto-pin.service must move the new copy over the running one, not write it in place"
+unit_section=$(awk '/^\[Unit\]$/ { section = 1; next } /^\[/ { section = 0 } section { print }' "$repo/tools/zf-auto-pin.service")
+grep -Fqx 'StartLimitIntervalSec=5min' <<< "$unit_section" || fail "zf-auto-pin.service must limit starts to five minutes"
+grep -Fqx 'StartLimitBurst=5' <<< "$unit_section" || fail "zf-auto-pin.service must limit starts to five per interval"
+service_section=$(awk '/^\[Service\]$/ { section = 1; next } /^\[/ { section = 0 } section { print }' "$repo/tools/zf-auto-pin.service")
+grep -Fqx 'ExecStopPost=-/usr/bin/bash %h/.zenoforge/bin/zf-auto-pin --systemd-failure-alert' <<< "$service_section" \
+  || fail "zf-auto-pin.service must invoke its failure alert hook"
 echo "PASS $n host unit template(s) install from committed code only"
