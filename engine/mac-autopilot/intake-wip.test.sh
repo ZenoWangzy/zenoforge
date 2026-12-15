@@ -285,16 +285,59 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
     [[ "$1 $2" == 'issue list' ]] || return 1
     printf '%s\n' "$*" >> "$A/promotion-api-calls"
     if [[ " $* " == *' --label capacity-candidate '* ]]; then
-      printf '%s\n' '[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"ordinary candidate"}]'
+      printf '%s\n' '[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
     else
       printf '%s\n' '[]'
     fi
   }
+  TRANSITIONS="$A/promotion-transitions"
+  issue_transition() { printf '%s\t%s\t%s\n' "$@" >> "$TRANSITIONS"; }
   rm -f "$A/promotion-api-calls"
   empty_candidate_cache="$A/intake-candidates.json.capacity-empty"
   if [[ -e "$empty_candidate_cache" ]]; then rm -- "$empty_candidate_cache"; fi
+  : > "$TRANSITIONS"
   register_new_issues 0
   grep -Fq -- '--label capacity-candidate' "$A/promotion-api-calls" \
     || fail 'priority-only intake did not request bypass-only candidate promotion'
+  grep -Fxq $'998\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+    || fail 'priority-only intake did not promote bypass candidate #998 to ready-for-agent'
+)
+(
+  load_real_intake_footprints
+  REPO=example-maintainer/example-repo
+  MAX=8
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
+  HANDOFF_PR_CENSUS='[]'
+  HANDOFF_CENSUS_PARTIAL=0
+  TICK_HOTFIX_ISSUES_LOADED=true
+  TICK_HOTFIX_ISSUES='[]'
+  jq -n '{units:[]}' > "$UNITS"
+  footprint_waiters_revalidate() { [[ "$FOOTPRINT_FAILURE" != revalidate ]]; }
+  intake_footprint_snapshot() {
+    case "$FOOTPRINT_FAILURE" in
+      snapshot) return 1 ;;
+      reverse) printf '%s\n' not-json ;;
+      *) printf '%s\n' '[]' ;;
+    esac
+  }
+  intake_footprint_waiters_reconcile() { [[ "$FOOTPRINT_FAILURE" != reconcile ]]; }
+  intake_gh_read() {
+    [[ "$1 $2" == 'issue list' && " $* " == *' --label capacity-candidate '* ]] || return 1
+    printf '%s\n' '[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+  }
+  issue_intake_admission_lock_take() {
+    local fd_var="$1"
+    printf -v "$fd_var" '%s' 9
+  }
+  issue_intake_admission_lock_release() { :; }
+  TRANSITIONS="$A/footprint-bypass-transitions"
+  issue_transition() { printf '%s\t%s\t%s\n' "$@" >> "$TRANSITIONS"; }
+  for FOOTPRINT_FAILURE in revalidate snapshot reconcile reverse; do
+    if [[ -e "$A/intake-candidates.json.capacity-empty" ]]; then rm -- "$A/intake-candidates.json.capacity-empty"; fi
+    : > "$TRANSITIONS"
+    register_new_issues_pass 0 false
+    grep -Fxq $'998\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+      || fail "footprint $FOOTPRINT_FAILURE refusal did not promote bypass candidate #998"
+  done
 )
 echo 'intake-wip.test.sh: pass'

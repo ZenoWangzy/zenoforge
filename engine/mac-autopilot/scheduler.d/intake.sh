@@ -33,7 +33,7 @@ intake_gh_read() {
 }
 intake_promote_capacity_candidates() (
   local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
-  local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_count candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
+  local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
   local empty_cache_file="${cache_file}.capacity-empty" empty_cache_tmp empty_checked_at cache_now
   local -a candidate_labels=()
   [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
@@ -61,16 +61,6 @@ intake_promote_capacity_candidates() (
     issue_intake_admission_lock_release "$admission_lock_fd" || true
     return 0
   fi
-  candidate_count="$(jqf -r 'length' <<< "$candidates_json")" || candidate_count=0
-  if (( candidate_count == 0 )); then
-    empty_cache_tmp="${empty_cache_file}.tmp.${BASHPID}"
-    if printf '%s\n' "$(date +%s)" > "$empty_cache_tmp" && mv -- "$empty_cache_tmp" "$empty_cache_file"; then :; else
-      [[ ! -e "$empty_cache_tmp" ]] || rm -- "$empty_cache_tmp"
-    fi
-    issue_intake_admission_lock_release "$admission_lock_fd" || true
-    return 0
-  fi
-  if [[ -e "$empty_cache_file" ]]; then rm -- "$empty_cache_file" || say 'intake capacity candidate empty cache could not be invalidated'; fi
   while IFS= read -r candidate_row; do
     number="$(jqf -r '.number' <<< "$candidate_row")"
     candidate_title="$(jqf -r '.title // ""' <<< "$candidate_row")"
@@ -81,6 +71,15 @@ intake_promote_capacity_candidates() (
       regular_numbers+="${regular_numbers:+$'\n'}$number"
     fi
   done < <(jqf -c 'sort_by([.createdAt, .number])[]' <<< "$candidates_json")
+  if (( slots == 0 )) && [[ -z "$bypass_numbers" ]]; then
+    empty_cache_tmp="${empty_cache_file}.tmp.${BASHPID}"
+    if printf '%s\n' "$(date +%s)" > "$empty_cache_tmp" && mv -- "$empty_cache_tmp" "$empty_cache_file"; then :; else
+      [[ ! -e "$empty_cache_tmp" ]] || rm -- "$empty_cache_tmp"
+    fi
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  if [[ -e "$empty_cache_file" ]]; then rm -- "$empty_cache_file" || say 'intake capacity candidate empty cache could not be invalidated'; fi
   while IFS= read -r number; do
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
     if issue_transition "$number" ready-for-agent intake-capacity-available; then
@@ -395,17 +394,23 @@ register_new_issues_pass() {
   done < <(jqf -r '.units[].issue | numbers' "$UNITS")
   footprint_waiters_revalidate || {
     say "intake held: could not revalidate footprint waiters"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_owners="$(intake_footprint_snapshot)" || {
     say "intake held: could not refresh footprint owners"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_waiters_reconcile "$intake_footprint_owners" || {
     say "intake held: could not reconcile footprint waiters"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
-  intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || return 0
+  intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || {
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    return 0
+  }
   say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"
   live="$(live_workers)"
   # Keep this predicate in one place: footprint waiters, supervisor-owned units,
