@@ -73,8 +73,8 @@ case "$HF_LIVE_AGE_EXIT" in
   1)
     printf '%s\n' \
       'hf-live-age: warning=30 min' \
-      'hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1' \
-      'hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1'
+      "hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=$HF_LIVE_AGE_START" \
+      "hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=$HF_LIVE_AGE_START"
     ;;
   2) printf '%s\n' 'hf-live-age: cannot read PR #17' >&2 ;;
 esac
@@ -83,14 +83,15 @@ SH
 chmod +x "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix/hf-live-age.sh"
 
 run_hotfix_live_age_case() {
-  local status="$1" expected="$2" calls="$HOTFIX_LIVE_AGE_FIXTURE/calls-$1" findings
+  local status="$1" expected="$2" prior="${3-}" start="${4:-2026-01-01T00:00:00Z}" calls="$HOTFIX_LIVE_AGE_FIXTURE/calls-$1" findings
   : > "$calls"
   findings="$(
-    HF_LIVE_AGE_EXIT="$status" HF_LIVE_AGE_CALL_LOG="$calls" FAKE_MODE=observe \
+    HF_LIVE_AGE_EXIT="$status" HF_LIVE_AGE_START="$start" HF_LIVE_AGE_PRIOR_FINDINGS="$prior" HF_LIVE_AGE_CALL_LOG="$calls" FAKE_MODE=observe \
       bash -c '
         source "$1/supervise-pipeline.sh"
         MODE=observe DRY_RUN=1 FOUND=0
         finding() { printf "[%s] %s\n" "$1" "$2"; }
+        journalctl() { printf "%s\n" "$HF_LIVE_AGE_PRIOR_FINDINGS"; }
         check_hotfix_stale() { printf "%s\n" stale >> "$HF_LIVE_AGE_CALL_LOG"; }
         check_shared_browser_tabs() { :; }
         check_advisor_ruled_at_regression() { :; }
@@ -1226,8 +1227,11 @@ sed '/^[[:space:]]*main "\$@"/d' "$SUPERVISOR_SRC" > "$SUPERVISOR_LIBRARY_DIR/su
 mkdir -p "$SUPERVISOR_LIBRARY_DIR/hotfix"
 cp "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix/hf-live-age.sh" "$SUPERVISOR_LIBRARY_DIR/hotfix/hf-live-age.sh"
 run_hotfix_live_age_case 0 ''
-run_hotfix_live_age_case 1 '[hotfix-live-age] hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1 hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1'
+run_hotfix_live_age_case 1 '[hotfix-live-age] hotfix-live-age pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z'
 run_hotfix_live_age_case 2 '[hotfix-live-age-error] hf-live-age: cannot read PR #17'
+run_hotfix_live_age_case 1 '' 'hotfix-live-age pr=#17 started_at=2026-01-01T00:00:00Z'
+run_hotfix_live_age_case 1 '[hotfix-live-age] hotfix-live-age pr=#17 started_at=2026-01-01T01:00:00Z; hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T01:00:00Z hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T01:00:00Z' \
+  'hotfix-live-age pr=#17 started_at=2026-01-01T00:00:00Z' 2026-01-01T01:00:00Z
 
 # The hand-dispatch stop path must end the leader's whole session while sparing
 # same-name work in another session. A non-leader PID must only stop itself.

@@ -1354,19 +1354,57 @@ check_hotfix_stale() {
 }
 
 check_hotfix_live_age() {
-  local out rc alerts
+  local out rc alert_lines alert_line pr started_at start_epoch marker prior episode_alerts error_lines error_line info_line
   if out="$(bash "$SCRIPT_DIR/hotfix/hf-live-age.sh" 2>&1)"; then
-    return 0
+    rc=0
   else
     rc=$?
   fi
+  if [ "$rc" != 2 ]; then
+    error_lines="$(awk '/^hf-live-age: (cannot read PR|invalid GitHub|invalid merge time|cannot list open PRs|invalid open PR list|invalid PR number in open PR list)/ { print }' <<< "$out")"
+    while IFS= read -r error_line; do
+      [[ -n "$error_line" ]] && echo "supervise-pipeline: $error_line" >&2
+    done <<< "$error_lines"
+  fi
+  if [ "$rc" = 0 ]; then
+    info_line="$(awk '/^hf-live-age: no merged live-to-merge durations;/ { print }' <<< "$out")"
+    [[ -z "$info_line" ]] || echo "supervise-pipeline: $info_line" >&2
+    return 0
+  fi
   if [ "$rc" = 1 ]; then
-    alerts="$(awk '/^hf-live-age: (ALERT|SUGGEST) / { printf "%s%s", seen ? " " : "", $0; seen = 1 } END { if (seen) printf "\n" }' <<< "$out")"
-    if [ -n "$alerts" ]; then
-      finding hotfix-live-age "$alerts"
-    else
+    alert_lines="$(awk '/^hf-live-age: ALERT PR / { print }' <<< "$out")"
+    if [ -z "$alert_lines" ]; then
       finding hotfix-live-age-error 'hf-live-age.sh exited 1 without ALERT or SUGGEST lines'
+      return 0
     fi
+    while IFS= read -r alert_line; do
+      [[ -n "$alert_line" ]] || continue
+      if [[ ! "$alert_line" =~ ^hf-live-age:\ ALERT\ PR\ \#([1-9][0-9]*)\ .*started_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)(\;|$) ]]; then
+        finding hotfix-live-age-error "hf-live-age.sh emitted an alert without a valid started_at: $alert_line"
+        continue
+      fi
+      pr="${BASH_REMATCH[1]}"
+      started_at="${BASH_REMATCH[2]}"
+      if ! start_epoch="$(agent_epoch -u "$started_at" 2>/dev/null)"; then
+        finding hotfix-live-age-error "hf-live-age.sh emitted an invalid started_at for PR #$pr: $started_at"
+        continue
+      fi
+      marker="hotfix-live-age pr=#$pr started_at=$started_at"
+      if ! prior="$(journalctl --user -u "${UNIT_PREFIX}-supervisor.service" --since "@$start_epoch" --no-pager -o cat 2>/dev/null)"; then
+        echo "supervise-pipeline: could not read prior hotfix live-age findings for PR #$pr; not duplicating this episode" >&2
+        continue
+      fi
+      grep -qF "$marker" <<< "$prior" && continue
+      episode_alerts="$(awk -v pr="#$pr" '
+        index($0, "hf-live-age: ALERT PR " pr " ") == 1 \
+          || index($0, "hf-live-age: SUGGEST queue-first PR " pr " ") == 1 \
+          || index($0, "hf-live-age: SUGGEST retire PR " pr " ") == 1 {
+          printf "%s%s", seen ? " " : "", $0
+          seen = 1
+        }
+      ' <<< "$out")"
+      finding hotfix-live-age "$marker; $episode_alerts"
+    done <<< "$alert_lines"
   else
     out="${out//$'\n'/ }"
     [ -n "$out" ] || out="hf-live-age.sh exited with status $rc"
