@@ -276,13 +276,9 @@ reason_slots="$root/reason-slots"
 mkdir -p "$reason_slots"
 reason_wait="$reason_slots/wait-normal-$factory_pid"
 luna_wait_ticket_publish "$reason_wait"
-box_slots=0 box_calls=0 LUNA_WAIT_ROOM_CHECK_AT=""
-box_has_room() {
-  box_calls=$((box_calls + 1))
-  if (( box_slots > 0 )); then box_slots=$((box_slots - 1)); BOX_ROOM_WHY=""; return 0; fi
-  BOX_ROOM_WHY='runs 0/40 avail 8192MB reserve 512MB effective 7680MB full 0'
-  return 1
-}
+reason_psi="$root/reason-psi"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=20 avg60=20 avg300=20 total=0\n' > "$reason_psi"
+LUNA_PROC_PSI_MEMORY="$reason_psi" LUNA_ADMIT_PACE_S=0 LUNA_WAIT_ROOM_CHECK_AT=""
 : > "$root/reason.log"
 if luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2> "$root/reason.log"; then
   fail 'a queued waiter passed while the capacity fixture was full'
@@ -294,7 +290,8 @@ if [[ "$(luna_room_why_class 'runs 6/6 avail 2929MB reserve 512MB effective 2417
   || "$(luna_room_why_class '' 'wait-normal-123')" != fifo ]]; then
   fail 'capacity gate reasons did not map to run-cap, memory, cpu, pace and fifo'
 fi
-box_slots=1 LUNA_WAIT_ROOM_CHECK_AT=""
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$reason_psi"
+LUNA_WAIT_ROOM_CHECK_AT=""
 luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2>> "$root/reason.log" \
   || fail 'the queued waiter did not pass after capacity became available'
 grep -Fq 'capacity gate queued BOX_ROOM_WHY=memory' "$root/reason.log" \
