@@ -48,30 +48,15 @@ intake_promote_capacity_candidates() (
     issue_intake_admission_lock_release "$admission_lock_fd" || true
     return 0
   }
-  if ! jqf -e 'type == "array" and all(.[]; (.number | type) == "number" and .number > 0
-      and (.createdAt | type) == "string" and (.labels | type) == "array")' <<< "$candidates_json" >/dev/null; then
+  if ! jqf -e 'type == "array" and all(.[]; (.number | type) == "number" and .number > 0 and .number == (.number | floor)
+      and (.createdAt | type) == "string" and (.labels | type) == "array" and all(.labels[]; (.name | type) == "string")
+      and ((.title // "") | type) == "string")' <<< "$candidates_json" >/dev/null; then
     say 'intake capacity candidates held: invalid candidate list'
     issue_intake_admission_lock_release "$admission_lock_fd" || true
     return 0
   fi
   candidate_count="$(jqf -r 'length' <<< "$candidates_json")" || candidate_count=0
   (( candidate_count > 0 )) || { issue_intake_admission_lock_release "$admission_lock_fd" || true; return 0; }
-  ready_json="$(intake_gh_read issue list --repo "$repo" --state open --label ready-for-agent \
-    --limit 1000 --json number 2>/dev/null)" || {
-    say 'intake capacity candidates held: ready issue list unavailable'
-    issue_intake_admission_lock_release "$admission_lock_fd" || true
-    return 0
-  }
-  if ! limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" \
-    || ! wip="$(issue_intake_wip_count "$units_file" "$ready_json")"; then
-    say 'intake capacity candidates held: WIP snapshot unavailable'
-    issue_intake_admission_lock_release "$admission_lock_fd" || true
-    return 0
-  fi
-  [[ "$wip" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || {
-    issue_intake_admission_lock_release "$admission_lock_fd" || true
-    return 0
-  }
   while IFS= read -r candidate_row; do
     number="$(jqf -r '.number' <<< "$candidate_row")"
     candidate_title="$(jqf -r '.title // ""' <<< "$candidate_row")"
@@ -82,19 +67,39 @@ intake_promote_capacity_candidates() (
       regular_numbers+="${regular_numbers:+$'\n'}$number"
     fi
   done < <(jqf -c 'sort_by([.createdAt, .number])[]' <<< "$candidates_json")
-  room=$((limit - wip))
-  (( room > 0 )) || room=0
-  normal_slots="$slots"
-  (( normal_slots <= room )) || normal_slots=$room
-  if (( normal_slots > 0 )); then
-    if ! numbers="$(sed -n "1,${normal_slots}p" <<< "$regular_numbers")"; then
+  if (( slots == 0 )); then
+    numbers="$bypass_numbers"
+  else
+    ready_json="$(intake_gh_read issue list --repo "$repo" --state open --label ready-for-agent \
+      --limit 1000 --json number 2>/dev/null)" || {
+      say 'intake capacity candidates held: ready issue list unavailable'
+      issue_intake_admission_lock_release "$admission_lock_fd" || true
+      return 0
+    }
+    if ! limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" \
+      || ! wip="$(issue_intake_wip_count "$units_file" "$ready_json")"; then
+      say 'intake capacity candidates held: WIP snapshot unavailable'
       issue_intake_admission_lock_release "$admission_lock_fd" || true
       return 0
     fi
-  else
-    numbers=""
+    [[ "$wip" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || {
+      issue_intake_admission_lock_release "$admission_lock_fd" || true
+      return 0
+    }
+    room=$((limit - wip))
+    (( room > 0 )) || room=0
+    normal_slots="$slots"
+    (( normal_slots <= room )) || normal_slots=$room
+    if (( normal_slots > 0 )); then
+      if ! numbers="$(sed -n "1,${normal_slots}p" <<< "$regular_numbers")"; then
+        issue_intake_admission_lock_release "$admission_lock_fd" || true
+        return 0
+      fi
+    else
+      numbers=""
+    fi
+    numbers="${bypass_numbers}${bypass_numbers:+$'\n'}${numbers}"
   fi
-  numbers="${bypass_numbers}${bypass_numbers:+$'\n'}${numbers}"
   while IFS= read -r number; do
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
     if issue_transition "$number" ready-for-agent intake-capacity-available; then
@@ -110,6 +115,15 @@ intake_promote_capacity_candidates() (
     printf '%s\n' "$promoted"
   fi
 )
+intake_capacity_candidates_log_promoted() {
+  local promoted="$1"
+  [[ -z "$promoted" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted" | sed 's/,$//')"
+}
+intake_promote_capacity_bypasses() {
+  local promoted
+  promoted="$(intake_promote_capacity_candidates 0 "$1" "$2" "$3" "$4" "$5")" || promoted=""
+  intake_capacity_candidates_log_promoted "$promoted"
+}
 issue_unit_task() { # issue [fetched issue JSON | require-ready] → implement 任务文本
   local json body task body_blocked_by skip_labels labels criteria
   if [[ "${2:-}" == require-ready ]]; then
@@ -373,7 +387,7 @@ register_new_issues_pass() {
   max_ready="$(jqf -r '.issue_intake.max_ready // 30' <<<"$CFG")"; [[ "$max_ready" =~ ^[0-9]+$ ]] || max_ready=30
   if [[ "$refill_mode" == true ]]; then
     free_slots=$(( MAX - live ))
-    (( free_slots > 0 && pending < free_slots )) || return 0
+    (( free_slots > 0 && pending < free_slots )) || { intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
     max_refill="$(jqf -r '.issue_intake.refill_max // 2' <<<"$CFG")"; [[ "$max_refill" =~ ^[0-9]+$ ]] || max_refill=2
     want=$(( free_slots - pending ))
     (( want <= max_refill )) || want=$max_refill
@@ -382,12 +396,12 @@ register_new_issues_pass() {
     ready_buffer="$(jqf -r --argjson max "$MAX" '.issue_intake.ready_buffer // $max' <<<"$CFG")"; [[ "$ready_buffer" =~ ^[0-9]+$ ]] || ready_buffer="$MAX"
     target_pending=$(( MAX - live + ready_buffer ))
     want=$(( target_pending - pending ))
-    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || return 0; }
+    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || { intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }; }
   fi
   upstream="$(issue_intake_upstream_count "$UNITS")"
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
-  (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
+  (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
   upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
@@ -398,8 +412,12 @@ register_new_issues_pass() {
     if (( ! existing_only )); then
       promotion_slots="$want"
       (( ! priority_only )) || promotion_slots=0
-      promoted_capacity_candidates="$(intake_promote_capacity_candidates "$promotion_slots" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
-      [[ -z "$promoted_capacity_candidates" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted_capacity_candidates" | sed 's/,$//')"
+      if (( promotion_slots > 0 )); then
+        promoted_capacity_candidates="$(intake_promote_capacity_candidates "$promotion_slots" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
+        intake_capacity_candidates_log_promoted "$promoted_capacity_candidates"
+      elif (( priority_only )); then
+        intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+      fi
     fi
     (( upstream_room < want )) && want=$upstream_room
   fi

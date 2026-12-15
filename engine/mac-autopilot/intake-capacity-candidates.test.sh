@@ -88,4 +88,64 @@ jq -n '{units:[range(0;8) as $i | {id:("active-"+($i|tostring)),stage:"implement
 promoted="$(intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache")"
 [[ "$promoted" == $'901\n902' ]] || fail "regular candidates did not remain FIFO: $promoted"
 [[ "$(cat "$ORDER")" == $'901\n902' ]] || fail 'regular FIFO transitions were not ordered correctly'
+
+HAND_PRIORITY_STATE="$MAC_AUTOPILOT_RUNTIME_DIR/hand-priority.json"
+printf '%s\n' '{"reporter_label":"","teammate_pr_authors":[]}' > "$HAND_PRIORITY_STATE"
+export HAND_PRIORITY_STATE
+MAX=4
+REPO=example-maintainer/example-repo
+CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":4,"refill_max":2}}'
+FAKE_CANDIDATES='[{"number":902,"createdAt":"2026-12-14T02:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"regular candidate"},{"number":903,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+FAKE_READY='[]'
+TICK_LIVE_CENSUS_READY=true
+LIVE_WORKER_CACHE_TOTAL=0
+TICK_HOTFIX_ISSUES_LOADED=true
+TICK_HOTFIX_ISSUES='[]'
+TICK_LOCAL_REFILL=false
+READ_LOG="$fixture/pass-gh-reads"
+intake_gh_read() {
+  [[ "$1 $2" == 'issue list' ]] || return 1
+  printf '%s\n' "$*" >> "$READ_LOG"
+  if [[ " $* " == *' --label capacity-candidate '* ]]; then
+    printf '%s\n' "$FAKE_CANDIDATES"
+  elif [[ " $* " == *' --label ready-for-agent '* ]]; then
+    printf '%s\n' "$FAKE_READY"
+  else
+    return 1
+  fi
+}
+assert_bypass_pass() {
+  local label="$1" reads total_reads
+  [[ "$(cat "$ORDER")" == 903 ]] || fail "$label did not promote only the bypass candidate through register_new_issues_pass"
+  ! grep -Fxq 902 "$ORDER" || fail "$label promoted the regular candidate"
+  reads="$(grep -c -- '--label capacity-candidate' "$READ_LOG" || true)"
+  total_reads="$(wc -l < "$READ_LOG" | tr -d ' ')"
+  [[ "$reads" == 1 && "$total_reads" == 1 ]] || fail "$label made $reads capacity-candidate reads across $total_reads issue-list reads"
+}
+
+jq -n '{units:[range(0;32) as $i | {id:("upstream-"+($i|tostring)),stage:"review"}]}' > "$UNITS"
+LIVE_WORKER_CACHE_TOTAL=0
+: > "$ORDER"; : > "$READ_LOG"
+register_new_issues_pass 0 false
+assert_bypass_pass 'total-room-zero pass'
+
+jq -n '{units:([range(0;13) as $i | {id:("upstream-"+($i|tostring)),stage:"review"}] + [range(0;8) as $i | {id:("pending-"+($i|tostring)),stage:"implement-pending"}])}' > "$UNITS"
+LIVE_WORKER_CACHE_TOTAL=0
+: > "$ORDER"; : > "$READ_LOG"
+register_new_issues_pass 0 false
+assert_bypass_pass 'full ready-buffer pass without reporter label'
+
+jq -n '{units:[range(0;21) as $i | {id:("upstream-"+($i|tostring)),stage:"review"}]}' > "$UNITS"
+LIVE_WORKER_CACHE_TOTAL=4
+rm -f "$A/intake-full-tick-at"
+: > "$ORDER"; : > "$READ_LOG"
+register_new_issues_pass 0 true
+assert_bypass_pass 'refill-mode pass'
+
+FAKE_CANDIDATES='invalid-json'
+: > "$ORDER"; : > "$READ_LOG"; : > "$LOG"
+intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
+grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fail 'invalid capacity-candidate issue list was not logged'
+[[ ! -s "$ORDER" ]] || fail 'invalid capacity-candidate issue list promoted an issue'
+
 echo 'intake-capacity-candidates.test.sh: pass'
