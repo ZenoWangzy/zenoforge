@@ -421,7 +421,7 @@ roadmap_issue_create() {
   local -a command_args=("$@")
   local -a labels=() parsed_labels=() parentless_args=() parent_option_indexes=()
   local target_repo="${REPO:-}" engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" title="" body_file="" source="" requested_parent="" parent_epic="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage="" path_result="" path_list="" path_reason="" path_count=0 existing_count=0
-  local i label parent_option_index=0 cache_valid=0 has_stage_label=0 has_non_triage_stage=0 has_explicit_parent=0 host_owner="" available_labels admission_result admission_status admission_wip admission_limit admission_lock_fd="" lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" is_capacity_candidate=0 label_arg_inserted=0
+  local i label parent_option_index=0 cache_valid=0 has_stage_label=0 has_non_triage_stage=0 has_explicit_parent=0 host_owner="" available_labels admission_result admission_status admission_wip admission_limit admission_lock_fd="" admission_runtime_dir="" admission_failure_reason="" lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" is_capacity_candidate=0 label_arg_inserted=0
   [[ "${command_args[0]:-}" == gh && "${command_args[1]:-}" == issue && "${command_args[2]:-}" == create ]] || return 64
   if [[ "${DRY_RUN:-0}" == 1 ]]; then
     ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}"
@@ -639,46 +639,55 @@ roadmap_issue_create() {
       rm -rf -- "$temp_dir"
       return "$admission_status"
     fi
-    if admission_result="$(roadmap_issue_wip_admission "$target_repo")"; then
+    if admission_result="$(roadmap_issue_wip_admission "$target_repo" 2> "$temp_dir/wip-admission.stderr")"; then
       IFS=$'\t' read -r admission_wip admission_limit <<< "$admission_result"
       if [[ "$admission_wip" =~ ^[0-9]+$ && "$admission_limit" =~ ^[0-9]+$ ]] && (( admission_wip >= admission_limit )); then
-        roadmap_ensure_capacity_candidate_label "$target_repo" || {
-          echo 'roadmap: cannot ensure capacity-candidate label' >&2
-          issue_intake_admission_lock_release "$admission_lock_fd" || true
-          rm -rf -- "$temp_dir"
-          return 1
-        }
-        for ((i = 0; i < ${#labels[@]}; i++)); do
-          [[ "${labels[i]}" != ready-for-agent ]] || labels[i]=capacity-candidate
-        done
-        local -a rewritten_args=()
-        for ((i = 0; i < ${#command_args[@]}; i++)); do
-          case "${command_args[i]}" in
-            --label|-l) ((i += 1)) ;;
-            --label=*|-l=*) ;;
-            --)
-              for label in "${labels[@]}"; do rewritten_args+=(--label "$label"); done
-              rewritten_args+=("${command_args[@]:i}")
-              label_arg_inserted=1
-              break
-              ;;
-            *) rewritten_args+=("${command_args[i]}") ;;
-          esac
-        done
-        if (( ! label_arg_inserted )); then
-          for label in "${labels[@]}"; do rewritten_args+=(--label "$label"); done
-        fi
-        command_args=("${rewritten_args[@]}")
-        stage=capacity-candidate
         is_capacity_candidate=1
       fi
     else
       admission_status=$?
-      if (( admission_status != 3 )); then
+      if (( admission_status == 1 )); then
+        admission_failure_reason="$(tail -n 1 "$temp_dir/wip-admission.stderr")"
+        [[ -n "$admission_failure_reason" ]] || admission_failure_reason='unknown WIP admission failure'
+        is_capacity_candidate=1
+      elif (( admission_status == 3 )); then
+        admission_runtime_dir="$(roadmap_issue_runtime_dir)" || admission_runtime_dir='(unknown)'
+        echo "roadmap: no factory state at $admission_runtime_dir; WIP limit not applied" >&2
+      else
         issue_intake_admission_lock_release "$admission_lock_fd" || true
         rm -rf -- "$temp_dir"
         return "$admission_status"
       fi
+    fi
+    if (( is_capacity_candidate )); then
+      roadmap_ensure_capacity_candidate_label "$target_repo" || {
+        echo 'roadmap: cannot ensure capacity-candidate label' >&2
+        issue_intake_admission_lock_release "$admission_lock_fd" || true
+        rm -rf -- "$temp_dir"
+        return 1
+      }
+      for ((i = 0; i < ${#labels[@]}; i++)); do
+        [[ "${labels[i]}" != ready-for-agent ]] || labels[i]=capacity-candidate
+      done
+      local -a rewritten_args=()
+      for ((i = 0; i < ${#command_args[@]}; i++)); do
+        case "${command_args[i]}" in
+          --label|-l) ((i += 1)) ;;
+          --label=*|-l=*) ;;
+          --)
+            for label in "${labels[@]}"; do rewritten_args+=(--label "$label"); done
+            rewritten_args+=("${command_args[@]:i}")
+            label_arg_inserted=1
+            break
+            ;;
+          *) rewritten_args+=("${command_args[i]}") ;;
+        esac
+      done
+      if (( ! label_arg_inserted )); then
+        for label in "${labels[@]}"; do rewritten_args+=(--label "$label"); done
+      fi
+      command_args=("${rewritten_args[@]}")
+      stage=capacity-candidate
     fi
   fi
 
@@ -702,7 +711,11 @@ roadmap_issue_create() {
     return 1
   fi
   if (( is_capacity_candidate )); then
-    echo "issue #$issue_number created as candidate: $admission_limit reached" >&2
+    if [[ -n "$admission_failure_reason" ]]; then
+      echo "roadmap: issue #$issue_number WIP 读不到，先进候选池（$admission_failure_reason）" >&2
+    else
+      echo "issue #$issue_number created as candidate: $admission_limit reached" >&2
+    fi
   fi
   if ! issue_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 20s issue view "$issue_number" --repo "$target_repo" --json number,title,body,state,labels)"; then
     echo "roadmap: issue #$issue_number was created at $created_url but could not be read for parent placement" >&2

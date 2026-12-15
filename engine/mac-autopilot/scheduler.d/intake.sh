@@ -32,8 +32,9 @@ intake_gh_read() {
   return "$rc"
 }
 intake_promote_capacity_candidates() (
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib issue-admission || return 1; fi
   local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
-  local lock_wait="${7:-${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
+  local lock_wait="${7:-5}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
   local empty_cache_file="${cache_file}.capacity-empty" empty_cache_tmp empty_checked_at cache_now
   local lock_notice_file="${cache_file}.admission-lock-unavailable-at" lock_notice_tmp lock_notice_at
   local -a candidate_labels=()
@@ -153,8 +154,8 @@ intake_capacity_candidates_log_promoted() {
   [[ -z "$promoted" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted" | sed 's/,$//')"
 }
 intake_promote_capacity_bypasses() {
-  local lock_wait="${6:-${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}}" promoted
-  promoted="$(intake_promote_capacity_candidates 0 "$1" "$2" "$3" "$4" "$5" "$lock_wait")" || promoted=""
+  local promoted
+  promoted="$(intake_promote_capacity_candidates 0 "$1" "$2" "$3" "$4" "$5")" || promoted=""
   intake_capacity_candidates_log_promoted "$promoted"
 }
 issue_unit_task() { # issue [fetched issue JSON | require-ready] → implement 任务文本
@@ -346,6 +347,7 @@ intake_census_prime() { # the open-PR census the handoff block reads; register_n
   fi
 }
 register_new_issues_pass() {
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib issue-admission || return 1; fi
   if [[ -n "${PAUSE_FILE:-}" && -e "$PAUSE_FILE" ]]; then
     say "intake paused by $PAUSE_FILE: no candidate read"
     return 0
@@ -356,7 +358,6 @@ register_new_issues_pass() {
   local cached_prs busy_prs issue64
   local existing_only="${1:-0}" only_pred=0 backlog_held=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
   local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value promoted_capacity_candidates=''
-  local footprint_promotion_lock_wait=5
   local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room priority_only=0 priority_pending=0 priority_upstream=0 reporter_label='' intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
   local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at candidate_ready_since intake_candidate_rows intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
   local l_ambiguous wait_ops='' wait_ops_on=1 ix_sig='' ix_ok=0 cx_src=$'\001' cx_ok=0 lookup_fast=0 known_prs known_list=() hotfix_prs l_amb l_hot l_count l_first_pr l_first_head l_ids l_hotpath row_consumed lookup_rc
@@ -415,21 +416,21 @@ register_new_issues_pass() {
   done < <(jqf -r '.units[].issue | numbers' "$UNITS")
   footprint_waiters_revalidate || {
     say "intake held: could not revalidate footprint waiters"
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_owners="$(intake_footprint_snapshot)" || {
     say "intake held: could not refresh footprint owners"
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_waiters_reconcile "$intake_footprint_owners" || {
     say "intake held: could not reconcile footprint waiters"
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || {
-    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json" "$footprint_promotion_lock_wait"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"

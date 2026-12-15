@@ -219,18 +219,50 @@ grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fai
 [[ ! -s "$ORDER" ]] || fail 'invalid capacity-candidate issue list promoted an issue'
 
 (
+  lock_path="$AGENT_HOME/locks/roadmap-issue-admission.lock"
+  release_file="$fixture/admission-lock-release"
+  ready_file="$fixture/admission-lock-ready"
+  lock_holder_pid=""
+  mkdir -p "${lock_path%/*}"
+  release_admission_lock() {
+    : > "$release_file"
+    [[ -z "$lock_holder_pid" ]] || wait "$lock_holder_pid" 2>/dev/null || true
+  }
+  trap release_admission_lock EXIT
+  (
+    exec 9>"$lock_path"
+    flock -x 9
+    : > "$ready_file"
+    while [[ ! -e "$release_file" ]]; do sleep 0.05; done
+    flock -u 9
+  ) &
+  lock_holder_pid=$!
+  for ((i = 0; i < 200; i++)); do
+    [[ -e "$ready_file" ]] && break
+    sleep 0.01
+  done
+  [[ -e "$ready_file" ]] || fail 'admission lock holder did not acquire its lock'
+  started=$SECONDS
+  intake_promote_capacity_bypasses "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
+  elapsed=$((SECONDS - started))
+  (( elapsed <= 7 )) || fail "ordinary promotion waited ${elapsed}s for the admission lock"
+  release_admission_lock
+  lock_holder_pid=""
+)
+
+(
   empty_cache="$cache.capacity-empty"
   lock_log="$fixture/no-candidates-locks"
   read_log="$fixture/no-candidates-reads"
   candidate_rows='[]'
   if [[ -e "$empty_cache" ]]; then rm -- "$empty_cache"; fi
   : > "$lock_log"; : > "$read_log"
-  issue_intake_admission_lock_take() {
-    local fd_var="$1"
-    printf '%s\n' take >> "$lock_log"
-    printf -v "$fd_var" '%s' 9
+  real_flock="$(command -v flock)"
+  flock() {
+    if [[ " $* " == *' -w '* ]]; then printf '%s\n' take >> "$lock_log"; fi
+    if [[ " $* " == *' -u '* ]]; then printf '%s\n' release >> "$lock_log"; fi
+    "$real_flock" "$@"
   }
-  issue_intake_admission_lock_release() { printf '%s\n' release >> "$lock_log"; }
   intake_gh_read() {
     [[ "$1 $2" == 'issue list' && " $* " == *' --label capacity-candidate '* ]] || return 1
     printf '%s\n' "$*" >> "$read_log"
