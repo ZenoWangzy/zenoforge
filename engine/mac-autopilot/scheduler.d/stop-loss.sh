@@ -958,3 +958,124 @@ repair_failure_prompt() { # unit-json review-report -> failure evidence plus bou
   esac
   return 0
 }
+
+park_expiry_record_exit() {
+  local id="$1" category="$2" action="$3" hours="$4" pending=''
+  if [[ "$action" == arbiter ]]; then
+    pending=" | .park_expiry_pending={category:$(js "$category"),hours:$hours}"
+  fi
+  set_unit "$id" "$(hist park-expiry-exit "category=$category action=$action") | del(.parked_reason,.unpark_condition,.issue_hold) $pending"
+}
+park_expiry_arbiter() {
+  local id="$1" category="$2" hours="$3" note unit entries arbiter_runs
+  if [[ "$SUPERVISOR_ARBITER" != true ]]; then
+    park_expiry_close_not_planned "$id" "$category" "$hours" true
+    return $?
+  fi
+  if [[ "$SUPERVISOR_CAP_TRIAGE" != true ]]; then
+    unit="$(unit_field "$id" '.')" || return 1
+    entries="$(supervisor_entries "$id")" || return 1
+    arbiter_runs="$(jqf -r '(.history // []) as $h | ([$h | to_entries[] | select(.value.stage == "supervisor-arbiter-round") | .key] | max // -1) as $r | [$h[$r + 1:][] | select(.stage == "supervisor-arbiter")] | length' <<<"$unit")" || return 1
+    if (( entries >= 2 || arbiter_runs >= 2 )); then
+      park_expiry_close_not_planned "$id" "$category" "$hours" true
+      return $?
+    fi
+  fi
+  note="park expiry after ${hours}h: $category; sent to supervisor arbiter"
+  SUPERVISOR_CAP_TRIAGE=true to_supervisor "$id" "$note" || return 1
+  park_expiry_record_exit "$id" "$category" arbiter "$hours"
+}
+park_expiry_close_not_planned() {
+  local id="$1" category="$2" hours="$3" record_exit="$4" issue pr pr_state repo state comment issue_state action reason history
+  issue="$(unit_field "$id" '.issue // empty')"
+  if [[ ! "$issue" =~ ^[1-9][0-9]*$ ]]; then
+    comment="Automated park expiry: the $category park exceeded its configured ${hours}h limit and has no linked issue. Closing the orphaned unit ends the indefinite wait."
+    if [[ "$record_exit" == true ]]; then history="$(hist park-expiry-exit "category=$category action=orphan-closed")"
+    else history="$(hist supervisor-close "park expiry arbiter outcome required human input; automatically closed not planned")"; fi
+    set_unit "$id" "$history | .stage=\"closed\" | .note=$(js "$comment") | del(.parked_reason,.unpark_condition,.issue_hold,.blocked_on,.dep_wait_delivery,.park_expiry_pending)"
+    return $?
+  fi
+  repo="${REPO:-${ZF_REPO:-}}"
+  [[ -n "$repo" ]] || return 1
+  state="$(gh issue view "$issue" --repo "$repo" --json state,stateReason 2>/dev/null)" || return 1
+  comment="Automated park expiry: the $category park exceeded its configured ${hours}h limit. Closing this issue as not planned ends the indefinite wait."
+  issue_state="$(jqf -r '.state // empty' <<<"$state")"
+  case "$issue_state" in OPEN|CLOSED) ;; *) return 1 ;; esac
+  action=close-not-planned; reason='not planned'
+  pr="$(unit_field "$id" '.pr // empty')"
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then
+    pr_state="$(tick_pr_state "$pr" 2>/dev/null)" || return 1
+    case "$pr_state" in
+      OPEN) gh pr close "$pr" --comment "$comment" >/dev/null 2>&1 || return 1 ;;
+      CLOSED) ;;
+      MERGED)
+        action=pr-already-merged; reason=completed
+        comment="Automated park expiry: the linked PR #$pr is merged. Closing issue #$issue as completed ends the stale park."
+        ;;
+      *) return 1 ;;
+    esac
+  fi
+  if [[ "$issue_state" == OPEN ]]; then
+    gh issue close "$issue" --repo "$repo" --reason "$reason" --comment "$comment" >/dev/null 2>&1 || return 1
+  else
+    comment="The GitHub issue was already closed when its $category park expired. The scheduler closed this unit without reopening the issue."
+    gh issue comment "$issue" --repo "$repo" --body "$comment" >/dev/null 2>&1 || return 1
+    action=issue-already-closed
+  fi
+  if [[ "$record_exit" == true ]]; then history="$(hist park-expiry-exit "category=$category action=$action")"
+  else history="$(hist supervisor-close "park expiry arbiter outcome required human input; automatically closed not planned")"; fi
+  set_unit "$id" "$history | .stage=\"closed\" | .note=$(js "$comment") | del(.parked_reason,.unpark_condition,.issue_hold,.blocked_on,.dep_wait_delivery,.park_expiry_pending)"
+}
+park_expiry_pending_close_not_planned() {
+  local id="$1" pending category hours
+  pending="$(unit_field "$id" '.park_expiry_pending // empty')" || return 1
+  [[ -n "$pending" ]] || return 1
+  category="$(jqf -r '.category // empty' <<<"$pending")" || return 1
+  hours="$(jqf -r '.hours // empty' <<<"$pending")" || return 1
+  park_expiry_close_not_planned "$id" "$category" "$hours" false
+}
+park_expiry_recut() {
+  local id="$1" category="$2" hours="$3" issue state
+  issue="$(unit_field "$id" '.issue // empty')"
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || { park_expiry_arbiter "$id" "$category" "$hours"; return $?; }
+  state="$(scheduler_issue_state "$issue" 2>/dev/null)" || return 1
+  jqf -e 'type == "object"' <<<"$state" >/dev/null || return 1
+  if size_recut_has_children "$state"; then
+    set_unit "$id" '.recut_routed=true' || return 1
+  fi
+  supervisor_budget_recut "$id" "park expiry after ${hours}h: recut-children" null \
+    "park expiry recut route failed" "expired recut-children park" park-expiry-recut-park park-expiry-recut true false || return 1
+  [[ "$(unit_field "$id" '.stage // empty')" == parked ]] && { park_expiry_arbiter "$id" "$category" "$hours"; return $?; }
+  park_expiry_record_exit "$id" "$category" recut "$hours"
+}
+park_expiry_sweep() {
+  local now="$1" limits="$2" expired expired_ids id category limit hours rc=0
+  jqf -e --argjson now "$now" --argjson limits "$limits" \
+    '($now | type == "number" and . > 0 and . == floor) and ($limits | type == "object" and all(["session-owned","issue-held","on-hold","ticket-stop-loss","recut-children","dep-dead-repeat"][]; . as $reason | ($limits[$reason] | type == "number" and . > 0 and . == floor)))' \
+    <<<"null" >/dev/null || return 2
+  expired="$(jqf -r --argjson now "$now" --argjson limits "$limits" '
+    .units[] | select(.stage == "parked") | (.parked_reason // "") as $category
+    | select($limits | has($category))
+    | ((.history // []) | map(.at // empty) | last // "") as $at
+    | (try ($now - ($at | fromdateiso8601)) catch -1) as $age
+    | select($age > ($limits[$category] * 3600)) | [.id,$category] | @tsv' "$UNITS")" || return 1
+  [[ -n "$expired" ]] || return 0
+  expired_ids="$(jqf -Rsc 'split("\n") | map(select(length > 0) | split("\t")[0])' <<<"$expired")" || return 1
+  expired="$(jqf -r --argjson now "$now" --argjson limits "$limits" --argjson ids "$expired_ids" '
+    .units[] | select(.id as $id | ($ids | index($id)) != null)
+    | select(.stage == "parked") | (.parked_reason // "") as $category
+    | select($limits | has($category))
+    | ((.history // []) | map(.at // empty) | last // "") as $at
+    | (try ($now - ($at | fromdateiso8601)) catch -1) as $age
+    | select($age > ($limits[$category] * 3600)) | [.id,$category,$limits[$category]] | @tsv' "$UNITS")" || return 1
+  while IFS=$'\t' read -r id category limit; do
+    [[ -n "$id" ]] || continue
+    hours="$limit"
+    case "$category" in
+      session-owned|ticket-stop-loss) park_expiry_arbiter "$id" "$category" "$hours" || rc=1 ;;
+      issue-held|on-hold|dep-dead-repeat) park_expiry_close_not_planned "$id" "$category" "$hours" true || rc=1 ;;
+      recut-children) park_expiry_recut "$id" "$category" "$hours" || rc=1 ;;
+    esac
+  done <<< "$expired"
+  return "$rc"
+}

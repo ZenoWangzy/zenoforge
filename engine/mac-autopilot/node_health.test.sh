@@ -7,6 +7,47 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
+park_health_test() {
+  python3 - "$script_dir" "$test_env_root" <<'CHECK'
+import datetime as dt, json, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import node_health, park_health
+root = pathlib.Path(sys.argv[2]) / "park-health"
+root.mkdir()
+now = dt.datetime(2026, 12, 15, 12, tzinfo=dt.timezone.utc)
+limits = {category: 24 + index for index, category in enumerate(park_health.CATEGORIES)}
+at = lambda hours: (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+live, archive = [], []
+for index, category in enumerate(park_health.CATEGORIES):
+    live.extend([
+        {"id": f"old-{index}", "stage": "parked", "parked_reason": category, "history": [{"at": at(limits[category] + 2)}]},
+        {"id": f"fresh-{index}", "stage": "parked", "parked_reason": category, "history": [{"at": at(1)}]},
+    ])
+    archive.append({"id": f"exit-{index}", "stage": "closed", "history": [
+        {"stage": "park-expiry-exit", "result": f"category={category} action=arbiter", "at": at(1)}
+    ]})
+(root / "units.json").write_text(json.dumps({"units": live}))
+(root / "units-archive.json").write_text(json.dumps({"units": archive}))
+metrics = park_health.collect(root, now)
+for category in park_health.CATEGORIES:
+    assert metrics[park_health.metric_id(category, "count")] == 2, category
+    assert metrics[park_health.metric_id(category, "oldest_hours")] == limits[category] + 2, category
+    assert metrics[park_health.metric_id(category, "exits_24h")] == 1, category
+criteria = dict(node_health.CRITERIA)
+park_health.install_limits(criteria, limits)
+for category in park_health.CATEGORIES:
+    row = criteria[park_health.metric_id(category, "oldest_hours")]
+    assert row[2:4] == (limits[category], limits[category]), (category, row)
+    assert node_health.status_of(limits[category], row[2], row[3], row[4]) == "OK", category
+    assert node_health.status_of(limits[category] + 0.1, row[2], row[3], row[4]) == "UNHEALTHY", category
+    assert park_health.metric_id(category, "count") in node_health.MEANING
+    assert f"`{park_health.metric_id(category, 'exits_24h')}`" in pathlib.Path(sys.argv[1], "NODE-HEALTH.md").read_text()
+assert park_health.limits_from_config({"park_expiry_hours": limits}) == limits
+template = json.loads(pathlib.Path(sys.argv[1], "config.template.json").read_text())
+assert park_health.DEFAULT_LIMITS == template["park_expiry_hours"]
+print("node_health park category metrics and limits: PASS")
+CHECK
+}
 if [[ "${NODE_HEALTH_TEST_RELEASE_QUEUE_ONLY:-}" == 1 ]]; then
   python3 - "$script_dir" "$repo_root" <<'CHECK'
 import datetime as dt, json, pathlib, subprocess, sys, tempfile
@@ -53,6 +94,10 @@ with tempfile.TemporaryDirectory() as root:
     assert metrics["release.hours_waiting"] == 0, metrics
 print("node_health release queue with zero batch wait: PASS")
 CHECK
+  exit 0
+fi
+if [[ "${NODE_HEALTH_TEST_PARK_HEALTH_ONLY:-}" == 1 ]]; then
+  park_health_test || fail 'park category metrics or configured alert limits wrong'
   exit 0
 fi
 python3 - "$script_dir" <<'TRAFFIC' || fail 'daily network traffic scoring or alert failed'
@@ -2273,3 +2318,5 @@ assert collect(root / "absent") == (None, 0), collect(root / "absent")
 assert f"`{e.ID}`" in open(sys.argv[1] + "/NODE-HEALTH.md").read()
 print("explore unconfirmed share: PASS")
 CHECK
+
+park_health_test || fail 'park category metrics or configured alert limits wrong'

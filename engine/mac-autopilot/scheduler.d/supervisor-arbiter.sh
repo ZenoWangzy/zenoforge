@@ -81,6 +81,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   fi
   dead_park_exit || : # runs before the arbiter gate: these parks never reach the arbiter
   supervisor_issue_hold_unpark_sweep
+  park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON" || say 'park expiry sweep failed; live parks remain for the next pass'
   [[ "$SUPERVISOR_ARBITER" == true ]] || return 0
   supervisor_parked_unpark_sweeps
   supervisor_needs_human_sweep
@@ -508,21 +509,28 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
   fi
   [[ "$redo_from_main" != true ]] || history_patch+=" | $(hist supervisor-redo-from-main "PR #$pr 已关闭未合并，从当前 main 重做：$new_branch")"
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch$environment_patch | del(.supervisor_cap_verdict,.hold_wait)" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$unit_patch$environment_patch | del(.supervisor_cap_verdict,.hold_wait,.park_expiry_pending)" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元
-  local id="$1" action="$2" rep="$3" reason rejected evidence decision guidance question u reviewed_sha reviewed_pr_head pr
+  local id="$1" action="$2" rep="$3" reason rejected evidence decision guidance question u reviewed_sha reviewed_pr_head pr pending
   reason="$(supervisor_section_of "$rep" REASON | head -c 2000)"
   rejected="$(jqf -cn --arg text "$(supervisor_section_of "$rep" REJECTED | head -c 1000)" '[$text]')"
   evidence="supervisor arbitration report $(basename "$rep")"
   decision="$(decision_entry "Supervisor arbitration: $action" "${reason:-action $action}" "$evidence" "$rejected" supervisor)"
+  pending="$(unit_field "$id" '.park_expiry_pending // empty')" || return 1
+  if [[ -n "$pending" && ( "$action" == park || "$action" == needs-info ) ]]; then
+    park_expiry_pending_close_not_planned "$id"
+    return $?
+  fi
   case "$action" in
     requeue|reroute)
       guidance="$(supervisor_section_of "$rep" GUIDANCE | head -c 4000)"
       [[ -n "${guidance//[[:space:]]/}" ]] || guidance="$reason"
       supervisor_requeue_unit "$id" "$action" "$guidance" "$decision" ;;
-    approve) supervisor_approve_unit "$id" "$decision" ;;
+    approve)
+      supervisor_approve_unit "$id" "$decision" || return $?
+      [[ -z "$pending" ]] || set_unit "$id" 'del(.park_expiry_pending)' ;;
     park)
       supervisor_park_verdict "$id" "${reason:-parked by supervisor arbitration}" "$decision"
       say "supervisor arbitration unit=$id: park" ;;
@@ -533,7 +541,7 @@ supervisor_apply_action() { # id action report-path —— 六动作落地，决
         gh pr close "$pr" --comment "Autopilot supervisor arbitration: ${reason:-the unit outcome is resolved elsewhere}" >/dev/null 2>&1 \
           || say "supervisor arbitration unit=$id: could not close PR #$pr"
       fi
-      set_unit "$id" "$(hist supervisor-close "$reason" "$decision") | .stage=\"closed\""
+      set_unit "$id" "$(hist supervisor-close "$reason" "$decision") | .stage=\"closed\" | del(.park_expiry_pending)"
       say "supervisor arbitration unit=$id: close" ;;
     needs-info)
       question="$(supervisor_section_of "$rep" QUESTION | head -c 1000)"
@@ -629,7 +637,7 @@ supervisor_cap_founder() { # id reason evidence report-path → one owner questi
 }
 
 supervisor_apply_cap_verdict() { # id report-path verdict → cap-triage action
-  local id="$1" rep="$2" verdict="$3" reason evidence decision issue pr state comment u cap_rules return_stage ruling retry spent refill release
+  local id="$1" rep="$2" verdict="$3" reason evidence decision issue pr state comment u cap_rules return_stage ruling retry spent refill release pending
   reason="$(supervisor_cap_field_line "$rep" REASON)"
   evidence="$(supervisor_cap_field_line "$rep" EVIDENCE)"
   decision="$(decision_entry "Supervisor cap triage: $verdict" "$reason" "$evidence" '[]' supervisor)"
@@ -652,12 +660,15 @@ supervisor_apply_cap_verdict() { # id report-path verdict → cap-triage action
           gh pr close "$pr" --comment "$comment" >/dev/null 2>&1 || say "supervisor cap triage unit=$id: could not close PR #$pr"
         fi
       fi
-      cap_set_unit "$id" CLOSE "Cap triage closed this unit: $reason Evidence: $evidence" "$rep" "$(hist supervisor-cap-close "$reason" "$decision") | .stage=\"closed\" | .note=$(js "$reason") | del(.parked_reason)" \
+      cap_set_unit "$id" CLOSE "Cap triage closed this unit: $reason Evidence: $evidence" "$rep" "$(hist supervisor-cap-close "$reason" "$decision") | .stage=\"closed\" | .note=$(js "$reason") | del(.parked_reason,.park_expiry_pending)" \
         && say "supervisor cap triage unit=$id: CLOSE" ;;
     RECUT)
       supervisor_budget_recut "$id" "cap triage: $reason; evidence: $evidence" "$decision" \
         "cap triage could not complete the recut route" "supervisor cap triage recut: $reason" \
-        supervisor-cap-triage-park supervisor-cap-triage-recut true ;;
+        supervisor-cap-triage-park supervisor-cap-triage-recut true || return $?
+      if [[ -n "$(unit_field "$id" '.park_expiry_pending // empty')" && "$(unit_field "$id" '.stage // empty')" != parked ]]; then
+        set_unit "$id" 'del(.park_expiry_pending)'
+      fi ;;
     RULE)
       u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
       cap_rules="$(jqf -r '[(.history // [])[] | select(.stage=="supervisor-cap-rule")] | length' <<<"$u")"
@@ -683,9 +694,14 @@ supervisor_apply_cap_verdict() { # id report-path verdict → cap-triage action
       refill=""
       [[ "$(jqf -r '.cap_budget_refilled_at // empty' <<<"$u")" ]] \
         || refill="$(hist supervisor-cap-budget-refill "$reason" "$decision") | .cap_budget_refilled_at=$(js "$STAMP") | "
-      cap_set_unit "$id" RULE "$ruling" "$rep" "$spent$refill$(hist supervisor-cap-rule "$reason" "$decision") | $(hist supervisor-arbiter-round "cap triage ruling applied: $reason" "$decision") | .cto_rulings=($(cto_rulings_norm) + [$(js "$ruling")]) | .stage=$(js "$return_stage") | .supervisor_cap_return_stage=$(js "$return_stage") | del(.parked_reason,.note,.supervisor_cap_from_parked)" \
+      cap_set_unit "$id" RULE "$ruling" "$rep" "$spent$refill$(hist supervisor-cap-rule "$reason" "$decision") | $(hist supervisor-arbiter-round "cap triage ruling applied: $reason" "$decision") | .cto_rulings=($(cto_rulings_norm) + [$(js "$ruling")]) | .stage=$(js "$return_stage") | .supervisor_cap_return_stage=$(js "$return_stage") | del(.parked_reason,.note,.supervisor_cap_from_parked,.park_expiry_pending)" \
         && say "supervisor cap triage unit=$id: RULE -> $return_stage" ;;
     FOUNDER)
+      pending="$(unit_field "$id" '.park_expiry_pending // empty')" || return 1
+      if [[ -n "$pending" ]]; then
+        park_expiry_pending_close_not_planned "$id"
+        return $?
+      fi
       if [[ -n "$retry" ]]; then
         supervisor_cap_exhausted "$id" "$reason" "$decision"
       else
@@ -761,7 +777,7 @@ supervisor_cap_reask_notice() { # unit-json → 复问段：引用上一次无�
 }
 
 supervisor_cap_triage_reask_or_park() { # id report-path → 一次复问；第二次无效答案才真正 park
-  local id="$1" rep="$2" u reasks first excerpt detail decision note
+  local id="$1" rep="$2" u reasks first excerpt detail decision note pending
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   reasks="$(jqf -r '.supervisor_cap_reask // 0' <<<"$u")"
   excerpt="$(head -c 200 "$rep" | tr '\n' ' ')"
@@ -774,20 +790,34 @@ supervisor_cap_triage_reask_or_park() { # id report-path → 一次复问；第�
     first="$(jqf -r '.supervisor_cap_invalid_answers[0] // empty' <<<"$u")"
     note="two invalid cap triage answers, neither ended in one of CLOSE/RECUT/RULE/FOUNDER; first answer: ${first:-unknown}; re-ask answer: $excerpt"
     decision="$(decision_entry 'Park after two invalid cap triage answers' "$note" "$detail" '[]' scheduler)"
+    pending="$(jqf -r '.park_expiry_pending // empty' <<<"$u")" || return 1
+    if [[ -n "$pending" ]]; then
+      park_expiry_pending_close_not_planned "$id"
+      return $?
+    fi
     supervisor_cap_exhausted "$id" "$note" "$decision"
   fi
 }
 
 supervisor_apply_jev_action() { # id action confidence event-id → mature, confident Jev decision
-  local id="$1" action="$2" confidence="$3" event_id="$4" u reason evidence decision question note
+  local id="$1" action="$2" confidence="$3" event_id="$4" u reason evidence decision question note pending
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   reason="Jev selected $action with confidence $confidence after the shadow sample"
   evidence="jev-latest f12 event=$event_id"
   decision="$(decision_entry "TypeSafe Jev: $action" "$reason" "$evidence" '[]' typesafe)"
+  pending="$(unit_field "$id" '.park_expiry_pending // empty')" || return 1
+  if [[ -n "$pending" && ( "$action" == escalate || "$action" == park ) ]]; then
+    park_expiry_pending_close_not_planned "$id"
+    return $?
+  fi
   case "$action" in
     requeue) supervisor_requeue_unit "$id" requeue "$reason" "$decision" ;;
-    recut) supervisor_budget_recut "$id" "$reason (jev-latest f12 event=$event_id)" "$decision" \
-      "Jev recut deferred" "Jev arbitration recut" supervisor-park supervisor-jev-recut ;;
+    recut)
+      supervisor_budget_recut "$id" "$reason (jev-latest f12 event=$event_id)" "$decision" \
+        "Jev recut deferred" "Jev arbitration recut" supervisor-park supervisor-jev-recut || return $?
+      if [[ -n "$pending" && "$(unit_field "$id" '.stage // empty')" != parked ]]; then
+        set_unit "$id" 'del(.park_expiry_pending)'
+      fi ;;
     escalate)
       question="$(supervisor_needs_info_question "$u")"
       supervisor_needs_info "$id" "$question" "$evidence" ;;

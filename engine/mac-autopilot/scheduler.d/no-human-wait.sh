@@ -135,6 +135,7 @@ supervisor_issue_hold_park() {
   issue_hold="$(jqf -cn --argjson issue "$issue" --argjson key "$key" '{issue:$issue,key:$key}')" || return 2
   current="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 2
   if jqf -e --argjson key "$key" '.stage == "parked" and .parked_reason == "issue-held" and .issue_hold.key == $key' <<<"$current" >/dev/null; then return 0; fi
+  condition="$condition; configured park expiry closes it as not planned with a comment"
   set_unit "$id" "$(hist supervisor-issue-held "$note") | .stage=\"parked\" | .parked_reason=\"issue-held\" | .unpark_condition=$(js "$condition") | .issue_hold=$issue_hold | .note=$(js "$note") | del(.hold_wait)" \
     && say "supervisor hold unit=$id issue=#$issue holder=$holder kind=$kind: parked until its release condition" || return 2
 }

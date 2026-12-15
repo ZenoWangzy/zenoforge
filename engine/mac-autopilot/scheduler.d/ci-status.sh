@@ -607,6 +607,8 @@ SESSION_RELEASE_IDS_FILTER='
   | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
   | .units[]
   | select((.stage | test("^(parked|closed|landed|merged|done|needs-human)$") | not)
+      and .park_expiry_pending == null
+      and (any((.history // [])[]; .stage == "park-expiry-exit" and .result == "category=session-owned action=arbiter") | not)
       and (.hotpatch // false) != true
       and (.pr as $p | ($claimed | index($p)) != null or ((.id | startswith("pr-")) and ($ungated | index($p)) != null)))
   | .id'
@@ -660,7 +662,7 @@ release_session_pr_units() {
         continue
       fi
     fi
-    set_unit "$id" "$(hist session-owned-release "open PR is not the factory's; the session that owns it lands it") | .stage=\"parked\" | .parked_reason=\"session-owned\" | .unpark_condition=\"the owning session lands the PR\" | .approved_sha=null"
+    set_unit "$id" "$(hist session-owned-release "open PR is not the factory's; the session that owns it lands it") | .stage=\"parked\" | .parked_reason=\"session-owned\" | .unpark_condition=\"the owning session lands the PR or configured park expiry sends it to the supervisor arbiter\" | .approved_sha=null"
     say "session-owned release unit=$id"
   done < <(jqf -r --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$UNITS")
   release_session_cache_cleanup

@@ -30,10 +30,10 @@ park_sweep_class() { # unit-json → reason<TAB>unpark condition
   jqf -r '
     (.note // "") as $n
     | if (.blocked_on | type) == "number" then ["waiting-predecessor", "#\(.blocked_on) delivered"]
-      elif ($n | test("ticket stop-loss")) then ["ticket-stop-loss", "the issue changes or the ticket budget is raised"]
+      elif ($n | test("ticket stop-loss")) then ["ticket-stop-loss", "the issue changes, the ticket budget is raised, or configured park expiry sends it to the supervisor arbiter"]
       elif ($n | test("third entry into supervisor-review")) then ["preserved-clone-hold", "a supervisor decision"]
-      elif ($n | test("recut into child issues")) then ["recut-children", "the recut children are delivered"]
-      elif ($n | test("recut is on hold")) then ["on-hold", "the on-hold label lifts"]
+      elif ($n | test("recut into child issues")) then ["recut-children", "the recut children are delivered or configured park expiry recuts the parent"]
+      elif ($n | test("recut is on hold")) then ["on-hold", "the on-hold label lifts or configured park expiry closes it as not planned"]
       elif ($n | test("state/label reconciliation")) then ["state-reconcile", "the issue state and labels agree"]
       elif ($n | test("cap triage could not complete")) then ["cap-recut-failed", "a supervisor decision"]
       elif ($n | test("run-release")) then ["head-hold", "the hold is lifted"]

@@ -26,10 +26,10 @@ unit_json() { jq -c --arg id "$1" '.units[] | select(.id == $id)' "$UNITS"; }
 events() { jq -r --arg id "$1" '[.units[] | select(.id == $id) | .history[].stage] | join(",")' "$UNITS"; }
 stage() { jq -r --arg id "$1" '.units[] | select(.id == $id) | .stage' "$UNITS"; }
 
-ROUTES="$fixture/routes"; CLOSES="$fixture/closes"; CREATES="$fixture/creates"; NATIVE_SUBISSUE_LOOKUPS="$fixture/native-subissue-lookups"
+ROUTES="$fixture/routes"; CLOSES="$fixture/closes"; CREATES="$fixture/creates"; ISSUE_CLOSES="$fixture/issue-closes"; NATIVE_SUBISSUE_LOOKUPS="$fixture/native-subissue-lookups"
 OPEN_CHILD_LOOKUPS="$fixture/open-child-lookups"
 COMPLETED_RECUT_STATES="$fixture/completed-recuts"
-: > "$ROUTES"; : > "$CLOSES"; : > "$CREATES"; : > "$NATIVE_SUBISSUE_LOOKUPS"; : > "$OPEN_CHILD_LOOKUPS"
+: > "$ROUTES"; : > "$CLOSES"; : > "$CREATES"; : > "$ISSUE_CLOSES"; : > "$NATIVE_SUBISSUE_LOOKUPS"; : > "$OPEN_CHILD_LOOKUPS"
 mkdir -p "$COMPLETED_RECUT_STATES"
 fixture_route_to_completed_recut() {
   local issue="$1" child
@@ -56,6 +56,7 @@ gh() {
     return 0
   fi
   if [[ "$1 $2" == 'pr close' ]]; then echo "$3" >> "$CLOSES"; return 0; fi
+  if [[ "$1 $2" == 'issue close' ]]; then printf '%s\n' "$*" >> "$ISSUE_CLOSES"; return 0; fi
   if [[ "$1" == api && "${2:-}" == repos/fixture/repo/issues/*/sub_issues?per_page=100 ]]; then
     local parent="${2#repos/fixture/repo/issues/}"
     parent="${parent%%/*}"
@@ -74,6 +75,10 @@ gh() {
     return 0
   fi
   if [[ "$1 $2" == 'issue view' ]]; then
+    if [[ "${6:-}" == '--json' && "${7:-}" == 'state,stateReason' ]]; then
+      jq -cn --argjson labels "$ISSUE_LABELS" --argjson states "$ISSUE_STATES" --arg number "$3" '{state:($states[$number].state // "OPEN"),stateReason:($states[$number].stateReason // null),labels:($labels[$number] // [])}'
+      return 0
+    fi
     if [[ "${6:-}" == '--json' && "${7:-}" == 'state' && "${8:-}" =~ ^(-q|--jq)$ ]]; then
       echo "$3" >> "$OPEN_CHILD_LOOKUPS"; echo OPEN; return 0
     fi
@@ -372,5 +377,118 @@ dead_park_exit
 [[ "$(stage issue-9117)" == parked && "$(wc -l < "$PUSHES")" == "$pushes_before" \
     && "$(jq -r '[.units[] | select(.id == "issue-9117") | .history[] | select(.stage == "dead-park-exit")] | length' "$UNITS")" == 1 ]] \
   || fail "a token-hard-park salvage failure retried its one exit: $(unit_json issue-9117)"
+
+NOW_EPOCH="$(date -u +%s)"
+PARK_EXPIRY_HOURS_JSON='{"session-owned":24,"issue-held":168,"on-hold":168,"ticket-stop-loss":72,"recut-children":168,"dep-dead-repeat":72}'
+expiry_parked_unit() {
+  local id="$1" issue="$2" reason="$3" age_hours="$4" at park_stage
+  at="$(date -u -d "@$((NOW_EPOCH - age_hours * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+  park_stage=fixture-park
+  [[ "$reason" != ticket-stop-loss ]] || park_stage=supervisor-budget-park
+  jq -cn --arg id "$id" --argjson issue "$issue" --arg reason "$reason" --arg at "$at" --arg park_stage "$park_stage" \
+    '{id:$id,issue:$issue,branch:("agent/"+$id),stage:"parked",parked_reason:$reason,
+      unpark_condition:"fixture",history:[{stage:$park_stage,at:$at}]}
+      + (if $reason == "session-owned" then {pr:$issue} else {} end)'
+}
+
+expiry_categories=(session-owned issue-held on-hold ticket-stop-loss recut-children dep-dead-repeat)
+expiry_actions=(arbiter close-not-planned close-not-planned arbiter recut close-not-planned)
+expiry_over_ids=(); expiry_fresh_ids=()
+printf '%s\n' '{"units":[]}' > "$UNITS"
+: > "$ISSUE_CLOSES"; : > "$ROUTES"
+for i in "${!expiry_categories[@]}"; do
+  reason="${expiry_categories[$i]}"
+  limit="$(jq -er --arg reason "$reason" '.[$reason]' <<< "$PARK_EXPIRY_HOURS_JSON")"
+  over_id="expiry-over-$reason"; fresh_id="expiry-fresh-$reason"
+  expiry_over_ids+=("$over_id"); expiry_fresh_ids+=("$fresh_id")
+  over="$(expiry_parked_unit "$over_id" "$((9300 + i * 2))" "$reason" "$((limit + 1))")"
+  fresh="$(expiry_parked_unit "$fresh_id" "$((9301 + i * 2))" "$reason" "$((limit - 1))")"
+  jq --argjson over "$over" --argjson fresh "$fresh" '.units += [$over,$fresh]' "$UNITS" | write_state "$UNITS"
+done
+dead_park_candidates="$(dead_park_exit_candidates "$(tick_prs)")"
+[[ "$dead_park_candidates" != *expiry-fresh-ticket-stop-loss* ]] || fail "dead-park salvage exited ticket-stop-loss before its configured expiry: $dead_park_candidates"
+session_release_census='[{"number":9300,"labels":[{"name":"session-owned"}]}]'
+session_release_candidates="$(jqf -r --slurpfile census <(printf '%s' "$session_release_census") \
+  --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$UNITS")"
+[[ "$session_release_candidates" != *expiry-over-session-owned* ]] || fail "session release re-parked an expired unit pending arbiter review: $session_release_candidates"
+session_requeued_unit="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{id:"expiry-session-requeued",issue:9302,pr:9302,stage:"implement-pending",history:[{stage:"park-expiry-exit",result:"category=session-owned action=arbiter",at:$at}]}')"
+jq --argjson unit "$session_requeued_unit" '.units += [$unit]' "$UNITS" | write_state "$UNITS"
+session_release_census='[{"number":9300,"labels":[{"name":"session-owned"}]},{"number":9302,"labels":[{"name":"session-owned"}]}]'
+session_release_candidates="$(jqf -r --slurpfile census <(printf '%s' "$session_release_census") \
+  --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" "$SESSION_RELEASE_IDS_FILTER" "$UNITS")"
+[[ "$session_release_candidates" != *expiry-session-requeued* ]] || fail "session release re-parked a previously expired arbiter handoff: $session_release_candidates"
+ISSUE_STATES='{}'
+scheduler_route_to_recut() {
+  printf '%s\n' "$1" >> "$ROUTES"
+  jq -cn '{state:"needs-recut"}' > "$COMPLETED_RECUT_STATES/$1.json"
+}
+park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON"
+for i in "${!expiry_categories[@]}"; do
+  reason="${expiry_categories[$i]}"; over_id="${expiry_over_ids[$i]}"; fresh_id="${expiry_fresh_ids[$i]}"
+  expected="${expiry_actions[$i]}"
+  [[ "$(stage "$over_id")" != parked ]] || fail "$reason over its limit stayed parked: $(unit_json "$over_id")"
+  [[ "$(stage "$fresh_id")" == parked ]] || fail "$reason under its limit exited: $(unit_json "$fresh_id")"
+  jq -e --arg reason "$reason" --arg action "$expected" \
+    '[.history[] | select(.stage == "park-expiry-exit" and .result == ("category="+$reason+" action="+$action))] | length == 1' \
+    <<<"$(unit_json "$over_id")" >/dev/null || fail "$reason exit did not record its category rule: $(unit_json "$over_id")"
+done
+[[ "$(sort "$ROUTES" | tr '\n' ' ')" == '9308 ' ]] || fail "recut expiry did not route its issue: $(cat "$ROUTES")"
+[[ "$(wc -l < "$ISSUE_CLOSES")" == 3 ]] || fail "expected three not-planned issue closes with comments: $(cat "$ISSUE_CLOSES")"
+grep -Fq -- '--reason not planned --comment' "$ISSUE_CLOSES" || fail "expiry close did not use the not-planned reason and comment: $(cat "$ISSUE_CLOSES")"
+
+expiry_arbiter_report="$fixture/expiry-arbiter-report.md"
+cat > "$expiry_arbiter_report" <<'REPORT'
+REASON: The issue needs more information.
+REJECTED: none
+QUESTION: Please describe the missing acceptance detail.
+ACTION: needs-info
+REPORT
+supervisor_apply_action expiry-over-session-owned needs-info "$expiry_arbiter_report"
+[[ "$(stage expiry-over-session-owned)" == closed ]] || fail "arbiter needs-info created a human wait for an expired park: $(unit_json expiry-over-session-owned)"
+jq -e '(.park_expiry_pending == null) and ([.history[] | select(.stage == "park-expiry-exit" and .result == "category=session-owned action=arbiter")] | length == 1)' \
+  <<<"$(unit_json expiry-over-session-owned)" >/dev/null || fail "human-free arbiter fallback lost the recorded expiry exit: $(unit_json expiry-over-session-owned)"
+supervisor_apply_action expiry-over-ticket-stop-loss park "$expiry_arbiter_report"
+[[ "$(stage expiry-over-ticket-stop-loss)" == closed ]] || fail "arbiter park created another human wait for an expired park: $(unit_json expiry-over-ticket-stop-loss)"
+[[ "$(wc -l < "$ISSUE_CLOSES")" == 5 ]] || fail "arbiter human-wait actions did not close not-planned with comments: $(cat "$ISSUE_CLOSES")"
+founder_report="$fixture/expiry-cap-founder-report.md"
+cat > "$founder_report" <<'REPORT'
+REASON: A founder decision would normally be needed.
+EVIDENCE: The expiry routed this unit into final cap triage.
+QUESTION: Should the issue continue?
+REPORT
+founder_unit="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{id:"expiry-cap-founder",issue:9402,stage:"supervisor-review",history:[{stage:"park-expiry-exit",result:"category=session-owned action=arbiter",at:$at}],park_expiry_pending:{category:"session-owned",hours:24}}')"
+jq --argjson unit "$founder_unit" '.units += [$unit]' "$UNITS" | write_state "$UNITS"
+supervisor_apply_cap_verdict expiry-cap-founder "$founder_report" FOUNDER
+[[ "$(stage expiry-cap-founder)" == closed ]] || fail "cap founder verdict created a human wait for an expired park: $(unit_json expiry-cap-founder)"
+[[ "$(wc -l < "$ISSUE_CLOSES")" == 6 ]] || fail "cap founder fallback did not close not-planned with a comment: $(cat "$ISSUE_CLOSES")"
+invalid_cap_unit="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{id:"expiry-cap-invalid",issue:9403,stage:"supervisor-review",supervisor_cap_reask:1,supervisor_cap_invalid_answers:["invalid first answer"],history:[{stage:"park-expiry-exit",result:"category=session-owned action=arbiter",at:$at}],park_expiry_pending:{category:"session-owned",hours:24}}')"
+jq --argjson unit "$invalid_cap_unit" '.units += [$unit]' "$UNITS" | write_state "$UNITS"
+supervisor_cap_triage_reask_or_park expiry-cap-invalid "$founder_report"
+[[ "$(stage expiry-cap-invalid)" == closed ]] || fail "repeated invalid cap triage created a human wait for an expired park: $(unit_json expiry-cap-invalid)"
+[[ "$(wc -l < "$ISSUE_CLOSES")" == 7 ]] || fail "invalid cap triage fallback did not close not-planned with a comment: $(cat "$ISSUE_CLOSES")"
+jev_escalate_unit="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{id:"expiry-jev-escalate",issue:9404,stage:"supervisor-review",history:[{stage:"park-expiry-exit",result:"category=session-owned action=arbiter",at:$at}],park_expiry_pending:{category:"session-owned",hours:24}}')"
+jev_park_unit="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{id:"expiry-jev-park",issue:9405,stage:"supervisor-review",history:[{stage:"park-expiry-exit",result:"category=ticket-stop-loss action=arbiter",at:$at}],park_expiry_pending:{category:"ticket-stop-loss",hours:72}}')"
+jq --argjson escalate "$jev_escalate_unit" --argjson park "$jev_park_unit" '.units += [$escalate,$park]' "$UNITS" | write_state "$UNITS"
+supervisor_apply_jev_action expiry-jev-escalate escalate 0.99 expiry-event-1
+supervisor_apply_jev_action expiry-jev-park park 0.99 expiry-event-2
+[[ "$(stage expiry-jev-escalate)" == closed && "$(stage expiry-jev-park)" == closed ]] \
+  || fail "Jev human-wait verdicts did not close expired parks: $(unit_json expiry-jev-escalate) $(unit_json expiry-jev-park)"
+[[ "$(wc -l < "$ISSUE_CLOSES")" == 9 ]] || fail "Jev human-wait fallbacks did not close not-planned with comments: $(cat "$ISSUE_CLOSES")"
+
+cap_unit="$(expiry_parked_unit expiry-cap 9400 session-owned 25)"
+cap_unit="$(jq -c '.history += [{stage:"supervisor-escalated",at:"2026-12-01T00:00:00Z"},{stage:"supervisor-escalated",at:"2026-12-02T00:00:00Z"},{stage:"supervisor-escalated",at:"2026-12-03T00:00:00Z"}]' <<<"$cap_unit")"
+jq --argjson unit "$cap_unit" '.units += [$unit]' "$UNITS" | write_state "$UNITS"
+SUPERVISOR_ARBITER=true SUPERVISOR_CAP_TRIAGE=false park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON"
+[[ "$(stage expiry-cap)" == closed ]] || fail "disabled cap triage left an expired park waiting: $(unit_json expiry-cap)"
+jq -e '[.history[] | select(.stage == "park-expiry-exit" and .result == "category=session-owned action=close-not-planned")] | length == 1' \
+  <<<"$(unit_json expiry-cap)" >/dev/null || fail "disabled cap triage did not record the automatic close: $(unit_json expiry-cap)"
+
+disabled_arbiter="$(expiry_parked_unit expiry-disabled-arbiter 9401 ticket-stop-loss 73)"
+jq --argjson unit "$disabled_arbiter" '.units += [$unit]' "$UNITS" | write_state "$UNITS"
+SUPERVISOR_ARBITER=false park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON"
+[[ "$(stage expiry-disabled-arbiter)" == closed ]] || fail "disabling the arbiter left an expired park waiting: $(unit_json expiry-disabled-arbiter)"
+jq -e '[.history[] | select(.stage == "park-expiry-exit" and .result == "category=ticket-stop-loss action=close-not-planned")] | length == 1' \
+  <<<"$(unit_json expiry-disabled-arbiter)" >/dev/null || fail "disabled arbiter fallback did not record an automatic close: $(unit_json expiry-disabled-arbiter)"
+[[ "$(wc -l < "$ISSUE_CLOSES")" == 11 ]] || fail "disabled arbiter fallback did not close its issue with a comment: $(cat "$ISSUE_CLOSES")"
 
 echo "dead-park-exit.test.sh ok"
