@@ -82,6 +82,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | scheduler | seconds between existing-walk station pass starts p50 (`scheduler.existing_walk_gap_p50`); the station's stall bound | — | ≤ 120 | ≥ 300 | — |
 | scheduler | seconds between release-deps station pass starts p50 (`scheduler.release_deps_gap_p50`); the station's stall bound | — | ≤ 120 | ≥ 300 | — |
 | release | current release batch wait in hours, not yet deployed (`release.hours_waiting`; 0 once a `release-retained` deploy came after the batch started) | elite: deploy on demand, lead time < 1 day [4] | ≤ 4 | ≥ 12 | — |
+| release | open `awaiting-release` queue size and oldest wait age (`release_queue` in node-health.json and the `release queue:` text row); informational, not scored | shows merged-not-deployed and deployed-not-closed work while the current batch is idle or already deployed | — | — | the fresh `awaiting-release-census.json` and issue state files provide the count and age; `state/live-sha.json` plus repository ancestry provide the split; missing or incomplete census makes the station unavailable, and missing ancestry makes the split NO-DATA |
 | release | minutes of the latest release batch, unit start to its verdict (`release.batch_minutes`; the first release-retained or release-closer line after the start; a batch still running reads its age so far; a batch that ended with no verdict is not counted) | two 2 h batch cycles per release (ruling `release-overdue-2026-11-07`); TENTATIVE bounds from head 2026-11-08, re-derive after 10 batches with a verdict | ≤ 120 | ≥ 240 | — |
 | release | failed release batch runs with no verdict that started after the latest verdict (`release.batch_failed_no_verdict`; the field beside `release.batch_minutes`, from the same journal read: a batch start with no verdict whose run ends with `Failed with result`; `Deactivated successfully` is ok; the 14-day count is info only, in `release_batch_info.failed_14d` of node-health.json, and a window with no verdict counts the whole window; a count of 1 or more is UNHEALTHY and the node-health alert names it) | a batch that ends with no verdict and no failure is a run that released nothing; a failed run is never expected, and one that a later verdict follows is history | 0 | ≥ 1 | — |
 | release | hours since the oldest deploy whose acceptance failed under FIX-FORWARD and still holds tickets no later `release-closer` line closed (`release.hours_acceptance_failed`; 0 when none; PROVISIONAL bounds, maintainer to confirm) | the next release's acceptance should clear the tracker: 24 h is about 6 missed 4 h release cycles (`release.hours_since_release` bound) | ≤ 24 | ≥ 72 | — |
@@ -258,7 +259,9 @@ stall is never charged to merge.
 | repair | units in `repair-pending` | `write-end` whose `write-start` has `work_type: repair` | 90 |
 | merge | units in `ready-to-merge` without `ci_wip_wait` | `merged`, `landed` | 150 |
 | CI | `ready-to-merge` units with `ci_wip_wait` | `ci-ready`, `ci-wip-start` (a slot after a wait) | 100 |
-| release | `awaiting-release` with `deploy_state` not `deployed` | `release-closer` line, one per closed issue; `release-retained` line, one per deploy (production changed, acceptance failed, nothing closed) | 950 |
+| release | open `awaiting-release` issues from the fresh batch census, split by whether the merged PR SHA is reachable from production | `release-closer` line, one per closed issue; `release-retained` line, one per deploy (production changed, acceptance failed, nothing closed) | 950 |
+
+The release queue count and oldest wait age come from awaiting-release state files joined to the fresh open census, which excludes closed issues. `merged_not_deployed` and `deployed_not_closed` require a live SHA and repository ancestry; when either is unavailable, both split fields report `NO-DATA` while the census count remains visible. A missing, stale or truncated census reports `NO-DATA` for the release station instead of a zero queue.
 
 The CI station is also its own process: `scheduler.sh --ci-admission` runs `ci_admission` every 120 s under its own lock with a
 240 s bound (`AUTOPI_CI_ADMISSION_LIMIT_SECONDS`), not as a phase of the full tick, which took 1329-1668 s. Its `ci wip:` log line ends
@@ -304,17 +307,17 @@ a tick gap for its next walk (636 s median, 1151 s p90), measured 2026-11-08 07:
 
 The intake priority judge is a station (`scheduler.sh --intake-judge`, `scheduler.d/intake-judge-station.sh`): `loop.sh` starts
 a detached pass every 60 s (`AUTOPI_INTAKE_JUDGE_SECONDS`, minimum 30; killed after `AUTOPI_INTAKE_JUDGE_KILL_SECONDS`, default
-1200 s), while `zenoforge-intake-judge.timer` runs the same entrypoint independently every 60 s. Its service sets
-`AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true`, so the label-only pass continues while PAUSE suppresses dispatch. It queries the same
-configured intake labels as intake and keeps a station-local 10-minute snapshot in
+1200 s), while `zenoforge-intake-judge.timer` runs the same entrypoint independently every 60 s. A paused pass returns before
+resolving the repository or reading the candidate snapshot. While running, it queries the same configured intake labels as intake
+and keeps a station-local 10-minute snapshot in
 `.intake-judge-candidates.json`; each issue is removed after its judge call, and a short-lived completion record keeps a concurrent
 refresh or tick judge from reintroducing it. The next pass advances without rescanning GitHub.
 It then filters OPEN issues without
 `needs-triage` or a `priority:*` label and the existing six-hour skip cooldown. It judges oldest issue numbers first, at most
 `ZF_INTAKE_JUDGE_PER_PASS` per pass (default 25) with `ZF_INTAKE_JUDGE_PARALLEL` workers (default 4). Each issue has an atomic claim;
 claims older than the station kill timeout are reclaimed. The tick skips its in-intake judge while `.intake-judge-epoch` is fresh
-(`AUTOPI_INTAKE_JUDGE_FRESH_SECONDS`, default 1800 s) and retains that path when the station is stale. A normal pass observes PAUSE
-and the state schema gate; the dedicated service bypasses only PAUSE for this label-only entrypoint, while keeping the schema gate.
+(`AUTOPI_INTAKE_JUDGE_FRESH_SECONDS`, default 1800 s) and retains that path when the station is stale. Every pass observes PAUSE
+before it starts candidate work, then checks the state schema.
 Parallel skip stamps take `intake-skip-noted.tsv.lock` while rewriting the six-hour cooldown file. Each acquired pass logs one
 `intake-judge done secs= judged= applied= fallback= deferred= rc=` line; the operating standard is a 60 s
 start cadence, a 1800 s freshness window, and the 25-issue/four-worker pass bound.

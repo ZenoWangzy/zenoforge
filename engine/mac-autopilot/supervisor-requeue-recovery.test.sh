@@ -64,13 +64,17 @@ saved_workers_update="$(declare -f workers_update)"
 workers_update() { return 1; }
 harvest
 eval "$saved_workers_update"
-jq -e '.units[0].stage == "repair-pending"' "$UNITS" >/dev/null && jq -e '.workers[0].harvested != true' "$WORKERS" >/dev/null \
-  || { printf '%s\n' 'a failed worker acknowledgement must leave the applied verdict pending' >&2; exit 1; }
-set_unit issue-7904 '.stage="repair"'
+jq -e '.units[0] | .stage == "supervisor-review" and .history[-1].stage == "supervisor-arbiter"' "$UNITS" >/dev/null \
+  && jq -e '.workers[0].harvested != true' "$WORKERS" >/dev/null \
+  || { printf '%s\n' 'a failed worker claim must leave the report unapplied and pending' >&2; exit 1; }
+harvest
+jq -e '.units[0] | .stage == "repair-pending" and .history[-1].stage == "supervisor-requeue"' "$UNITS" >/dev/null \
+  && jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null \
+  || { printf '%s\n' 'a report must apply after its worker claim succeeds' >&2; exit 1; }
 applied_history="$(jq -c '.units[0].history' "$UNITS")"
 harvest
-[[ "$(jq -c '.units[0].history' "$UNITS")" == "$applied_history" ]] && jq -e '.units[0].stage == "repair"' "$UNITS" >/dev/null && jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null \
-  || { printf '%s\n' 'retrying an acknowledgement must not replay an already applied verdict' >&2; exit 1; }
+[[ "$(jq -c '.units[0].history' "$UNITS")" == "$applied_history" ]] && jq -e '.units[0].stage == "repair-pending"' "$UNITS" >/dev/null && jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null \
+  || { printf '%s\n' 'harvesting an already claimed worker must not replay its verdict' >&2; exit 1; }
 
 cp "$fixture/units.json" "$UNITS"
 printf '%s\n' "$pending_workers" > "$WORKERS"
@@ -81,16 +85,16 @@ saved_issue_state="$(declare -f scheduler_issue_state)"
 scheduler_issue_state() { return 1; }
 harvest
 eval "$saved_issue_state"
-jq -e '.units[0].tokens == 30 and .units[0].stage == "supervisor-review"' "$UNITS" >/dev/null && jq -e '.workers[0].harvested != true' "$WORKERS" >/dev/null \
-  || { printf '%s\n' 'a failed requeue must count the arbiter usage once and retain the worker' >&2; exit 1; }
-harvest
+jq -e '.units[0].tokens == 30 and .units[0].stage == "supervisor-review"' "$UNITS" >/dev/null && jq -e '.workers[0].harvested == true' "$WORKERS" >/dev/null \
+  || { printf '%s\n' 'a failed requeue must count usage once and retain its report for recovery' >&2; exit 1; }
+SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=0 dispatch_supervisor_arbiters
 jq -e '.units[0].tokens == 30 and .units[0].stage == "repair-pending"' "$UNITS" >/dev/null \
-  || { printf '%s\n' 'retrying the same arbiter report must not double-count its usage' >&2; exit 1; }
+  || { printf '%s\n' 'the next tick must recover the claimed report without double-counting usage' >&2; exit 1; }
 rm "$sup/missing.log"
 
 cp "$fixture/units.json" "$UNITS"
 printf '%s\n' "$pending_workers" > "$WORKERS"
-HARVEST_CAS_ACTIVE=true HARVEST_CAS_STALE=false HARVEST_CAS_NO_WORKER=false HARVEST_CAS_UNIT=issue-7904 HARVEST_CAS_PID=99999999
+HARVEST_CAS_ACTIVE=true HARVEST_CAS_STALE=false HARVEST_CAS_NO_WORKER=false HARVEST_CAS_UNIT_ONLY=false HARVEST_CAS_UNIT=issue-7904 HARVEST_CAS_PID=99999999
 HARVEST_CAS_WORKER_EXPECTED="$(jq -cS '.workers[0]' "$WORKERS")"
 HARVEST_CAS_EXPECTED="$(jq -cS '.units[0]' "$UNITS")"
 HARVEST_CAS_UNIT_SNAPSHOT="$HARVEST_CAS_EXPECTED"

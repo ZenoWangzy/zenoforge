@@ -10,9 +10,15 @@ slow_call_yield() { # phase-name fn args… → the callback's rc, or 1 when the
     "$@"
     return $?
   fi
-  release_scheduler_lock
-  "$@" || rc=$?
-  reacquire_scheduler_lock_timed || rc=1
+  if harvest_station_active; then
+    hs_unlock
+    "$@" || rc=$?
+    hs_lock || rc=1
+  else
+    release_scheduler_lock
+    "$@" || rc=$?
+    reacquire_scheduler_lock_timed || rc=1
+  fi
   phase_mark "$phase"
   LIVE_WORKER_CACHE_UNTIL=0
   TICK_ACTIVE_FOOTPRINTS_VALID=false

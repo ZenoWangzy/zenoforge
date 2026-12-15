@@ -382,13 +382,21 @@ coord_with_scheduler_lock() { # run a short ledger read or claim mutation withou
   fi
   return "$rc"
 }
+coord_remote_scheduler_call() {
+  local phase="$1"
+  shift
+  if declare -F slow_call_yield >/dev/null; then slow_call_yield "$phase" "$@"; else "$@"; fi
+}
 coord_reconcile_systemd_workers() { # heartbeat active issue-pipeline transient units; release inactive ones
   local file key rc record kind unit state owner stage unknown=0
   mkdir -p -- "$COORD_DIR" || return 3
   for file in "$COORD_DIR"/*.json; do
     [[ -e "$file" ]] || continue
     key="${file##*/}"; key="${key%.json}"
-    if coord_read "$key" >/dev/null; then
+    if coord_remote_enabled; then
+      coord_remote_scheduler_call coord_systemd coord_read "$key" >/dev/null || { rc=$?; (( rc == 3 )) && unknown=1; continue; }
+      record="$COORD_RECORD"
+    elif coord_read "$key" >/dev/null; then
       record="$COORD_RECORD"
     else
       rc=$?
@@ -404,12 +412,20 @@ coord_reconcile_systemd_workers() { # heartbeat active issue-pipeline transient 
     state="$(systemctl --user show "$unit" --property=ActiveState --value 2>/dev/null)" || { unknown=1; continue; }
     case "$state" in
       active|activating|deactivating|reloading)
-        coord_with_scheduler_lock coord_renew "$key" "$owner" || { rc=$?; (( rc == 3 )) && unknown=1; }
+        if coord_remote_enabled; then
+          coord_remote_scheduler_call coord_systemd coord_renew "$key" "$owner" || { rc=$?; (( rc == 3 )) && unknown=1; }
+        else
+          coord_with_scheduler_lock coord_renew "$key" "$owner" || { rc=$?; (( rc == 3 )) && unknown=1; }
+        fi
         ;;
       inactive|failed|dead)
         # A claim is taken before systemd-run starts the unit (admission can queue it ~20s); 07:46Z 10-30 a concurrent tick released the advisor-batch claim in that gap.
         (( $(coord_now_s) - $(jq -r '.renewed_at // 0' <<<"$record") < 120 )) && continue
-        coord_with_scheduler_lock coord_release "$key" "$owner" || { rc=$?; (( rc == 3 )) && unknown=1; }
+        if coord_remote_enabled; then
+          coord_remote_scheduler_call coord_systemd coord_release "$key" "$owner" || { rc=$?; (( rc == 3 )) && unknown=1; }
+        else
+          coord_with_scheduler_lock coord_release "$key" "$owner" || { rc=$?; (( rc == 3 )) && unknown=1; }
+        fi
         ;;
       *) unknown=1 ;;
     esac

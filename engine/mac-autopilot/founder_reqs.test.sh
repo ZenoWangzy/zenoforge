@@ -29,8 +29,10 @@ released_sha = "c" * 40
 release_unit = {"id": "issue-2", "issue": 2, "stage": "merged", "merge_sha": released_sha, "history": []}
 release_units = units + [release_unit]
 not_live = F.build(release_units, issues, rulings, acc, now, live_merge_shas=set())
+unknown_live = F.build(release_units, issues, rulings, acc, now, live_merge_shas=None)
 is_live = F.build(release_units, issues, rulings, acc, now, live_merge_shas={released_sha})
 assert next(i for i in not_live["items"] if i["issue"] == 2)["stage"] == 2, "released label without live merge ancestry must stay at 进 main"
+assert unknown_live == not_live, unknown_live
 assert next(i for i in is_live["items"] if i["issue"] == 2)["stage"] == 3, "released label plus live merge ancestry reaches 上线"
 # A release-retained deploy that holds an awaiting-release ticket reaches 上线; only a release-closer event reaches 验收.
 retained_issues = [{"number": 31, "title": "t31", "state": "OPEN", "labels": lab("focus", "awaiting-release")},

@@ -3,10 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>EnvironmentVariables</key>
-	<dict>
-		<key>AUTOPI_INTAKE_JUDGE_DURING_PAUSE</key>
-		<string>true</string>
-	</dict>
+	<dict/>
 	<key>Label</key>
 	<string>zenoforge.zenoforge-intake-judge</string>
 	<key>ProgramArguments</key>

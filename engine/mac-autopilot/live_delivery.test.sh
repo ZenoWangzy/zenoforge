@@ -123,6 +123,25 @@ live.subprocess.run = counted_run
 ancestors = live.ancestor_shas(repo, head)
 assert {base, head}.issubset(ancestors), ancestors
 assert sum(call[:4] == ["git", "-C", str(repo), "rev-list"] for call in calls) == 1, calls
+real_run = live.subprocess.run
+def failed_run(argv, **kwargs):
+    return subprocess.CompletedProcess(argv, 1, "", "failed")
+def empty_run(argv, **kwargs):
+    return subprocess.CompletedProcess(argv, 0, "", "")
+def raising_run(argv, **kwargs):
+    raise OSError("git unavailable")
+try:
+    live.subprocess.run = empty_run
+    empty = live.ancestor_shas(repo, head)
+    live.subprocess.run = failed_run
+    failed = live.ancestor_shas(repo, head)
+    live.subprocess.run = raising_run
+    unavailable = live.ancestor_shas(repo, head)
+finally:
+    live.subprocess.run = real_run
+invalid = live.ancestor_shas(repo, "invalid")
+assert (invalid, empty, failed, unavailable) == (None, set(), None, None), (
+    invalid, empty, failed, unavailable)
 print("live_delivery: PASS")
 PY
 echo 'live_delivery.test.sh: PASS'

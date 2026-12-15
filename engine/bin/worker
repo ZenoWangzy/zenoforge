@@ -580,6 +580,7 @@ run_queued=0
 run_stop_failed=0
 run_backend() {
   local backend=$1 pid backend_pid last_activity now activity_now progress run_started current_worktree previous_worktree gate_heartbeat gate_heartbeat_fresh stall_after_ns
+  local queue_started_us queue_activity_us queue_now_us queue_heartbeat_stamp queue_heartbeat_seen=0 queue_wait_seen=0
   local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0 events_offset=0
   local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
   local backend_rc='' backend_rc_ready=0
@@ -591,6 +592,8 @@ run_backend() {
   fi
   roi_attempts=$((roi_attempts + 1))
   run_reason=''; run_rc=0; run_queued=0; run_stop_failed=0; run_started=$(date +%s)
+  queue_started_us=${EPOCHREALTIME/./}; queue_started_us=$((10#$queue_started_us)); queue_activity_us=$queue_started_us
+  queue_heartbeat_stamp="$d/.worker-gate-heartbeat-seen.$BASHPID.$roi_attempts"
   echo "$backend" > "$d/backend"
   # Keep the previous attempt's logs: 10-29 a failover wiped the zc-stage events that held the only record of who edited
   # live state; 11-21 queue 899 keeps its stderr too, because the line behind the verdict must survive the next attempt.
@@ -630,7 +633,7 @@ run_backend() {
     >"$d/backend-run.stdout.log" 2>"$d/backend-run.stderr.log" &
   pid=$!
   backend_pid=$pid
-  trap 'worker_mark_started "$backend"; [[ -z ${sleep_pid:-} ]] || kill "$sleep_pid" 2>/dev/null || true; stop_backend_group "$backend_pid"; exit 143' TERM INT HUP
+  trap 'worker_mark_started "$backend"; [[ -z ${sleep_pid:-} ]] || kill "$sleep_pid" 2>/dev/null || true; stop_backend_group "$backend_pid"; if (( queue_heartbeat_seen )); then rm -f "$queue_heartbeat_stamp"; fi; exit 143' TERM INT HUP
 
   while kill -0 "$pid" 2>/dev/null; do
     worker_mark_started "$backend"
@@ -641,54 +644,76 @@ run_backend() {
       backend_rc_ready=1
       break
     fi
-    if [[ $backend == luna ]]; then
-      model_error=$(model_failure_reason || true)
-      if [[ -n $model_error ]]; then monitor_reason="model $model_error"; should_stop=1; break; fi
-    fi
-    monitor_reason=$(fatal_reason || true)
-    if [[ -n $monitor_reason ]]; then should_stop=1; break; fi
-    progress=0; retry_delta=0; output_progress=0
-    current_worktree=$(worktree_state)
-    [[ $current_worktree == "$previous_worktree" ]] || progress=1
-    previous_worktree=$current_worktree
-    events_state=$(file_state "$d/events.jsonl")
-    last_state=$(file_state "$d/last.md")
-    if [[ $backend == luna ]]; then
-      output_has_meaningful_delta "$d/events.jsonl" "$events_offset" events && progress=1
-      events_offset=$(stat -c %s "$d/events.jsonl" 2>/dev/null || echo "$events_offset")
-    elif [[ $events_state != "$previous_events" ]]; then progress=1; fi
-    [[ $last_state == "$previous_last" ]] || progress=1
-    previous_events=$events_state; previous_last=$last_state
-    output_has_meaningful_delta "$d/stderr.log" "$stderr_offset" && output_progress=1
-    output_has_meaningful_delta "$d/backend-run.stdout.log" "$stdout_offset" && output_progress=1
-    output_has_meaningful_delta "$d/backend-run.stderr.log" "$wrapper_stderr_offset" && output_progress=1
-    stderr_offset=$(stat -c %s "$d/stderr.log" 2>/dev/null || echo "$stderr_offset")
-    stdout_offset=$(stat -c %s "$d/backend-run.stdout.log" 2>/dev/null || echo "$stdout_offset")
-    wrapper_stderr_offset=$(stat -c %s "$d/backend-run.stderr.log" 2>/dev/null || echo "$wrapper_stderr_offset")
-    if (( output_progress && !retry_seen && !retry_delta )); then progress=1; fi
-    gate_heartbeat=''
-    gate_heartbeat_fresh=0
-    if [[ -f $d/test-gate-heartbeat ]]; then
-      gate_heartbeat=$(date -r "$d/test-gate-heartbeat" +%s%N 2>/dev/null || true)
-    fi
-    activity_now=$(date +%s%N); now=$((activity_now / 1000000000))
-    if (( progress )); then last_activity=$activity_now; retry_seen=$retry_delta
-    elif (( retry_delta )); then retry_seen=1; fi
-    if [[ $gate_heartbeat =~ ^[0-9]+$ ]] && (( activity_now >= gate_heartbeat && activity_now - gate_heartbeat <= stall_after_ns )); then
-      (( gate_heartbeat <= last_activity )) || last_activity=$gate_heartbeat
-      gate_heartbeat_fresh=1
-    fi
-    if [[ ! -s $d/codex.pid ]]; then
-      if [[ ! -e $d/gate-wait && $gate_heartbeat_fresh == 0 ]]; then last_activity=$activity_now; fi
-      if (( now - run_started >= queue_after )); then
+    if [[ -e $d/gate-wait && ! -s $d/codex.pid ]]; then
+      queue_now_us=${EPOCHREALTIME/./}; queue_now_us=$((10#$queue_now_us))
+      if (( !queue_wait_seen )); then
+        (( queue_heartbeat_seen )) || queue_activity_us=$queue_now_us
+        queue_wait_seen=1
+      fi
+      if [[ -f $d/test-gate-heartbeat ]] && { [[ ! -e $queue_heartbeat_stamp ]] || [[ $d/test-gate-heartbeat -nt $queue_heartbeat_stamp ]]; }; then
+        queue_activity_us=$queue_now_us
+        : > "$queue_heartbeat_stamp"
+        queue_heartbeat_seen=1
+      fi
+      if (( queue_now_us - queue_started_us >= queue_after * 1000000 )); then
         monitor_reason="queued at the capacity gate for ${queue_after}s: no backend process started (codex.pid absent; see gate-wait)"
         run_queued=1; should_stop=1; break
       fi
-    fi
-    if (( gate_heartbeat_fresh == 0 && activity_now - last_activity >= stall_after_ns )); then
-      if [[ $backend == luna ]] && (( retry_seen )); then monitor_reason="model retry stalled for ${stall_after}s"
-      else monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"; fi
-      should_stop=1; break
+      if (( queue_now_us - queue_activity_us >= stall_after_ns / 1000 )); then
+        monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"
+        should_stop=1; break
+      fi
+    else
+      [[ -e $d/gate-wait || -s $d/codex.pid ]] || queue_wait_seen=0
+      if [[ $backend == luna ]]; then
+        model_error=$(model_failure_reason || true)
+        if [[ -n $model_error ]]; then monitor_reason="model $model_error"; should_stop=1; break; fi
+      fi
+      monitor_reason=$(fatal_reason || true)
+      if [[ -n $monitor_reason ]]; then should_stop=1; break; fi
+      progress=0; retry_delta=0; output_progress=0
+      current_worktree=$(worktree_state)
+      [[ $current_worktree == "$previous_worktree" ]] || progress=1
+      previous_worktree=$current_worktree
+      events_state=$(file_state "$d/events.jsonl")
+      last_state=$(file_state "$d/last.md")
+      if [[ $backend == luna ]]; then
+        output_has_meaningful_delta "$d/events.jsonl" "$events_offset" events && progress=1
+        events_offset=$(stat -c %s "$d/events.jsonl" 2>/dev/null || echo "$events_offset")
+      elif [[ $events_state != "$previous_events" ]]; then progress=1; fi
+      [[ $last_state == "$previous_last" ]] || progress=1
+      previous_events=$events_state; previous_last=$last_state
+      output_has_meaningful_delta "$d/stderr.log" "$stderr_offset" && output_progress=1
+      output_has_meaningful_delta "$d/backend-run.stdout.log" "$stdout_offset" && output_progress=1
+      output_has_meaningful_delta "$d/backend-run.stderr.log" "$wrapper_stderr_offset" && output_progress=1
+      stderr_offset=$(stat -c %s "$d/stderr.log" 2>/dev/null || echo "$stderr_offset")
+      stdout_offset=$(stat -c %s "$d/backend-run.stdout.log" 2>/dev/null || echo "$stdout_offset")
+      wrapper_stderr_offset=$(stat -c %s "$d/backend-run.stderr.log" 2>/dev/null || echo "$wrapper_stderr_offset")
+      if (( output_progress && !retry_seen && !retry_delta )); then progress=1; fi
+      gate_heartbeat=''
+      gate_heartbeat_fresh=0
+      if [[ -f $d/test-gate-heartbeat ]]; then
+        gate_heartbeat=$(date -r "$d/test-gate-heartbeat" +%s%N 2>/dev/null || true)
+      fi
+      activity_now=$(date +%s%N); now=$((activity_now / 1000000000))
+      if (( progress )); then last_activity=$activity_now; retry_seen=$retry_delta
+      elif (( retry_delta )); then retry_seen=1; fi
+      if [[ $gate_heartbeat =~ ^[0-9]+$ ]] && (( activity_now >= gate_heartbeat && activity_now - gate_heartbeat <= stall_after_ns )); then
+        (( gate_heartbeat <= last_activity )) || last_activity=$gate_heartbeat
+        gate_heartbeat_fresh=1
+      fi
+      if [[ ! -s $d/codex.pid ]]; then
+        if [[ ! -e $d/gate-wait && $gate_heartbeat_fresh == 0 ]]; then last_activity=$activity_now; fi
+        if (( now - run_started >= queue_after )); then
+          monitor_reason="queued at the capacity gate for ${queue_after}s: no backend process started (codex.pid absent; see gate-wait)"
+          run_queued=1; should_stop=1; break
+        fi
+      fi
+      if (( gate_heartbeat_fresh == 0 && activity_now - last_activity >= stall_after_ns )); then
+        if [[ $backend == luna ]] && (( retry_seen )); then monitor_reason="model retry stalled for ${stall_after}s"
+        else monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"; fi
+        should_stop=1; break
+      fi
     fi
     ( trap - EXIT; exec sleep "$health_interval" ) &
     sleep_pid=$!
@@ -715,6 +740,7 @@ run_backend() {
   trap - TERM INT HUP
   rm -f "$d/backend-run.pid"
   worker_mark_started "$backend"
+  if (( queue_heartbeat_seen )); then rm -f "$queue_heartbeat_stamp"; fi
   if (( run_stop_failed )); then
     run_rc=1; run_reason=''; printf '%s\n' 'worker: backend session did not stop; refusing to relaunch' >&2
   elif [[ -n $monitor_reason ]]; then run_reason=$monitor_reason

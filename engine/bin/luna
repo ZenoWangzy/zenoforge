@@ -86,14 +86,11 @@ chain_exit_trap() {
 worker_scope_end_handled=0
 chain_exit_trap 'rm -f -- "$wait_f" "$out/gate-wait"; clear_worker_gate_heartbeat; [[ "${worker_scope_end_handled:-0}" == 1 ]] || { [[ -z "${scope:-}" ]] || systemctl --user stop "$scope.scope" >/dev/null 2>&1 || true; }'
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
-  wait_attempt=0 gate_reload_at=""
+  wait_attempt=0
   while :; do
     [[ -e "$wait_f" ]] || luna_wait_ticket_publish "$wait_f"
     [[ -e "$wait_f" ]] || { echo "luna: cannot publish capacity ticket $wait_f" >&2; exit 74; }
-    if [[ ! "$gate_reload_at" =~ ^[0-9]+$ ]] || (( SECONDS - gate_reload_at >= ${LUNA_GATE_RELOAD_SECONDS:-60} )); then
-      luna_reload_live_gate
-      gate_reload_at=$SECONDS
-    fi
+    luna_reload_live_gate
     luna_reload_gate_env
     if luna_waiter_has_room "$slots" "$wait_f" "$prio" "$SECONDS" luna; then clear_worker_gate_heartbeat; break; fi
     touch_worker_gate_heartbeat

@@ -418,7 +418,7 @@
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
-75	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
+70	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 29	engine/mac-autopilot/scheduler.d/dispatch.sh
 29	engine/mac-autopilot/scheduler.d/evals-arbiter.sh
 15	engine/mac-autopilot/scheduler.d/existing-walk-station.sh
@@ -435,7 +435,7 @@
 4	engine/mac-autopilot/scheduler.d/handoff-wait-stale.test.sh
 21	engine/mac-autopilot/scheduler.d/harvest-collect.sh
 6	engine/mac-autopilot/scheduler.d/harvest-scope.sh
-66	engine/mac-autopilot/scheduler.d/harvest-workers.sh
+65	engine/mac-autopilot/scheduler.d/harvest-workers.sh
 65	engine/mac-autopilot/scheduler.d/health-release.sh
 10	engine/mac-autopilot/scheduler.d/implement-route-deferred-review.test.sh
 6	engine/mac-autopilot/scheduler.d/intake-author.sh
@@ -449,7 +449,7 @@
 16	engine/mac-autopilot/scheduler.d/locks-views-empty-pid.test.sh
 6	engine/mac-autopilot/scheduler.d/locks-views-term.test.sh
 6	engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
-79	engine/mac-autopilot/scheduler.d/locks-views.sh
+78	engine/mac-autopilot/scheduler.d/locks-views.sh
 4	engine/mac-autopilot/scheduler.d/main-red-optional-file.test.sh
 12	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
 104	engine/mac-autopilot/scheduler.d/merge-lane.sh
@@ -479,7 +479,7 @@
 10	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
 98	engine/mac-autopilot/scheduler.d/stop-loss.sh
 13	engine/mac-autopilot/scheduler.d/stuck-workers.sh
-67	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
+63	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
 1	engine/mac-autopilot/scheduler.d/supervisor-owned.sh
 32	engine/mac-autopilot/scheduler.d/tick-census.sh
 10	engine/mac-autopilot/scheduler.d/tick-steps.sh
@@ -505,7 +505,7 @@
 9	engine/mac-autopilot/station_standards.py
 33	engine/mac-autopilot/stuck-worker-disposition.test.sh
 11	engine/mac-autopilot/supervisor-arbiter-claude-route.test.sh
-134	engine/mac-autopilot/supervisor-arbiter.test.sh
+133	engine/mac-autopilot/supervisor-arbiter.test.sh
 2	engine/mac-autopilot/test-env.sh
 19	engine/mac-autopilot/test-scheduler-gates-fixture.sh
 23	engine/mac-autopilot/test-scheduler-gates-gh-fixture.sh

@@ -23,6 +23,8 @@ LOOP_TOTAL_ROUNDS=4
 LOOP_BREAKER_ROUNDS=9
 ADVISOR_ROUNDS=1
 CFG='{"advisor":false}'
+unset PAUSE_FILE
+DISPATCH_FIRST_ISSUES='[]'
 jq -nc --argjson u "$unit" '{units:[$u]}' > "$UNITS"
 
 source "$queue_source"

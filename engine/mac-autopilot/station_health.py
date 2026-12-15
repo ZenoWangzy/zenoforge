@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import health_history
 import ledger_history
+import release_queue
 from node_health import pct, ts
 from config_paths import zf_scheduler_config
 from factory_control_action import observe_alerts
@@ -133,7 +134,7 @@ def intake_open(runtime, now, bound):
     return {int(line.split("\t", 1)[0]) for line in rows.splitlines() if line.split("\t", 1)[0].isdigit()}
 
 
-def waiting(units, states, candidates=None):
+def waiting(units, states, candidates, release_issue_numbers):
     """station -> list of times each waiting item entered its buffer (None when unknown)."""
     out = {s: [] for s in STATIONS}
     has_unit = set()
@@ -151,7 +152,7 @@ def waiting(units, states, candidates=None):
         kind = st.get("state")
         if kind in STATE_BUFFER:
             out[STATE_BUFFER[kind]].append(ts(st.get("state_changed_at")))
-        elif kind == "awaiting-release" and st.get("deploy_state") != "deployed":
+        elif kind == "awaiting-release" and n in release_issue_numbers:
             out["release"].append(ts(st.get("state_changed_at")))
         elif kind == "ready-for-agent" and n not in has_unit and (candidates is None or n in candidates):
             out["intake"].append(ts(st.get("state_changed_at")))
@@ -311,11 +312,14 @@ def render(doc):
     lines = [head, f"{'station':<10}{'status':<9}{'wait':>5}{'oldest':>8}{'out1h':>6}{'out24h':>7}{'stall':>8}{'bound':>7}  last-out"]
     for s, r in doc["stations"].items():
         old = "-" if r["oldest_wait_min"] is None else f"{r['oldest_wait_min']:.0f}m"
-        lines.append(f"{s:<10}{r['status']:<9}{r['waiting']:>5}{old:>8}{r['out_1h']:>6}{r['out_24h']:>7}"
-                     f"{r['stall_min']:>7.0f}m{r['stall_bound_min']:>6}m  {r['last_out'] or '-'}")
+        waiting_count = "-" if r["waiting"] is None else str(r["waiting"])
+        stall = "-" if r["stall_min"] is None else f"{r['stall_min']:.0f}m"
+        lines.append(f"{s:<10}{r['status']:<9}{waiting_count:>5}{old:>8}{r['out_1h']:>6}{r['out_24h']:>7}"
+                     f"{stall:>8}{r['stall_bound_min']:>6}m  {r['last_out'] or '-'}")
         if "held_by" in r:
             lines[-1] += hold_detail(r) + f"  {r['hold_reason'] or 'hold reason unavailable'}"
     release_detail = doc["stations"]["release"].get("out_detail") or []
+    lines.append(release_queue.report_line(doc.get("release_queue")))
     if release_detail:
         lines.append("release out detail: " + "; ".join(
             f"{e['at']} count={e['count']} source={e['source']} sha={e['sha']}" for e in release_detail))
@@ -379,6 +383,10 @@ def main():
     bounds = dict(DEFAULT_STALL_MINUTES)
     bounds.update({k: v for k, v in (cfg.get("stall_minutes") or {}).items() if k in bounds and isinstance(v, (int, float))})
     units = ledger_history.load_units(args.runtime)
+    states = list(read_states(args.agent_home))
+    release_issue_numbers = None if args.now else release_queue.read_open_issues(args.runtime, now)
+    release_summary = release_queue.unavailable() if args.now else release_queue.summarize(
+        states, release_issue_numbers, args.agent_home, release_queue.repository_root(), now)
     scheduler_lines, future_stamped = ledger_history.scheduler_log_lines(os.path.join(args.runtime, "scheduler.log"), now, history=True, strict=True, contains=LOG_EVENTS)
     try:
         held_since = ts(open(os.path.join(args.runtime, "intake-held-since")).read().strip())
@@ -386,10 +394,13 @@ def main():
         held_since = None
     paused = None if args.now else os.path.exists(args.pause_file)
     release_detail = []
-    wait = {s: [] for s in STATIONS} if args.now else waiting(units, list(read_states(args.agent_home)), intake_open(args.runtime, now, bounds["intake"]))
+    wait = {s: [] for s in STATIONS} if args.now else waiting(
+        units, states, intake_open(args.runtime, now, bounds["intake"]), release_issue_numbers or set())
     stations = station_rows(wait,
                             outs(units, args.runtime, args.agent_home, now, scheduler_lines, release_detail),
                             now, bounds, paused, held_since)
+    if not release_summary["available"]:
+        stations["release"].update(waiting=None, oldest_wait_min=None, stall_min=None, status="NO-DATA")
     if args.now:
         for row in stations.values():
             row.update(waiting=None, oldest_wait_min=None, stall_min=None, stall_bound_min=None, status=None)
@@ -398,7 +409,7 @@ def main():
     release_detail.sort(key=lambda event: event["at"])
     if release_detail:
         stations["release"]["out_detail"] = release_detail
-    doc = {"at": f"{now:%Y-%m-%dT%H:%M:%SZ}", "paused": paused,
+    doc = {"at": f"{now:%Y-%m-%dT%H:%M:%SZ}", "paused": paused, "release_queue": release_summary,
            "future_stamped": future_stamped,
            "stations": stations,
            "admission_gaps": admission_gaps(units, args.runtime, now - timedelta(hours=24), now, scheduler_lines)}
