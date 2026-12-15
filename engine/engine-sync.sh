@@ -627,13 +627,38 @@ if [[ "${1:-}" == --converge ]] && engine_failed_marker; then
 fi
 
 engine_sync_run_hook() {
-  local staging_root="$1" hook_status=0 staging
+  local staging_root="$1" hook_status=0 staging lock_file='' lock_fd='' lock_status=0
   shift
   declare -A staging_before=()
   if [[ -n "$staging_root" ]]; then
+    if ! mkdir -p -- "$staging_root"; then
+      printf 'engine-sync: could not create staging root %s\n' "$staging_root" >&2
+      return 1
+    fi
+    lock_file="$staging_root/.engine-sync-build.lock"
+    if ! exec {lock_fd}>>"$lock_file"; then
+      printf 'engine-sync: could not open build lock %s\n' "$lock_file" >&2
+      return 1
+    fi
+    if flock -x -w 240 -E 75 "$lock_fd"; then
+      :
+    else
+      lock_status=$?
+      exec {lock_fd}>&-
+      if [[ "$lock_status" == 75 ]]; then
+        printf 'engine-sync: build lock wait timed out after 240s: %s\n' "$lock_file" >&2
+      else
+        printf 'engine-sync: could not acquire build lock %s (flock status %s)\n' "$lock_file" "$lock_status" >&2
+      fi
+      return "$lock_status"
+    fi
     for staging in "$staging_root"/.build.*; do [[ ! -e "$staging" ]] || staging_before["$staging"]=1; done
   fi
-  "$hook_file" "$@" || hook_status=$?
+  if [[ -n "$staging_root" ]]; then
+    "$hook_file" "$@" {lock_fd}>&- || hook_status=$?
+  else
+    "$hook_file" "$@" || hook_status=$?
+  fi
   if [[ "$hook_status" != 0 && -n "$staging_root" ]]; then
     for staging in "$staging_root"/.build.*; do
       [[ -d "$staging" && -z "${staging_before[$staging]:-}" ]] || continue
@@ -641,6 +666,7 @@ engine_sync_run_hook() {
       rm -rf -- "$staging"
     done
   fi
+  [[ -z "$staging_root" ]] || exec {lock_fd}>&-
   return "$hook_status"
 }
 
