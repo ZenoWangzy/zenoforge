@@ -24,12 +24,20 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
     esac
     if [[ -n "$SCHEDULER_PAUSE_LABEL" ]]; then
       source "$HERE/runtime-paths.sh"
-      if autopilot_runtime_paths "$HERE" && [[ -e "$PAUSE_FILE" ]]; then
+      if {
+        if autopilot_factory_config_present "$HERE"; then
+          source "$HERE/../config.sh" && zf_factory_resolve && autopilot_runtime_paths "$HERE" true
+        else
+          autopilot_runtime_paths "$HERE"
+        fi
+      } && [[ -e "$PAUSE_FILE" ]]; then
         A="$MAC_AUTOPILOT_RUNTIME_DIR"
         LOG="$A/scheduler.log"
         STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         mkdir -p -- "$A"
         case "$SCHEDULER_STATION_CPU_MODE" in
+          dispatch-station) date +%s > "$A/.dispatch-station-epoch" ;;
+          intake-judge) date +%s > "$A/.intake-judge-epoch" ;;
           existing-walk) date +%s > "$A/.existing-walk-epoch" ;;
           release-deps) date +%s > "$A/.release-deps-epoch" ;;
           ci-admission) date +%s > "$A/.ci-station-epoch" ;;
