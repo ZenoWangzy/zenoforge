@@ -331,7 +331,7 @@ if ((rq.match(/class="frq"/g)||[]).length !== 2 || !rq.includes("founder words h
 const frBadAll = renderAll("founder-roi-bad", {founder_reqs: {error: "x"}, factory: {error: "y"}}).out;
 if (!frBadAll.reqs.includes("需求台账不可用") || !frBadAll.roi.includes("ROI 数据不可用")) throw new Error("founder ledger / ROI line error state missing");
 const readyQueue = renderAll("ready-queue", {front: {stages: [{label: "ready-for-agent", name: "待实现总量", count: 9}], ready_queue: {
-  total: 9, dispatchable: 0, active: 1, held: 8, classes: [
+  total: 9, dispatchable: 0, active: 1, held: 8, factory_clearable_backlog: 12, classes: [
     {key: "tracker", name: "前置跟踪票", count: 1, reason: "等待跟踪票或相关 PR 合入后继续。"},
     {key: "no-blocker-recorded", name: "未记录前置", count: 1, reason: "没有可等待的前置事项；下次调度会恢复派发。"},
     {key: "chain-on-ready-issue", name: "链式依赖", count: 1, reason: "另一张待实现票交付后自动继续。"},
@@ -340,7 +340,7 @@ const readyQueue = renderAll("ready-queue", {front: {stages: [{label: "ready-for
     {key: "ticket-stop-loss", name: "达到单票止损", count: 1, reason: "票据更新或预算提高后自动恢复一次派发。"},
     {key: "supervisor-arbitration-cap", name: "等待终局自动裁决", count: 1, reason: "调度器继续终局裁决并按结果恢复、重拆或停放。"},
     {key: "token-hard-park", name: "达到硬令牌上限", count: 1, reason: "永久停放；没有自动释放事件。"}]}}}).out.intake;
-for (const detail of ["可派发", "0", "1 张已有单元", "8 张阻塞或停放", "前置跟踪票", "等待跟踪票或相关 PR 合入后继续。", "未记录前置", "链式依赖", "前置状态文件缺失", "未推送改动挡住重拆", "票据更新或预算提高后自动恢复一次派发。", "等待终局自动裁决", "永久停放；没有自动释放事件。"])
+for (const detail of ["可派发", "0", "1 张已有单元", "8 张阻塞或停放；工厂可自行推进的阻塞或停放单元 12", "前置跟踪票", "等待跟踪票或相关 PR 合入后继续。", "未记录前置", "链式依赖", "前置状态文件缺失", "未推送改动挡住重拆", "票据更新或预算提高后自动恢复一次派发。", "等待终局自动裁决", "永久停放；没有自动释放事件。"])
   if (!readyQueue.includes(detail)) throw new Error(`ready queue headline/breakdown lacks ${detail}: ${readyQueue}`);
 // 需求分页 + 排序：每页 8 条；卡点在最前，其次待验收（上线），再按阶段从近完成到刚提出，已验收垫底
 const pg = renderAll("reqs-paged", {founder_reqs: {stages: ["提出","热修生效","进 main","上线","真人验收"], partial: false, items: [

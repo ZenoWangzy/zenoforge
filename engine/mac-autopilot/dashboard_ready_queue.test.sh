@@ -10,16 +10,17 @@ units = [
     {"issue": 2, "stage": "blocked-external"},
     {"issue": 3, "stage": "blocked-external", "blocked_on": 4},
     {"issue": 5, "stage": "blocked-external", "blocked_on": 901},
-    {"issue": 6, "stage": "parked", "parked_reason": "recut-refused-unpushed"},
+    {"issue": 6, "stage": "parked", "parked_reason": "recut-refused-unpushed", "recut_refused_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
     {"issue": 7, "stage": "parked", "parked_reason": "ticket-stop-loss"},
     {"issue": 8, "stage": "parked", "parked_reason": "token-hard-park"},
     {"issue": 9, "stage": "parked", "blocked_on": 901},
     {"issue": 4, "stage": "implement"},
-    {"issue": 10, "stage": "parked", "parked_reason": "repair-breaker"},
+    {"issue": 10, "stage": "parked", "parked_reason": "repair-breaker", "history": [{"stage": "repair-breaker"}]},
     {"issue": 11, "stage": "parked", "parked_reason": "supervisor-arbitration-cap"},
     {"issue": 12, "stage": "parked", "parked_reason": "supervisor-cap-founder"},
     {"issue": 13, "stage": "parked", "parked_reason": "unknown-park"},
-    {"issue": 14, "stage": "parked", "parked_reason": "main-red"},
+    {"issue": 14, "stage": "parked", "parked_reason": "main-red", "parked_main_red_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"issue": 99, "stage": "parked", "parked_reason": "main-red", "parked_main_red_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 ]
 
 def read_json(path):
@@ -28,6 +29,7 @@ def read_json(path):
 queue = dashboard_ready_queue.summarize(14, list(range(1, 15)), units, read_json, "/agent")
 counts = {row["key"]: row["count"] for row in queue["classes"]}
 assert (queue["total"], queue["dispatchable"], queue["active"], queue["held"]) == (14, 0, 1, 13), queue
+assert queue["factory_clearable_backlog"] == 9, queue
 assert counts == {
     "tracker": 1,
     "no-blocker-recorded": 1,

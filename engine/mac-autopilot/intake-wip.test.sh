@@ -46,6 +46,28 @@ write_candidate_cache() {
   done
   jq -cn --arg rows "$rows" --argjson created_at "$(date +%s)" '{schema:4,created_at:$created_at,rows:$rows}' > "$A/intake-candidates.json"
 }
+(
+  units_file="$test_env_root/intake-nonstring-parked-reason.json"
+  jq -n '{units:[{id:"parked-list-reason",issue:900,stage:"parked",parked_reason:["bad"],blocked_on:901}]}' > "$units_file"
+  summary="$(python3 "$script_dir/intake_backlog.py" summary "$units_file")" \
+    || fail 'a list parked_reason made the backlog classifier fail'
+  jq -e '.count == 1 and .classes == [{name:"blocked-prerequisite",count:1}] and .prerequisites == [901]' \
+    <<<"$summary" >/dev/null || fail 'a nonstring parked_reason was not treated as null'
+  printf '%s\n' 'clearable_backlog_nonstring_parked_reason_is_null: pass'
+)
+(
+  units_file="$test_env_root/intake-nonstring-stage-fields.json"
+  jq -n '{units:[
+    {id:"build-list-stage",issue:902,stage:"parked",parked_reason:"worker-command-build-failed",dispatch_command_failure:{head_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",pending_stage:["implement-pending"]}},
+    {id:"stop-loss-list-history",issue:903,stage:"parked",parked_reason:"ticket-stop-loss",history:[{stage:["supervisor-budget-park"]}]},
+    {id:"build-ok",issue:904,stage:"parked",parked_reason:"worker-command-build-failed",dispatch_command_failure:{head_sha:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",pending_stage:"implement-pending"}}
+  ]}' > "$units_file"
+  summary="$(python3 "$script_dir/intake_backlog.py" summary "$units_file")" \
+    || fail 'a nonstring pending_stage or history stage made the backlog classifier fail'
+  jq -e '.count == 1 and .classes == [{name:"worker-command-build-failed",count:1}]' \
+    <<<"$summary" >/dev/null || fail 'nonstring stage fields were not treated as not clearable'
+  printf '%s\n' 'clearable_backlog_nonstring_stage_fields_not_clearable: pass'
+)
 waiters 16
 register_new_issues 0 true
 jq -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null || fail '16 footprint waiters blocked intake'
@@ -267,5 +289,185 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   grep -Fq 'intake held: 3 units upstream (max_upstream 3)' "$LOG" \
     && fail 'legacy_unmarked_overlap_restored_before_upstream_cap: the stale overlap still produced an upstream hold'
   printf '%s\n' 'legacy_unmarked_overlap_restored_before_upstream_cap: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":3,"max_clearable_backlog":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[
+    {id:"blocked-prerequisite",issue:800,stage:"blocked-external",blocked_on:901},
+    {id:"park-main-red",issue:801,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {id:"park-ticket-stop-loss",issue:802,stage:"parked",parked_reason:"ticket-stop-loss",awaiting_release_pending:false,history:[{stage:"supervisor-budget-park",at:"2026-12-14T00:00:00Z"}]},
+    {id:"park-founder",issue:803,stage:"parked",parked_reason:"supervisor-cap-founder",supervisor_cap_retry:null,hold_handoff_waiting:false},
+    {id:"park-no-answer",issue:804,stage:"parked",parked_reason:"supervisor-cap-exhausted",cap_exhausted_by:"no-answer",history:[{stage:"supervisor-cap-exhausted"}]},
+    {id:"park-token",issue:805,stage:"parked",parked_reason:"token-hard-park"},
+    {id:"park-token-exit",issue:814,stage:"parked",parked_reason:"token-hard-park",history:[{stage:"token-park",result:"hard: 2400000 lifetime fresh tokens"}]},
+    {id:"blocked-stacked",issue:806,stage:"blocked-external",blocked_on:910,size_recut_pending:true,stacked_on:"outside-pr"},
+    {id:"park-merge-head-moved",issue:807,stage:"parked",parked_reason:"merge-head-moved"},
+    {id:"park-merge-transient",issue:808,stage:"parked",parked_reason:"merge-transient-exhausted"},
+    {id:"park-supervisor",issue:809,stage:"parked",parked_reason:"supervisor-park",history:[{stage:"supervisor-park",at:"2026-12-14T00:00:00Z"}]},
+    {id:"blocked-size-recut",issue:815,stage:"blocked-external",size_recut_pending:true},
+    {id:"blocked-size-recut-no-issue",stage:"blocked-external",size_recut_pending:true},
+    {id:"park-state-reconcile",issue:816,stage:"parked",parked_reason:"state-reconcile",size_recut_pending:true},
+    {id:"park-environment",issue:817,stage:"parked",parked_reason:"self-check environment failure: target missing",stop_loss_environment_pin:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+    {id:"park-same-failure",issue:818,stage:"parked",parked_reason:"stop-loss same failure: Pipeline suites",stop_loss_park_epoch:1,stop_loss_park_main:"cccccccccccccccccccccccccccccccccccccccc",stop_loss_park_head:"dddddddddddddddddddddddddddddddddddddddd"},
+    {id:"park-same-failure-no-head",issue:819,stage:"parked",parked_reason:"stop-loss same failure: Pipeline suites",stop_loss_park_epoch:1,stop_loss_park_main:"cccccccccccccccccccccccccccccccccccccccc",stop_loss_park_head:""},
+    {id:"park-recut-children",issue:820,stage:"parked",parked_reason:"recut-children"},
+    {id:"park-dep-dead-repeat",issue:821,stage:"parked",parked_reason:"dep-dead-repeat",dep_wait_delivery:901},
+    {id:"ready",stage:"ready-to-merge"},
+    {id:"landing",stage:"landing"},
+    {id:"awaiting-release",stage:"awaiting-release"},
+    {id:"merged-awaiting-release",stage:"merged-awaiting-release"}
+  ]}' > "$UNITS"
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  gh_graphql_cached_with() {
+    printf '%s\n' '{"data":{"repository":{"i901":{"number":901,"title":"prerequisite","body":"","state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}]},"blockedBy":{"nodes":[]},"subIssuesSummary":{"total":0}}}}}'
+  }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'any(.units[]; .id=="issue-901" and .stage=="implement-pending") and all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail "clearable_backlog_holds_ordinary_intake_but_admits_a_prerequisite: $(cat "$LOG"); units=$(jqf -c . "$UNITS")"
+  grep -Fq 'intake held: backlog 8 >= 3 (blocked-prerequisite=1 blocked-size-recut=1 environment-retry=1 main-red=1 same-failure-retry=1 state-reconcile=1 supervisor-park=1 ticket-stop-loss=1)' "$LOG" \
+    || fail 'clearable_backlog_default_cap_or_class_counts_were_not_logged'
+  printf '%s\n' 'clearable_backlog_holds_ordinary_intake_but_admits_a_prerequisite: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[
+    {id:"park-supervisor-budget",issue:811,stage:"parked",parked_reason:"supervisor-budget",history:[{stage:"supervisor-budget-park",at:"2026-12-14T00:00:00Z"}]},
+    {id:"park-supervisor-cap-exhausted",issue:812,stage:"parked",parked_reason:"supervisor-cap-exhausted",cap_exhausted_by:"budget",history:[{stage:"supervisor-cap-exhausted"}]},
+    {id:"park-supervisor-cap-triage-reask",issue:813,stage:"parked",parked_reason:"supervisor-cap-triage-reask"},
+    {id:"park-token",issue:814,stage:"parked",parked_reason:"token-hard-park",history:[{stage:"token-park",result:"hard: 2400000 lifetime fresh tokens"}]}
+  ]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+    || fail 'founder_budget_gated_parks_must_not_consume_clearable_backlog_cap'
+  grep -Fq 'intake held: backlog' "$LOG" \
+    && fail 'founder_budget_gated_parks_must_not_hold_ordinary_intake'
+  printf '%s\n' 'clearable_backlog_excludes_founder_budget_gated_parks: pass'
+)
+(
+  for backlog_cap in 0 -1; do
+    CFG="$(jq -nc --argjson cap "$backlog_cap" '{issue_intake:{enabled:true,max_upstream:16,max_clearable_backlog:$cap,max_ready:30,ready_buffer:0,refill_max:5}}')"
+    jq -n '{units:[{id:"park-main-red",issue:822,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
+    unset -f predecessor_candidates
+    load_real_intake_footprints
+    tick_prs_rest_snapshot() { printf '[]\n'; }
+    : > "$LOG"
+    register_new_issues 0 true
+    jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+      || fail "backlog_cap_$backlog_cap must disable the gate"
+    [[ "$(grep -Fc "intake backlog gate disabled: max_clearable_backlog=$backlog_cap" "$LOG")" == 1 ]] \
+      || fail "backlog_cap_$backlog_cap must log its disabled gate once"
+  done
+  printf '%s\n' 'clearable_backlog_nonpositive_cap_disables_gate_once: pass'
+)
+(
+  malformed_units="$test_env_root/intake-malformed-units.json"
+  printf '{' > "$malformed_units"
+  if python3 "$script_dir/intake_backlog.py" summary "$malformed_units" >/dev/null 2>&1; then
+    fail 'malformed_units_fixture_must_fail_the_backlog_classifier'
+  fi
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":0,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  intake_factory_clearable_backlog_summary() {
+    python3 "$script_dir/intake_backlog.py" summary "$malformed_units"
+  }
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  ! grep -Fq 'intake held:' "$LOG" || fail 'a disabled backlog gate held intake after classifier failure'
+  jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
+    || fail 'a disabled backlog gate blocked ordinary intake after classifier failure'
+  grep -Fq 'intake backlog gate disabled: max_clearable_backlog=0' "$LOG" \
+    || fail 'a failed classifier hid the disabled backlog gate'
+  printf '%s\n' 'clearable_backlog_disabled_gate_skips_a_failed_classifier: pass'
+)
+(
+  malformed_units="$test_env_root/intake-malformed-units-on.json"
+  printf '{' > "$malformed_units"
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  intake_factory_clearable_backlog_summary() {
+    python3 "$script_dir/intake_backlog.py" summary "$malformed_units"
+  }
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  grep -Fq 'intake held: could not count factory-clearable backlog' "$LOG" \
+    || fail 'an enabled backlog gate did not hold intake after classifier failure'
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail 'an enabled backlog gate admitted ordinary intake after classifier failure'
+  printf '%s\n' 'clearable_backlog_enabled_gate_holds_on_classifier_failure: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":"abc","max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[range(0;160) | {id:("park-"+tostring),issue:(1000+.),stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  grep -Fq 'intake backlog gate: invalid max_clearable_backlog=abc, using 160' "$LOG" \
+    || fail 'an invalid max_clearable_backlog was not reported'
+  grep -Fq 'intake held: backlog 160 >= 160 (main-red=160)' "$LOG" \
+    || fail 'an invalid max_clearable_backlog disabled the gate instead of using 160'
+  printf '%s\n' 'clearable_backlog_invalid_cap_uses_160: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[range(0;160) | {id:("park-"+tostring),issue:(1000+.),stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail 'a missing max_clearable_backlog key did not use the 160 default'
+  grep -Fq 'intake held: backlog 160 >= 160 (main-red=160)' "$LOG" \
+    || fail 'a missing max_clearable_backlog key did not enforce the 160 default'
+  printf '%s\n' 'clearable_backlog_missing_cap_key_defaults_to_160: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":1,"max_clearable_backlog":1,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[
+    {id:"active-one",issue:820,stage:"implement"},
+    {id:"active-two",issue:821,stage:"repair"},
+    {id:"park-main-red",issue:822,stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  ]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null || fail 'backlog_and_total_ceiling_hold_new_intake'
+  grep -Fq 'intake held: backlog 1 >= 1 (main-red=1)' "$LOG" \
+    || fail 'backlog_hold_was_hidden_by_the_total_upstream_ceiling'
+  grep -Fq 'intake held: 2 total units upstream (ceiling 2)' "$LOG" \
+    || fail 'the_total_upstream_ceiling_must_remain_enforced'
+  printf '%s\n' 'backlog_hold_logs_when_the_total_upstream_ceiling_also_applies: pass'
+)
+(
+  jq -n '{units:[
+    {id:"blocked-delivery",stage:"blocked-external",dep_wait_delivery:901},
+    {id:"parked-predecessor",stage:"parked",parked_reason:"waiting-predecessor",blocked_on:902},
+    {id:"parked-dead-repeat",stage:"parked",parked_reason:"dep-dead-repeat",dep_wait_delivery:903},
+    {id:"unrelated-park",stage:"parked",parked_reason:"token-hard-park",dep_wait_delivery:904}
+  ]}' > "$UNITS"
+  unset -f predecessor_candidates
+  source "$script_dir/scheduler.d/intake.sh"
+  gh_graphql_cached_with() {
+    printf '%s\n' '{"data":{"repository":{"i901":{"number":901,"title":"prerequisite","body":"","state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}]},"blockedBy":{"nodes":[]}}}}}'
+  }
+  rows="$(predecessor_candidates)"
+  [[ "$(cut -f1 <<<"$rows")" == 901 ]] || fail 'dep_wait_delivery_without_blocked_on_must_admit_its_prerequisite'
+  printf '%s\n' 'delivery_wait_admits_its_prerequisite_candidate: pass'
 )
 echo 'intake-wip.test.sh: pass'

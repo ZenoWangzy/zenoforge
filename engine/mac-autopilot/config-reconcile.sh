@@ -9,7 +9,7 @@ scheduler_config_json() {
       ticket_round_budget ticket_wall_budget_minutes token_park_soft_tokens token_park_hard_tokens \
       size_admission_lines pr_body_fetch_cap pr_create_retry_limit \
       engine.worker_tasks_max engine.mem_admission engine.canary_ticks engine.eval_on_pin.timeout_minutes \
-      issue_intake.max_upstream issue_intake.max_ready issue_intake.ready_buffer issue_intake.aging_hours \
+      issue_intake.max_upstream issue_intake.max_clearable_backlog issue_intake.max_ready issue_intake.ready_buffer issue_intake.aging_hours \
       issue_intake.refill_max issue_intake.refill_max_footprint_candidates issue_intake.refill_full_tick_fresh_seconds \
       issue_intake.remote_reads_per_tick supervisor_arbiter.profile supervisor_arbiter.needs_info_per_tick \
       supervisor_arbiter.cap_triage supervisor_arbiter.cap_triage_per_tick supervisor_arbiter.max_in_flight supervisor_arbiter.daily_max_per_unit \
