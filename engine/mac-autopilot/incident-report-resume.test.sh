@@ -76,6 +76,7 @@ missing_report="$sup/$missing_report_name"
 cat > "$missing_report" <<'REPORT'
 ## decision-log
 Tried the incident report, retained the root-cause summary, and verified the resume path.
+Next lever: none
 
 ## how
 The scheduler checks implementation reports before review.
@@ -148,6 +149,7 @@ passing_report="$sup/$passing_report_name"
 cat > "$passing_report" <<'REPORT'
 ## decision-log
 Tried the incident report, retained the recurrence guard, and verified the final report.
+Next lever: none
 
 ## how
 The scheduler checks implementation reports before review.
@@ -285,6 +287,7 @@ adopted_fix_name=impl-71001-fix-round1.md
 cat > "$sup/$adopted_fix_name" <<'REPORT'
 ## decision-log
 Tried the repair in the fix note and verified the recurrence guard and prior-art sections.
+Next lever: none
 
 ## how
 The scheduler adopts a repair report that passes the gate.
@@ -308,6 +311,7 @@ orig_report_name=impl-71001-orig-done.md
 cat > "$sup/$orig_report_name" <<'REPORT'
 ## decision-log
 Original attempt, kept for review.
+Next lever: none
 
 ## how
 The unit report before the repair.
@@ -426,6 +430,7 @@ how_why_report_name=impl-71001-how-why.md
 cat > "$sup/$how_why_report_name" <<'REPORT'
 ## decision-log
 Tried the report path and verified the required sections.
+Next lever: none
 
 ## how
 The scheduler checks implementation reports before review.
@@ -486,7 +491,7 @@ jqf -e --arg sid "$session_id" '.incident_report_resume == true and .incident_re
 
 # The continuation writes the missing section into its own report: the gate passes and the unit reaches review with that report.
 fixed_resume_name=incident-report-issue-71001-fresh-T5.md
-{ printf '## decision-log\nTried the continuation, checked the gate, and verified the report.\n\n'; cat "$sup/$fresh_source_name"; } > "$sup/$fixed_resume_name"
+{ printf '## decision-log\nTried the continuation, checked the gate, and verified the report.\nNext lever: none\n\n'; cat "$sup/$fresh_source_name"; } > "$sup/$fixed_resume_name"
 write_worker repair "$fixed_resume_name" incident-report-issue-71001-fresh-T5.worker.log \
   "$(jqf -cn --arg source "$fresh_source_name" --arg sid "$session_id" '{incident_report_resume:true,incident_report_resume_source_type:"implement",incident_report_resume_source_report:$source,incident_report_resume_pending_stage:"review-pending",incident_report_resume_session_id:$sid}')"
 harvest_workers
