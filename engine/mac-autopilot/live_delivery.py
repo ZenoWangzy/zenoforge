@@ -94,14 +94,14 @@ def repository_root():
 def ancestor_shas(repo_root, live_sha):
     """Return all commits reachable from live SHA with one git process for a batch."""
     if not valid_sha(live_sha):
-        return set()
+        return None
     try:
         result = subprocess.run(["git", "-C", os.fspath(repo_root), "rev-list", live_sha],
                                 capture_output=True, text=True, check=False)
     except OSError:
-        return set()
+        return None
     if result.returncode:
-        return set()
+        return None
     return set(result.stdout.splitlines())
 
 
