@@ -291,6 +291,8 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
     fi
   }
   rm -f "$A/promotion-api-calls"
+  empty_candidate_cache="$A/intake-candidates.json.capacity-empty"
+  if [[ -e "$empty_candidate_cache" ]]; then rm -- "$empty_candidate_cache"; fi
   register_new_issues 0
   grep -Fq -- '--label capacity-candidate' "$A/promotion-api-calls" \
     || fail 'priority-only intake did not request bypass-only candidate promotion'

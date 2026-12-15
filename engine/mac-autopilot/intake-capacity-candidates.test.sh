@@ -16,6 +16,7 @@ REPO=example-maintainer/example-repo
 CFG='{"max_workers":4,"issue_intake":{"max_upstream":3}}'
 UNITS="$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
 ORDER="$fixture/order"
+TRANSITIONS="$fixture/transitions"
 FAKE_CANDIDATES='[{"number":902,"createdAt":"2026-12-14T02:00:00Z","labels":[{"name":"capacity-candidate"}]},{"number":903,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"}]},{"number":901,"createdAt":"2026-12-14T01:00:00Z","labels":[{"name":"capacity-candidate"}]}]'
 FAKE_READY='[]'
 intake_gh_read() {
@@ -29,6 +30,7 @@ intake_gh_read() {
 issue_transition() {
   [[ "$2" == ready-for-agent && "$3" == intake-capacity-available ]] || return 2
   printf '%s\n' "$1" >> "$ORDER"
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$TRANSITIONS"
 }
 fail() { echo "intake-capacity-candidates.test.sh: $*" >&2; exit 1; }
 skip_labels="$(issue_skip_labels)"
@@ -89,9 +91,52 @@ promoted="$(intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" 
 [[ "$promoted" == $'901\n902' ]] || fail "regular candidates did not remain FIFO: $promoted"
 [[ "$(cat "$ORDER")" == $'901\n902' ]] || fail 'regular FIFO transitions were not ordered correctly'
 
+FAKE_CANDIDATES='[{"number":999,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"},{"number":1000,"createdAt":"2026-12-14T01:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"regular candidate"}]'
+intake_gh_read() {
+  if [[ " $* " == *' --label capacity-candidate '* ]]; then
+    printf '%s\n' "$FAKE_CANDIDATES"
+  else
+    return 1
+  fi
+}
+: > "$ORDER"; : > "$TRANSITIONS"
+intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
+grep -Fxq $'999\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+  || fail 'WIP snapshot failure blocked a bypass candidate that uses no room'
+
 HAND_PRIORITY_STATE="$MAC_AUTOPILOT_RUNTIME_DIR/hand-priority.json"
 printf '%s\n' '{"reporter_label":"","teammate_pr_authors":[]}' > "$HAND_PRIORITY_STATE"
 export HAND_PRIORITY_STATE
+MAX=4
+REPO=example-maintainer/example-repo
+CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
+FAKE_CANDIDATES='[{"number":999,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"},{"number":1000,"createdAt":"2026-12-14T01:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"regular candidate"}]'
+TICK_LIVE_CENSUS_READY=true
+LIVE_WORKER_CACHE_TOTAL=0
+TICK_HOTFIX_ISSUES_LOADED=true
+TICK_HOTFIX_ISSUES='[]'
+TICK_LOCAL_REFILL=false
+HANDOFF_PR_CENSUS='[]'
+HANDOFF_CENSUS_PARTIAL=0
+READ_LOG="$fixture/upstream-full-reads"
+intake_gh_read() {
+  printf '%s\n' "$*" >> "$READ_LOG"
+  if [[ " $* " == *' --label capacity-candidate '* ]]; then
+    printf '%s\n' "$FAKE_CANDIDATES"
+  else
+    return 1
+  fi
+}
+jq -n '{units:[range(0;16) as $i | {id:("upstream-"+($i|tostring)),stage:"review"}]}' > "$UNITS"
+: > "$ORDER"; : > "$TRANSITIONS"; : > "$READ_LOG"
+register_new_issues_pass 0 false
+grep -Fxq $'999\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+  || fail 'max-upstream refusal blocked bypass candidate #999'
+[[ "$(grep -c -- '--label capacity-candidate' "$READ_LOG")" == 1 ]] \
+  || fail 'max-upstream refusal did not perform one bypass-only candidate read'
+! grep -Fq -- '--label ready-for-agent' "$READ_LOG" \
+  || fail 'max-upstream refusal requested a WIP snapshot for bypass-only promotion'
+
 MAX=4
 REPO=example-maintainer/example-repo
 CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":4,"refill_max":2}}'
@@ -142,10 +187,62 @@ rm -f "$A/intake-full-tick-at"
 register_new_issues_pass 0 true
 assert_bypass_pass 'refill-mode pass'
 
+CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":1,"ready_buffer":0,"refill_full_tick_fresh_seconds":600}}'
+FAKE_CANDIDATES='[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+refill_room() { return 0; }
+LIVE_WORKER_CACHE_TOTAL=0
+printf '%s\n' "$(date +%s)" > "$A/intake-full-tick-at"
+: > "$ORDER"; : > "$TRANSITIONS"; : > "$READ_LOG"
+register_new_issues_pass 0 true
+grep -Fxq $'998\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+  || fail 'fresh refill shortcut skipped bypass candidate #998'
+
+CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":1,"ready_buffer":0}}'
+FAKE_CANDIDATES='[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+HANDOFF_PR_CENSUS='[]'
+HANDOFF_CENSUS_PARTIAL=0
+TICK_LOCAL_REFILL=false
+TICK_HOTFIX_ISSUES_LOADED=true
+TICK_HOTFIX_ISSUES='[]'
+LIVE_WORKER_CACHE_TOTAL=0
+jq -n '{units:[{id:"merge-waiter",stage:"ready-to-merge"}]}' > "$UNITS"
+: > "$ORDER"; : > "$TRANSITIONS"; : > "$READ_LOG"
+register_new_issues_pass 0 false
+[[ "$(cat "$ORDER")" == 998 ]] || fail 'full merge lane did not promote bypass candidate #998'
+grep -Fxq $'998\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+  || fail 'full merge lane did not transition #998 to ready-for-agent'
+
 FAKE_CANDIDATES='invalid-json'
 : > "$ORDER"; : > "$READ_LOG"; : > "$LOG"
 intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
 grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fail 'invalid capacity-candidate issue list was not logged'
 [[ ! -s "$ORDER" ]] || fail 'invalid capacity-candidate issue list promoted an issue'
+
+(
+  empty_cache="$cache.capacity-empty"
+  lock_log="$fixture/no-candidates-locks"
+  read_log="$fixture/no-candidates-reads"
+  if [[ -e "$empty_cache" ]]; then rm -- "$empty_cache"; fi
+  : > "$lock_log"; : > "$read_log"
+  issue_intake_admission_lock_take() {
+    local fd_var="$1"
+    printf '%s\n' take >> "$lock_log"
+    printf -v "$fd_var" '%s' 9
+  }
+  issue_intake_admission_lock_release() { printf '%s\n' release >> "$lock_log"; }
+  intake_gh_read() {
+    [[ "$1 $2" == 'issue list' && " $* " == *' --label capacity-candidate '* ]] || return 1
+    printf '%s\n' "$*" >> "$read_log"
+    printf '%s\n' '[]'
+  }
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
+  [[ "$(grep -c '^take$' "$lock_log")" == 1 ]] || fail 'empty candidate lookup did not take the admission lock once'
+  [[ "$(grep -c -- '--label capacity-candidate' "$read_log")" == 1 ]] || fail 'empty candidate lookup did not list candidates once'
+  [[ -s "$empty_cache" ]] || fail 'empty candidate lookup did not write its TTL cache'
+  : > "$lock_log"; : > "$read_log"
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
+  [[ ! -s "$lock_log" ]] || fail 'empty candidate cache still attempted the admission lock'
+  [[ ! -s "$read_log" ]] || fail 'empty candidate cache still called the issue-list API'
+)
 
 echo 'intake-capacity-candidates.test.sh: pass'

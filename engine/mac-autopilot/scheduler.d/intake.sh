@@ -34,8 +34,14 @@ intake_gh_read() {
 intake_promote_capacity_candidates() (
   local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
   local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_count candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
+  local empty_cache_file="${cache_file}.capacity-empty" empty_cache_tmp empty_checked_at cache_now
   local -a candidate_labels=()
   [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
+  if (( slots == 0 )); then
+    cache_now="$(date +%s)"
+    empty_checked_at="$(cat "$empty_cache_file" 2>/dev/null || true)"
+    if [[ "$empty_checked_at" =~ ^[0-9]+$ ]] && (( cache_now >= empty_checked_at && cache_now - empty_checked_at <= 30 )); then return 0; fi
+  fi
   if issue_intake_admission_lock_take admission_lock_fd "$lock_wait"; then
     :
   else
@@ -56,7 +62,15 @@ intake_promote_capacity_candidates() (
     return 0
   fi
   candidate_count="$(jqf -r 'length' <<< "$candidates_json")" || candidate_count=0
-  (( candidate_count > 0 )) || { issue_intake_admission_lock_release "$admission_lock_fd" || true; return 0; }
+  if (( candidate_count == 0 )); then
+    empty_cache_tmp="${empty_cache_file}.tmp.${BASHPID}"
+    if printf '%s\n' "$(date +%s)" > "$empty_cache_tmp" && mv -- "$empty_cache_tmp" "$empty_cache_file"; then :; else
+      [[ ! -e "$empty_cache_tmp" ]] || rm -- "$empty_cache_tmp"
+    fi
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  if [[ -e "$empty_cache_file" ]]; then rm -- "$empty_cache_file" || say 'intake capacity candidate empty cache could not be invalidated'; fi
   while IFS= read -r candidate_row; do
     number="$(jqf -r '.number' <<< "$candidate_row")"
     candidate_title="$(jqf -r '.title // ""' <<< "$candidate_row")"
@@ -67,39 +81,48 @@ intake_promote_capacity_candidates() (
       regular_numbers+="${regular_numbers:+$'\n'}$number"
     fi
   done < <(jqf -c 'sort_by([.createdAt, .number])[]' <<< "$candidates_json")
-  if (( slots == 0 )); then
-    numbers="$bypass_numbers"
-  else
-    ready_json="$(intake_gh_read issue list --repo "$repo" --state open --label ready-for-agent \
-      --limit 1000 --json number 2>/dev/null)" || {
-      say 'intake capacity candidates held: ready issue list unavailable'
-      issue_intake_admission_lock_release "$admission_lock_fd" || true
-      return 0
-    }
-    if ! limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" \
-      || ! wip="$(issue_intake_wip_count "$units_file" "$ready_json")"; then
-      say 'intake capacity candidates held: WIP snapshot unavailable'
-      issue_intake_admission_lock_release "$admission_lock_fd" || true
-      return 0
+  while IFS= read -r number; do
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+    if issue_transition "$number" ready-for-agent intake-capacity-available; then
+      promoted+="${promoted:+$'\n'}$number"
+    else
+      say "intake capacity candidate promotion stopped at #$number"
+      regular_numbers=""
+      break
     fi
-    [[ "$wip" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || {
-      issue_intake_admission_lock_release "$admission_lock_fd" || true
-      return 0
-    }
-    room=$((limit - wip))
-    (( room > 0 )) || room=0
-    normal_slots="$slots"
-    (( normal_slots <= room )) || normal_slots=$room
-    if (( normal_slots > 0 )); then
-      if ! numbers="$(sed -n "1,${normal_slots}p" <<< "$regular_numbers")"; then
-        issue_intake_admission_lock_release "$admission_lock_fd" || true
-        return 0
+  done <<< "$bypass_numbers"
+  if (( slots > 0 )) && [[ -n "$regular_numbers" ]]; then
+    if ready_json="$(intake_gh_read issue list --repo "$repo" --state open --label ready-for-agent \
+      --limit 1000 --json number 2>/dev/null)"; then
+      if ! limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" \
+        || ! wip="$(issue_intake_wip_count "$units_file" "$ready_json")"; then
+        say 'intake capacity candidates held: WIP snapshot unavailable'
+        regular_numbers=""
+      elif [[ ! "$wip" =~ ^[0-9]+$ || ! "$limit" =~ ^[0-9]+$ ]]; then
+        regular_numbers=""
+      else
+        room=$((limit - wip))
+        (( room > 0 )) || room=0
+        normal_slots="$slots"
+        (( normal_slots <= room )) || normal_slots=$room
+        if (( normal_slots > 0 )); then
+          if numbers="$(sed -n "1,${normal_slots}p" <<< "$regular_numbers")"; then
+            regular_numbers="$numbers"
+          else
+            regular_numbers=""
+          fi
+        else
+          regular_numbers=""
+        fi
       fi
     else
-      numbers=""
+      say 'intake capacity candidates held: ready issue list unavailable'
+      regular_numbers=""
     fi
-    numbers="${bypass_numbers}${bypass_numbers:+$'\n'}${numbers}"
+  else
+    regular_numbers=""
   fi
+  numbers="$regular_numbers"
   while IFS= read -r number; do
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
     if issue_transition "$number" ready-for-agent intake-capacity-available; then
@@ -322,16 +345,22 @@ register_new_issues_pass() {
   local INTAKE_FULL_SCAN_FLAG="$A/.intake-full-scan.$BASHPID.$RANDOM"
   local -A intake_known_issues=() intake_seen_candidates=() intake_skip_counts=() intake_step_secs=() intake_step_counts=() intake_skip_cache_at=() intake_skip_cache_verdict=() intake_skip_cache_stamp=() intake_skip_cache_pending=()
   local intake_step_at=$SECONDS skip_key skip_line step_name step_line
+  enabled="$(jqf -r 'if .issue_intake.enabled == false then "false" else "true" end' <<<"$CFG")"
   if [[ "$refill_mode" == true ]] && ! refill_room register_new_issues; then
     REFILL_PHASE_OUTCOME=room
+    if [[ "$enabled" == true && "$existing_only" != 1 ]]; then
+      intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    fi
     return 0
   fi
+  [[ "$enabled" == true || "$existing_only" == 1 ]] || return 0
   if [[ "$refill_mode" == true ]]; then
     fresh_seconds="$(jqf -r '.issue_intake.refill_full_tick_fresh_seconds // 600' <<<"$CFG")"
     [[ "$fresh_seconds" =~ ^[0-9]+$ ]] || fresh_seconds=600
     full_at="$(cat "$A/intake-full-tick-at" 2>/dev/null || true)"
     now="$(date +%s)"
     if [[ "$full_at" =~ ^[0-9]+$ ]] && (( fresh_seconds > 0 && now >= full_at && now - full_at <= fresh_seconds )); then
+      (( existing_only )) || intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
       say "intake detail refill_skip age=$((now - full_at))s bound=${fresh_seconds}s"
       return 0
     fi
@@ -344,8 +373,6 @@ register_new_issues_pass() {
     HANDOFF_WAIT_BRANCHES="${HANDOFF_WAIT_BRANCHES:-[]}"
   fi
   [[ "$refill_mode" == true ]] || hotfix_issue_numbers >/dev/null || say "hotfix issue list unavailable; linked issue PRs may not be classified this tick"
-  enabled="$(jqf -r 'if .issue_intake.enabled == false then "false" else "true" end' <<<"$CFG")"
-  [[ "$enabled" == true || "$existing_only" == 1 ]] || return 0
   max_up="$(issue_intake_upstream_limit "$CFG" "$MAX")" || max_up=$((2 * MAX)); [[ "$max_up" =~ ^[0-9]+$ ]] || max_up=$((2 * MAX))
   if (( existing_only )); then
     # Existing units may consume their handoff at the normal cap, subject to the total ceiling.
@@ -391,7 +418,7 @@ register_new_issues_pass() {
     max_refill="$(jqf -r '.issue_intake.refill_max // 2' <<<"$CFG")"; [[ "$max_refill" =~ ^[0-9]+$ ]] || max_refill=2
     want=$(( free_slots - pending ))
     (( want <= max_refill )) || want=$max_refill
-    (( want > 0 )) || return 0
+    (( want > 0 )) || { intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
   else
     ready_buffer="$(jqf -r --argjson max "$MAX" '.issue_intake.ready_buffer // $max' <<<"$CFG")"; [[ "$ready_buffer" =~ ^[0-9]+$ ]] || ready_buffer="$MAX"
     target_pending=$(( MAX - live + ready_buffer ))
@@ -406,16 +433,17 @@ register_new_issues_pass() {
   upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
   if (( ready_q >= max_ready )); then
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     say "intake held: $ready_q units wait to merge (max_ready $max_ready); the merge lane is the constraint; predecessors still admitted"
     only_pred=1
   else
     if (( ! existing_only )); then
       promotion_slots="$want"
-      (( ! priority_only )) || promotion_slots=0
+      (( ! priority_only && upstream_room > 0 )) || promotion_slots=0
       if (( promotion_slots > 0 )); then
         promoted_capacity_candidates="$(intake_promote_capacity_candidates "$promotion_slots" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
         intake_capacity_candidates_log_promoted "$promoted_capacity_candidates"
-      elif (( priority_only )); then
+      elif (( priority_only || upstream_room <= 0 )); then
         intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
       fi
     fi
