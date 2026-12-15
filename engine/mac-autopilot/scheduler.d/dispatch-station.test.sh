@@ -139,6 +139,12 @@ DISPATCH_STATION_ACTIVE=true DISPATCH_STATION_CURSOR_FILE="$td/dispatch-cursor" 
 rotated="$(dispatch_order true 2 "$(cat "$DISPATCH_STATION_CURSOR_FILE")")"
 [[ "$(sed -n '2p' <<<"$rotated" | jq -r .id)" == unit-1 ]] || fail 'the next dispatch batch did not start at its cursor'
 [[ "$(sed -n '3p' <<<"$rotated" | jq -r .id)" == unit-2 ]] || fail 'the rotating dispatch batch did not wrap in priority order'
+jq -n '{units:[
+  {id:"unit-1",stage:"implement-pending",issue:1,factory_eligible_at:"2026-12-14T14:00:00Z"},
+  {id:"unit-2",stage:"implement-pending",issue:2,factory_eligible_at:"2026-12-14T12:00:00Z"}
+]}' > "$UNITS"
+aged_order="$(dispatch_order)"
+[[ "$(sed -n '1p' <<<"$aged_order" | jq -r .id)" == unit-2 ]] || fail 'equal pending units did not dispatch the oldest eligible unit first'
 grep -Fq -- '--dispatch-station) SCHED_STATION=true; dispatch_station_tick ;;' "$engine_dir/mac-autopilot/scheduler.sh" || fail 'scheduler.sh does not route the dispatch station'
 
 wake="$td/wake"; mkdir -p "$wake/live" "$wake/state"
