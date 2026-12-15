@@ -11,6 +11,8 @@ The lane ships hotfixes as images: PR → merge → `hf-release.sh` rebuilds onl
 - `hf-stale.sh` exits 1 and lists open hotfix PRs with no push for `HF_STALE_MINUTES` (default 30); the supervisor alert tick runs it so stalled hotfix work cannot sit unowned.
 - `hf-source-check.sh <file>...` refuses any file that is not a blob in origin/main or an open hotfix PR head (no anonymous live code).
 
+`hf-live-age.sh` combines apply acceptance events from `$AGENT_HOME/hotfix-live.jsonl` with engine patch rows from `$ZF_HOTFIX_STATE/ledger.tsv`. It groups both ledgers by PR, uses the earliest timestamp as the live time, and reports the matching row count. The default warning limit is the nearest-rank p90 of merged PR live-to-merge durations; the escalation limit defaults to twice that value. `HF_LIVE_WARN_MIN` and `HF_LIVE_ESCALATE_MIN` can override those limits. After the warning limit it prints an alert; after escalation it prints a queue-first suggestion for an open PR or a retire suggestion for a closed PR. It prints suggestions without editing the merge queue. Run it with `bash engine/hotfix/hf-live-age.sh`.
+
 Every hotfix PR body must carry exactly one structured acceptance record:
 
 ```html
