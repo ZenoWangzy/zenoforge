@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/../test-env.sh"
 engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 repo_dir="$(cd -- "$engine_dir/.." && pwd -P)"
 mkdir -p -- "$repo_dir/tmp"
 test_root="$(mktemp -d "$repo_dir/tmp/gh-retry-stdout.XXXXXX")"
-test_cleanup() { rm -r -- "$test_root"; }
+mkdir -p -- "$test_root/tmp"
+export TMPDIR="$test_root/tmp"
+test_cleanup() {
+  rm -r -- "$test_root"
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
 trap test_cleanup EXIT
-HOME="$test_root/home"
-export HOME
-source "$engine_dir/test-env.sh"
 test_bin="$test_root/bin"
 mkdir -p -- "$test_bin"
 cat > "$test_bin/gh" <<'FAKE_GH'
