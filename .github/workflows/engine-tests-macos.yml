@@ -67,17 +67,17 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Run portable-shim contract test
         env:
           ZF_RUNNER: pidfile
         run: bash engine/portable-shim/zf_units.test.sh
-      - name: Install Homebrew Bash for Intel portable tests
+      - name: Install Homebrew Bash and Coreutils for Intel portable tests
         run: |
-          brew install bash
-          printf '%s\n' "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+          brew install bash coreutils
+          "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; echo "PATH=$PATH" >> "$GITHUB_ENV"'
       - name: Run hostinfo tests
         run: bash engine/hostinfo.test.sh
       - name: Run execution admission tests
