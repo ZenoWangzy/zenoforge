@@ -18,7 +18,15 @@ if [ "${1:-}" != --event-runner-only ]; then
   TRIAGE_QUEUE='[{"number":11,"createdAt":"2026-01-01T00:00:00Z","labels":[{"name":"needs-triage"}]},{"number":12,"createdAt":"2026-01-02T00:00:00Z","labels":[{"name":"needs-triage"},{"name":"founder-test"}]}]'
 fi
 export TRIAGE_QUEUE
-assert_eq() { if [ "$2" = "$3" ]; then echo "ok - $1"; else echo "not ok - $1 (expected [$2], got [$3])"; FAILED=1; fi; }
+assert_eq() {
+  if [ "$2" = "$3" ]; then
+    echo "ok - $1"
+  else
+    echo "not ok - $1 (expected [$2], got [$3])"
+    if [ -s "$TMP/err" ]; then sed 's/^/    stderr: /' "$TMP/err"; else echo '    stderr: <empty>'; fi
+    FAILED=1
+  fi
+}
 
 # The real run_intake_dispatch, with every collaborator stubbed.
 # run_intake_dispatch holds nested function definitions, so it ends at the line before its caller.
