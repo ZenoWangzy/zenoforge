@@ -15,6 +15,7 @@ key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
 S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+worker_exit_trap_installed=0
 worker_startup_failure() {
   local status=$1 message=$2 detail=$3 first_lines='' scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
   local -a scratch_roots=("$S")
@@ -34,7 +35,9 @@ worker_startup_failure() {
     git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1 && continue
     d="$scratch_root/luna/$key"
     if mkdir -p "$scratch_root/tmp" "$d" && printf '%s\n' "$message" > "$d/startup-error.log"; then
-      printf '%s\n' "$status" > "$d/rc" || printf 'rc=%s\n' "$status" >> "$d/startup-error.log"
+      if (( !worker_exit_trap_installed )); then
+        printf '%s\n' "$status" > "$d/rc" || printf 'rc=%s\n' "$status" >> "$d/startup-error.log"
+      fi
       [[ -z "$first_lines" ]] || printf '%s\n' "$first_lines" >> "$d/startup-error.log"
       break
     fi
@@ -176,6 +179,7 @@ trap 'round_rc=$?
   fi
   exit "$round_rc"
 ' EXIT
+worker_exit_trap_installed=1
 worker_ci_failure_is_current() {
   local scratch=$1 candidate=$2 state_file freshness_file=$2 parent
   if [[ $candidate == "$scratch"/ci-*-failures/* ]]; then

@@ -329,7 +329,7 @@ cat > "$test_root/bin/unshare" <<'EOF'
 exit 73
 EOF
 chmod +x "$test_root/bin/unshare"
-cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
+cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$script_dir/worker-exec.py" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
 cp "$script_dir/zc" "$test_root/bin/real-zc"
@@ -1518,9 +1518,10 @@ timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="
   LUNA_WORKER_SLICE_DIR="$unreachable_case/no-slice" FAKE_REMOTE_LUNA=1 REAL_LUNA_SCRIPT="$script_dir/luna" \
   bash "$worker_script" remote-unreachable "$unreachable_worktree" "$unreachable_prompt" \
   > "$unreachable_case.stdout" 2> "$unreachable_case.stderr" || remote_timeout=$?
-[[ $remote_timeout == 0 ]] || fail "unreachable host run returned rc=$remote_timeout: $(cat "$unreachable_case.stderr")"
+[[ $remote_timeout == 0 ]] || fail "unreachable host run returned rc=$remote_timeout: worker=$(cat "$unreachable_case.stderr" 2>/dev/null || true) backend=$(cat "$unreachable_scratch/luna/remote-unreachable/backend-run.stderr.log" 2>/dev/null || true) luna=$(cat "$unreachable_scratch/luna/remote-unreachable/stderr.log" 2>/dev/null || true)"
 [[ ! -e "$unreachable_root/roots/remote-unreachable" ]] || fail 'unreachable host started a remote clone'
 assert_file_contains "$unreachable_scratch/luna/remote-unreachable/events.jsonl" 'local.event'
+[[ -e "$unreachable_scratch/luna/remote-unreachable/started" ]] || fail 'unreachable host local fallback did not mark the backend as started'
 printf 'PASS unreachable host is skipped promptly and local capacity runs the worker\n'
 
 stop_case="$test_root/remote-stop"; stop_root="$test_root/fake-remote-stop"
@@ -1762,7 +1763,10 @@ for factory_name in alpha beta; do
     || fail "$factory_name worker fixture did not stop after preparing its isolated state: $factory_worker_output"
   factory_host_state="$alpha_host_state"
   [[ "$factory_name" != beta ]] || factory_host_state="$beta_host_state"
-  [[ -d "$factory_host_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its host identity scratch root"
+  factory_run="$factory_host_state/scratch/luna/$factory_name-worker"
+  [[ -d "$factory_run" ]] || fail "$factory_name worker did not use its host identity scratch root"
+  [[ $(cat "$factory_run/rc") == 2 ]] || fail "$factory_name startup failure did not retain rc=2"
+  [[ $(grep -Fc 'ended before started rc=2' "$factory_run/placement.log") == 1 ]] || fail "$factory_name startup failure did not write one terminal placement record"
 done
 [[ ! -d "$shared_scratch" ]] || fail 'configured factories reused caller scratch state'
 remote_inner_root="$factory_remote_test/remote-inner"
