@@ -166,24 +166,19 @@ def main():
             env.pop(key, None)
         started_file = os.environ.get('ZF_WORKER_STARTED_FILE') or None
         if started_file:
-            ready_read, ready_write = os.pipe()
-            release_read, release_write = os.pipe()
+            exec_status_read, exec_status_write = os.pipe()
+            os.set_inheritable(exec_status_write, False)
         pid = os.fork()
         if pid == 0:
             if started_file:
-                os.close(ready_read)
-                os.close(release_write)
+                os.close(exec_status_read)
             try:
                 restrict([Path(temp)], files)
                 os.chdir(checkout)
-                if started_file:
-                    os.write(ready_write, b'1')
-                    os.close(ready_write)
-                    if os.read(release_read, 1) != b'1':
-                        os._exit(74)
-                    os.close(release_read)
                 os.execvpe(command[0], command, env)
-            except (OSError, RuntimeError) as error:
+            except Exception as error:
+                if started_file:
+                    os.write(exec_status_write, b'1')
                 print(f'worker: read-only enforcement unavailable: {error}', file=sys.stderr)
                 os._exit(126)
         def forward(signum, _frame):
@@ -195,26 +190,19 @@ def main():
             signal.signal(sig, forward)
         start_status = 0
         if started_file:
-            os.close(ready_write)
-            os.close(release_read)
-            ready = os.read(ready_read, 1)
-            os.close(ready_read)
-            if ready == b'1':
+            os.close(exec_status_write)
+            exec_failed = os.read(exec_status_read, 1)
+            os.close(exec_status_read)
+            if not exec_failed:
                 try:
                     Path(started_file).touch()
                 except OSError:
                     print('worker: cannot record backend start', file=sys.stderr)
                     start_status = 74
                     try:
-                        os.write(release_write, b'0')
-                    except OSError:
+                        os.kill(pid, signal.SIGTERM)
+                    except ProcessLookupError:
                         pass
-                else:
-                    try:
-                        os.write(release_write, b'1')
-                    except OSError:
-                        pass
-            os.close(release_write)
         _, status = os.waitpid(pid, 0)
         result = os.waitstatus_to_exitcode(status)
         return start_status or (result if result >= 0 else 128 - result)

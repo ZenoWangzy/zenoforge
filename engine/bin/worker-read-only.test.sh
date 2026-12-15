@@ -111,6 +111,16 @@ env HOME="$root/home" TMPDIR="$root/worktree" ZF_WORKER_BRIEF_READ_ONLY=1 ZF_WOR
   > "$root/start-failure.stdout" 2> "$root/start-failure.stderr" || status=$?
 [[ $status == 126 ]] || { printf 'read-only setup failure returned %s\n' "$status" >&2; exit 1; }
 [[ ! -e "$started_marker" ]] || { printf 'read-only setup failure recorded a backend start\n' >&2; exit 1; }
+failing_command="$root/bin/no-interpreter"
+printf '#!/missing/worker-test-interpreter\n' > "$failing_command"
+chmod +x "$failing_command"
+started_marker="$root/reports/read-only-exec-failure-started"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_BRIEF_READ_ONLY=1 ZF_WORKER_STARTED_FILE="$started_marker" \
+  "$bin/agent-sandbox-run" codex read "$root/worktree" "$capture" -- "$failing_command" \
+  > "$root/exec-failure.stdout" 2> "$root/exec-failure.stderr" || status=$?
+[[ $status == 126 ]] || { printf 'read-only exec failure returned %s\n' "$status" >&2; exit 1; }
+[[ ! -e "$started_marker" ]] || { printf 'read-only exec failure recorded a backend start\n' >&2; exit 1; }
 status=0
 env HOME="$root/home" TMPDIR="$root/tmp" PATH="$root/bin:$PATH" \
   python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" \
