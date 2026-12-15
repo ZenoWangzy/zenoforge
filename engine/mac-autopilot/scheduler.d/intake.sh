@@ -35,17 +35,28 @@ intake_promote_capacity_candidates() (
   local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
   local lock_wait="${7:-${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
   local empty_cache_file="${cache_file}.capacity-empty" empty_cache_tmp empty_checked_at cache_now
+  local lock_notice_file="${cache_file}.admission-lock-unavailable-at" lock_notice_tmp lock_notice_at
   local -a candidate_labels=()
   [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
   if (( slots == 0 )); then
     cache_now="$(date +%s)"
     empty_checked_at="$(cat "$empty_cache_file" 2>/dev/null || true)"
-    if [[ "$empty_checked_at" =~ ^[0-9]+$ ]] && (( cache_now >= empty_checked_at && cache_now - empty_checked_at <= 30 )); then return 0; fi
+    if [[ "$empty_checked_at" =~ ^[0-9]+$ ]] && (( cache_now >= empty_checked_at && cache_now - empty_checked_at < 30 )); then return 0; fi
   fi
   if issue_intake_admission_lock_take admission_lock_fd "$lock_wait"; then
     :
   else
-    say 'intake capacity candidates held: issue admission lock unavailable'
+    cache_now="$(date +%s)"
+    lock_notice_at="$(cat "$lock_notice_file" 2>/dev/null || true)"
+    if [[ ! "$lock_notice_at" =~ ^[0-9]+$ ]] || (( cache_now < lock_notice_at || cache_now - lock_notice_at >= 30 )); then
+      lock_notice_tmp="${lock_notice_file}.tmp.${BASHPID}"
+      if printf '%s\n' "$cache_now" > "$lock_notice_tmp" && mv -- "$lock_notice_tmp" "$lock_notice_file"; then
+        say 'intake capacity candidates held: issue admission lock unavailable'
+      else
+        [[ ! -e "$lock_notice_tmp" ]] || rm -- "$lock_notice_tmp"
+        say 'intake capacity candidates held: issue admission lock unavailable'
+      fi
+    fi
     return 0
   fi
   candidates_json="$(intake_gh_read issue list --repo "$repo" --state open --label capacity-candidate \

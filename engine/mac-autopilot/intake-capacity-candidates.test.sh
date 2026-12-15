@@ -248,6 +248,12 @@ grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fai
   [[ ! -s "$lock_log" ]] || fail '29-second no-bypass cache attempted the admission lock'
   [[ ! -s "$read_log" ]] || fail '29-second no-bypass cache called the issue-list API'
 
+  printf '%s\n' "$((test_now - 30))" > "$empty_cache"
+  : > "$lock_log"; : > "$read_log"
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
+  [[ "$(grep -c '^take$' "$lock_log")" == 1 ]] || fail '30-second no-bypass cache did not retry the admission lock'
+  [[ "$(grep -c -- '--label capacity-candidate' "$read_log")" == 1 ]] || fail '30-second no-bypass cache did not re-query candidates'
+
   candidate_rows='[{"number":1001,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"regular candidate"}]'
   rm -- "$empty_cache"
   : > "$lock_log"; : > "$read_log"
@@ -266,6 +272,39 @@ grep -Fq 'intake capacity candidates held: invalid candidate list' "$LOG" || fai
   intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" >/dev/null
   [[ "$(grep -c '^take$' "$lock_log")" == 1 ]] || fail 'expired no-bypass cache did not retry the admission lock'
   [[ "$(grep -c -- '--label capacity-candidate' "$read_log")" == 1 ]] || fail 'expired no-bypass cache did not re-query candidates'
+)
+
+(
+  notice_log="$fixture/admission-lock-timeouts"
+  lock_path="$AGENT_HOME/locks/roadmap-issue-admission.lock"
+  empty_cache="$cache.capacity-empty"
+  clock_now=1800000000
+  date() { printf '%s\n' "$clock_now"; }
+  say() { printf '%s\n' "$*" >> "$notice_log"; }
+  mkdir -p "${lock_path%/*}"
+  if [[ -e "$empty_cache" ]]; then rm -- "$empty_cache"; fi
+  : > "$notice_log"; : > "$ORDER"; : > "$TRANSITIONS"
+  FAKE_CANDIDATES='[{"number":1002,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+  exec 8>"$lock_path"
+  flock -x 8
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" 0 >/dev/null
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" 0 >/dev/null
+  [[ "$(grep -Fc 'intake capacity candidates held: issue admission lock unavailable' "$notice_log")" == 1 ]] \
+    || fail 'two consecutive admission-lock timeouts did not produce exactly one notice'
+  [[ ! -s "$ORDER" ]] || fail 'an admission-lock timeout promoted a bypass candidate'
+  clock_now=$((clock_now + 29))
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" 0 >/dev/null
+  [[ "$(grep -Fc 'intake capacity candidates held: issue admission lock unavailable' "$notice_log")" == 1 ]] \
+    || fail 'admission-lock timeout notice repeated before 30 seconds'
+  clock_now=$((clock_now + 1))
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" 0 >/dev/null
+  [[ "$(grep -Fc 'intake capacity candidates held: issue admission lock unavailable' "$notice_log")" == 2 ]] \
+    || fail 'admission-lock timeout notice did not repeat at the 30-second boundary'
+  flock -u 8
+  exec 8>&-
+  clock_now=$((clock_now + 1))
+  intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache" 0 >/dev/null
+  [[ "$(cat "$ORDER")" == 1002 ]] || fail 'the next tick did not retry and promote a bypass after the lock became available'
 )
 
 echo 'intake-capacity-candidates.test.sh: pass'
