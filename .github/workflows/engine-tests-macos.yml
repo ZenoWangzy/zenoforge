@@ -79,7 +79,7 @@ jobs:
 
   engine-dependencies-macos-arm64:
     runs-on: macos-15
-    timeout-minutes: 7
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install macOS engine dependencies
