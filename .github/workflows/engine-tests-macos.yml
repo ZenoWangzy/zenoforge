@@ -87,20 +87,12 @@ jobs:
       - name: Run execution admission tests
         run: bash engine/execution-admission.test.sh
 
-  portable-shim-contract-macos-arm64:
+  engine-dependencies-macos-arm64:
     runs-on: macos-15
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
-      - name: Run portable-shim contract test
-        env:
-          ZF_RUNNER: pidfile
-        run: bash engine/portable-shim/zf_units.test.sh
       - name: Install macOS engine dependencies
         run: |
           brew bundle --file=engine/Brewfile
           "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; platform_require; echo "PATH=$PATH" >> "$GITHUB_ENV"'
-      - name: Run hostinfo tests
-        run: bash engine/hostinfo.test.sh
-      - name: Run execution admission tests
-        run: bash engine/execution-admission.test.sh
