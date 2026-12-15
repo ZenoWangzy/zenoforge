@@ -4,6 +4,27 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 engine="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$engine/bin/luna-worker-lifecycle.sh"
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+python3 - "$engine/bin/agent-sandbox-run" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+script = Path(sys.argv[1])
+with tempfile.TemporaryDirectory() as directory:
+    marker = Path(directory) / "started"
+    env = os.environ | {"ZF_WORKER_STARTED_FILE": str(marker)}
+    result = subprocess.run(
+        [str(script), "codex", "read", directory, str(Path(directory) / "last.md"), "--", "/bin/true"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert marker.is_file(), "agent sandbox did not record backend start"
+print("PASS agent sandbox records a backend start after validation")
+PY
 python3 - "$engine/bin/worker-remote.py" <<'PY'
 import importlib.util
 from pathlib import Path
@@ -13,9 +34,48 @@ source = Path(sys.argv[1]).resolve()
 spec = importlib.util.spec_from_file_location("worker_remote", source)
 remote = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(remote)
-required = {"bin/luna-worker-lifecycle.sh", "bin/worker-stop"}
+required = {"bin/luna-worker-lifecycle.sh", "bin/worker-stop", "bin/worker-events.py"}
 assert required <= set(remote.RUNTIME_FILES), "remote runtime bundle omits worker lifecycle files"
 assert all((source.parent.parent / name).is_file() for name in required)
+luna_source = (source.parent / "luna").read_text()
+assert 'env ZF_WORKER_STARTED_FILE="$out/started" python3 "$engine_bin_dir/worker-events.py" --' in luna_source
+zc_source = (source.parent / "zc").read_text()
+assert 'env ZF_WORKER_STARTED_FILE="$out/started" python3 "$B/worker-events.py" --' in zc_source, "zc does not timestamp its event output"
+PY
+
+python3 - "$engine/bin/worker-events.py" <<'PY'
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+script = Path(sys.argv[1])
+source = '\n'.join((
+    '{"type":"item.completed","ts":"not-a-utc-timestamp","item":{"type":"command_execution","command":"printf ok","exit_code":0}}',
+    '{"type":"turn.completed","turn_id":"turn-1"}',
+    '',
+))
+result = subprocess.run([sys.executable, str(script)], input=source, text=True, capture_output=True, check=True)
+events = [json.loads(line) for line in result.stdout.splitlines()]
+assert len(events) == 2
+assert events[0]["type"] == "item.completed"
+assert events[0]["item"] == {"type": "command_execution", "command": "printf ok", "exit_code": 0}
+assert events[1]["type"] == "turn.completed" and events[1]["turn_id"] == "turn-1"
+assert all(set(event) >= {"type", "ts"} for event in events)
+assert all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["ts"]) for event in events)
+assert all(set(event) == {"type", "item", "ts"} if "item" in event else set(event) == {"type", "turn_id", "ts"} for event in events)
+command_result = subprocess.run(
+    [sys.executable, str(script), "--", sys.executable, "-c", "import json,sys; print(json.dumps({'type':'turn.completed'})); sys.exit(23)"],
+    text=True,
+    capture_output=True,
+)
+assert command_result.returncode == 23, "worker event wrapper did not preserve backend rc"
+wrapped_event = json.loads(command_result.stdout)
+assert wrapped_event["type"] == "turn.completed" and re.fullmatch(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", wrapped_event["ts"]
+)
+print("PASS worker event wrapper adds UTC timestamps without changing Codex fields")
 PY
 
 fixture="$test_env_root/luna-worker-lifecycle"
