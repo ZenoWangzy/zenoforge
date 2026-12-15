@@ -13,6 +13,40 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
     SCHEDULER_TICK_CANARY_COMPLETE=false
     trap 'scheduler_station_cpu_finish' EXIT
     export AUTOPI_TICK_GUARD_STATION_CPU=true
+    SCHEDULER_PAUSE_LABEL=""
+    SCHEDULER_PAUSE_REASON=""
+    case "$SCHEDULER_STATION_CPU_MODE" in
+      dispatch-station) SCHEDULER_PAUSE_LABEL='dispatch station'; SCHEDULER_PAUSE_REASON='no dispatch' ;;
+      intake-judge) SCHEDULER_PAUSE_LABEL='intake-judge'; SCHEDULER_PAUSE_REASON='no pass' ;;
+      existing-walk) SCHEDULER_PAUSE_LABEL='existing-walk'; SCHEDULER_PAUSE_REASON='no pass' ;;
+      release-deps) SCHEDULER_PAUSE_LABEL='release-deps'; SCHEDULER_PAUSE_REASON='no pass' ;;
+      ci-admission) SCHEDULER_PAUSE_LABEL='ci station'; SCHEDULER_PAUSE_REASON='no admission' ;;
+    esac
+    if [[ -n "$SCHEDULER_PAUSE_LABEL" ]]; then
+      source "$HERE/runtime-paths.sh"
+      if {
+        if autopilot_factory_config_present "$HERE"; then
+          source "$HERE/../config.sh" && zf_factory_resolve && autopilot_runtime_paths "$HERE" true
+        else
+          autopilot_runtime_paths "$HERE"
+        fi
+      } && [[ -e "$PAUSE_FILE" ]]; then
+        A="$MAC_AUTOPILOT_RUNTIME_DIR"
+        LOG="$A/scheduler.log"
+        STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        mkdir -p -- "$A"
+        case "$SCHEDULER_STATION_CPU_MODE" in
+          dispatch-station) date +%s > "$A/.dispatch-station-epoch" ;;
+          intake-judge) date +%s > "$A/.intake-judge-epoch" ;;
+          existing-walk) date +%s > "$A/.existing-walk-epoch" ;;
+          release-deps) date +%s > "$A/.release-deps-epoch" ;;
+          ci-admission) date +%s > "$A/.ci-station-epoch" ;;
+        esac
+        source "$HERE/../lib.d/scheduler-log.sh"
+        scheduler_log_append "$LOG" "[$STAMP] $SCHEDULER_PAUSE_LABEL paused by $PAUSE_FILE: $SCHEDULER_PAUSE_REASON"
+        exit 0
+      fi
+    fi
   fi
 fi
 source "$HERE/../merge-result-check.sh"
@@ -49,7 +83,6 @@ SESSION_TZ="${SESSION_TZ:-America/Los_Angeles}"
 TODAY="$(TZ="$SESSION_TZ" date +%Y-%m-%d)"
 TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 NOW_EPOCH="$(date +%s)"
-PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-${AGENT_HOME:-${HOME:-}/.zenoforge}/PAUSE}"
 # 每拍 gh 调用计数（#4725）：48h 审计里 scheduler.log 没有任何 gh 调用数，REST 配额被谁吃掉不可见。
 # 函数在本进程（含子 shell）内拦截 gh；计数文件按进程命名，慢阶段让锁期间并行的 refill 不会互相清零。
 GH_TICK_CALLS_FILE=""

@@ -48,7 +48,8 @@ function reviewFindingsBlock(text) {
   try { value = JSON.parse(blocks.at(-1)[2]); } catch { return { error: 'invalid review-findings JSON' }; }
   if (Array.isArray(value)) return { legacy: true, findings: value, dispositions: [] };
   const keys = (object) => Object.keys(object ?? {}).sort().join(',');
-  if (!value || typeof value !== 'object' || keys(value) !== 'dispositions,findings'
+  if (!value || typeof value !== 'object'
+    || !['dispositions,findings', 'decision_log_flags,dispositions,findings'].includes(keys(value))
     || !Array.isArray(value.findings) || !Array.isArray(value.dispositions)) {
     return { error: 'review-findings must contain findings and dispositions arrays' };
   }
@@ -71,11 +72,16 @@ function reviewFindingsBlock(text) {
     && typeof disposition.reason === 'string' && disposition.reason.trim().length > 0
     && !/[\r\n]/.test(disposition.reason)
     && (disposition.disposition !== 'owner-waived' || /^Owner\/head decision: \S/.test(disposition.reason)));
+  const decisionLogFlags = value.decision_log_flags;
+  const decisionLogFlagsValid = !Object.hasOwn(value, 'decision_log_flags') || Array.isArray(decisionLogFlags) && decisionLogFlags.every((flag) => flag && typeof flag === 'object'
+    && keys(flag) === 'entry,reason'
+    && typeof flag.entry === 'string' && flag.entry.trim().length > 0 && !/[\r\n]/.test(flag.entry)
+    && typeof flag.reason === 'string' && flag.reason.trim().length > 0 && !/[\r\n]/.test(flag.reason));
   const ownerWaiversValid = value.dispositions.filter((disposition) => disposition?.disposition === 'owner-waived').every((disposition) => {
     const matchingFindings = value.findings.filter((finding) => finding?.id === disposition.id);
     return matchingFindings.length === 1 && matchingFindings[0].status === 'resolved';
   });
-  if (!findingsValid || !dispositionsValid || !ownerWaiversValid) return { error: 'review-findings fields do not match the contract' };
+  if (!findingsValid || !dispositionsValid || !decisionLogFlagsValid || !ownerWaiversValid) return { error: 'review-findings fields do not match the contract' };
   if (new Set(value.findings.map((finding) => finding.id)).size !== value.findings.length
     || new Set(value.dispositions.map((disposition) => disposition.id)).size !== value.dispositions.length) {
     return { error: 'review-findings IDs must be unique within each array' };

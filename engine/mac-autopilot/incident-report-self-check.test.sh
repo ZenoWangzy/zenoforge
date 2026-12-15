@@ -53,7 +53,7 @@ run_self_check_keep() { # like run_self_check on the unit already in $UNITS
 }
 
 bad=impl-71002-bad.md
-printf '## decision-log\nTried the change and verified the test.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n' > "$sup/$bad"
+printf '## decision-log\nTried the change and verified the test.\nNext lever: none\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n' > "$sup/$bad"
 [[ "$(run_self_check "$bad")" == red && "$(self_check_runs)" == 0 ]] || fail 'report without prior-art did not turn the self-check red before the test run'
 jqf -e '.units[0].stage == "review-pending" and .units[0].self_fix_active == true
   and .units[0].self_fix_pending == false and .units[0].self_check_fixes == 1' "$UNITS" >/dev/null \
@@ -158,10 +158,26 @@ jqf -e '.units[0].self_fix_active == true and .units[0].self_fix_pending == fals
 out="$(jqf -r '.units[0].self_check_output' "$UNITS")"
 grep -q '^decision-log check failed: empty ## decision-log' "$out" || fail 'self-check output did not name the empty decision-log'
 
+decision_without_next=impl-71002-decision-without-next-lever.md
+printf '## decision-log\nTried the first approach and rejected it because it failed; chose the second and verified it.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$sup/$decision_without_next"
+[[ "$(run_self_check "$decision_without_next")" == red && "$(self_check_runs)" == 0 ]] || fail 'a decision-log without a terminal Next lever reached the checks instead of self-fix'
+out="$(jqf -r '.units[0].self_check_output' "$UNITS")"
+grep -q '^decision-log check failed: missing terminal Next lever instruction' "$out" || fail 'self-check output did not name the missing Next lever instruction'
+
+decision_with_blank_next=impl-71002-decision-blank-next-lever.md
+printf '## decision-log\nTried the first approach, then chose the second and verified it.\nNext lever:    | evidence:    | proof:    \n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$sup/$decision_with_blank_next"
+[[ "$(run_self_check "$decision_with_blank_next")" == red && "$(self_check_runs)" == 0 ]] || fail 'a decision-log with blank Next lever fields reached the checks instead of self-fix'
+out="$(jqf -r '.units[0].self_check_output' "$UNITS")"
+grep -q '^decision-log check failed: missing terminal Next lever instruction' "$out" || fail 'self-check output did not reject blank Next lever fields'
+
 # The exact phrase from the false-positive rejection passes the same check.
 good=impl-71002-good.md
-printf '## decision-log\nTried the fix, rejected the first approach because it failed, chose the second, and verified it.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n\n## prior-art\nThe sources agree, so no escalation was needed.\nSource: https://example.invalid/ref\n' > "$sup/$good"
+printf '## decision-log\nTried the fix, rejected the first approach because it failed, chose the second, and verified it.\nNext lever: none\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n\n## prior-art\nThe sources agree, so no escalation was needed.\nSource: https://example.invalid/ref\n' > "$sup/$good"
 [[ "$(run_self_check "$good")" == pass && "$(self_check_runs)" == 1 ]] || fail 'compliant report did not reach the normal self-check'
+
+good_action=impl-71002-good-action.md
+sed 's/^Next lever: none$/Next lever: instrument queue wait | evidence: scheduler.d\/dispatch-queue.sh:84 | proof: compare eval outcomes/' "$sup/$good" > "$sup/$good_action"
+[[ "$(run_self_check "$good_action")" == pass && "$(self_check_runs)" == 2 ]] || fail 'a complete action, evidence, and proof next lever did not reach the normal self-check'
 
 note=impl-71002-selfcheck1-fix-note.md
 printf 'Fixed the test. Report updated in place.\n' > "$sup/$note"
@@ -177,7 +193,7 @@ cp "$sup/$good" "$sup/$bad" # the worker added the three headings to the origina
 [[ "$(run_self_check_keep)" == pass ]] || fail 'incident sections edited in place were not accepted next to a fix note'
 dispatch_if_room issue-71002 implement implement r.log impl-71002-new.md gpt-6-luna high prompt "" "$fixture/repo" "" "" "" false codex false configured codex || fail 'implement dispatch failed'
 jqf -e --arg new impl-71002-new.md '.units[0] | .implementation_report == $new and has("repair_note_report") == false' "$UNITS" >/dev/null || fail 'a new implementation kept the repair note field'
-printf '## decision-log\nTried the fix and verified it.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n' > "$sup/$bad"
+printf '## decision-log\nTried the fix and verified it.\nNext lever: none\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n' > "$sup/$bad"
 
 captured=''
 room_for() { return 0; }
@@ -213,6 +229,7 @@ coverage_report=impl-71004-coverage.md
 cat > "$sup/$coverage_report" <<'EOF'
 ## decision-log
 Tried the first table layout, then used one row per criterion and verified it.
+Next lever: none
 
 ## how
 The scheduler checks report coverage before it runs the normal self-check.
@@ -259,6 +276,7 @@ invalid_report=impl-71004-coverage-invalid.md
 cat > "$sup/$invalid_report" <<'EOF'
 ## decision-log
 Tried the invalid citation, then checked the branch tree.
+Next lever: none
 
 ## how
 The scheduler checks report coverage before it runs the normal self-check.
@@ -283,6 +301,7 @@ structure_report=impl-71004-coverage-structure.md
 cat > "$sup/$structure_report" <<'EOF'
 ## decision-log
 Tried the alternate table headers, then used the report contract.
+Next lever: none
 
 ## how
 The scheduler checks implementation reports before review.
@@ -307,6 +326,7 @@ headers_report=impl-71004-coverage-headers.md
 cat > "$sup/$headers_report" <<'EOF'
 ## decision-log
 Tried alternate table headers, then used the report contract.
+Next lever: none
 
 ## how
 The scheduler checks implementation reports before review.
@@ -331,6 +351,7 @@ nonproduction_report=impl-71004-coverage-nonproduction.md
 cat > "$sup/$nonproduction_report" <<'EOF'
 ## decision-log
 Tried a test path, then checked the production call site rule.
+Next lever: none
 
 ## how
 The scheduler checks implementation reports before review.
@@ -355,6 +376,7 @@ valid_report=impl-71004-coverage-valid.md
 cat > "$sup/$valid_report" <<'EOF'
 ## decision-log
 Tried and verified all four call sites.
+Next lever: none
 
 ## how
 The scheduler checks report coverage before it runs the normal self-check.
@@ -394,6 +416,7 @@ php_report=impl-71004-coverage-php.md
 cat > "$sup/$php_report" <<'EOF'
 ## decision-log
 Tried the source path, then checked the candidate line.
+Next lever: none
 
 ## how
 The scheduler checks report coverage before review.
@@ -418,7 +441,7 @@ coverage_output="$(cat "$(jqf -r '.units[0].self_check_output' "$UNITS")")"
 grep -Fq 'acceptance-criteria coverage: skipped' <<<"$coverage_output" || fail 'skipped coverage check was silent'
 
 how_why_bad=impl-71002-how-why-bad.md
-printf '## decision-log\nTried the fix and verified the report gate.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nThis rule preserves report quality.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n\n## prior-art\nSource: https://example.invalid/ref\n' > "$sup/$how_why_bad"
+printf '## decision-log\nTried the fix and verified the report gate.\nNext lever: none\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nThis rule preserves report quality.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n\n## prior-art\nSource: https://example.invalid/ref\n' > "$sup/$how_why_bad"
 [[ "$(run_self_check "$how_why_bad")" == red ]] || fail 'why without a citation was not red before self-fix'
 self_fix_dispatch "$(jqf -c '.units[0]' "$UNITS")" || fail 'how/why self-fix did not dispatch'
 [[ "$captured" == *'how/why check failed'* && "$captured" == *'## how'* && "$captured" == *'## why'* \

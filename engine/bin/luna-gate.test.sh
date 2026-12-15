@@ -244,6 +244,13 @@ ticket_admission_cases() {
   grep -Fq 'capacity gate queued BOX_ROOM_WHY=fifo' "$log" || fail 'ticket yield omitted the FIFO wait reason'
 
   rm -rf -- "$slots"; mkdir -p "$slots"
+  low="$slots/wait-low-$$"; normal="$slots/wait-normal-$$"
+  printf '%s\n' "$((now - 30))" > "$low"; printf '%s\n' "$((now - 20))" > "$normal"
+  box_calls=0
+  luna_waiter_has_room "$slots" "$normal" normal 0 || fail 'normal waiter was blocked by an older low-priority ticket'
+  [[ "$box_calls" == 1 ]] || fail "normal waiter did not reach capacity check ahead of low priority: calls=$box_calls"
+
+  rm -rf -- "$slots"; mkdir -p "$slots"
   sleep 30 & ticket_pid=$!
   old_file="$slots/wait-normal-$ticket_pid"; new_file="$slots/wait-normal-$$"
   printf '%s\n' "$((now - 30))" > "$old_file"; printf '%s\n' "$((now - 20))" > "$new_file"
@@ -298,6 +305,10 @@ EOF
 #!/usr/bin/env bash
 printf 'started\n' >> "$LUNA_STARTED"
 EOF
+  cat > "$d/zcode" <<'EOF'
+#!/usr/bin/env bash
+printf 'started\n' >> "$LUNA_STARTED"
+EOF
   cat > "$d/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 while (($#)); do [[ "$1" == -- ]] && { shift; exec "$@"; }; shift; done
@@ -307,7 +318,7 @@ EOF
 #!/usr/bin/env bash
 exit 0
 EOF
-  chmod +x "$d/codex" "$d/systemd-run" "$d/systemctl"
+  chmod +x "$d/codex" "$d/zcode" "$d/systemd-run" "$d/systemctl"
   RELOAD_STUB_BIN="$d"
 }
 wait_for_lines() {
@@ -327,10 +338,11 @@ wait_for_file() {
   return 1
 }
 start_gate_waiter() {
-  local case_root="$1" key="$2"
+  local case_root="$1" key="$2" backend="${3:-luna}"
   env AGENT_HOME="$case_root/agent" LUNA_GATE_CALLS="$case_root/calls" LUNA_STARTED="$case_root/started" \
     WORKER_SCRATCH_ROOT="$case_root/scratch" LUNA_SLOTS="$case_root/slots" LUNA_WAIT_SECONDS=.1 LUNA_GATE_RELOAD_SECONDS=0 \
-    PATH="$RELOAD_STUB_BIN:$PATH" "$bin/luna" "$key" "$case_root" "$case_root/prompt" \
+    ZC_OUT_ROOT="$case_root/scratch/luna" ZF_ZCODE_BIN="$RELOAD_STUB_BIN/zcode" \
+    PATH="$RELOAD_STUB_BIN:$PATH" "$bin/$backend" "$key" "$case_root" "$case_root/prompt" \
     >"$case_root/waiter.log" 2>&1 &
   reload_pid=$!
 }
@@ -348,22 +360,24 @@ prepare_gate_case() {
   printf 'Reply with one word.\n' > "$case_root/prompt"
 }
 live_gate_reload_case() {
-  local case_root="$root/reload-success" engine_a="$root/reload-success/engine-versions/A/engine" \
-    engine_b="$root/reload-success/engine-versions/B/engine" resolved_b
+  local backend="${1:-luna}" case_root="$root/reload-success-${1:-luna}" \
+    engine_a="$root/reload-success-${1:-luna}/engine-versions/A/engine" \
+    engine_b="$root/reload-success-${1:-luna}/engine-versions/B/engine" resolved_b key="reload-${1:-luna}"
   prepare_gate_case "$case_root"; install_reload_stubs
   write_gate_version "${engine_a%/engine}" A 1
   write_gate_version "${engine_b%/engine}" B 0
   ln -s "$engine_a" "$case_root/agent/engine-live"
-  start_gate_waiter "$case_root" reload-success
-  wait_for_lines "$case_root/calls" 1 || fail 'luna did not call version A gate'
+  start_gate_waiter "$case_root" "$key" "$backend"
+  wait_for_lines "$case_root/calls" 1 || fail "$backend did not call version A gate"
   [[ -z "$(cat "$case_root/started" 2>/dev/null || :)" ]] || fail 'version A unexpectedly started the run'
   ln -sfn "$engine_b" "$case_root/agent/engine-live"
-  wake_gate_waiter "$case_root" || fail 'luna did not create its waiter sleep signal'
-  wait_for_file "$case_root/started" || fail 'luna did not start after the live gate changed to B'
-  wait "$reload_pid" || fail 'luna failed after the live gate admitted the run'; reload_pid=""
-  [[ "$(cat "$case_root/calls")" == $'A\nB' ]] || fail "luna did not admit on the first poll after reloading B: $(cat "$case_root/calls")"
+  wake_gate_waiter "$case_root" || fail "$backend did not create its waiter sleep signal"
+  wait_for_file "$case_root/started" || fail "$backend did not start after the live gate changed to B"
+  [[ "$(sed -n '2p' "$case_root/scratch/luna/$key/gate-wait")" == admitted ]] || fail "$backend did not mark gate admission before worker setup"
+  wait "$reload_pid" || fail "$backend failed after the live gate admitted the run"; reload_pid=""
+  [[ "$(cat "$case_root/calls")" == $'A\nB' ]] || fail "$backend did not admit on the first poll after reloading B: $(cat "$case_root/calls")"
   resolved_b=$(readlink -f -- "$engine_b/bin/luna-capacity.sh")
-  grep -Fq "luna: gate reloaded from $resolved_b" "$case_root/waiter.log" || fail 'luna did not log the resolved B gate path'
+  grep -Fq "luna: gate reloaded from $resolved_b" "$case_root/waiter.log" || fail "$backend did not log the resolved B gate path"
 }
 broken_live_gate_case() {
   local case_root="$root/reload-broken" engine_a="$root/reload-broken/engine-versions/A/engine" \
@@ -455,7 +469,8 @@ EOF
   [[ "$recorded_pid" == "$waiter_pid" ]] || fail 'env waiter was restarted instead of admitting in place'
   [[ ! -e "$case_root/executed" ]] || fail 'env waiter executed command substitution from engine.env'
 }
-live_gate_reload_case
+live_gate_reload_case luna
+live_gate_reload_case zc
 broken_live_gate_case
 unchanged_gate_wake_case
 env_file_reload_case
@@ -469,7 +484,7 @@ for f in "$bin/luna" "$bin/zc"; do
 done
 grep -Fq 'matt_codex_context_prepare "$run_cwd"' "$bin/luna" || fail 'luna does not select the accepted Codex instruction context'
 grep -Fq 'matt_codex_prompt_input "$prompt" "$run_cwd" "$MATT_CODEX_CONTEXT_ROOT"' "$bin/luna" || fail 'luna does not pass the candidate checkout explicitly when its instructions are unaccepted'
-echo "ok - ticket admission orders hotfix before normal and older waiters before newer ones; stale tickets drop; uncontended hotfix admitted"
+echo "ok - ticket admission orders hotfix > opt > normal > low then FIFO; stale tickets drop; uncontended hotfix admitted"
 
 remote_root="$root/fake-remote"
 local_root="$root/remote-fallback"

@@ -1,0 +1,1 @@
+| Review eval grading accepts the same optional top-level `decision_log_flags` array as the production parser and rejects entries without nonempty, single-line `entry` and `reason` strings. | test: `engine/eval/graders.test.mjs` | [issue #3702](https://github.com/ZenoWangzy/zenoforge/issues/3702); [register row](../../enforced-rules.md#rule-n3702-eval-review-decision-log-flags) |

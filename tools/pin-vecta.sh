@@ -368,6 +368,30 @@ short_sha=${engine_sha:0:12}
 merge_stage=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-merge.XXXXXXXX")
 merged_rows="$merge_stage/rows.tsv" # path <TAB> new engine blob, rows that were merged
 : > "$merged_rows"
+override_change_context=${ZF_OVERRIDE_CHANGE_CONTEXT:-"HEAD $engine_sha"}
+if ((override_check)); then
+  override_base=${ZF_OVERRIDE_CHANGE_BASE:-refs/remotes/origin/main}
+  override_merge_base=$(git -C "$engine_repo" merge-base "$override_base" "$engine_sha" 2>/dev/null) \
+    || { printf 'pin-vecta: refusing pin: override history cannot find merge base base=%s head=%s\n' "$override_base" "$engine_sha" >&2; exit 1; }
+  changed_engine_paths_file="$merge_stage/changed-engine-paths"
+  git -C "$engine_repo" diff --no-renames --name-only "$override_merge_base" "$engine_sha" -- engine \
+    > "$changed_engine_paths_file" \
+    || { printf 'pin-vecta: refusing pin: override history cannot list changed engine paths base=%s head=%s\n' "$override_merge_base" "$engine_sha" >&2; exit 1; }
+  sed -n 's#^engine/##p' "$changed_engine_paths_file" > "$merge_stage/changed-override-paths"
+fi
+if ((override_check)) && table_text=$(cat -- "$worktree/$overrides_rel" 2>/dev/null); then
+  while IFS=$'\t' read -r ov_path ov_base _; do
+    [[ -n "$ov_path" && "$ov_path" != '#'* ]] || continue
+    if ! ov_new=$(git -C "$engine_repo" rev-parse --verify -q "$engine_sha:engine/$ov_path" 2>/dev/null); then
+      ov_new=deleted
+    fi
+    if [[ "$ov_base" != "$ov_new" ]] \
+      && grep -F -x -q -- "$ov_path" "$merge_stage/changed-override-paths"; then
+      printf 'pin-vecta: alert: stale override base file=%s recorded_base=%s new_blob=%s change=%s\n' \
+        "$ov_path" "$ov_base" "$ov_new" "$override_change_context" >&2
+    fi
+  done <<<"$table_text"
+fi
 merge_fail() { echo "pin-vecta: refusing pin: override $1: $2" >&2; exit 1; }
 if table_text=$(cat -- "$worktree/$overrides_rel" 2>/dev/null); then
   while IFS=$'\t' read -r ov_path ov_base _; do

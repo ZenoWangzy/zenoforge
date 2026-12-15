@@ -112,7 +112,7 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
 test('workflow dispatch uses the full suite matrix and empty main-push selections retain one suite job', () => {
   const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
-  assert.match(selection, /if: github\.event_name == 'pull_request' \|\| \(github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'schedule'\)\)/);
+  assert.match(selection, /if: github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch' \|\| \(github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'schedule'\)\)/);
   assert.match(suites, /FULL_SUITE_RUN: \$\{\{ needs\.select\.outputs\.full_suite \}\}/);
   assert.match(suites, /if \[\[ "\$EVENT_NAME" != workflow_dispatch && "\$FULL_SUITE_RUN" != true \]\]/);
   assert.match(suites, /needs: select/);
