@@ -359,6 +359,8 @@ sweep_incomplete_closed_issue_was_reopened() {
 sweep_incomplete_closure_decide() {
   local issue_json="$1" n reason closed_at closed_epoch body last_comment marker followup_status
   SWEEP_INCOMPLETE_CLOSURE_NEEDS_REOPEN=0
+  SWEEP_INCOMPLETE_CLOSURE_UNCHECKED=''
+  SWEEP_INCOMPLETE_CLOSURE_HANDOFF=''
   n="$(jq -r '.number' <<< "$issue_json")" || return 1
   reason="$(jq -r '.stateReason // empty' <<< "$issue_json")" || return 1
   [[ -z "$reason" || "$reason" == COMPLETED ]] || return 0
@@ -409,7 +411,7 @@ sweep_incomplete_closure_guarded_write() {
 }
 
 sweep_incomplete_closed_issue() {
-  local issue_json="$1" n last_comment marker comment_body event_at event_day event_dir event_file event_line
+  local issue_json="$1" n last_comment marker comment_body event_at event_day event_dir event_file event_line outbox_file=''
   n="$(jq -r '.number' <<< "$issue_json")" || return 1
   sweep_incomplete_closed_issue_was_reopened "$n" && return 0
   last_comment="$(jq -r '.comments[-1].body // ""' <<< "$issue_json")" || return 1
@@ -441,9 +443,12 @@ ${SWEEP_INCOMPLETE_CLOSURE_HANDOFF:-(none)}
 To complete this issue, change each finished criterion from \`- [ ]\` to \`- [x]\`, or add \`Follow-up: #<n>\` for an open issue carrying the remaining work.
 
 $marker"
-    sweep_incomplete_closure_guarded_write gh issue comment "$n" --repo "$REPO" --body "$comment_body" || return 1
+    sweep_incomplete_closure_comment_outbox_save "$n" "$comment_body" || return 1
+    outbox_file="$(sweep_incomplete_closure_comment_outbox_path "$n")" || return 1
+    sweep_incomplete_closure_send_comment "$n" "$comment_body" || return 1
   fi
   [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]] && return 0
+  [[ -z "$outbox_file" || ! -e "$outbox_file" ]] || rm -- "$outbox_file" || return 1
   find "$event_dir" -maxdepth 1 -type f -name '????-??-??.jsonl' -mmin +12960 -delete || return 1
 }
 
@@ -456,6 +461,86 @@ sweep_closed_issue_list_is_valid() {
       and (.comments | type == "array")
       and all(.comments[]; type == "object" and (.body | type == "string")))
   ' <<< "$1" >/dev/null 2>&1
+}
+
+sweep_incomplete_closure_pending_issues_load() {
+  local pending_file="$AGENT_HOME/state/incomplete-closure-pending-issues.json"
+  SWEEP_INCOMPLETE_CLOSURE_PENDING_ISSUES='[]'
+  [[ -f "$pending_file" ]] || return 0
+  SWEEP_INCOMPLETE_CLOSURE_PENDING_ISSUES="$(cat "$pending_file")" || return 1
+  sweep_closed_issue_list_is_valid "$SWEEP_INCOMPLETE_CLOSURE_PENDING_ISSUES" || {
+    echo 'sweep_incomplete_closed_issues: pending issue list has invalid shape' >&2
+    return 1
+  }
+}
+
+sweep_incomplete_closure_pending_issues_save() {
+  local pending_file="$AGENT_HOME/state/incomplete-closure-pending-issues.json" tmp
+  sweep_closed_issue_list_is_valid "$1" || return 1
+  mkdir -p "$AGENT_HOME/state" || return 1
+  tmp="$(mktemp "$pending_file.XXXXXX")" || return 1
+  if ! printf '%s\n' "$1" > "$tmp"; then
+    rm -- "$tmp"
+    return 1
+  fi
+  if ! mv -- "$tmp" "$pending_file"; then
+    rm -- "$tmp"
+    return 1
+  fi
+}
+
+sweep_incomplete_closure_pending_issues_clear() {
+  local pending_file="$AGENT_HOME/state/incomplete-closure-pending-issues.json"
+  [[ -e "$pending_file" ]] || return 0
+  rm -- "$pending_file"
+}
+
+sweep_incomplete_closure_comment_outbox_path() {
+  printf '%s/state/incomplete-closure-comment-outbox/%s.json\n' "$AGENT_HOME" "$1"
+}
+
+sweep_incomplete_closure_comment_outbox_save() {
+  local number="$1" body="$2" outbox_dir="$AGENT_HOME/state/incomplete-closure-comment-outbox" outbox_file tmp
+  [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
+  mkdir -p "$outbox_dir" || return 1
+  outbox_file="$(sweep_incomplete_closure_comment_outbox_path "$number")" || return 1
+  tmp="$(mktemp "$outbox_dir/$number.XXXXXX")" || return 1
+  if ! jq -cn --argjson number "$number" --arg body "$body" '{number:$number,body:$body}' > "$tmp"; then
+    rm -- "$tmp"
+    return 1
+  fi
+  if ! mv -- "$tmp" "$outbox_file"; then
+    rm -- "$tmp"
+    return 1
+  fi
+}
+
+sweep_incomplete_closure_send_comment() {
+  local number="$1" body="$2"
+  sweep_incomplete_closure_guarded_write gh issue comment "$number" --repo "$REPO" --body "$body"
+}
+
+sweep_incomplete_closure_retry_pending_comments() {
+  local outbox_dir="$AGENT_HOME/state/incomplete-closure-comment-outbox" file number body failure=0
+  [[ -d "$outbox_dir" ]] || return 0
+  for file in "$outbox_dir"/*.json; do
+    [[ -f "$file" ]] || continue
+    number="${file##*/}"
+    number="${number%.json}"
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || { failure=1; continue; }
+    body="$(jq -er --argjson number "$number" 'select(type == "object" and .number == $number and (.body | type == "string")) | .body' "$file")" || {
+      failure=1
+      continue
+    }
+    if coord_with_ticket "issue-$number" -- sweep_incomplete_closure_send_comment "$number" "$body"; then
+      [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]] && break
+      rm -- "$file" || return 1
+    else
+      failure=1
+    fi
+    [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]] && break
+  done
+  return "$failure"
 }
 
 sweep_incomplete_closed_issues_impl() {
@@ -475,6 +560,10 @@ sweep_incomplete_closed_issues_impl() {
   if [[ -d "$AGENT_HOME/logs/incomplete-closure-reopens" ]]; then
     find "$AGENT_HOME/logs/incomplete-closure-reopens" -maxdepth 1 -type f -name '????-??-??.jsonl' -mmin +12960 -delete || return 1
   fi
+  if [[ "${AGENT_DRY_RUN:-0}" != 1 ]] && ! sweep_incomplete_closure_retry_pending_comments; then
+    failure=1
+  fi
+  [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]] && return "$failure"
   now_epoch="$(date +%s)" || return 1
   since_epoch=$((now_epoch - 7 * 24 * 60 * 60))
   since_date="$(date -u -d "@$since_epoch" +%Y-%m-%d)" || return 1
@@ -482,6 +571,7 @@ sweep_incomplete_closed_issues_impl() {
   SWEEP_INCOMPLETE_CLOSURE_SINCE="$since_epoch"
   SWEEP_INCOMPLETE_CLOSURE_NOW="$now_epoch"
   sweep_incomplete_closure_cursor_load "$since_date" "$today_date"
+  sweep_incomplete_closure_pending_issues_load || return 1
   if [[ "$SWEEP_INCOMPLETE_CLOSURE_RESUME_PENDING" == 1 ]]; then
     closed_issues='[]'
     count=200
@@ -496,12 +586,13 @@ sweep_incomplete_closed_issues_impl() {
       echo 'sweep_incomplete_closed_issues: recently closed issue list has invalid shape' >&2
       return 1
     }
+    closed_issues="$(printf '%s\n%s\n' "$SWEEP_INCOMPLETE_CLOSURE_PENDING_ISSUES" "$closed_issues" | jq -sc 'add | unique_by(.number)')" || return 1
     count="$(jq 'length' <<< "$closed_issues")" || return 1
   fi
   if (( count >= 200 )); then
     echo 'sweep_incomplete_closed_issues: splitting a saturated seven-day issue list by UTC close date' >&2
     if [[ "$SWEEP_INCOMPLETE_CLOSURE_RESUME_PENDING" == 1 ]]; then
-      daily_issues='[]'
+      daily_issues="$SWEEP_INCOMPLETE_CLOSURE_PENDING_ISSUES"
     else
       daily_issues="$closed_issues"
     fi
@@ -669,14 +760,16 @@ sweep_incomplete_closed_issues_impl() {
     done
     if [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" != 1 ]]; then
       sweep_incomplete_closure_cursor_clear || return 1
+      sweep_incomplete_closure_pending_issues_clear || return 1
+    else
+      sweep_incomplete_closure_pending_issues_save "$daily_issues" || return 1
     fi
     closed_issues="$daily_issues"
+  else
+    sweep_incomplete_closure_pending_issues_clear || return 1
   fi
   if [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]]; then
-    pending_day="$(jq -r '[.[] | .closedAt[0:10]] | min // empty' <<< "$daily_issues")" || return 1
-    if [[ -n "$pending_day" ]]; then
-      sweep_incomplete_closure_cursor_save "$pending_day" day 0 0 0 || return 1
-    fi
+    sweep_incomplete_closure_pending_issues_save "$daily_issues" || return 1
     return "$failure"
   fi
   row_index=0
@@ -696,6 +789,18 @@ sweep_incomplete_closed_issues_impl() {
       failure=1
       continue
     fi
+    if [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 \
+      && -n "$SWEEP_INCOMPLETE_CLOSURE_HANDOFF" \
+      && "$SWEEP_INCOMPLETE_CLOSURE_NEEDS_REOPEN" != 1 ]]; then
+      case "$SWEEP_INCOMPLETE_CLOSURE_STOP_REASON" in
+        'query limit '*|'GitHub API returned 403/429')
+          pending_day="$(jq -r '.closedAt[0:10]' <<< "$row")" || return 1
+          sweep_incomplete_closure_cursor_save "$pending_day" day 0 0 0 || return 1
+          sweep_incomplete_closure_pending_issues_save "$closed_issues" || return 1
+          break
+          ;;
+      esac
+    fi
     [[ "$SWEEP_INCOMPLETE_CLOSURE_NEEDS_REOPEN" == 1 ]] || continue
     n="$(jq -r '.number' <<< "$row")" || { failure=1; continue; }
     if ! coord_with_ticket "issue-$n" -- sweep_incomplete_closed_issue "$row"; then
@@ -707,6 +812,7 @@ sweep_incomplete_closed_issues_impl() {
       if [[ -n "$pending_day" ]]; then
         sweep_incomplete_closure_cursor_save "$pending_day" day 0 0 0 || return 1
       fi
+      sweep_incomplete_closure_pending_issues_save "$closed_issues" || return 1
       break
     fi
   done < <(jq -c '.[]' <<< "$closed_issues")

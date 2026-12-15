@@ -77,8 +77,30 @@ if [[ "$1 ${2:-}" == "issue view" ]]; then
   exit 0
 fi
 if [[ "$1 ${2:-}" == "issue comment" || "$1 ${2:-}" == "issue reopen" ]]; then
+  gh_operation="$1 ${2:-}"
   printf '%s\n' "$*" >> "$FAKE_GH_LOG"
-  if [[ "$1 ${2:-}" == "issue reopen" && -n "${FAKE_GH_REOPEN_BARRIER:-}" ]]; then
+  if [[ "$gh_operation" == "issue comment" ]]; then
+    comment_number="${3:-}"
+    comment_body=''
+    while (($#)); do
+      if [[ "$1" == --body ]]; then
+        comment_body="${2:-}"
+        shift 2
+      else
+        shift
+      fi
+    done
+    if [[ -n "${FAKE_GH_COMMENT_FAIL_ONCE_FILE:-}" && ! -e "$FAKE_GH_COMMENT_FAIL_ONCE_FILE" ]]; then
+      : > "$FAKE_GH_COMMENT_FAIL_ONCE_FILE"
+      echo 'HTTP 500: comment write failed' >&2
+      exit 1
+    fi
+    if [[ -n "${FAKE_GH_COMMENT_SUCCESS_LOG:-}" ]]; then
+      jq -cn --argjson number "$comment_number" --arg body "$comment_body" '{number:$number,body:$body}' \
+        >> "$FAKE_GH_COMMENT_SUCCESS_LOG"
+    fi
+  fi
+  if [[ "$gh_operation" == "issue reopen" && -n "${FAKE_GH_REOPEN_BARRIER:-}" ]]; then
     for attempt in {1..200}; do
       [[ -e "$FAKE_GH_REOPEN_BARRIER" ]] && break
       sleep 0.05
@@ -327,6 +349,73 @@ query_budget_event_file="$test_root/query-budget-agent/logs/incomplete-closure-r
 [[ "$(jq -s '[.[] | select(.number == 3823)] | length' "$query_budget_event_file")" == 1 ]] \
   || { echo 'not ok - query-budget sweep did not write exactly one issue record' >&2; exit 1; }
 
+followup_budget_day="$(date -u -d "$recent_closed_at" +%Y-%m-%d)"
+jq -n --arg closed_at "$recent_closed_at" '
+  [{number:800001,state:"CLOSED",stateReason:"COMPLETED",body:"## Change\nCarry the unfinished handoff.\n\nFollow-up: #800002",closedAt:$closed_at,comments:[]}]
+' > "$test_root/followup-budget-closed.json"
+printf '[]\n' > "$test_root/followup-budget-empty.json"
+followup_budget_agent="$test_root/followup-budget-agent"
+followup_budget_log="$test_root/followup-budget-gh.log"
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$followup_budget_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/followup-budget-closed.json" \
+  FAKE_GH_LOG="$followup_budget_log" ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=1 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/followup-budget-first.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - first Follow-up-budget sweep returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 800001 ' "$followup_budget_log" 2>/dev/null || true)" == 0 ]] \
+  || { echo 'not ok - Follow-up-budget sweep reopened before checking its follow-up' >&2; exit 1; }
+[[ "$(cat "$followup_budget_agent/state/incomplete-closure-window")" == "$followup_budget_day day 0 0 0" ]] \
+  || { echo 'not ok - exhausted Follow-up query budget did not retain the candidate window' >&2; exit 1; }
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$followup_budget_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/followup-budget-closed.json" \
+  FAKE_DAILY_ISSUES_BY_DAY=1 FAKE_DAILY_TARGET_DAY="$followup_budget_day" \
+  FAKE_DAILY_TARGET_ISSUES="$test_root/followup-budget-closed.json" \
+  FAKE_DAILY_EMPTY_ISSUES="$test_root/followup-budget-empty.json" \
+  FAKE_GH_LOG="$followup_budget_log" ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=3 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/followup-budget-second.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - resumed Follow-up-budget sweep returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 800001 ' "$followup_budget_log")" == 1 ]] \
+  || { echo 'not ok - next tick did not reopen the candidate after its Follow-up query budget was available' >&2; exit 1; }
+
+comment_retry_agent="$test_root/comment-retry-agent"
+comment_retry_log="$test_root/comment-retry-gh.log"
+comment_retry_success="$test_root/comment-retry-success.jsonl"
+comment_retry_failure="$test_root/comment-retry-failed"
+jq -n --arg closed_at "$recent_closed_at" '
+  [{number:800101,state:"CLOSED",stateReason:"COMPLETED",body:"## Acceptance\n- [ ] Finish the remaining repair.",closedAt:$closed_at,comments:[]}]
+' > "$test_root/comment-retry-closed.json"
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$comment_retry_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/comment-retry-closed.json" \
+  FAKE_GH_LOG="$comment_retry_log" FAKE_GH_COMMENT_FAIL_ONCE_FILE="$comment_retry_failure" \
+  FAKE_GH_COMMENT_SUCCESS_LOG="$comment_retry_success" \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/comment-retry-first.stderr" || status=$?
+[[ "$status" == 1 ]] || { echo "not ok - failed explanation write returned $status instead of recording a retry" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 800101 ' "$comment_retry_log")" == 1 ]] \
+  || { echo 'not ok - first comment retry tick did not reopen exactly once' >&2; exit 1; }
+[[ -f "$comment_retry_agent/state/incomplete-closure-comment-outbox/800101.json" ]] \
+  || { echo 'not ok - failed explanation write was not retained for retry' >&2; exit 1; }
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$comment_retry_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/comment-retry-closed.json" \
+  FAKE_GH_LOG="$comment_retry_log" FAKE_GH_COMMENT_FAIL_ONCE_FILE="$comment_retry_failure" \
+  FAKE_GH_COMMENT_SUCCESS_LOG="$comment_retry_success" \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/comment-retry-second.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - explanation retry tick returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 800101 ' "$comment_retry_log")" == 1 ]] \
+  || { echo 'not ok - explanation retry reopened the issue a second time' >&2; exit 1; }
+[[ "$(grep -c '^issue comment 800101 ' "$comment_retry_log")" == 2 ]] \
+  || { echo 'not ok - explanation retry did not make one failed and one successful attempt' >&2; exit 1; }
+[[ "$(jq -s '[.[] | select(.number == 800101 and (.body | contains("<!-- zf-incomplete-closure-sweep -->")))] | length' "$comment_retry_success")" == 1 ]] \
+  || { echo 'not ok - explanation retry did not deliver exactly one marked explanation' >&2; exit 1; }
+[[ ! -e "$comment_retry_agent/state/incomplete-closure-comment-outbox/800101.json" ]] \
+  || { echo 'not ok - successful explanation left an outbox entry pending' >&2; exit 1; }
+
 status=0
 PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rate-limit-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
   REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/closed.json" FAKE_GH_LOG="$test_root/rate-limit-gh.log" \
@@ -401,6 +490,10 @@ PATH="$test_root/bin:$PATH" AGENT_HOME="$rate_resume_agent" AGENT_DRY_RUN=0 ZF_C
 [[ "$status" == 0 ]] || { echo "not ok - next tick after mid-sweep HTTP 403 returned $status" >&2; exit 1; }
 [[ "$(grep -c '^issue reopen 3823 ' "$rate_resume_log")" == 1 ]] \
   || { echo 'not ok - next tick lost a candidate fetched before HTTP 403' >&2; exit 1; }
+[[ "$(sed -n '5p' "$rate_resume_log")" == *"--search closed:$rate_resume_stop_day"* ]] \
+  || { echo 'not ok - next tick after mid-sweep HTTP 403 did not start at the stopped window' >&2; exit 1; }
+[[ "$(grep -Fc -- "--search closed:$rate_resume_day" "$rate_resume_log")" == 1 ]] \
+  || { echo 'not ok - next tick after mid-sweep HTTP 403 rechecked the first candidate window' >&2; exit 1; }
 
 jq -n --arg recent "$recent_closed_at" '
   [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]
