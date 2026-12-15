@@ -75,13 +75,6 @@ jobs:
         env:
           ZF_RUNNER: pidfile
         run: bash engine/portable-shim/zf_units.test.sh
-      - name: Install Intel macOS portable test dependencies
-        run: |
-          intel_brewfile="$(mktemp "$RUNNER_TEMP/engine.Brewfile.XXXXXX")"
-          trap 'rm -- "$intel_brewfile"' EXIT
-          sed '/^brew "util-linux"/d' engine/Brewfile > "$intel_brewfile"
-          brew bundle --file="$intel_brewfile"
-          "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; echo "PATH=$PATH" >> "$GITHUB_ENV"'
       - name: Run hostinfo tests
         run: bash engine/hostinfo.test.sh
       - name: Run execution admission tests
