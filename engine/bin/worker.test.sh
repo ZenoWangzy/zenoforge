@@ -234,6 +234,7 @@ case "$mode" in
     while :; do read -r -t 0.05 _ || true; done
     ;;
   queued)
+    printf 'capacity gate queued BOX_ROOM_WHY=memory\n' >&2
     trap 'exit 143' TERM
     while :; do read -r -t 0.05 _ || true; done
     ;;
@@ -911,7 +912,7 @@ printf 'PASS invalid session gate overrides keep the default timeout\n'
 LUNA_AGE_ADMIT_SECONDS=0 run_case queued 75 queued success 1 8
 queued_dir=$CASE_DIR
 assert_file_contains "$queued_dir/failover" 'queued at the capacity gate'
-assert_file_contains "$test_root/queued.stderr" 'worker: queued at the capacity gate'
+assert_file_contains "$test_root/queued.stderr" 'worker: queued at the capacity gate for 1s: no backend process started (BOX_ROOM_WHY=memory)'
 [[ $(cat "$queued_dir/rc") == 75 && $(cat "$queued_dir/attempt-backend") == zc ]] || fail 'queue timeout did not end rc=75 on the first backend'
 [[ ! -e "$test_root/queued/.scratch/tmp/zc-breaker" ]] || fail 'queue timeout opened the provider breaker'
 [[ ! -s "$test_root/queued/.scratch/luna/rounds.log" ]] || fail 'gate timeout counted as a failed model round'
