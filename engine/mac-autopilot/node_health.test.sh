@@ -9,7 +9,7 @@ repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
 if [[ "${NODE_HEALTH_TEST_RELEASE_QUEUE_ONLY:-}" == 1 ]]; then
   python3 - "$script_dir" "$repo_root" <<'CHECK'
-import datetime as dt, json, pathlib, sys, tempfile
+import datetime as dt, json, pathlib, subprocess, sys, tempfile
 import os
 sys.path.insert(0, sys.argv[1])
 import node_health, release_batch, release_queue
@@ -37,8 +37,11 @@ with tempfile.TemporaryDirectory() as root:
         "state_changed_at": "2026-10-16T12:00:00Z",
         "run": {"evidence": {"merged_pr": {"merge_sha": "f" * 40}}},
     }))
+    live_sha = subprocess.run(
+        ["git", "-C", sys.argv[2], "rev-parse", "HEAD"],
+        text=True, capture_output=True, check=True).stdout.strip()
     (state / "live-sha.json").write_text(json.dumps({
-        "sha": "a" * 40, "at": "2026-10-19T12:00:00Z", "source": "test",
+        "sha": live_sha, "at": "2026-10-19T12:00:00Z", "source": "test",
     }))
     queue = release_queue.summarize(release_queue.read_states(str(home)), {9001}, str(home), sys.argv[2], now)
     assert queue["waiting"] == 1 and queue["oldest_wait_hours"] == 72, queue
@@ -293,6 +296,7 @@ CHECK
 # 11-20: while PAUSE stands an idle station reads PAUSED, not UNHEALTHY; the rest of the suite scores an unpaused line.
 grep -Eq ' 50 .*PAUSED$' <<<"$(grep -F 'implement runs with no report' <<<"$out")" || fail "paused station must read PAUSED: $out"
 mv "$AGENT_HOME/PAUSE" "$AGENT_HOME/PAUSE.suite"
+rm "$AGENT_HOME/state/live-sha.json"
 out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --alert --json "$a/node-health.json")"
 row() { grep -F "$1" <<<"$out" | head -1; }
 grep -Eq ' 20 .*OK$' <<<"$(row 'implement run minutes p50')" || fail "implement wall time status wrong: $(row 'implement run minutes')"

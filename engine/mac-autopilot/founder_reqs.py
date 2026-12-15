@@ -69,7 +69,7 @@ def stage_of(unit, labels, accepted_at, hotfix_live_at=None, live_merge_shas=Non
     if accepted_at: return 4, accepted_at
     if retained_at: return 3, retained_at
     merge_sha = (unit or {}).get("merge_sha") or (unit or {}).get("land_sha")
-    if "released" in labels and merge_sha in (live_merge_shas or ()): return 3, None
+    if "released" in labels and live_merge_shas is not None and merge_sha in live_merge_shas: return 3, None
     if unit and (unit.get("stage") in MERGED or merged_at): return 2, merged_at
     live_at = max(filter(None, (at_of({"hotfix-live"}), hotfix_live_at)), default=None)
     if live_at: return 1, live_at
@@ -279,7 +279,7 @@ def collect(units, repo, rulings_path, runtime, agent_home, lib):
     try: rulings = json.load(open(rulings_path)).get("rulings") or []
     except (OSError, ValueError): rulings = []
     live = live_delivery.read_live_sha(agent_home)
-    live_merge_shas = live_delivery.ancestor_shas(live_delivery.repository_root(), live["sha"]) if live else set()
+    live_merge_shas = live_delivery.ancestor_shas(live_delivery.repository_root(), live["sha"]) if live else None
     held = release_retained.held_at(runtime)
     founder_units, needed = [], set(held)
     for unit in units:

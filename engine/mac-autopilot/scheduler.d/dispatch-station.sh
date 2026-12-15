@@ -1,8 +1,12 @@
 dispatch_station_advance_cursor() {
-  local id="$1" tmp
-  [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && -n "${DISPATCH_STATION_CURSOR_FILE:-}" && -n "$id" ]] || return 0
-  tmp="$(mktemp "${DISPATCH_STATION_CURSOR_FILE}.XXXXXX")" || return 1
-  if printf '%s\n' "$id" > "$tmp" && mv -f -- "$tmp" "$DISPATCH_STATION_CURSOR_FILE"; then
+  [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && -n "${DISPATCH_STATION_CURSOR_FILE:-}" ]] || return 0
+  dispatch_station_advance_cursor_to "$1" "$DISPATCH_STATION_CURSOR_FILE"
+}
+dispatch_station_advance_cursor_to() {
+  local id="$1" file="$2" tmp
+  [[ -n "$file" && -n "$id" ]] || return 1
+  tmp="$(mktemp "${file}.XXXXXX")" || return 1
+  if printf '%s\n' "$id" > "$tmp" && mv -f -- "$tmp" "$file"; then
     DISPATCH_STATION_CURSOR="$id"
   else
     rm -f -- "$tmp"
