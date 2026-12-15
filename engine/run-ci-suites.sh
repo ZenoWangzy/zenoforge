@@ -176,6 +176,7 @@ suite_weight_seconds() {
     */reclaim-disk.test.sh) echo 145 ;;
     engine/run-advisor.test.sh) echo 533 ;;
     engine/run-recut.test.sh) echo 94 ;;
+    engine/sweep-incomplete-closed-issues.test.sh) echo 328 ;;
     scripts/release/run-release-suite-release-entry.test.sh) echo 420 ;;
     scripts/release/run-release-suite-rollback.test.sh) echo 410 ;;
     scripts/release/run-release-suite-postdeploy.test.sh) echo 500 ;;

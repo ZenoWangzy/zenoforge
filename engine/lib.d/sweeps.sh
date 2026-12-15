@@ -219,21 +219,27 @@ sweep_unchecked_acceptance_lines() {
 }
 
 sweep_incomplete_closure_stop() {
-  SWEEP_INCOMPLETE_CLOSURE_STOP=1
-  SWEEP_INCOMPLETE_CLOSURE_STOP_REASON="$1"
+  if [[ "$1" == 'GitHub API returned 403/429' ]]; then
+    SWEEP_INCOMPLETE_CLOSURE_STOP=1
+    if [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" != 1 ]]; then
+      SWEEP_INCOMPLETE_CLOSURE_API_STOP=1
+      SWEEP_INCOMPLETE_CLOSURE_STOP_REASON="$1"
+      echo "sweep_incomplete_closed_issues: $SWEEP_INCOMPLETE_CLOSURE_STOP_REASON; stopping this tick" >&2
+    fi
+  elif [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" != 1 ]]; then
+    SWEEP_INCOMPLETE_CLOSURE_STOP=1
+    SWEEP_INCOMPLETE_CLOSURE_STOP_REASON="$1"
+    echo "sweep_incomplete_closed_issues: $SWEEP_INCOMPLETE_CLOSURE_STOP_REASON; stopping this tick" >&2
+  fi
 }
 
 sweep_incomplete_closure_should_stop() {
-  [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 ]] || return 1
-  if [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP_LOGGED" != 1 ]]; then
-    echo "sweep_incomplete_closed_issues: $SWEEP_INCOMPLETE_CLOSURE_STOP_REASON; stopping this tick" >&2
-    SWEEP_INCOMPLETE_CLOSURE_STOP_LOGGED=1
-  fi
-  return 0
+  [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 ]]
 }
 
 sweep_incomplete_closure_list_query() {
   local search="$1" result_limit="$2" output status
+  SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT=''
   if (( SWEEP_INCOMPLETE_CLOSURE_QUERY_COUNT >= SWEEP_INCOMPLETE_CLOSURE_MAX_QUERIES )); then
     sweep_incomplete_closure_stop "query limit $SWEEP_INCOMPLETE_CLOSURE_MAX_QUERIES reached"
     return 0
@@ -250,6 +256,93 @@ sweep_incomplete_closure_list_query() {
     return 0
   fi
   return "$status"
+}
+
+sweep_incomplete_closure_cursor_save() {
+  local day="$1" level="$2" hour="$3" minute="$4" second="$5" cursor_file="$AGENT_HOME/state/incomplete-closure-window" tmp
+  mkdir -p "$AGENT_HOME/state" || return 1
+  tmp="$(mktemp "$AGENT_HOME/state/incomplete-closure-window.XXXXXX")" || return 1
+  if ! printf '%s %s %s %s %s\n' "$day" "$level" "$hour" "$minute" "$second" > "$tmp"; then
+    rm -- "$tmp"
+    return 1
+  fi
+  if ! mv -- "$tmp" "$cursor_file"; then
+    rm -- "$tmp"
+    return 1
+  fi
+}
+
+sweep_incomplete_closure_cursor_clear() {
+  local cursor_file="$AGENT_HOME/state/incomplete-closure-window"
+  [[ -e "$cursor_file" ]] || return 0
+  rm -- "$cursor_file"
+}
+
+sweep_incomplete_closure_cursor_load() {
+  local since="$1" today="$2" cursor_file="$AGENT_HOME/state/incomplete-closure-window" day level hour minute second
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_PENDING=0
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY="$since"
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL=day
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR=0
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE=0
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_SECOND=0
+  [[ -r "$cursor_file" ]] || return 0
+  IFS=' ' read -r day level hour minute second < "$cursor_file" || return 0
+  [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 0
+  [[ "$day" < "$since" || "$day" > "$today" ]] && return 0
+  [[ "$hour" =~ ^[0-9]{1,2}$ && "$minute" =~ ^[0-9]{1,2}$ && "$second" =~ ^[0-9]{1,2}$ ]] || return 0
+  hour=$((10#$hour))
+  minute=$((10#$minute))
+  second=$((10#$second))
+  (( hour < 24 && minute < 60 && second < 60 )) || return 0
+  case "$level" in day|hour|minute|second) ;; *) return 0 ;; esac
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY="$day"
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL="$level"
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR="$hour"
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE="$minute"
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_SECOND="$second"
+  SWEEP_INCOMPLETE_CLOSURE_RESUME_PENDING=1
+}
+
+sweep_incomplete_closure_cursor_advance() {
+  local level="$1" day="$2" hour="$3" minute="$4" second="$5" next_day
+  case "$level" in
+    day)
+      next_day="$(date -u -d "$day + 1 day" +%Y-%m-%d)" || return 1
+      sweep_incomplete_closure_cursor_save "$next_day" day 0 0 0
+      ;;
+    hour)
+      if (( hour < 23 )); then
+        sweep_incomplete_closure_cursor_save "$day" hour "$((hour + 1))" 0 0
+      else
+        next_day="$(date -u -d "$day + 1 day" +%Y-%m-%d)" || return 1
+        sweep_incomplete_closure_cursor_save "$next_day" day 0 0 0
+      fi
+      ;;
+    minute)
+      if (( minute < 59 )); then
+        sweep_incomplete_closure_cursor_save "$day" minute "$hour" "$((minute + 1))" 0
+      elif (( hour < 23 )); then
+        sweep_incomplete_closure_cursor_save "$day" hour "$((hour + 1))" 0 0
+      else
+        next_day="$(date -u -d "$day + 1 day" +%Y-%m-%d)" || return 1
+        sweep_incomplete_closure_cursor_save "$next_day" day 0 0 0
+      fi
+      ;;
+    second)
+      if (( second < 59 )); then
+        sweep_incomplete_closure_cursor_save "$day" second "$hour" "$minute" "$((second + 1))"
+      elif (( minute < 59 )); then
+        sweep_incomplete_closure_cursor_save "$day" minute "$hour" "$((minute + 1))" 0
+      elif (( hour < 23 )); then
+        sweep_incomplete_closure_cursor_save "$day" hour "$((hour + 1))" 0 0
+      else
+        next_day="$(date -u -d "$day + 1 day" +%Y-%m-%d)" || return 1
+        sweep_incomplete_closure_cursor_save "$next_day" day 0 0 0
+      fi
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 sweep_incomplete_closed_issue_was_reopened() {
@@ -316,15 +409,15 @@ sweep_incomplete_closure_guarded_write() {
 }
 
 sweep_incomplete_closed_issue() {
-  local issue_json="$1" n closed_at last_comment marker comment_body event_at event_day event_dir event_file event_line
+  local issue_json="$1" n last_comment marker comment_body event_at event_day event_dir event_file event_line
   n="$(jq -r '.number' <<< "$issue_json")" || return 1
-  closed_at="$(jq -r '.closedAt' <<< "$issue_json")" || return 1
+  sweep_incomplete_closed_issue_was_reopened "$n" && return 0
   last_comment="$(jq -r '.comments[-1].body // ""' <<< "$issue_json")" || return 1
   marker='<!-- zf-incomplete-closure-sweep -->'
   if ! sweep_incomplete_closure_guarded_write gh issue reopen "$n" --repo "$REPO"; then
     return 1
   fi
-  [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 ]] && return 0
+  [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]] && return 0
   [[ "${AGENT_DRY_RUN:-0}" == 1 ]] && return 0
   SWEEP_INCOMPLETE_CLOSURE_REOPEN_COUNT=$((SWEEP_INCOMPLETE_CLOSURE_REOPEN_COUNT + 1))
   event_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
@@ -332,7 +425,7 @@ sweep_incomplete_closed_issue() {
   event_dir="$AGENT_HOME/logs/incomplete-closure-reopens"
   event_file="$event_dir/$event_day.jsonl"
   mkdir -p "$event_dir" || return 1
-  event_line="$(jq -cn --arg at "$event_at" --arg closedAt "$closed_at" --argjson number "$n" '{at:$at,number:$number,closedAt:$closedAt}')" || return 1
+  event_line="$(jq -cn --arg at "$event_at" --argjson number "$n" '{at:$at,number:$number}')" || return 1
   printf '%s\n' "$event_line" >> "$event_file" || return 1
   if ! jq -e --arg marker "$marker" 'any(.comments[]?; (.body // "") | contains($marker))' \
     <<< "$issue_json" >/dev/null 2>&1; then
@@ -350,7 +443,7 @@ To complete this issue, change each finished criterion from \`- [ ]\` to \`- [x]
 $marker"
     sweep_incomplete_closure_guarded_write gh issue comment "$n" --repo "$REPO" --body "$comment_body" || return 1
   fi
-  [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 ]] && return 0
+  [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 ]] && return 0
   find "$event_dir" -maxdepth 1 -type f -name '????-??-??.jsonl' -mmin +12960 -delete || return 1
 }
 
@@ -366,7 +459,7 @@ sweep_closed_issue_list_is_valid() {
 }
 
 sweep_incomplete_closed_issues_impl() {
-  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n hour hour_start hour_end start_time end_time hourly_issues hourly_count minute minute_start minute_end minute_time minute_end_time minute_issues minute_count second second_start second_end second_time second_end_time second_issues second_count failure=0 max_reopens max_queries
+  local now_epoch since_epoch since_date today_date query_day daily_issues daily_count closed_issues count row n hour hour_start hour_end start_time end_time hourly_issues hourly_count minute minute_start minute_end minute_time minute_end_time minute_issues minute_count second second_start second_end second_time second_end_time second_issues second_count start_hour start_minute start_second failure=0 max_reopens max_queries
   max_reopens="${ZF_INCOMPLETE_CLOSURE_MAX_REOPENS:-5}"
   max_queries="${ZF_INCOMPLETE_CLOSURE_MAX_QUERIES:-200}"
   [[ "$max_reopens" =~ ^[1-9][0-9]{0,5}$ ]] || { echo 'sweep_incomplete_closed_issues: invalid ZF_INCOMPLETE_CLOSURE_MAX_REOPENS' >&2; return 1; }
@@ -377,83 +470,170 @@ sweep_incomplete_closed_issues_impl() {
   SWEEP_INCOMPLETE_CLOSURE_QUERY_COUNT=0
   SWEEP_INCOMPLETE_CLOSURE_REOPEN_COUNT=0
   SWEEP_INCOMPLETE_CLOSURE_STOP=0
+  SWEEP_INCOMPLETE_CLOSURE_API_STOP=0
   SWEEP_INCOMPLETE_CLOSURE_STOP_REASON=''
-  SWEEP_INCOMPLETE_CLOSURE_STOP_LOGGED=0
   if [[ -d "$AGENT_HOME/logs/incomplete-closure-reopens" ]]; then
     find "$AGENT_HOME/logs/incomplete-closure-reopens" -maxdepth 1 -type f -name '????-??-??.jsonl' -mmin +12960 -delete || return 1
   fi
   now_epoch="$(date +%s)" || return 1
   since_epoch=$((now_epoch - 7 * 24 * 60 * 60))
   since_date="$(date -u -d "@$since_epoch" +%Y-%m-%d)" || return 1
+  today_date="$(date -u -d "@$now_epoch" +%Y-%m-%d)" || return 1
   SWEEP_INCOMPLETE_CLOSURE_SINCE="$since_epoch"
   SWEEP_INCOMPLETE_CLOSURE_NOW="$now_epoch"
-  if ! sweep_incomplete_closure_list_query "closed:>=$since_date" 200; then
-    echo 'sweep_incomplete_closed_issues: could not list recently closed issues' >&2
-    return 1
+  sweep_incomplete_closure_cursor_load "$since_date" "$today_date"
+  if [[ "$SWEEP_INCOMPLETE_CLOSURE_RESUME_PENDING" == 1 ]]; then
+    closed_issues='[]'
+    count=200
+  else
+    if ! sweep_incomplete_closure_list_query "closed:>=$since_date" 200; then
+      echo 'sweep_incomplete_closed_issues: could not list recently closed issues' >&2
+      return 1
+    fi
+    if sweep_incomplete_closure_should_stop; then return "$failure"; fi
+    closed_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
+    sweep_closed_issue_list_is_valid "$closed_issues" || {
+      echo 'sweep_incomplete_closed_issues: recently closed issue list has invalid shape' >&2
+      return 1
+    }
+    count="$(jq 'length' <<< "$closed_issues")" || return 1
   fi
-  if sweep_incomplete_closure_should_stop; then return "$failure"; fi
-  closed_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
-  sweep_closed_issue_list_is_valid "$closed_issues" || {
-    echo 'sweep_incomplete_closed_issues: recently closed issue list has invalid shape' >&2
-    return 1
-  }
-  count="$(jq 'length' <<< "$closed_issues")" || return 1
   if (( count >= 200 )); then
     echo 'sweep_incomplete_closed_issues: splitting a saturated seven-day issue list by UTC close date' >&2
-    today_date="$(date -u +%Y-%m-%d)" || return 1
-    daily_issues='[]'
-    query_day="$since_date"
+    if [[ "$SWEEP_INCOMPLETE_CLOSURE_RESUME_PENDING" == 1 ]]; then
+      daily_issues='[]'
+    else
+      daily_issues="$closed_issues"
+    fi
+    sweep_incomplete_closure_cursor_save \
+      "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" \
+      "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" "$SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE" \
+      "$SWEEP_INCOMPLETE_CLOSURE_RESUME_SECOND" || return 1
+    query_day="$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY"
     while [[ "$query_day" < "$today_date" || "$query_day" == "$today_date" ]]; do
-      if ! sweep_incomplete_closure_list_query "closed:$query_day" 1000; then
-        echo "sweep_incomplete_closed_issues: could not list issues closed on $query_day" >&2
-        return 1
+      if sweep_incomplete_closure_should_stop; then break; fi
+      if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" != day ]]; then
+        daily_count=1000
+      else
+        if ! sweep_incomplete_closure_list_query "closed:$query_day" 1000; then
+          echo "sweep_incomplete_closed_issues: could not list issues closed on $query_day" >&2
+          return 1
+        fi
+        [[ -n "$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT" ]] || continue
+        closed_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
+        sweep_closed_issue_list_is_valid "$closed_issues" || {
+          echo "sweep_incomplete_closed_issues: issue list for $query_day has invalid shape" >&2
+          return 1
+        }
+        daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$closed_issues" | jq -sc 'add | unique_by(.number)')" || return 1
+        daily_count="$(jq 'length' <<< "$closed_issues")" || return 1
+        if (( daily_count >= 1000 )); then
+          start_hour=0
+          if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" != day ]]; then
+            start_hour="$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR"
+          fi
+          sweep_incomplete_closure_cursor_save "$query_day" hour "$start_hour" 0 0 || return 1
+        else
+          sweep_incomplete_closure_cursor_advance day "$query_day" 0 0 0 || return 1
+        fi
       fi
-      if sweep_incomplete_closure_should_stop; then return "$failure"; fi
-      closed_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
-      sweep_closed_issue_list_is_valid "$closed_issues" || {
-        echo "sweep_incomplete_closed_issues: issue list for $query_day has invalid shape" >&2
-        return 1
-      }
-      daily_count="$(jq 'length' <<< "$closed_issues")" || return 1
       if (( daily_count >= 1000 )); then
         echo "sweep_incomplete_closed_issues: splitting saturated $query_day results by UTC hour" >&2
-        for hour in {0..23}; do
+        start_hour=0
+        if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" != day ]]; then
+          start_hour="$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR"
+        fi
+        for ((hour = start_hour; hour < 24; hour++)); do
+          if sweep_incomplete_closure_should_stop; then break; fi
           hour_start="$(date -u -d "$query_day $hour:00:00" +%s)" || return 1
           hour_end=$((hour_start + 3600))
           start_time="$(date -u -d "@$hour_start" +%Y-%m-%dT%H:%M:%SZ)" || return 1
           end_time="$(date -u -d "@$hour_end" +%Y-%m-%dT%H:%M:%SZ)" || return 1
-          if ! sweep_incomplete_closure_list_query "closed:>=$start_time closed:<$end_time" 1000; then
-            echo "sweep_incomplete_closed_issues: could not list issues closed between $start_time and $end_time" >&2
-            return 1
+          if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" \
+            && "$hour" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" \
+            && ( "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == minute || "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == second ) ]]; then
+            hourly_count=1000
+          else
+            if ! sweep_incomplete_closure_list_query "closed:>=$start_time closed:<$end_time" 1000; then
+              echo "sweep_incomplete_closed_issues: could not list issues closed between $start_time and $end_time" >&2
+              return 1
+            fi
+            [[ -n "$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT" ]] || continue
+            hourly_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
+            sweep_closed_issue_list_is_valid "$hourly_issues" || {
+              echo "sweep_incomplete_closed_issues: issue list for $start_time has invalid shape" >&2
+              return 1
+            }
+            daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$hourly_issues" | jq -sc 'add | unique_by(.number)')" || return 1
+            hourly_count="$(jq 'length' <<< "$hourly_issues")" || return 1
+            if (( hourly_count >= 1000 )); then
+              start_minute=0
+              if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" \
+                && "$hour" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" \
+                && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == second ]]; then
+                start_minute="$SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE"
+              fi
+              sweep_incomplete_closure_cursor_save "$query_day" minute "$hour" "$start_minute" 0 || return 1
+            else
+              sweep_incomplete_closure_cursor_advance hour "$query_day" "$hour" 0 0 || return 1
+            fi
           fi
-          if sweep_incomplete_closure_should_stop; then return "$failure"; fi
-          hourly_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
-          sweep_closed_issue_list_is_valid "$hourly_issues" || {
-            echo "sweep_incomplete_closed_issues: issue list for $start_time has invalid shape" >&2
-            return 1
-          }
-          hourly_count="$(jq 'length' <<< "$hourly_issues")" || return 1
           if (( hourly_count >= 1000 )); then
             echo "sweep_incomplete_closed_issues: splitting saturated $start_time results by UTC minute" >&2
-            for minute in {0..59}; do
+            start_minute=0
+            if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" \
+              && "$hour" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" \
+              && ( "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == minute || "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == second ) ]]; then
+              start_minute="$SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE"
+            fi
+            for ((minute = start_minute; minute < 60; minute++)); do
+              if sweep_incomplete_closure_should_stop; then break; fi
               minute_start=$((hour_start + minute * 60))
               minute_end=$((minute_start + 60))
               minute_time="$(date -u -d "@$minute_start" +%Y-%m-%dT%H:%M:%SZ)" || return 1
               minute_end_time="$(date -u -d "@$minute_end" +%Y-%m-%dT%H:%M:%SZ)" || return 1
-              if ! sweep_incomplete_closure_list_query "closed:>=$minute_time closed:<$minute_end_time" 1000; then
-                echo "sweep_incomplete_closed_issues: could not list issues closed between $minute_time and $minute_end_time" >&2
-                return 1
+              if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" \
+                && "$hour" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" \
+                && "$minute" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE" \
+                && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == second ]]; then
+                minute_count=1000
+              else
+                if ! sweep_incomplete_closure_list_query "closed:>=$minute_time closed:<$minute_end_time" 1000; then
+                  echo "sweep_incomplete_closed_issues: could not list issues closed between $minute_time and $minute_end_time" >&2
+                  return 1
+                fi
+                [[ -n "$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT" ]] || continue
+                minute_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
+                sweep_closed_issue_list_is_valid "$minute_issues" || {
+                  echo "sweep_incomplete_closed_issues: issue list for $minute_time has invalid shape" >&2
+                  return 1
+                }
+                daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$minute_issues" | jq -sc 'add | unique_by(.number)')" || return 1
+                minute_count="$(jq 'length' <<< "$minute_issues")" || return 1
+                if (( minute_count >= 1000 )); then
+                  start_second=0
+                  if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" \
+                    && "$hour" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" \
+                    && "$minute" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE" \
+                    && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == second ]]; then
+                    start_second="$SWEEP_INCOMPLETE_CLOSURE_RESUME_SECOND"
+                  fi
+                  sweep_incomplete_closure_cursor_save "$query_day" second "$hour" "$minute" "$start_second" || return 1
+                else
+                  sweep_incomplete_closure_cursor_advance minute "$query_day" "$hour" "$minute" 0 || return 1
+                fi
               fi
-              if sweep_incomplete_closure_should_stop; then return "$failure"; fi
-              minute_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
-              sweep_closed_issue_list_is_valid "$minute_issues" || {
-                echo "sweep_incomplete_closed_issues: issue list for $minute_time has invalid shape" >&2
-                return 1
-              }
-              minute_count="$(jq 'length' <<< "$minute_issues")" || return 1
               if (( minute_count >= 1000 )); then
                 echo "sweep_incomplete_closed_issues: splitting saturated $minute_time results by UTC second" >&2
-                for second in {0..59}; do
+                start_second=0
+                if [[ "$query_day" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_DAY" \
+                  && "$hour" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_HOUR" \
+                  && "$minute" == "$SWEEP_INCOMPLETE_CLOSURE_RESUME_MINUTE" \
+                  && "$SWEEP_INCOMPLETE_CLOSURE_RESUME_LEVEL" == second ]]; then
+                  start_second="$SWEEP_INCOMPLETE_CLOSURE_RESUME_SECOND"
+                fi
+                for ((second = start_second; second < 60; second++)); do
+                  if sweep_incomplete_closure_should_stop; then break; fi
                   second_start=$((minute_start + second))
                   second_end=$((second_start + 1))
                   second_time="$(date -u -d "@$second_start" +%Y-%m-%dT%H:%M:%SZ)" || return 1
@@ -462,55 +642,54 @@ sweep_incomplete_closed_issues_impl() {
                     echo "sweep_incomplete_closed_issues: could not list issues closed between $second_time and $second_end_time" >&2
                     return 1
                   fi
-                  if sweep_incomplete_closure_should_stop; then return "$failure"; fi
+                  [[ -n "$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT" ]] || continue
                   second_issues="$SWEEP_INCOMPLETE_CLOSURE_QUERY_RESULT"
                   sweep_closed_issue_list_is_valid "$second_issues" || {
                     echo "sweep_incomplete_closed_issues: issue list for $second_time has invalid shape" >&2
                     return 1
                   }
+                  daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$second_issues" | jq -sc 'add | unique_by(.number)')" || return 1
                   second_count="$(jq 'length' <<< "$second_issues")" || return 1
                   if (( second_count >= 1000 )); then
                     echo "sweep_incomplete_closed_issues: issue list for $second_time reached 1000-record cap" >&2
                     failure=1
                   fi
-                  daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$second_issues" | jq -sc 'add | unique_by(.number)')" || return 1
+                  sweep_incomplete_closure_cursor_advance second "$query_day" "$hour" "$minute" "$second" || return 1
                 done
                 continue
               fi
-              daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$minute_issues" | jq -sc 'add | unique_by(.number)')" || return 1
             done
             continue
           fi
-          daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$hourly_issues" | jq -sc 'add | unique_by(.number)')" || return 1
         done
         query_day="$(date -u -d "$query_day + 1 day" +%Y-%m-%d)" || return 1
         continue
       fi
-      daily_issues="$(printf '%s\n%s\n' "$daily_issues" "$closed_issues" | jq -sc 'add | unique_by(.number)')" || return 1
       query_day="$(date -u -d "$query_day + 1 day" +%Y-%m-%d)" || return 1
     done
+    if [[ "$SWEEP_INCOMPLETE_CLOSURE_STOP" != 1 ]]; then
+      sweep_incomplete_closure_cursor_clear || return 1
+    fi
     closed_issues="$daily_issues"
   fi
+  [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" != 1 ]] || return "$failure"
   while IFS= read -r row; do
+    if [[ "$SWEEP_INCOMPLETE_CLOSURE_API_STOP" == 1 \
+      || ( "$SWEEP_INCOMPLETE_CLOSURE_STOP" == 1 && "$SWEEP_INCOMPLETE_CLOSURE_STOP_REASON" != query\ limit* ) ]]; then break; fi
     if (( SWEEP_INCOMPLETE_CLOSURE_REOPEN_COUNT >= SWEEP_INCOMPLETE_CLOSURE_MAX_REOPENS )); then
       sweep_incomplete_closure_stop "reopen limit $SWEEP_INCOMPLETE_CLOSURE_MAX_REOPENS reached"
-      sweep_incomplete_closure_should_stop
-      return "$failure"
+      break
     fi
     if ! sweep_incomplete_closure_decide "$row"; then
-      if sweep_incomplete_closure_should_stop; then return "$failure"; fi
       failure=1
       continue
     fi
-    if sweep_incomplete_closure_should_stop; then return "$failure"; fi
     [[ "$SWEEP_INCOMPLETE_CLOSURE_NEEDS_REOPEN" == 1 ]] || continue
     n="$(jq -r '.number' <<< "$row")" || { failure=1; continue; }
     if ! coord_with_ticket "issue-$n" -- sweep_incomplete_closed_issue "$row"; then
-      if sweep_incomplete_closure_should_stop; then return 0; fi
       echo "sweep_incomplete_closed_issues: could not process #$n" >&2
       failure=1
     fi
-    if sweep_incomplete_closure_should_stop; then return "$failure"; fi
   done < <(jq -c '.[]' <<< "$closed_issues")
   SWEEP_INCOMPLETE_CLOSURE_ACTIVE=0
   return "$failure"

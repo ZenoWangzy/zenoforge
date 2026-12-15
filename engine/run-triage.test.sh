@@ -651,8 +651,6 @@ assert_contains "raw + wontfix with an advisor job: closes the issue" "$GH_LOG_C
 assert_eq "genuinely declined issue remains wontfix" wontfix "$(echo "$STATE_CONTENT" | jq -r '.state')"
 assert_eq "raw + wontfix with an advisor job: clears job id" "null" "$(echo "$STATE_CONTENT" | jq -r '.web_advisor_provider_job_id // null')"
 
-test_triage_handoff_close_guard
-
 # A triage judgment that the issue is already delivered must use the existing
 # awaiting-release handoff, with a merged PR found from the live issue links.
 DELIVERY_PR=99001

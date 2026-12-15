@@ -27,7 +27,7 @@ set -euo pipefail
 if [[ "$1 ${2:-}" == "issue list" && "$*" == *"--state closed"* ]]; then
   printf '%s\n' "$*" >> "$FAKE_GH_LOG"
   if [[ "${FAKE_GH_RATE_LIMIT:-0}" == 1 ]]; then
-    echo 'HTTP 429: API rate limit exceeded' >&2
+    echo "HTTP ${FAKE_GH_RATE_LIMIT_STATUS:-429}: API rate limit exceeded" >&2
     exit 1
   fi
   if [[ -n "${FAKE_SATURATED_MINUTE:-}" && "$*" == *"closed:>=$FAKE_SATURATED_MINUTE closed:<$FAKE_SATURATED_MINUTE_END"* ]]; then
@@ -48,6 +48,14 @@ fi
 if [[ "$1 ${2:-}" == "issue view" ]]; then
   issue="$3"
   printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+  if [[ "$issue" == 700102 && -n "${FAKE_GH_VIEW_READY_FILE:-}" ]]; then
+    : > "$FAKE_GH_VIEW_READY_FILE"
+    for attempt in {1..200}; do
+      [[ -e "$FAKE_GH_VIEW_BARRIER" ]] && break
+      sleep 0.05
+    done
+    [[ -e "$FAKE_GH_VIEW_BARRIER" ]] || exit 1
+  fi
   if [[ "$*" == *"number,state,body,closedAt,comments"* ]]; then
     jq -c --argjson issue "$issue" '.[] | select(.number == $issue)' "$FAKE_CLOSED_ISSUES"
     exit 0
@@ -60,6 +68,13 @@ if [[ "$1 ${2:-}" == "issue view" ]]; then
 fi
 if [[ "$1 ${2:-}" == "issue comment" || "$1 ${2:-}" == "issue reopen" ]]; then
   printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+  if [[ "$1 ${2:-}" == "issue reopen" && -n "${FAKE_GH_REOPEN_BARRIER:-}" ]]; then
+    for attempt in {1..200}; do
+      [[ -e "$FAKE_GH_REOPEN_BARRIER" ]] && break
+      sleep 0.05
+    done
+    [[ -e "$FAKE_GH_REOPEN_BARRIER" ]] || exit 1
+  fi
   exit 0
 fi
 printf 'unexpected fake gh invocation: %s\n' "$*" >&2
@@ -97,8 +112,8 @@ event_file="$event_dir/$(date -u +%Y-%m-%d).jsonl"
   || { echo 'not ok - sweep did not record reopen events' >&2; exit 1; }
 [[ "$(wc -l < "$event_file")" == 3 ]] \
   || { echo 'not ok - sweep reopen event count differs from successful reopens' >&2; exit 1; }
-[[ "$(jq -r 'all(.[]; has("closedAt"))' <<< "$(jq -s '.' "$event_file")")" == true ]] \
-  || { echo 'not ok - reopen events omitted the close-event identity' >&2; exit 1; }
+[[ "$(jq -r 'all(.[]; (.number | type == "number") and (has("closedAt") | not))' <<< "$(jq -s '.' "$event_file")")" == true ]] \
+  || { echo 'not ok - reopen events do not deduplicate by issue number alone' >&2; exit 1; }
 [[ ! -e "$stale_log" ]] || { echo 'not ok - sweep retained a daily reopen log older than nine days' >&2; exit 1; }
 
 status=0
@@ -122,9 +137,92 @@ PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/agent" AGENT_DRY_RUN=0 ZF_COO
 [[ "$(cat "$test_root/human-reclosed-gh.log")" != *"issue reopen 3823"* ]] \
   || { echo 'not ok - a human re-close of a previously reopened issue was reopened again' >&2; exit 1; }
 
+jq -n --arg recent "$recent_closed_at" \
+  '[{number:760001,state:"CLOSED",stateReason:"COMPLETED",body:"## Acceptance\n- [ ] Keep work attached.\n\nFollow-up: #700102",closedAt:$recent,comments:[]}]' \
+  > "$test_root/coord-race-closed.json"
+coord_race_log="$test_root/coord-race-gh.log"
+coord_race_agent="$test_root/coord-race-agent"
+coord_race_reopen_barrier="$test_root/coord-race-reopen-barrier"
+coord_race_view_ready="$test_root/coord-race-view-ready"
+coord_race_view_barrier="$test_root/coord-race-view-barrier"
+race_status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$coord_race_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/coord-race-closed.json" \
+  FAKE_GH_LOG="$coord_race_log" FAKE_GH_REOPEN_BARRIER="$coord_race_reopen_barrier" \
+  bash -c 'source "$1/lib.sh"; source "$1/coord.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" &
+first_sweep_pid=$!
+for attempt in {1..100}; do
+  [[ -f "$coord_race_log" ]] && grep -q '^issue reopen 760001 ' "$coord_race_log" && break
+  sleep 0.05
+done
+[[ -f "$coord_race_log" ]] && grep -q '^issue reopen 760001 ' "$coord_race_log" \
+  || { echo 'not ok - first overlapping sweep did not reach reopen' >&2; exit 1; }
+PATH="$test_root/bin:$PATH" AGENT_HOME="$coord_race_agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/coord-race-closed.json" \
+  FAKE_GH_LOG="$coord_race_log" FAKE_GH_VIEW_READY_FILE="$coord_race_view_ready" \
+  FAKE_GH_VIEW_BARRIER="$coord_race_view_barrier" \
+  bash -c 'source "$1/lib.sh"; source "$1/coord.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" &
+second_sweep_pid=$!
+for attempt in {1..200}; do
+  [[ -e "$coord_race_view_ready" ]] && break
+  sleep 0.05
+done
+if [[ ! -e "$coord_race_view_ready" ]]; then
+  : > "$coord_race_reopen_barrier"
+  : > "$coord_race_view_barrier"
+  wait "$first_sweep_pid" || true
+  wait "$second_sweep_pid" || true
+  echo 'not ok - second overlapping sweep did not reach its follow-up check' >&2
+  exit 1
+fi
+: > "$coord_race_reopen_barrier"
+wait "$first_sweep_pid" || race_status=$?
+: > "$coord_race_view_barrier"
+wait "$second_sweep_pid" || race_status=$?
+[[ "$race_status" == 0 ]] || { echo "not ok - overlapping sweeps returned $race_status" >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 760001 ' "$coord_race_log")" == 1 ]] \
+  || { echo 'not ok - overlapping sweeps reopened the same issue more than once' >&2; exit 1; }
+coord_race_event_file="$coord_race_agent/logs/incomplete-closure-reopens/$(date -u +%Y-%m-%d).jsonl"
+[[ "$(jq -s '[.[] | select(.number == 760001)] | length' "$coord_race_event_file")" == 1 ]] \
+  || { echo 'not ok - overlapping sweeps wrote more than one reopen record' >&2; exit 1; }
+
+jq -n --arg recent "$recent_closed_at" '
+  [{number:770001,state:"CLOSED",stateReason:"COMPLETED",body:"## Acceptance\n- [ ] Continue this work.",closedAt:$recent,comments:[]}]
+  + [range(0;199) | {number:(770100 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
+' > "$test_root/rotation-initial.json"
+jq -n --arg recent "$recent_closed_at" \
+  '[range(0;1000) | {number:(780000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]' \
+  > "$test_root/rotation-saturated.json"
+rotation_status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rotation-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/rotation-initial.json" \
+  FAKE_DAILY_ISSUES_ALL="$test_root/rotation-saturated.json" FAKE_GH_LOG="$test_root/rotation-gh.log" \
+  ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=1 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rotation-first.stderr" || rotation_status=$?
+[[ "$rotation_status" == 0 ]] || { echo "not ok - first rotating-window sweep returned $rotation_status" >&2; exit 1; }
+PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rotation-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/rotation-initial.json" \
+  FAKE_DAILY_ISSUES_ALL="$test_root/rotation-saturated.json" FAKE_GH_LOG="$test_root/rotation-gh.log" \
+  ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=1 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rotation-second.stderr" || rotation_status=$?
+[[ "$rotation_status" == 0 ]] || { echo "not ok - second rotating-window sweep returned $rotation_status" >&2; exit 1; }
+PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rotation-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/rotation-initial.json" \
+  FAKE_DAILY_ISSUES_ALL="$test_root/rotation-saturated.json" FAKE_GH_LOG="$test_root/rotation-gh.log" \
+  ZF_INCOMPLETE_CLOSURE_MAX_QUERIES=1 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rotation-third.stderr" || rotation_status=$?
+[[ "$rotation_status" == 0 ]] || { echo "not ok - third rotating-window sweep returned $rotation_status" >&2; exit 1; }
+[[ "$(grep -c '^issue list --repo' "$test_root/rotation-gh.log")" == 3 ]] \
+  || { echo 'not ok - rotating-window sweeps exceeded their query budgets' >&2; exit 1; }
+grep -Eq 'closed:>=[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z closed:<[0-9]{4}-[0-9]{2}-[0-9]{2}T01:00:00Z' "$test_root/rotation-gh.log" \
+  || { echo 'not ok - later tick did not continue from the saved hour window' >&2; exit 1; }
+
 jq -n --arg recent "$recent_closed_at" '
   [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]
-  + [range(0;199) | {number:(720000 + .),state:"CLOSED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
+  + [range(0;199) | {number:(720000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
 ' > "$test_root/saturated-closed.json"
 status=0
 PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/fallback-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
@@ -160,9 +258,9 @@ PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/configured-budget-agent" AGEN
 
 jq -n --arg recent "$recent_closed_at" '
   [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]
-  + [range(0;199) | {number:(720000 + .),state:"CLOSED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
+  + [range(0;199) | {number:(720000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
 ' > "$test_root/query-budget-initial.json"
-jq -n --arg recent "$recent_closed_at" '[range(0;1000) | {number:(750000 + .),state:"CLOSED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]' \
+jq -n --arg recent "$recent_closed_at" '[range(0;1000) | {number:(750000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]' \
   > "$test_root/query-budget-saturated.json"
 status=0
 PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/query-budget-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
@@ -177,6 +275,13 @@ PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/query-budget-agent" AGENT_DRY
   || { echo 'not ok - configured per-tick query limit was not enforced' >&2; exit 1; }
 [[ "$(grep -Fc 'query limit 3 reached' "$test_root/query-budget.stderr")" == 1 ]] \
   || { echo 'not ok - query-budget stop was not logged once' >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 3823 ' "$test_root/query-budget-gh.log")" == 1 ]] \
+  || { echo 'not ok - query-budget sweep did not reopen the candidate it had already fetched' >&2; exit 1; }
+query_budget_event_file="$test_root/query-budget-agent/logs/incomplete-closure-reopens/$(date -u +%Y-%m-%d).jsonl"
+[[ -f "$query_budget_event_file" ]] \
+  || { echo 'not ok - query-budget sweep did not record the successful reopen' >&2; exit 1; }
+[[ "$(jq -s '[.[] | select(.number == 3823)] | length' "$query_budget_event_file")" == 1 ]] \
+  || { echo 'not ok - query-budget sweep did not write exactly one issue record' >&2; exit 1; }
 
 status=0
 PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rate-limit-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
@@ -191,9 +296,32 @@ rate_limit_queries="$(grep -c '^issue list --repo' "$test_root/rate-limit-gh.log
 [[ "$(grep -c '403/429' "$test_root/rate-limit.stderr")" == 1 ]] \
   || { echo 'not ok - rate-limited sweep did not log exactly one stop line' >&2; exit 1; }
 
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rate-limit-recovery-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/closed.json" \
+  FAKE_GH_LOG="$test_root/rate-limit-recovery-gh.log" FAKE_GH_RATE_LIMIT=1 FAKE_GH_RATE_LIMIT_STATUS=403 \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rate-limit-recovery-first.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - HTTP 403 sweep returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue list --repo' "$test_root/rate-limit-recovery-gh.log")" == 1 ]] \
+  || { echo 'not ok - HTTP 403 did not stop the current tick after one query' >&2; exit 1; }
+[[ "$(grep -c '^issue reopen ' "$test_root/rate-limit-recovery-gh.log" 2>/dev/null || true)" == 0 ]] \
+  || { echo 'not ok - HTTP 403 tick processed an issue after stopping' >&2; exit 1; }
+status=0
+PATH="$test_root/bin:$PATH" AGENT_HOME="$test_root/rate-limit-recovery-agent" AGENT_DRY_RUN=0 ZF_COORD=off \
+  REPO="$repo_name" FAKE_CLOSED_ISSUES="$test_root/closed.json" \
+  FAKE_GH_LOG="$test_root/rate-limit-recovery-gh.log" \
+  bash -c 'source "$1/lib.sh"; sweep_incomplete_closed_issues' _ "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+  2> "$test_root/rate-limit-recovery-second.stderr" || status=$?
+[[ "$status" == 0 ]] || { echo "not ok - clean sweep after HTTP 403 returned $status" >&2; exit 1; }
+[[ "$(grep -c '^issue list --repo' "$test_root/rate-limit-recovery-gh.log")" == 2 ]] \
+  || { echo 'not ok - next tick did not start fresh after HTTP 403' >&2; exit 1; }
+[[ "$(grep -c '^issue reopen 3823 ' "$test_root/rate-limit-recovery-gh.log")" == 1 ]] \
+  || { echo 'not ok - next tick did not process a candidate after HTTP 403' >&2; exit 1; }
+
 jq -n --arg recent "$recent_closed_at" '
   [{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]
-  + [range(0;999) | {number:(730000 + .),state:"CLOSED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
+  + [range(0;999) | {number:(730000 + .),state:"CLOSED",stateReason:"NOT_PLANNED",body:"## Acceptance\n- [x] Complete.",closedAt:$recent,comments:[]}]
 ' > "$test_root/saturated-day.json"
 jq -n --arg recent "$recent_closed_at" '[{number:3823,state:"CLOSED",body:"## Acceptance\n- [ ] Recover the final handoff.",closedAt:$recent,comments:[]}]' \
   > "$test_root/saturated-hour.json"
