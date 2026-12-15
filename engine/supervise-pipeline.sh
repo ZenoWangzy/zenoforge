@@ -1353,8 +1353,31 @@ check_hotfix_stale() {
   return 0
 }
 
+check_hotfix_live_age() {
+  local out rc alerts
+  if out="$(bash "$SCRIPT_DIR/hotfix/hf-live-age.sh" 2>&1)"; then
+    return 0
+  else
+    rc=$?
+  fi
+  if [ "$rc" = 1 ]; then
+    alerts="$(awk '/^hf-live-age: (ALERT|SUGGEST) / { printf "%s%s", seen ? " " : "", $0; seen = 1 } END { if (seen) printf "\n" }' <<< "$out")"
+    if [ -n "$alerts" ]; then
+      finding hotfix-live-age "$alerts"
+    else
+      finding hotfix-live-age-error 'hf-live-age.sh exited 1 without ALERT or SUGGEST lines'
+    fi
+  else
+    out="${out//$'\n'/ }"
+    [ -n "$out" ] || out="hf-live-age.sh exited with status $rc"
+    finding hotfix-live-age-error "$out"
+  fi
+  return 0
+}
+
 main() {
   check_hotfix_stale
+  check_hotfix_live_age
   ! declare -F check_shared_browser_tabs >/dev/null || check_shared_browser_tabs
   check_advisor_ruled_at_regression
   check_recut_marker_regression
