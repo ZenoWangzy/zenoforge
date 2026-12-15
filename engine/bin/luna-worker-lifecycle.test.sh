@@ -52,7 +52,7 @@ import sys
 
 script = Path(sys.argv[1])
 source = '\n'.join((
-    '{"type":"item.completed","item":{"type":"command_execution","command":"printf ok","exit_code":0}}',
+    '{"type":"item.completed","ts":"not-a-utc-timestamp","item":{"type":"command_execution","command":"printf ok","exit_code":0}}',
     '{"type":"turn.completed","turn_id":"turn-1"}',
     '',
 ))

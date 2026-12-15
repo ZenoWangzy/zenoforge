@@ -15,27 +15,8 @@ key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
 S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
-if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
-  ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
-  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { printf '%s\n' 'worker: invalid remote factory identity' >&2; exit 1; }
-  ZF_FACTORY_CONFIGURED=0
-  [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
-elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
-  source "$B/../config.sh"
-  zf_factory_resolve || exit $?
-  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
-    zf_factory_validate_target_repository "$cwd" || exit $?
-    S="$ZF_FACTORY_HOST_STATE_ROOT/scratch"
-    WORKER_SCRATCH_ROOT="$S"
-    factory_cache_prefix="$ZF_FACTORY_NAME-"
-    export WORKER_SCRATCH_ROOT
-  fi
-else
-  ZF_FACTORY_NAME=default
-  ZF_FACTORY_CONFIGURED=0
-fi
 worker_startup_failure() {
-  local status=$1 message=$2 detail=${3:-} first_lines='' scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
+  local status=$1 message=$2 detail=$3 first_lines='' scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
   local -a scratch_roots=("$S")
   if [[ -n "$detail" ]]; then
     first_lines=$(printf '%s\n' "$detail" | head -n 5)
@@ -53,6 +34,7 @@ worker_startup_failure() {
     git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1 && continue
     d="$scratch_root/luna/$key"
     if mkdir -p "$scratch_root/tmp" "$d" && printf '%s\n' "$message" > "$d/startup-error.log"; then
+      printf '%s\n' "$status" > "$d/rc" || printf 'rc=%s\n' "$status" >> "$d/startup-error.log"
       [[ -z "$first_lines" ]] || printf '%s\n' "$first_lines" >> "$d/startup-error.log"
       break
     fi
@@ -61,12 +43,41 @@ worker_startup_failure() {
   printf '%s\n' "$message" >&2
   exit "$status"
 }
+if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
+  ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
+  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || worker_startup_failure 1 'worker: invalid remote factory identity' ''
+  ZF_FACTORY_CONFIGURED=0
+  [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
+elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+  source "$B/../config.sh"
+  if zf_factory_resolve; then
+    :
+  else
+    factory_resolve_rc=$?
+    worker_startup_failure "$factory_resolve_rc" 'worker: factory resolution failed' ''
+  fi
+  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+    if zf_factory_validate_target_repository "$cwd"; then
+      :
+    else
+      target_repository_rc=$?
+      worker_startup_failure "$target_repository_rc" 'worker: target repository validation failed' ''
+    fi
+    S="$ZF_FACTORY_HOST_STATE_ROOT/scratch"
+    WORKER_SCRATCH_ROOT="$S"
+    factory_cache_prefix="$ZF_FACTORY_NAME-"
+    export WORKER_SCRATCH_ROOT
+  fi
+else
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_CONFIGURED=0
+fi
 factory_cache_prefix="${factory_cache_prefix:-}"
 export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 # Quota markers live in the agent home. Read it from deploy.env in a subshell: its other exports must not reach the agents.
 hold_home=${AGENT_HOME:-${ZF_HOME:-$( [[ -f $B/../deploy.env ]] && (source "$B/../deploy.env" >/dev/null 2>&1; printf '%s' "${AGENT_HOME:-${ZF_HOME:-}}") )}}
 hold_home=${hold_home:-$HOME/.zenoforge}
-[[ -f $prompt ]] || worker_startup_failure 2 "worker: prompt file not found: ${prompt:0:80}"
+[[ -f $prompt ]] || worker_startup_failure 2 "worker: prompt file not found: ${prompt:0:80}" ''
 if [[ -n ${HOME:-} ]]; then
   case "$prompt" in
     "$HOME"/.zenoforge/briefs/*|"$HOME"/.zenoforge/state/work/briefs/*)
@@ -77,8 +88,8 @@ if [[ -n ${HOME:-} ]]; then
       fi
       zf_worker_brief_check "$prompt" "$brief_repo"
       brief_rc=$?
-      (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
-      eligibility_stderr_file=$(mktemp) || worker_startup_failure 1 'worker: cannot capture issue eligibility stderr'
+      (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed' ''
+      eligibility_stderr_file=$(mktemp) || worker_startup_failure 1 'worker: cannot capture issue eligibility stderr' ''
       eligibility_rc=0
       zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition" 2>"$eligibility_stderr_file" || eligibility_rc=$?
       eligibility_stderr=$(cat "$eligibility_stderr_file")
@@ -109,7 +120,7 @@ if (( brief_read_only )); then
     [[ $scratch_ancestor != "$previous_ancestor" ]] || break
   done
   if git -C "$scratch_ancestor" rev-parse --git-dir >/dev/null 2>&1; then
-    worker_startup_failure 2 'worker: read-only scratch must be outside Git repositories'
+    worker_startup_failure 2 'worker: read-only scratch must be outside Git repositories' ''
   fi
 fi
 d="$S/luna/$key"
@@ -153,46 +164,56 @@ trap 'round_rc=$?
   exit "$round_rc"
 ' EXIT
 worker_ci_failure_is_current() {
-  local scratch=$1 candidate=$2 state_file
+  local scratch=$1 candidate=$2 state_file freshness_file=$2 parent
+  if [[ $candidate == "$scratch"/ci-*-failures/* ]]; then
+    parent=${candidate%/*}
+    [[ ! $parent -nt $freshness_file ]] || freshness_file=$parent
+  fi
   for state_file in "$scratch/placement.log" "$scratch/last.md" "$scratch/rc"; do
-    [[ ! -e $state_file || $candidate -nt $state_file ]] || return 1
+    [[ ! -e $state_file || $freshness_file -nt $state_file ]] || return 1
   done
 }
 worker_previous_round_reason() {
-  local file job_id verdict command rc_file rc
-  if [[ "${ZF_LAUNCH_ORIGIN:-}" == session && -s $d/placement.log ]]; then
-    printf 'session-relaunch brief=%s\n' "$(basename -- "$prompt")"
+  local scratch=$1 prompt_path=$2 launch_origin=$3 file job_id verdict command rc_file rc ci_path
+  if [[ $launch_origin == session && -s $scratch/placement.log ]]; then
+    printf 'session-relaunch brief=%s\n' "$(basename -- "$prompt_path")"
     return
   fi
-  for file in "$d"/ci-*-failures "$d"/ci-*-failures/* "$prompt"; do
+  for file in "$scratch"/ci-*-failures "$scratch"/ci-*-failures/* "$prompt_path"; do
     [[ -f $file ]] || continue
-    if [[ $file == "$d"/ci-*-failures || $file == "$d"/ci-*-failures/* ]]; then
-      worker_ci_failure_is_current "$d" "$file" || continue
-    fi
-    case "${file##*/}" in
+    ci_path=${file#"$scratch"/}
+    ci_path=${ci_path%%/*}
+    case "$ci_path" in
       ci-*-failures) ;;
-      *) grep -Eiq '(CI|check(s)?)[^[:cntrl:]]{0,80}(red|fail)' "$file" || continue ;;
+      *)
+        ci_path=''
+        grep -Eiq '(CI|check(s)?)[^[:cntrl:]]{0,80}(red|fail)' "$file" || continue
+        ;;
     esac
+    [[ -z $ci_path ]] || { worker_ci_failure_is_current "$scratch" "$file" || continue; }
     job_id=$(jq -r '.. | objects | (.job_id? // .jobId? // empty) | tostring | select(test("^[0-9]+$"))' "$file" 2>/dev/null | head -n 1 || true)
     if [[ -z $job_id ]]; then
       job_id=$(grep -Eio 'job[_ -]?id["[:space:]]*[:=]["[:space:]]*[0-9]+' "$file" 2>/dev/null | grep -Eo '[0-9]+' | head -n 1 || true)
+    fi
+    if [[ -z $job_id && $ci_path =~ ^ci-([1-9][0-9]*)-failures$ ]]; then
+      job_id=${BASH_REMATCH[1]}
     fi
     [[ $job_id =~ ^[1-9][0-9]*$ ]] || continue
     printf 'ci-red job_id=%s\n' "$job_id"
     return
   done
-  if [[ -r $d/last.md ]]; then
-    verdict=$(jq -er 'if type == "object" then (.verdict // .review.verdict // empty) else empty end | strings' "$d/last.md" 2>/dev/null | head -n 1 || true)
+  if [[ -r $scratch/last.md ]]; then
+    verdict=$(jq -er 'if type == "object" then (.verdict // .review.verdict // empty) else empty end | strings' "$scratch/last.md" 2>/dev/null | head -n 1 || true)
     if [[ -z $verdict ]]; then
-      verdict=$(sed -nE 's/^[[:space:]]*(review[[:space:]]+)?verdict:[[:space:]]*([A-Za-z0-9._-]+).*/\2/ip' "$d/last.md" | head -n 1)
+      verdict=$(sed -nE 's/^[[:space:]]*(review[[:space:]]+)?verdict:[[:space:]]*([A-Za-z0-9._-]+).*/\2/ip' "$scratch/last.md" | head -n 1)
     fi
     if [[ $verdict =~ ^[A-Za-z0-9._-]+$ ]]; then
       printf 'review verdict=%s\n' "$verdict"
       return
     fi
   fi
-  if [[ -r $d/events.jsonl ]]; then
-    command=$(jq -sr '[.[] | select(.item.type == "command_execution") | select((.item.aggregated_output // "") | test("command.{0,30}(refused|denied|not permitted)|policy-denied"; "i")) | .item.command] | last // empty' "$d/events.jsonl" 2>/dev/null | head -n 1 || true)
+  if [[ -r $scratch/events.jsonl ]]; then
+    command=$(jq -sr '[.[] | select(.item.type == "command_execution") | select((.item.aggregated_output // "") | test("command.{0,30}(refused|denied|not permitted)|policy-denied"; "i")) | .item.command] | last // empty' "$scratch/events.jsonl" 2>/dev/null | head -n 1 || true)
     if [[ -n $command ]]; then
       printf -v command '%q' "$command"
       printf 'command-refused command=%s\n' "$command"
@@ -200,13 +221,13 @@ worker_previous_round_reason() {
     fi
   fi
   if grep -Eiq 'command.{0,80}(refused|denied|not permitted|not allowed|blocked)|policy[- ]denied|rejected.{0,40}command' \
-    "$d/stderr.log" "$d/backend-run.stderr.log" "$d/failover" 2>/dev/null; then
+    "$scratch/stderr.log" "$scratch/backend-run.stderr.log" "$scratch/failover" 2>/dev/null; then
     printf 'command-refused\n'
     return
   fi
   if grep -Eiq 'timed? out|timeout|deadline exceeded|no progress for [0-9]+s|model retry stalled for [0-9]+s|queued at the capacity gate for [0-9]+s' \
-    "$d/stderr.log" "$d/backend-run.stderr.log" "$d/failover" 2>/dev/null; then
-    for rc_file in "$d/rc" "$d/rc.prev"; do
+    "$scratch/stderr.log" "$scratch/backend-run.stderr.log" "$scratch/failover" 2>/dev/null; then
+    for rc_file in "$scratch/rc" "$scratch/rc.prev"; do
       [[ -r $rc_file ]] || continue
       if IFS= read -r rc < "$rc_file" 2>/dev/null && [[ $rc =~ ^[0-9]+$ ]]; then
         printf 'timeout rc=%s\n' "$rc"
@@ -216,7 +237,7 @@ worker_previous_round_reason() {
     printf 'timeout\n'
     return
   fi
-  for rc_file in "$d/rc" "$d/rc.prev"; do
+  for rc_file in "$scratch/rc" "$scratch/rc.prev"; do
     [[ -r $rc_file ]] || continue
     if IFS= read -r rc < "$rc_file" 2>/dev/null && [[ $rc =~ ^[0-9]+$ ]]; then
       printf 'worker-rc rc=%s\n' "$rc"
@@ -225,7 +246,7 @@ worker_previous_round_reason() {
   done
   printf 'unknown\n'
 }
-previous_round_reason=$(worker_previous_round_reason)
+previous_round_reason=$(worker_previous_round_reason "$d" "$prompt" "${ZF_LAUNCH_ORIGIN:-}")
 printf '[%s] factory=%s worker=%s prepared; previous_reason=%s\n' \
   "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" "$previous_round_reason" >> "$d/placement.log"
 worker_model_policy_config() {
@@ -254,7 +275,7 @@ elif (( brief_roi_skip )); then
   printf '[%s] ROI skipped; reason=brief ROI: skip\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
 else
   roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
-  [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
+  [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event' ''
 fi
 
 model_not_found_cache="$S/luna/${factory_cache_prefix}model-not-found.cache"
@@ -399,7 +420,7 @@ if [[ $b == zc ]] && breaker_open_for zc; then
     final_reason="both backends held: zc: $zc_hold; luna: $luna_hold"
     printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
     echo 75 > "$d/rc"
-    worker_startup_failure 75 "worker: $final_reason"
+    worker_startup_failure 75 "worker: $final_reason" ''
   else
     b=luna
     # 11-21 queue 884: <run>/backend says luna; the run directory must also say why the requested zc run never started.
@@ -409,7 +430,7 @@ if [[ $b == zc ]] && breaker_open_for zc; then
 fi
 if [[ $b != luna && $b != zc ]]; then
   echo 2 > "$d/rc"
-  worker_startup_failure 2 "worker: unsupported backend $b"
+  worker_startup_failure 2 "worker: unsupported backend $b" ''
 fi
 rm -f "$d/rc" "$d/failover"
 echo "$b" > "$d/backend"
@@ -419,7 +440,7 @@ if [[ -z $stall_after ]]; then
   stall_minutes=${WORKER_STALL_MINUTES:-10}
   if [[ ! $stall_minutes =~ ^[0-9]+$ ]]; then
     echo 2 > "$d/rc"
-    worker_startup_failure 2 'worker: WORKER_STALL_MINUTES must be an integer'
+    worker_startup_failure 2 'worker: WORKER_STALL_MINUTES must be an integer' ''
   fi
   stall_after=$((stall_minutes * 60))
 fi
@@ -428,7 +449,7 @@ health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-15}
 age_admit=${LUNA_AGE_ADMIT_SECONDS:-1200}
 if [[ ! $age_admit =~ ^[0-9]+$ || ! $stall_after =~ ^[0-9]+$ || ! $health_interval =~ ^[0-9]+([.][0-9]+)?$ || $health_interval == 0 || $health_interval == 0.0 ]]; then
   echo 2 > "$d/rc"
-  worker_startup_failure 2 'worker: invalid health timeout or interval'
+  worker_startup_failure 2 'worker: invalid health timeout or interval' ''
 fi
 queue_after=$((age_admit + stall_after))
 gate_queue_seconds=${WORKER_GATE_QUEUE_SECONDS:-}

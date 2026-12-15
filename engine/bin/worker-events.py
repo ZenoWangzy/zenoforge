@@ -13,9 +13,10 @@ def write_events(lines):
             raise ValueError(f"worker-events: invalid JSON at line {line_number}") from error
         if not isinstance(event, dict):
             raise ValueError(f"worker-events: expected an event object at line {line_number}")
-        event.setdefault(
-            "ts",
-            datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        event["ts"] = (
+            datetime.now(timezone.utc)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
         )
         sys.stdout.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
         sys.stdout.flush()

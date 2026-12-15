@@ -511,6 +511,7 @@ run_previous_reason_case() {
   mkdir -p "$d"
   case "$source" in
     ci) printf 'CI red job_id=987654321\n' > "$d/ci-987654321-failures" ;;
+    ci_filename) printf 'CI red\n' > "$d/ci-987654321-failures" ;;
     review) printf '{"verdict":"NOT_READY"}\n' > "$d/last.md" ;;
     rc) printf '9\n' > "$d/rc" ;;
     refused) printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"printf forbidden","aggregated_output":"command refused by policy","exit_code":1}}' > "$d/events.jsonl" ;;
@@ -543,6 +544,7 @@ run_previous_reason_case() {
 
 run_previous_reason_case previous-reason-unknown unknown none
 run_previous_reason_case previous-reason-ci 'ci-red job_id=987654321' ci
+run_previous_reason_case previous-reason-ci-filename 'ci-red job_id=987654321' ci_filename
 run_previous_reason_case previous-reason-review 'review verdict=NOT_READY' review
 run_previous_reason_case previous-reason-rc 'worker-rc rc=9' rc
 run_previous_reason_case previous-reason-refused 'command-refused command=printf\ forbidden' refused
@@ -863,6 +865,7 @@ env HOME="$test_root/missing-home" WORKER_SCRATCH_ROOT="$test_root/missing/.scra
 [[ $missing_rc == 2 ]] || fail "missing prompt file returned rc=$missing_rc, expected 2"
 assert_file_contains "$test_root/missing.stderr" 'worker: prompt file not found: brief text, not a path'
 assert_file_contains "$test_root/missing/.scratch/luna/test-missing/startup-error.log" 'worker: prompt file not found: brief text, not a path'
+[[ $(cat "$test_root/missing/.scratch/luna/test-missing/rc") == 2 ]] || fail 'startup failure did not record rc=2'
 printf 'PASS a prompt that is not a file fails with rc=2\n'
 
 brief_home="$test_root/session-home"
