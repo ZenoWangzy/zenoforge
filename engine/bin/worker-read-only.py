@@ -164,11 +164,24 @@ def main():
                    ZCODE_CREDENTIALS_FILE=str(home / '.zcode/v2/credentials.json'))
         for key in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'GH_TOKEN', 'GITHUB_TOKEN'):
             env.pop(key, None)
+        started_file = os.environ.get('ZF_WORKER_STARTED_FILE') or None
+        if started_file:
+            ready_read, ready_write = os.pipe()
+            release_read, release_write = os.pipe()
         pid = os.fork()
         if pid == 0:
+            if started_file:
+                os.close(ready_read)
+                os.close(release_write)
             try:
                 restrict([Path(temp)], files)
                 os.chdir(checkout)
+                if started_file:
+                    os.write(ready_write, b'1')
+                    os.close(ready_write)
+                    if os.read(release_read, 1) != b'1':
+                        os._exit(74)
+                    os.close(release_read)
                 os.execvpe(command[0], command, env)
             except (OSError, RuntimeError) as error:
                 print(f'worker: read-only enforcement unavailable: {error}', file=sys.stderr)
@@ -180,9 +193,31 @@ def main():
                 pass
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, forward)
+        start_status = 0
+        if started_file:
+            os.close(ready_write)
+            os.close(release_read)
+            ready = os.read(ready_read, 1)
+            os.close(ready_read)
+            if ready == b'1':
+                try:
+                    Path(started_file).touch()
+                except OSError:
+                    print('worker: cannot record backend start', file=sys.stderr)
+                    start_status = 74
+                    try:
+                        os.write(release_write, b'0')
+                    except OSError:
+                        pass
+                else:
+                    try:
+                        os.write(release_write, b'1')
+                    except OSError:
+                        pass
+            os.close(release_write)
         _, status = os.waitpid(pid, 0)
         result = os.waitstatus_to_exitcode(status)
-        return result if result >= 0 else 128 - result
+        return start_status or (result if result >= 0 else 128 - result)
 
 
 if __name__ == '__main__':

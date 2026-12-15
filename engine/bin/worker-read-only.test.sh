@@ -104,6 +104,13 @@ env HOME="$root/home" TMPDIR="$root/worktree/tmp-escape" \
 [[ $status == 126 ]] || { printf 'temporary directory escape returned %s\n' "$status" >&2; exit 1; }
 grep -Fqx 'worker: read-only enforcement unavailable: temporary directory path escapes checkout at tmp-escape' "$root/tmp-refusal"
 grep -Fvq "$root" "$root/tmp-refusal"
+started_marker="$root/reports/read-only-started"
+status=0
+env HOME="$root/home" TMPDIR="$root/worktree" ZF_WORKER_BRIEF_READ_ONLY=1 ZF_WORKER_STARTED_FILE="$started_marker" \
+  "$bin/agent-sandbox-run" codex read "$root/worktree" "$capture" -- /bin/true \
+  > "$root/start-failure.stdout" 2> "$root/start-failure.stderr" || status=$?
+[[ $status == 126 ]] || { printf 'read-only setup failure returned %s\n' "$status" >&2; exit 1; }
+[[ ! -e "$started_marker" ]] || { printf 'read-only setup failure recorded a backend start\n' >&2; exit 1; }
 status=0
 env HOME="$root/home" TMPDIR="$root/tmp" PATH="$root/bin:$PATH" \
   python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" \
@@ -155,6 +162,7 @@ BRIEF
   [[ $(cat "$root/worktree/seed") == original && $(cat "$root/other-worktree/seed") == original ]]
   [[ ! -e "$root/outside" ]]
   [[ $(cat "$report") == 'agent ran' ]]
+  [[ -f "$root/scratch/luna/read-only-$backend/started" ]] || { printf '%s worker did not record backend start\n' "$backend" >&2; exit 1; }
   grep -Fq 'ROI skipped; reason=read-only brief' "$root/scratch/luna/read-only-$backend/placement.log"
 done
 bwrap_report="$root/reports/bwrap.txt"
