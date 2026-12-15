@@ -82,7 +82,7 @@ implement_report_sections() {
 ## why
 说明当初如此编写的原因，引用至少一个 7 位以上十六进制提交 SHA 或 #N issue。
 ## decision-log
-非空，记录本次实现采取的决定。
+记录尝试、失败原因、最终选择和验证；最后一个非空行写成 `Next lever: none`，或 `Next lever: <action> | evidence: <source> | proof: <check>`。
 EOF
   [[ -n "$unit" ]] || return 0
   if incident_labels_match_json "$unit" "${INCIDENT_LABELS:-$INCIDENT_DEFAULT_LABELS_JSON}"; then
