@@ -4,6 +4,7 @@ set -euo pipefail
 link="${ZF_ENGINE_LIVE_LINK:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/engine-live}"
 state="${ZF_HOTFIX_STATE:-$HOME/.zenoforge/state/hotfix-live}"
 ledger="$state/ledger.tsv"
+park_file="$state/parked.jsonl"
 
 sha() { sha256sum < "$1" | cut -c1-64; }
 
@@ -12,7 +13,90 @@ refuse() {
   return 1
 }
 
+row_refuse() {
+  local key="$1" rel="$2" base="$3" fix="$4" reason="$5"
+  printf 'HOTFIX-ROW-UNAPPLICABLE %s\n' \
+    "$(jq -cn --arg key "$key" --arg path "$rel" --arg base "$base" --arg fix "$fix" --arg reason "$reason" \
+      '{key:$key,path:$path,base:$base,fix:$fix,reason:$reason}')" >&2
+  refuse "$key $rel: $reason"
+}
+
+park_row() {
+  [[ $# == 6 ]] || { printf 'usage: zf-live-hotfix park <key> <engine-rel-path> <base-sha256> <fix-sha256> <reason> <repair-command>\n' >&2; return 2; }
+  local key="$1" rel="$2" base="$3" fix="$4" reason="$5" repair_command="$6" lock_file record rc
+  valid_rel "$rel" || { refuse "$key $rel: invalid engine-relative path"; return 1; }
+  [[ -n "$key" && "$key" != *$'\t'* && "$key" != *$'\n'* \
+    && "$base" =~ ^[0-9a-f]{64}$ && "$fix" =~ ^[0-9a-f]{64}$ \
+    && -n "$reason" && -n "$repair_command" ]] \
+    || { refuse "$key $rel: invalid park record"; return 1; }
+  mkdir -p "$state" || return 1
+  lock_file=$(link_lock_file)
+  acquire_lock "$lock_file" || return 1
+  if [[ -s "$park_file" ]]; then
+    jq -e . "$park_file" >/dev/null 2>&1 || { release_lock; refuse "invalid park file $park_file"; return 1; }
+    if jq -s -e --arg key "$key" --arg path "$rel" --arg base "$base" --arg fix "$fix" \
+      'any(.[]; .key == $key and .path == $path and .base == $base and .fix == $fix)' \
+      "$park_file" >/dev/null 2>&1; then
+      release_lock
+      return 0
+    else
+      rc=$?
+      [[ "$rc" == 1 ]] || { release_lock; refuse "cannot read park file $park_file"; return 1; }
+    fi
+  fi
+  record=$(jq -cn --arg at "$(date -u +%FT%TZ)" --arg key "$key" --arg path "$rel" \
+    --arg base "$base" --arg fix "$fix" --arg reason "$reason" --arg repair_command "$repair_command" \
+    '{at:$at,key:$key,path:$path,base:$base,fix:$fix,reason:$reason,repair_command:$repair_command}') || {
+    release_lock
+    return 1
+  }
+  printf '%s\n' "$record" >> "$park_file" || { release_lock; return 1; }
+  release_lock
+  printf 'parked %s %s\n' "$key" "$rel"
+}
+
+unpark_row() {
+  [[ $# == 2 ]] || { printf 'usage: zf-live-hotfix unpark <key> <engine-rel-path>\n' >&2; return 2; }
+  local key="$1" rel="$2" lock_file tmp
+  [[ -s "$park_file" ]] || return 0
+  lock_file=$(link_lock_file)
+  acquire_lock "$lock_file" || return 1
+  jq -e . "$park_file" >/dev/null 2>&1 || { release_lock; refuse "invalid park file $park_file"; return 1; }
+  tmp=$(mktemp "$state/.parked.XXXXXX") || { release_lock; return 1; }
+  if ! jq -c --arg key "$key" --arg path "$rel" \
+    'select(.key != $key or .path != $path)' "$park_file" > "$tmp"; then
+    rm -f -- "$tmp"
+    release_lock
+    return 1
+  fi
+  mv -f -- "$tmp" "$park_file" || { rm -f -- "$tmp"; release_lock; return 1; }
+  release_lock
+  printf 'unparked %s %s\n' "$key" "$rel"
+}
+
+keep() {
+  local source="$1" digest="$2" target="$state/src/$2" tmp
+  if [[ -e "$target" || -L "$target" ]]; then
+    [[ -f "$target" && ! -L "$target" ]] \
+      || { refuse "source copy $target is not a regular file"; return 1; }
+    [[ "$(sha "$target")" == "$digest" ]] \
+      || { refuse "source copy $target does not match its name"; return 1; }
+    return 0
+  fi
+  tmp=$(mktemp "$state/src/.$digest.XXXXXX") || return 1
+  if ! cp "$source" "$tmp" || [[ "$(sha "$tmp")" != "$digest" ]]; then
+    rm -f -- "$tmp"
+    refuse "source content for $digest does not match its name"
+    return 1
+  fi
+  if ! mv -- "$tmp" "$target"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
 valid_rel() {
+  [[ "$1" != *$'\t'* && "$1" != *$'\n'* && "$1" != *$'\r'* ]] || return 1
   case "$1" in
     ''|.|..|/*|../*|*/../*|*/..|*//*) return 1 ;;
   esac
@@ -62,6 +146,12 @@ check_rel_target() {
 }
 
 append_row() {
+  local key="$1" rel="$3" digest
+  for digest in "$4" "$5"; do
+    [[ -f "$state/src/$digest" && ! -L "$state/src/$digest" \
+      && "$(sha "$state/src/$digest")" == "$digest" ]] \
+      || { refuse "$key $rel: source copy $state/src/$digest is missing or does not match the ledger"; return 1; }
+  done
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$@" >> "$ledger"
 }
 
@@ -113,8 +203,8 @@ install_hotfix() {
   s=$(sha "$src")
   b=$(sha "$base")
   mkdir -p "$state/src" || return 1
-  if [[ "$src" != "$state/src/$s" ]]; then cp "$src" "$state/src/$s" || return 1; fi
-  if [[ "$base" != "$state/src/$b" ]]; then cp "$base" "$state/src/$b" || return 1; fi
+  keep "$src" "$s" || return 1
+  keep "$base" "$b" || return 1
   root="$b"
   if [[ -f "$ledger" ]]; then
     current_root=$(realpath -m -- "${live%/engine-versions/*}") || return 1
@@ -126,6 +216,9 @@ install_hotfix() {
       break
     done < <(tac "$ledger")
   fi
+  [[ -f "$state/src/$root" && ! -L "$state/src/$root" \
+    && "$(sha "$state/src/$root")" == "$root" ]] \
+    || { refuse "$key $rel: source copy $state/src/$root is missing or does not match the ledger"; return 1; }
   cur=$(sha "$f")
   if [[ "$cur" == "$b" ]]; then
     put "$live" "$rel" "$src" "$key" || return 1
@@ -155,8 +248,14 @@ reapply_to() {
   acquire_lock "$lock_file" || return 1
   [[ -f "$ledger" && -s "$ledger" ]] || { release_lock; return 0; }
   local -a keys=() rels=() bases=() fixes=() actions=() sources=() dirs=()
-  local -A seen=()
-  local at key old_dir rel base fix extra f cur src base_src links i rc=0 merge_tmp merged_fix next_base next_fix
+  local -A seen=() parked=()
+  local at key old_dir rel base fix extra f cur src base_src links i rc=0 merge_tmp merged_fix next_base next_fix parked_key parked_rel parked_base parked_fix parked_id
+  if [[ -s "$park_file" ]]; then
+    jq -e . "$park_file" >/dev/null 2>&1 || { release_lock; refuse "invalid park file $park_file"; return 1; }
+    while IFS=$'\t' read -r parked_key parked_rel parked_base parked_fix; do
+      parked["$parked_key"$'\t'"$parked_rel"$'\t'"$parked_base"$'\t'"$parked_fix"]=1
+    done < <(jq -r '[.key,.path,.base,.fix] | @tsv' "$park_file")
+  fi
   while IFS=$'\t' read -r at key old_dir rel base fix extra; do
     [[ -n "$at$key$old_dir$rel$base$fix$extra" ]] || continue
     [[ -n "$key" && -n "$old_dir" && -n "$rel" && "$base" =~ ^[0-9a-f]{64}$ \
@@ -165,10 +264,15 @@ reapply_to() {
     [[ "$(realpath -m -- "${old_dir%/engine-versions/*}")" == "$(realpath -m -- "${target%/engine-versions/*}")" ]] || continue
     [[ -z "${seen[$rel]:-}" ]] || continue
     seen["$rel"]=1
+    parked_id="$key"$'\t'"$rel"$'\t'"$base"$'\t'"$fix"
+    if [[ -n "${parked[$parked_id]:-}" ]]; then
+      printf 'skipped parked %s %s\n' "$key" "$rel"
+      continue
+    fi
     [[ "$base" != "$fix" ]] || continue
     f="$target/$rel"
     check_rel_target "$target" "$rel" \
-      || { release_lock; refuse "$key $rel: $f is not a regular file inside the engine directory"; return 1; }
+      || { release_lock; row_refuse "$key" "$rel" "$base" "$fix" "$f is not a regular file inside the engine directory"; return 1; }
     cur=$(sha "$f")
     next_base="$base"
     next_fix="$fix"
@@ -178,22 +282,23 @@ reapply_to() {
     elif [[ "$cur" == "$base" ]]; then
       src="$state/src/$fix"
       [[ -f "$src" && "$(sha "$src")" == "$fix" ]] \
-        || { release_lock; refuse "$key $rel: source copy $src is missing or does not match the ledger"; return 1; }
+        || { release_lock; row_refuse "$key" "$rel" "$base" "$fix" "source copy $src is missing or does not match the ledger"; return 1; }
+      keep "$f" "$base" || { release_lock; return 1; }
       links=$(stat -c %h "$f") || { release_lock; return 1; }
       [[ "$links" == 1 ]] \
-        || { release_lock; refuse "$key $rel: $f has hardlinks; replacement would split them"; return 1; }
+        || { release_lock; row_refuse "$key" "$rel" "$base" "$fix" "$f has hardlinks; replacement would split them"; return 1; }
       actions+=(base)
       sources+=("$src")
     else
       src="$state/src/$fix"
       base_src="$state/src/$base"
       [[ -f "$src" && "$(sha "$src")" == "$fix" ]] \
-        || { release_lock; refuse "$key $rel: source copy $src is missing or does not match the ledger"; return 1; }
+        || { release_lock; row_refuse "$key" "$rel" "$base" "$fix" "source copy $src is missing or does not match the ledger"; return 1; }
       [[ -f "$base_src" && "$(sha "$base_src")" == "$base" ]] \
-        || { release_lock; refuse "$key $rel: recorded base copy $base_src is missing or does not match the ledger"; return 1; }
+        || { release_lock; row_refuse "$key" "$rel" "$base" "$fix" "recorded base copy $base_src is missing or does not match the ledger"; return 1; }
       links=$(stat -c %h "$f") || { release_lock; return 1; }
       [[ "$links" == 1 ]] \
-        || { release_lock; refuse "$key $rel: $f has hardlinks; replacement would split them"; return 1; }
+        || { release_lock; row_refuse "$key" "$rel" "$base" "$fix" "$f has hardlinks; replacement would split them"; return 1; }
       merge_tmp=$(mktemp "$state/merge.XXXXXX") || { release_lock; return 1; }
       if ! cp "$src" "$merge_tmp"; then
         rm -f -- "$merge_tmp"
@@ -203,41 +308,27 @@ reapply_to() {
       if ! git merge-file -q "$merge_tmp" "$base_src" "$f"; then
         rm -f -- "$merge_tmp"
         release_lock
-        refuse "$key $rel: three-way merge conflicts with the pinned file $f"
+        row_refuse "$key" "$rel" "$base" "$fix" "three-way merge conflicts with the pinned file $f"
         return 1
       fi
       if ! syntax "$rel" "$merge_tmp"; then
         rm -f -- "$merge_tmp"
         release_lock
-        refuse "$key $rel: merged result for pinned file $f failed syntax check"
+        row_refuse "$key" "$rel" "$base" "$fix" "merged result for pinned file $f failed syntax check"
         return 1
       fi
       merged_fix=$(sha "$merge_tmp")
-      if [[ -e "$state/src/$cur" ]]; then
-        if [[ ! -f "$state/src/$cur" || "$(sha "$state/src/$cur")" != "$cur" ]]; then
-          rm -f -- "$merge_tmp"
-          release_lock
-          refuse "$key $rel: recorded pinned copy $state/src/$cur does not match the pinned file"
-          return 1
-        fi
-      elif ! cp "$f" "$state/src/$cur"; then
+      if ! keep "$f" "$cur"; then
         rm -f -- "$merge_tmp"
         release_lock
         return 1
       fi
-      if [[ -e "$state/src/$merged_fix" ]]; then
-        if [[ ! -f "$state/src/$merged_fix" || "$(sha "$state/src/$merged_fix")" != "$merged_fix" ]]; then
-          rm -f -- "$merge_tmp"
-          release_lock
-          refuse "$key $rel: merged source copy $state/src/$merged_fix does not match its name"
-          return 1
-        fi
-        rm -f -- "$merge_tmp"
-      elif ! mv -- "$merge_tmp" "$state/src/$merged_fix"; then
+      if ! keep "$merge_tmp" "$merged_fix"; then
         rm -f -- "$merge_tmp"
         release_lock
         return 1
       fi
+      rm -f -- "$merge_tmp"
       actions+=(merge)
       sources+=("$state/src/$merged_fix")
       next_base="$cur"
@@ -270,6 +361,7 @@ reapply_to() {
         fi
       elif [[ "$retired" == 1 ]]; then
         if [[ "$(realpath -m -- "${dirs[$i]}")" != "$target" ]]; then
+          keep "$target/${rels[$i]}" "${fixes[$i]}" || { rc=1; break; }
           append_row "${keys[$i]}" "$target" "${rels[$i]}" "${fixes[$i]}" "${fixes[$i]}" || { rc=1; break; }
         fi
         printf 'landed %s %s in %s\n' "${keys[$i]}" "${rels[$i]}" "$target"
@@ -295,8 +387,16 @@ case "${1:-}" in
     [[ $# == 2 ]] || { printf 'usage: zf-live-hotfix reapply-to <engine-dir>\n' >&2; exit 2; }
     reapply_to reapply-to "$2" 1
     ;;
+  park)
+    shift
+    park_row "$@"
+    ;;
+  unpark)
+    shift
+    unpark_row "$@"
+    ;;
   *)
-    printf 'usage: zf-live-hotfix install <key> <engine-rel-path> <src-file> <base-file> | reapply | reapply-to <engine-dir>\n' >&2
+    printf 'usage: zf-live-hotfix install <key> <engine-rel-path> <src-file> <base-file> | reapply | reapply-to <engine-dir> | park | unpark\n' >&2
     exit 2
     ;;
 esac

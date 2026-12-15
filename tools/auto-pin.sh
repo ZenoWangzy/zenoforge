@@ -9,7 +9,9 @@ export ZF_GH_NO_CACHE=1
 ZF_AUTO_PIN_HOME=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge}
 AGENT_HOME=${AGENT_HOME:-$HOME/.vecta-agent}
 ZF_STATE_HOME=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+ZF_HOTFIX_STATE=${ZF_HOTFIX_STATE:-$HOME/.zenoforge/state/hotfix-live}
 export ZF_STATE_HOME
+export ZF_HOTFIX_STATE
 C=${ZF_AUTO_PIN_CLONE:-$ZF_AUTO_PIN_HOME/clones/pz-zf-review-verdict-clobber}
 engine_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" 2>/dev/null && pwd -P) || engine_dir=''
 [[ -f "$engine_dir/engine-pin.sh" && -f "$engine_dir/release/channel.sh" ]] || engine_dir="$C/engine"
@@ -38,6 +40,98 @@ pin_timer_finding() {
   printf '%s TIMER-CONVERGE-FAILED sha=%s log=%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$next" "$log" >> "$alerts" 2>/dev/null || return 0
   return 0
+}
+auto_pin_park_hotfix_failure() {
+  local log="$1" line row key rel base fix reason repair_command tool parked_file before after
+  line=$(grep -F 'HOTFIX-ROW-UNAPPLICABLE ' "$log" | tail -n 1) || return 1
+  row=${line#*HOTFIX-ROW-UNAPPLICABLE }
+  jq -e '
+    (.key | type) == "string" and .key != "" and (.path | type) == "string" and .path != "" and
+    (.base | type) == "string" and (.base | test("^[0-9a-f]{64}$")) and
+    (.fix | type) == "string" and (.fix | test("^[0-9a-f]{64}$")) and
+    (.reason | type) == "string" and .reason != ""
+  ' <<< "$row" >/dev/null 2>&1 || return 1
+  key=$(jq -r .key <<< "$row")
+  rel=$(jq -r .path <<< "$row")
+  base=$(jq -r .base <<< "$row")
+  fix=$(jq -r .fix <<< "$row")
+  reason=$(jq -r .reason <<< "$row")
+  tool="$C/engine/bin/zf-live-hotfix"
+  [[ -f "$tool" ]] || return 1
+  parked_file="$ZF_HOTFIX_STATE/parked.jsonl"
+  before=0
+  [[ ! -f "$parked_file" ]] || before=$(wc -l < "$parked_file")
+  printf -v repair_command 'AGENT_HOME=%q ZF_HOTFIX_STATE=%q bash %q unpark %q %q && AGENT_HOME=%q ZF_HOTFIX_STATE=%q bash %q reapply' \
+    "$AGENT_HOME" "$ZF_HOTFIX_STATE" "$tool" "$key" "$rel" "$AGENT_HOME" "$ZF_HOTFIX_STATE" "$tool"
+  AGENT_HOME="$AGENT_HOME" ZF_HOTFIX_STATE="$ZF_HOTFIX_STATE" \
+    bash "$tool" park "$key" "$rel" "$base" "$fix" "$reason" "$repair_command" >> "$log" 2>&1 || return 1
+  after=$(wc -l < "$parked_file") || return 1
+  ((after > before)) || return 1
+  printf '%s HOTFIX-ROW-PARKED key=%s path=%s repair=%s\n' \
+    "$(date -u +%H:%M:%S)" "$key" "$rel" "$repair_command" | tee -a "$log"
+}
+auto_pin_open_pr_numbers() {
+  local now="$1" cache_file="$ZF_STATE_HOME/hotfix-open-pr-numbers.cache" cached_at='' refresh=${ZF_AUTO_PIN_PR_REFRESH_SECS:-300} open_prs tmp
+  [[ "$refresh" =~ ^[0-9]{1,6}$ ]] || refresh=300
+  refresh=$((10#$refresh))
+  if ((refresh > 0)) && [[ -r "$cache_file" ]]; then
+    read -r cached_at < "$cache_file" || true
+    if [[ "$cached_at" =~ ^[0-9]{1,10}$ ]] && ((now >= cached_at && now - cached_at < refresh)); then
+      open_prs=$(sed -n '2p' "$cache_file")
+      jq -e 'type == "array" and all(.[]; type == "number")' <<< "$open_prs" >/dev/null 2>&1 \
+        && { printf '%s\n' "$open_prs"; return 0; }
+    fi
+  fi
+  open_prs=$(cd "$C" && timeout 30 gh pr list --state open --limit 1000 --json number 2>/dev/null) || return 1
+  open_prs=$(jq -ce 'if type == "array" and all(.[]; (.number | type) == "number") then map(.number) else error("invalid open PR list") end' \
+    <<< "$open_prs") || return 1
+  if ((refresh > 0)); then
+    mkdir -p "$ZF_STATE_HOME" || return 1
+    tmp=$(mktemp "$ZF_STATE_HOME/.hotfix-open-pr-numbers.XXXXXX") || return 1
+    if ! printf '%s\n%s\n' "$now" "$open_prs" > "$tmp" || ! mv -f -- "$tmp" "$cache_file"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  fi
+  printf '%s\n' "$open_prs"
+}
+auto_pin_hotfix_pr_age_alerts() {
+  local log="$1" ledger="$ZF_HOTFIX_STATE/ledger.tsv" alerted_file="$ZF_STATE_HOME/hotfix-pr-alerted.tsv" now at key old_dir rel base fix extra epoch pr_number age_hours open_prs
+  local -A aged_numbers=() aged_paths=() aged_seconds=()
+  [[ -s "$ledger" ]] || return 0
+  now=$(date -u +%s) || return 0
+  while IFS=$'\t' read -r at key old_dir rel base fix extra; do
+    [[ "$key" =~ ^([pP][rR][-#]?|#)?([0-9]+)$ ]] || continue
+    pr_number=${BASH_REMATCH[2]}
+    epoch=$(date -u -d "$at" +%s 2>/dev/null) || continue
+    ((now - epoch >= 43200)) || continue
+    if [[ -z "${aged_numbers[$key]:-}" ]]; then
+      aged_numbers["$key"]="$pr_number"
+      aged_paths["$key"]="$rel"
+      aged_seconds["$key"]=$((now - epoch))
+    fi
+  done < "$ledger"
+  ((${#aged_numbers[@]} > 0)) || return 0
+  open_prs=$(auto_pin_open_pr_numbers "$now") || return 0
+  for key in "${!aged_numbers[@]}"; do
+    pr_number=${aged_numbers[$key]}
+    jq -e --argjson number "$pr_number" 'index($number) != null' <<< "$open_prs" >/dev/null 2>&1 || continue
+    awk -F '\t' -v key="$key" '$1 == key { found = 1 } END { exit !found }' \
+      "$alerted_file" 2>/dev/null && continue
+    age_hours=$((aged_seconds[$key] / 3600))
+    printf '%s HOTFIX-OPEN-PR-OVER-12H key=%s path=%s pr=%s age_hours=%s\n' \
+      "$(date -u +%H:%M:%S)" "$key" "${aged_paths[$key]}" "$pr_number" "$age_hours" | tee -a "$log"
+    mkdir -p "$ZF_STATE_HOME" 2>/dev/null || continue
+    printf '%s\n' "$key" >> "$alerted_file" 2>/dev/null || :
+  done
+}
+auto_pin_engine_converge() {
+  local next="$1" pin_snapshot="$2" selector="$3" log="$4"
+  AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_HOTFIX_STATE="$ZF_HOTFIX_STATE" \
+    ZF_REPO_DIR="$pin_snapshot" ZF_CONFIG_ROOT="$pin_snapshot" ZF_PIN_PATH=1 \
+    ZF_PIN_BASE_ENGINE="$(cat "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)" ZF_LOCAL_CLONE="$C" \
+    ZF_ENGINE_SELECTION="$selector" ZF_BUILD_ENGINE="$next" ZF_ENGINE_CHANNEL= \
+    timeout 280 bash "$C/engine/engine-sync.sh" --converge "$pin_snapshot" "$AGENT_HOME" >> "$log" 2>&1
 }
 auto_pin_active_sha() {
   local active
@@ -157,6 +251,8 @@ auto_pin_pass() {
   local last next commit_time log rc pin_snapshot requested_selector active_engine_sha current_pin current_selection prev_live prev_pin
   local pin_source=''
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
+  mkdir -p "$logdir" || return 1
+  auto_pin_hotfix_pr_age_alerts "$logdir/hotfix-pr-age.log" || :
   requested_selector=${ZF_BUILD_ENGINE:-${ZF_ENGINE_CHANNEL:-}}
   if [[ -n "$requested_selector" ]]; then
     auto_pin_channel_refresh_due "$requested_selector" || return 0
@@ -172,7 +268,6 @@ auto_pin_pass() {
       return 2
     }
   fi
-  mkdir -p "$logdir" || return 1
   if [[ -n "$requested_selector" ]]; then
     last=$(cat "$state" 2>/dev/null || true)
     if [[ "$next" == "$last" ]]; then
@@ -269,11 +364,11 @@ auto_pin_pass() {
     >>"$log" 2>&1 || rc=$?
   if ((rc == 1)) && grep -Eq "already (pins|selects) ${next}([[:space:]]|$)" "$log"; then rc=0; fi
   if ((rc == 0)); then
-    AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_REPO_DIR="$pin_snapshot" ZF_CONFIG_ROOT="$pin_snapshot" \
-      ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$(cat "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)" ZF_LOCAL_CLONE="$C" \
-      ZF_ENGINE_SELECTION="$requested_selector" ZF_BUILD_ENGINE="$next" ZF_ENGINE_CHANNEL= \
-      timeout 280 bash "$C/engine/engine-sync.sh" --converge "$pin_snapshot" "$AGENT_HOME" >>"$log" 2>&1 \
-      || rc=$?
+    auto_pin_engine_converge "$next" "$pin_snapshot" "$requested_selector" "$log" || rc=$?
+    while ((rc != 0)) && auto_pin_park_hotfix_failure "$log"; do
+      rc=0
+      auto_pin_engine_converge "$next" "$pin_snapshot" "$requested_selector" "$log" || rc=$?
+    done
     if ((rc != 0)); then
       active_sha=$(auto_pin_active_sha || true)
       echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12} selected=$next active=${active_sha:-unavailable} rc=$rc" >>"$log"
