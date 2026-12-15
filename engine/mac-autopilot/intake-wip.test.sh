@@ -12,7 +12,7 @@ printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
-intake_promote_capacity_candidates() { :; }
+intake_gh_read() { [[ "$1 $2" == 'issue list' ]] && printf '%s\n' '[]'; }
 MAX=8
 CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
 HANDOFF_PR_CENSUS='[]' HANDOFF_CENSUS_PARTIAL=0
@@ -35,7 +35,15 @@ load_real_intake_footprints() {
   source "$script_dir/scheduler.d/footprint.sh"
   source "$script_dir/scheduler.d/intake.sh"
   source "$script_dir/scheduler.d/intake-author.sh"
-  intake_gh_read() { [[ "$1 $2" == 'api repos/{owner}/{repo}/issues/'* ]] || return 1; printf '%s\n' '{"author_association":"OWNER","user":{"login":"fixture-author"}}'; }
+  intake_gh_read() {
+    if [[ "$1 $2" == 'api repos/{owner}/{repo}/issues/'* ]]; then
+      printf '%s\n' '{"author_association":"OWNER","user":{"login":"fixture-author"}}'
+    elif [[ "$1 $2" == 'issue list' ]]; then
+      printf '%s\n' '[]'
+    else
+      return 1
+    fi
+  }
 }
 write_candidate_cache() {
   local rows='' number issue row
@@ -268,5 +276,23 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   grep -Fq 'intake held: 3 units upstream (max_upstream 3)' "$LOG" \
     && fail 'legacy_unmarked_overlap_restored_before_upstream_cap: the stale overlap still produced an upstream hold'
   printf '%s\n' 'legacy_unmarked_overlap_restored_before_upstream_cap: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
+  jq -n '{units:[range(0;16) as $i | {id:("running-"+($i|tostring)),issue:(900+$i),stage:"review",labels:["reporter:example"]}]}' > "$UNITS"
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  intake_gh_read() {
+    [[ "$1 $2" == 'issue list' ]] || return 1
+    printf '%s\n' "$*" >> "$A/promotion-api-calls"
+    if [[ " $* " == *' --label capacity-candidate '* ]]; then
+      printf '%s\n' '[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"}],"title":"ordinary candidate"}]'
+    else
+      printf '%s\n' '[]'
+    fi
+  }
+  rm -f "$A/promotion-api-calls"
+  register_new_issues 0
+  grep -Fq -- '--label capacity-candidate' "$A/promotion-api-calls" \
+    || fail 'priority-only intake did not request bypass-only candidate promotion'
 )
 echo 'intake-wip.test.sh: pass'

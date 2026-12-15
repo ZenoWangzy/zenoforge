@@ -33,9 +33,9 @@ intake_gh_read() {
 }
 intake_promote_capacity_candidates() (
   local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
-  local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_count
+  local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_count candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
+  local -a candidate_labels=()
   [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
-  (( slots > 0 )) || return 0
   if issue_intake_admission_lock_take admission_lock_fd "$lock_wait"; then
     :
   else
@@ -43,7 +43,7 @@ intake_promote_capacity_candidates() (
     return 0
   fi
   candidates_json="$(intake_gh_read issue list --repo "$repo" --state open --label capacity-candidate \
-    --limit 1000 --sort created --order asc --json number,createdAt,labels 2>/dev/null)" || {
+    --limit 1000 --sort created --order asc --json number,createdAt,labels,title 2>/dev/null)" || {
     say 'intake capacity candidates held: candidate list unavailable'
     issue_intake_admission_lock_release "$admission_lock_fd" || true
     return 0
@@ -72,20 +72,29 @@ intake_promote_capacity_candidates() (
     issue_intake_admission_lock_release "$admission_lock_fd" || true
     return 0
   }
-  room=$((limit - wip))
-  (( room > 0 )) || { issue_intake_admission_lock_release "$admission_lock_fd" || true; return 0; }
-  (( slots <= room )) || slots=$room
-  if ! numbers="$(jqf -r --argjson slots "$slots" '
-    if type != "array" or any(.[]; (.number | type) != "number" or .number < 1 or (.createdAt | type) != "string" or (.labels | type) != "array") then
-      error("invalid capacity-candidate issue list")
+  while IFS= read -r candidate_row; do
+    number="$(jqf -r '.number' <<< "$candidate_row")"
+    candidate_title="$(jqf -r '.title // ""' <<< "$candidate_row")"
+    mapfile -t candidate_labels < <(jqf -r '.labels[]? | .name // empty' <<< "$candidate_row")
+    if roadmap_issue_bypasses_wip_limit "$candidate_title" /dev/null "${candidate_labels[@]}"; then
+      bypass_numbers+="${bypass_numbers:+$'\n'}$number"
     else
-      sort_by([.createdAt, .number])[:$slots][] | .number
-    end
-  ' <<< "$candidates_json")"; then
-    say 'intake capacity candidates held: invalid candidate list'
-    issue_intake_admission_lock_release "$admission_lock_fd" || true
-    return 0
+      regular_numbers+="${regular_numbers:+$'\n'}$number"
+    fi
+  done < <(jqf -c 'sort_by([.createdAt, .number])[]' <<< "$candidates_json")
+  room=$((limit - wip))
+  (( room > 0 )) || room=0
+  normal_slots="$slots"
+  (( normal_slots <= room )) || normal_slots=$room
+  if (( normal_slots > 0 )); then
+    if ! numbers="$(sed -n "1,${normal_slots}p" <<< "$regular_numbers")"; then
+      issue_intake_admission_lock_release "$admission_lock_fd" || true
+      return 0
+    fi
+  else
+    numbers=""
   fi
+  numbers="${bypass_numbers}${bypass_numbers:+$'\n'}${numbers}"
   while IFS= read -r number; do
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
     if issue_transition "$number" ready-for-agent intake-capacity-available; then
@@ -286,7 +295,7 @@ register_new_issues_pass() {
     say "intake paused by $PAUSE_FILE: no candidate read"
     return 0
   fi
-  local enabled live pending upstream total_upstream total_room max_up ready_q max_ready want added=0 n lane title labels task_record task body_blocked_by branch busy handoff state_file acceptance
+  local enabled live pending upstream total_upstream total_room max_up ready_q max_ready want promotion_slots added=0 n lane title labels task_record task body_blocked_by branch busy handoff state_file acceptance
   local episode existing_id existing_pr prior_pr pr_changed pr_state lane_policy handoff_all handoff_pr handoff_branch recovery_sha
   local cached_prs busy_prs issue64
   local existing_only="${1:-0}" only_pred=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
@@ -385,8 +394,14 @@ register_new_issues_pass() {
   if (( ready_q >= max_ready )); then
     say "intake held: $ready_q units wait to merge (max_ready $max_ready); the merge lane is the constraint; predecessors still admitted"
     only_pred=1
-  elif (( upstream_room < want )); then
-    want=$upstream_room
+  else
+    if (( ! existing_only )); then
+      promotion_slots="$want"
+      (( ! priority_only )) || promotion_slots=0
+      promoted_capacity_candidates="$(intake_promote_capacity_candidates "$promotion_slots" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
+      [[ -z "$promoted_capacity_candidates" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted_capacity_candidates" | sed 's/,$//')"
+    fi
+    (( upstream_room < want )) && want=$upstream_room
   fi
   (( want > 0 )) || { intake_hold_mark; say "intake held: $upstream units upstream (max_upstream $max_up)"; return 0; }
   (( priority_only )) || rm -f -- "$A/intake-held-since"
@@ -414,10 +429,6 @@ register_new_issues_pass() {
     (( intake_budget <= intake_left )) || intake_budget=$(( intake_left > 0 ? intake_left : 0 ))
   fi
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
-  if (( ! existing_only && ! only_pred && ! priority_only )); then
-    promoted_capacity_candidates="$(intake_promote_capacity_candidates "$want" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
-    [[ -z "$promoted_capacity_candidates" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted_capacity_candidates" | sed 's/,$//')"
-  fi
   intake_candidate_rows="$(if (( existing_only )); then printf '%s\n' "$handoff_rows"; else predecessor_candidates; (( only_pred )) || intake_candidates "$refill_mode" "$intake_started" "$intake_budget"; fi)"
   intake_skip_ledger_load
   if [[ -n "$intake_candidate_rows" ]]; then

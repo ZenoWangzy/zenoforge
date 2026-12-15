@@ -265,9 +265,16 @@ assert_eq 'below the WIP limit, the issue stays ready for intake' true \
 assert_eq 'below the WIP limit, the candidate label is absent' false \
   "$(grep -Eq '^issue create .*--label capacity-candidate' "$FAKE_GH_LOG" && echo true || echo false)"
 
-jq '.units = [{id:"active-1",stage:"implement-pending"},{id:"active-2",stage:"review"}]' \
-  "$admission_runtime/units.json" > "$admission_runtime/units.next.json"
+jq -n '{units:(
+  [range(0;14) as $i | {id:("implement-"+($i|tostring)),stage:"implement-pending"}]
+  + [range(0;5) as $i | {id:("repair-"+($i|tostring)),stage:"repair-pending"}]
+  + [{id:"review-1",stage:"review-pending"},{id:"rereview-1",stage:"rereview-pending"}]
+)}' > "$admission_runtime/units.next.json"
 mv "$admission_runtime/units.next.json" "$admission_runtime/units.json"
+jq -n '{max_workers:99,issue_intake:{max_upstream:16}}' > "$admission_runtime/config.json"
+FAKE_READY_ISSUES='[{"number":9301},{"number":9302},{"number":9303},{"number":9304},{"number":9305},{"number":9306}]'
+export FAKE_READY_ISSUES
+assert_eq 'live admission fixture is above max_upstream' $'27\t16' "$(roadmap_issue_wip_admission "$REPO")"
 assert_wip_bypass() {
   local name="$1" number="$2" title="$3" labels="$4" url
   FAKE_NEXT_ISSUE="$number" FAKE_ISSUE_TITLE="$title" FAKE_ISSUE_LABELS="$labels"
@@ -283,6 +290,7 @@ assert_wip_bypass() {
 assert_wip_bypass 'founder request' 99202 'Domain pack founder request' 'ready-for-agent,founder-test'
 assert_wip_bypass 'main-red recovery' 99203 'Main red: restore checks' 'ready-for-agent'
 assert_wip_bypass 'hotfix' 99204 '【热修】 restore service' 'ready-for-agent'
+assert_wip_bypass 'pipeline-system intake lane' 99205 'Pipeline system: repair worker dispatch' 'ready-for-agent,pipeline-system'
 MAC_AUTOPILOT_RUNTIME_DIR="$test_tmp/no-admission-runtime"
 export MAC_AUTOPILOT_RUNTIME_DIR
 

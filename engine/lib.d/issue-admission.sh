@@ -1,3 +1,18 @@
+roadmap_issue_bypasses_wip_limit() {
+  local title="${1,,}" body_file="$2" label issue_labels_json issue_json
+  shift 2
+  for label in "$@"; do
+    case "${label,,}" in founder-test|hotfix|main-red|main-red-incident|main-ci-red|pipeline-system) return 0 ;; esac
+  done
+  if declare -F is_hotfix_lane_issue >/dev/null 2>&1; then
+    issue_labels_json="$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length > 0) | {name:.})')" || return 1
+    issue_json="$(jq -cn --arg title "$title" --argjson labels "$issue_labels_json" '{title:$title,labels:$labels}')" || return 1
+    is_hotfix_lane_issue "$issue_json" && return 0
+  fi
+  [[ "$title" =~ ^([[:space:]]*\[(main[-[:space:]]red|main[-[:space:]]ci|hotfix|热修)\]|[[:space:]]*(main[-[:space:]]red|main[-[:space:]]ci[[:space:]]red|red[[:space:]]main|repair[[:space:]]main[-[:space:]]red|hotfix:|热修)) ]] && return 0
+  sed -n '1,4p' "$body_file" 2>/dev/null | grep -Eiq '^[[:space:]#>*-]*(main[- ]red|main[- ]ci[[:space:]]red|red main|hotfix|热修)([[:space:]:：]|$)'
+}
+
 issue_intake_upstream_predicate() {
   cat <<'JQ'
 ((.footprint_wait_owner // "") == "")

@@ -55,4 +55,37 @@ CFG='{"max_workers":4,"issue_intake":{"max_upstream":3}}'
 FAKE_READY='[{"number":904}]'
 promoted="$(intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache")"
 [[ -z "$promoted" && ! -s "$ORDER" ]] || fail 'promotion continued at the WIP limit'
+
+MAX=99
+CFG='{"max_workers":99,"issue_intake":{"max_upstream":16}}'
+jq -n '{units:(
+  [range(0;14) as $i | {id:("implement-"+($i|tostring)),stage:"implement-pending"}]
+  + [range(0;5) as $i | {id:("repair-"+($i|tostring)),stage:"repair-pending"}]
+  + [{id:"review-1",stage:"review-pending"},{id:"rereview-1",stage:"rereview-pending"}]
+)}' > "$UNITS"
+FAKE_READY='[{"number":9301},{"number":9302},{"number":9303},{"number":9304},{"number":9305},{"number":9306}]'
+FAKE_CANDIDATES='[{"number":902,"createdAt":"2026-12-14T02:00:00Z","labels":[{"name":"capacity-candidate"}]},{"number":903,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}]},{"number":901,"createdAt":"2026-12-14T01:00:00Z","labels":[{"name":"capacity-candidate"}]}]'
+[[ "$(issue_intake_upstream_count "$UNITS")" == 21 ]] || fail 'live WIP fixture does not have 21 upstream units'
+[[ "$(issue_intake_wip_count "$UNITS" "$FAKE_READY")" == 27 ]] || fail 'live WIP fixture does not have 21 upstream units plus 6 ready issues'
+: > "$ORDER"
+promoted="$(intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache")"
+[[ "$promoted" == 903 ]] || fail "founder-test candidate was not promoted above max_upstream: $promoted"
+[[ "$(cat "$ORDER")" == 903 ]] || fail 'over-limit promotion included a non-bypass candidate'
+: > "$ORDER"
+promoted="$(intake_promote_capacity_candidates 0 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache")"
+[[ "$promoted" == 903 ]] || fail "bypass candidate was not promoted with zero regular slots: $promoted"
+[[ "$(cat "$ORDER")" == 903 ]] || fail 'zero-slot promotion included an ordinary candidate'
+
+jq -n '{units:[range(0;9) as $i | {id:("active-"+($i|tostring)),stage:"implement-pending"}]}' > "$UNITS"
+: > "$ORDER"
+promoted="$(intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache")"
+[[ "$promoted" == $'903\n901' ]] || fail "bypass promotion used a room slot or regular FIFO changed: $promoted"
+[[ "$(cat "$ORDER")" == $'903\n901' ]] || fail 'bypass and oldest regular candidate transitions were not ordered correctly'
+
+FAKE_CANDIDATES='[{"number":902,"createdAt":"2026-12-14T02:00:00Z","labels":[{"name":"capacity-candidate"}]},{"number":901,"createdAt":"2026-12-14T01:00:00Z","labels":[{"name":"capacity-candidate"}]}]'
+jq -n '{units:[range(0;8) as $i | {id:("active-"+($i|tostring)),stage:"implement-pending"}]}' > "$UNITS"
+: > "$ORDER"
+promoted="$(intake_promote_capacity_candidates 2 "$REPO" "$CFG" "$MAX" "$UNITS" "$cache")"
+[[ "$promoted" == $'901\n902' ]] || fail "regular candidates did not remain FIFO: $promoted"
+[[ "$(cat "$ORDER")" == $'901\n902' ]] || fail 'regular FIFO transitions were not ordered correctly'
 echo 'intake-capacity-candidates.test.sh: pass'
