@@ -803,17 +803,38 @@ run_with_model_fallback() {
 }
 
 retry_luna_backend_unreachable() {
-  local run_dir=$1 backoff_base=$2 retry=0 delay_window delay
+  local run_dir=$1 backoff_base=$2 retry=0 delay_window delay remaining segment sleep_pid='' wait_status model_error
   while (( retry < 5 )); do
     delay_window=$((backoff_base * (1 << retry)))
     (( delay_window <= backoff_base * 15 )) || delay_window=$((backoff_base * 15))
     delay=$((RANDOM % (delay_window + 1)))
     printf '[%s] backend=luna failed; reason=BACKEND-UNREACHABLE; retry=%s/5 delay=%ss max_delay=%ss\n' "$(date -u +%FT%TZ)" "$((retry + 1))" "$delay" "$delay_window" >> "$run_dir/failover"
-    (( delay == 0 )) || sleep "$delay"
+    if (( delay > 0 )); then
+      trap '[[ -z ${sleep_pid:-} ]] || kill "$sleep_pid" 2>/dev/null || true; exit 143' TERM INT HUP
+      remaining=$delay
+      while (( remaining > 0 )); do
+        touch "$run_dir/test-gate-heartbeat"
+        segment=$remaining
+        (( segment <= 30 )) || segment=30
+        sleep "$segment" &
+        sleep_pid=$!
+        if wait "$sleep_pid"; then wait_status=0; else wait_status=$?; fi
+        sleep_pid=''
+        (( wait_status == 0 )) || { trap - TERM INT HUP; return "$wait_status"; }
+        remaining=$((remaining - segment))
+      done
+      trap - TERM INT HUP
+    fi
     run_backend luna
     (( run_stop_failed )) && return
     (( run_rc == 0 )) && return
-    workspace_routing_timeout_failure "$run_dir/events.jsonl" || return
+    if ! workspace_routing_timeout_failure "$run_dir/events.jsonl"; then
+      if [[ -z $run_reason ]]; then
+        model_error=$(model_failure_reason || true)
+        [[ -z $model_error ]] || run_reason="model $model_error"
+      fi
+      return
+    fi
     retry=$((retry + 1))
   done
   run_rc=75
@@ -846,8 +867,7 @@ if [[ $run_reason == BACKEND-UNREACHABLE:* ]]; then
   final_reason=$run_reason
   worker_end_reason="BACKEND-UNREACHABLE key=$key rc=75 retries=5 reason=${final_reason#BACKEND-UNREACHABLE: }"
   printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
-  printf '%s\nreason=%s\n' 75 "$final_reason" > "$d/rc"
-  printf 'worker: %s\n' "$final_reason" >&2
+  printf '75\n' > "$d/rc"
   exit 75
 fi
 final_backend=$b
