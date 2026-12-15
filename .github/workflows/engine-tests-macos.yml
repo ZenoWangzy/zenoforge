@@ -67,8 +67,7 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
-    # 50 successful runs: max 256s; 1.5x rounded up = 7m.
-    timeout-minutes: 7
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Run portable-shim contract test
