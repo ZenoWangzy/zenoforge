@@ -1,6 +1,5 @@
 declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 declare -F ticket_stage_is_label >/dev/null 2>&1 || source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/issue-state.sh"
-source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/holds.sh"
 
 recover_orphan_landing() { # landing 无活 land worker（被杀/重启）→ 回 ready-to-merge 重试
   local id wp has_live
@@ -968,7 +967,8 @@ park_expiry_record_exit() {
   fi
   set_unit "$id" "$(hist park-expiry-exit "category=$category action=$action") | del(.parked_reason,.unpark_condition,.issue_hold) $pending"
 }
-park_expiry_hold_live() {
+park_expiry_hold_live() (
+  scheduler_scope_lib holds || return 2
   local id="$1" category="$2" issue="$3" now="$4" state repo issue_json hold record archived payload hand_owner owner_status expiry expiry_epoch unit key
   [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
   if ! declare -p ALL_STATE_LABELS >/dev/null 2>&1; then
@@ -1027,7 +1027,7 @@ park_expiry_hold_live() {
     jqf -e --argjson expected "$payload" '. == $expected' <<<"$archived" >/dev/null 2>&1 || return 2
   fi
   return 0
-}
+)
 park_expiry_owner_session_live() {
   local id="$1" unit session_ids worker status found=false uncertain=false
   unit="$(unit_field "$id" '.')" || return 2
@@ -1063,7 +1063,7 @@ park_expiry_exit_count() {
 park_expiry_rows() {
   local now="$1" limits="$2" ids="$3"
   jqf -r --argjson now "$now" --argjson limits "$limits" --argjson ids "$ids" '
-    def park_at($category):
+    def park_epoch($category):
       (if (.history | type) == "array" then .history else [] end) as $history
       | ([$history[] | select(
           if $category == "session-owned" then .stage == "session-owned-release"
@@ -1072,16 +1072,20 @@ park_expiry_rows() {
           elif $category == "ticket-stop-loss" or $category == "recut-children" then .stage == "supervisor-budget-park"
           elif $category == "dep-dead-repeat" then .stage == "supervisor-park"
           else false end
-        ) | .at | select(type == "string")] | last // "") as $parked
-      | (if (.parked_at | type) == "string" then .parked_at else "" end) as $reset
-      | (try ($parked | fromdateiso8601) catch null) as $parked_epoch
-      | (try ($reset | fromdateiso8601) catch null) as $reset_epoch
-      | if $reset_epoch != null and ($parked_epoch == null or $reset_epoch > $parked_epoch) then $reset else $parked end;
+        ) | .at | select(type == "string") | (try fromdateiso8601 catch null) | select(. != null)] | last // null) as $parked_epoch
+      | (try (.parked_at | fromdateiso8601) catch null) as $reset_epoch
+      | if $reset_epoch != null and ($parked_epoch == null or $reset_epoch > $parked_epoch) then $reset_epoch
+        elif $parked_epoch != null then $parked_epoch
+        else (
+          ($history[0] | if type == "object" then .at else null end) as $first_at
+          | if ($first_at | type) == "string" then (try ($first_at | fromdateiso8601) catch null) else null end
+        )
+        end;
     .units[] | select(.stage == "parked") | (.parked_reason // "") as $category
     | select($limits | has($category))
     | select(($ids | length) == 0 or (.id as $id | ($ids | index($id)) != null))
-    | park_at($category) as $at
-    | (try ($now - ($at | fromdateiso8601)) catch -1) as $age
+    | park_epoch($category) as $park_epoch
+    | (if $park_epoch == null then -1 else $now - $park_epoch end) as $age
     | select($age > ($limits[$category] * 3600))
     | [.id,$category,$limits[$category]] | @tsv' "$UNITS"
 }

@@ -498,6 +498,22 @@ jq -e '[.history[] | select(.stage == "park-expiry-exit" and .result == "categor
   <<<"$(unit_json expiry-disabled-arbiter)" >/dev/null || fail "disabled arbiter fallback did not record an automatic close: $(unit_json expiry-disabled-arbiter)"
 [[ "$(wc -l < "$ISSUE_CLOSES")" == 11 ]] || fail "disabled arbiter fallback did not close its issue with a comment: $(cat "$ISSUE_CLOSES")"
 
+jq '.units |= map(.stage="closed" | del(.park_expiry_pending))' "$UNITS" | write_state "$UNITS"
+disabled_session="$(expiry_parked_unit expiry-disabled-session 9410 session-owned 25)"
+jq --argjson unit "$disabled_session" '.units += [$unit]' "$UNITS" | write_state "$UNITS"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+ISSUE_STATES='{}'
+: > "$CLOSES"; : > "$ISSUE_CLOSES"; : > "$ROUTES"
+dispatch_status=0
+SCHED_LOCK_HELD=false SUPERVISOR_ARBITER=false dispatch_supervisor_arbiters || dispatch_status=$?
+[[ "$(stage expiry-disabled-session)" == closed ]] \
+  || fail "disabled arbiter left an expired session-owned park in supervisor-review: $(unit_json expiry-disabled-session)"
+[[ "$dispatch_status" == 0 ]] || fail "disabled supervisor dispatch returned $dispatch_status"
+! grep -Fxq 9410 "$CLOSES" \
+  || fail "disabled arbiter closed the session-owned PR: $(cat "$CLOSES")"
+grep -Fq 'issue close 9410' "$ISSUE_CLOSES" \
+  || fail "disabled arbiter did not close the expired session-owned issue: $(cat "$ISSUE_CLOSES")"
+
 session_close_action="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   '{id:"expiry-session-action-close",issue:9505,pr:9505,stage:"supervisor-review",history:[{stage:"park-expiry-exit",result:"category=session-owned action=arbiter",at:$at}],park_expiry_pending:{category:"session-owned",hours:24}}')"
 session_cap_close="$(jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -594,6 +610,29 @@ SUPERVISOR_ARBITER=false park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON
 [[ "$(stage expiry-park-age)" == closed \
   && "$(jq -r '[.units[0].history[] | select(.stage == "park-expiry-exit")] | length' "$UNITS")" == 1 ]] \
   || fail "a post-park history row reset the park age: $(unit_json expiry-park-age)"
+
+NOW_EPOCH="$(date -u +%s)"
+old_park_at="$(date -u -d "@$((NOW_EPOCH - 73 * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+recent_history_at="$(date -u -d "@$((NOW_EPOCH - 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+writer_stage_unit="$(jq -cn --arg at "$old_park_at" --arg recent "$recent_history_at" \
+  '{id:"expiry-writer-stage",issue:9520,stage:"parked",parked_reason:"ticket-stop-loss",history:[
+    {stage:"unit-created",at:$at},{stage:"supervisor-budget-park",at:$at},{stage:"post-park-observation",at:$recent}]}')"
+parked_at_fallback="$(jq -cn --arg at "$old_park_at" --arg recent "$recent_history_at" \
+  '{id:"expiry-parked-at-fallback",issue:9521,stage:"parked",parked_reason:"ticket-stop-loss",parked_at:$at,
+    history:[{stage:"unit-created",at:$recent}]}')"
+first_history_fallback="$(jq -cn --arg at "$old_park_at" --arg recent "$recent_history_at" \
+  '{id:"expiry-first-history-fallback",issue:9522,stage:"parked",parked_reason:"ticket-stop-loss",history:[
+    {stage:"unit-created",at:$at},{stage:"post-park-observation",at:$recent}]}')"
+fallback_units="$(jq -cn --argjson writer "$writer_stage_unit" --argjson parked_at "$parked_at_fallback" \
+  --argjson first_history "$first_history_fallback" '[$writer,$parked_at,$first_history]')"
+jq '.units |= map(.stage="closed" | del(.park_expiry_pending))' "$UNITS" | write_state "$UNITS"
+jq --argjson units "$fallback_units" '.units += $units' "$UNITS" | write_state "$UNITS"
+ISSUE_STATES='{}'
+: > "$CLOSES"; : > "$ISSUE_CLOSES"; : > "$ROUTES"
+SUPERVISOR_ARBITER=false park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON"
+for id in expiry-writer-stage expiry-parked-at-fallback expiry-first-history-fallback; do
+  [[ "$(stage "$id")" == closed ]] || fail "$id did not age out: $(unit_json "$id")"
+done
 
 NOW_EPOCH="$(date -u +%s)"
 : > "$ROUTES"; : > "$ISSUE_CLOSES"

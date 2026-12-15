@@ -46,13 +46,14 @@ for category in CATEGORIES:
             f"当前 {category} park 的在途单数。"
             if measure == "count" else
             f"当前 {category} park 中最老单元的停放时长；超过配置项 park_expiry_hours.{category} 即触发过期出口。"
+            "没有匹配的停放历史、parked_at 或首条 history 时间时会告警。"
             if measure == "oldest_hours" else
             f"过去滚动 24 小时中，{category} park 通过自动过期出口离开停放状态的次数。"
         )
         SOURCE[metric] = (
             "units.json 当前 stage=parked 且 parked_reason 匹配该类别的行数"
             if measure == "count" else
-            "units.json 匹配类别的 parked 单元：now 减去设置该 parked_reason 的 history.at，或较新的 parked_at"
+            "units.json 匹配类别的 parked 单元：匹配阶段 history.at，其次 parked_at，再次首条 history.at；日期全部缺失且 count 大于 0 时告警"
             if measure == "oldest_hours" else
             "units.json 与 units-archive.json 中按类别标记的 park-expiry-exit 历史，滚动 24 小时"
         )
@@ -109,16 +110,20 @@ def _history(unit):
 
 def _unit_age(unit, now):
     stages = PARK_STAGES.get(unit.get("parked_reason"), ())
+    history = _history(unit)
     parked_times = [
         _time(row.get("at"))
-        for row in _history(unit)
+        for row in history
         if isinstance(row, dict) and row.get("stage") in stages
     ]
     parked_times = [value for value in parked_times if value is not None]
+    parked_time = max(parked_times) if parked_times else None
     parked_at = _time(unit.get("parked_at"))
-    if parked_at is not None and (not parked_times or parked_at > max(parked_times)):
-        parked_times.append(parked_at)
-    return max(0.0, (now - max(parked_times)).total_seconds() / 3600) if parked_times else None
+    if parked_at is not None and (parked_time is None or parked_at > parked_time):
+        parked_time = parked_at
+    if parked_time is None and history and isinstance(history[0], dict):
+        parked_time = _time(history[0].get("at"))
+    return max(0.0, (now - parked_time).total_seconds() / 3600) if parked_time is not None else None
 
 
 def collect(runtime, now):

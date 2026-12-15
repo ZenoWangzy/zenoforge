@@ -72,6 +72,33 @@ assert metrics[park_health.metric_id("on-hold", "count")] == 1
 assert metrics[park_health.metric_id("issue-held", "oldest_hours")] is None
 assert metrics[park_health.metric_id("on-hold", "oldest_hours")] is None
 assert all(metrics[park_health.metric_id(category, "exits_24h")] == 0 for category in park_health.CATEGORIES)
+fallback_units = [
+    {"id": "parked-at-fallback", "stage": "parked", "parked_reason": "ticket-stop-loss",
+     "parked_at": at(limits["ticket-stop-loss"] + 2), "history": [{"stage": "unit-created", "at": at(1)}]},
+    {"id": "first-history-fallback", "stage": "parked", "parked_reason": "recut-children", "history": [
+        {"stage": "unit-created", "at": at(limits["recut-children"] + 3)},
+        {"stage": "post-park-observation", "at": at(1)}]},
+    {"id": "missing-park-date", "stage": "parked", "parked_reason": "dep-dead-repeat", "history": []},
+]
+(root / "units.json").write_text(json.dumps({"units": fallback_units}))
+(root / "units-archive.json").write_text(json.dumps({"units": []}))
+metrics = park_health.collect(root, now)
+assert metrics[park_health.metric_id("ticket-stop-loss", "oldest_hours")] == limits["ticket-stop-loss"] + 2
+assert metrics[park_health.metric_id("recut-children", "oldest_hours")] == limits["recut-children"] + 3
+assert metrics[park_health.metric_id("dep-dead-repeat", "count")] == 1
+assert metrics[park_health.metric_id("dep-dead-repeat", "oldest_hours")] is None
+criteria = dict(node_health.CRITERIA)
+park_health.install_limits(criteria, limits)
+rows = node_health.score(metrics, criteria)
+missing_age_metric = park_health.metric_id("dep-dead-repeat", "oldest_hours")
+missing_age_row = next(row for row in rows if row[1] == missing_age_metric)
+assert missing_age_row[7] == "UNHEALTHY", missing_age_row
+runtime = root / "runtime"
+node_health.health_standards.write_health_alerts(
+    str(runtime), str(root / "agent"), rows, now, node_health.live_delivery.display_value,
+    lambda: "NODE-HEALTH.md")
+alert = (runtime / "alerts" / "node-health.md").read_text()
+assert f"NODE-UNHEALTHY metric={missing_age_metric}" in alert, alert
 print("node_health park category metrics and limits: PASS")
 CHECK
 }

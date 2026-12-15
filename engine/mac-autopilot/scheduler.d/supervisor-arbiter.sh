@@ -79,10 +79,17 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     slow_call_yield dispatch_supervisor_arbiters dispatch_supervisor_arbiters "$@"
     return $?
   fi
+  local pending_id
   dead_park_exit || : # runs before the arbiter gate: these parks never reach the arbiter
   supervisor_issue_hold_unpark_sweep
   park_expiry_sweep "$NOW_EPOCH" "$PARK_EXPIRY_HOURS_JSON" || say 'park expiry sweep failed; live parks remain for the next pass'
-  [[ "$SUPERVISOR_ARBITER" == true ]] || return 0
+  if [[ "$SUPERVISOR_ARBITER" != true ]]; then
+    while IFS= read -r pending_id; do
+      [[ -n "$pending_id" ]] || continue
+      park_expiry_pending_close_not_planned "$pending_id" || say "park expiry pending close failed unit=$pending_id; retry next pass"
+    done < <(jqf -r '.units[] | select(.park_expiry_pending != null) | .id // empty' "$UNITS")
+    return 0
+  fi
   supervisor_parked_unpark_sweeps
   supervisor_needs_human_sweep
   supervisor_cap_exhausted_sweep

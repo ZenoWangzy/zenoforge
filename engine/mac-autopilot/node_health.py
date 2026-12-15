@@ -1301,8 +1301,18 @@ NOT_APPLICABLE_WITHOUT_EVENTS = frozenset({"ci.shared_append_rebase_conflict_pct
 
 
 def score(metrics, criteria, sample_counts=None, minimums=None, invalid_standards=None):
+    def no_data_status(metric_id, value):
+        if value is None:
+            for category in park_health.CATEGORIES:
+                if metric_id != park_health.metric_id(category, "oldest_hours"):
+                    continue
+                count = metrics.get(park_health.metric_id(category, "count"))
+                if count is not None and count > 0:
+                    return "UNHEALTHY"
+        return live_delivery.no_data_status(metric_id, value)
+
     return health_standards.score(metrics, criteria, sample_counts or {}, minimums or {}, invalid_standards or set(),
-                                  status_of, live_delivery.no_data_status, NOT_APPLICABLE_WITHOUT_EVENTS)
+                                  status_of, no_data_status, NOT_APPLICABLE_WITHOUT_EVENTS)
 
 
 def source_commit(here):
