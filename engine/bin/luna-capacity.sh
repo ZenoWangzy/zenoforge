@@ -374,11 +374,27 @@ slice_cpu_used() { # latest worker CPU average in cores (zf-workers.slice only; 
   slice_cpu_store_sample "$file" "$now" "$usage" - || return 1
   return 1
 }
+luna_memory_psi_rising() {
+  local pressure_file="$1"
+  [[ -r "$pressure_file" ]] || return 1
+  awk '
+    /^full[[:space:]]/ {
+      for (i = 2; i <= NF; i++) {
+        if ($i ~ /^avg10=/) avg10 = substr($i, 7)
+        if ($i ~ /^avg60=/) avg60 = substr($i, 7)
+      }
+      found = 1
+      if (avg10 ~ /^[0-9]+([.][0-9]+)?$/ && avg60 ~ /^[0-9]+([.][0-9]+)?$/ && avg10 + 0 > avg60 + 0) exit 0
+      exit 1
+    }
+    END { if (!found) exit 1 }
+  ' "$pressure_file"
+}
 luna_admission_finish() {
   local floor="$1" reserve_peak="$2" growth_gap="$3" admission_mode="${4:-admit}" floor_policy="${5:-configured}"
   local pace="${LUNA_ADMIT_PACE_S:-90}" state_dir="${LUNA_GATE_HOME:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}}/state"
   local stamp="$state_dir/luna-admission.timestamp" lock_file="$state_dir/luna-admission.lock"
-  local fd now last_at avg10 avail effective tmp status=0
+  local fd now last_at avg10 avail effective tmp status=0 pace_active=0
   [[ "$pace" =~ ^[0-9]+$ ]] || pace=90
   [[ "$floor" =~ ^[0-9]+$ ]] || floor=3328
   if ! mkdir -p -- "$state_dir"; then
@@ -416,6 +432,8 @@ luna_admission_finish() {
     if (( effective < floor )); then
       BOX_ROOM_WHY="MemAvailable at admission ${avail}MB reserve ${reserve_peak}MB effective ${effective}MB below admission floor ${floor}MB"
       status=1
+    elif (( effective - floor <= reserve_peak )) || luna_memory_psi_rising "${LUNA_PROC_PSI_MEMORY:-/proc/pressure/memory}"; then
+      pace_active=1
     fi
   fi
   if (( status == 0 && pace > 0 )) && [[ "$admission_mode" != hotfix && -e "$stamp" ]]; then
@@ -423,7 +441,7 @@ luna_admission_finish() {
       printf 'luna: stale host admission pace timestamp unreadable; replacing\n' >&2
     elif (( last_at > now )); then
       printf 'luna: stale host admission pace timestamp is in the future; replacing\n' >&2
-    elif (( now - last_at < pace )); then
+    elif (( pace_active == 1 && now - last_at < pace )); then
       BOX_ROOM_WHY="host admission pace $((now - last_at))s elapsed, needs ${pace}s"
       status=1
     fi
@@ -611,6 +629,49 @@ luna_wait_ticket_ahead() {
   done
   return 1
 }
+luna_room_why_class() {
+  local why="$1" ahead="$2" runs cap
+  [[ -n "$ahead" ]] && { printf 'fifo\n'; return 0; }
+  case "$why" in
+    *'admission pace'*) printf 'pace\n'; return 0 ;;
+    *CPU*|*cpu*) printf 'cpu\n'; return 0 ;;
+  esac
+  if [[ "$why" =~ ^runs[[:space:]]+([0-9]+)/([0-9]+) ]]; then
+    runs="${BASH_REMATCH[1]}"
+    cap="${BASH_REMATCH[2]}"
+    if (( runs >= cap )); then printf 'run-cap\n'; else printf 'memory\n'; fi
+    return 0
+  fi
+  case "$why" in
+    *memory*|*MemAvailable*|*'worker slice'*|*reserve*|*effective*) printf 'memory\n'; return 0 ;;
+  esac
+  printf 'memory\n'
+}
+LUNA_WAIT_LOG_OWNER=""
+LUNA_WAIT_LAST_REASON=""
+luna_waiter_log_reason() {
+  local wait_f="$1" phase="$2" why="$3" event
+  if [[ "$LUNA_WAIT_LOG_OWNER" != "$wait_f" ]]; then
+    LUNA_WAIT_LOG_OWNER="$wait_f"
+    LUNA_WAIT_LAST_REASON=""
+  fi
+  if [[ "$phase" == ended ]]; then
+    if [[ -n "$LUNA_WAIT_LAST_REASON" ]]; then
+      printf 'capacity gate wait ended BOX_ROOM_WHY=%s\n' "$LUNA_WAIT_LAST_REASON" >&2
+      LUNA_WAIT_LAST_REASON=""
+    fi
+    return 0
+  fi
+  [[ -n "$why" && "$why" != "$LUNA_WAIT_LAST_REASON" ]] || return 0
+  event=queued
+  [[ -z "$LUNA_WAIT_LAST_REASON" ]] || event='wait reason'
+  printf 'capacity gate %s BOX_ROOM_WHY=%s\n' "$event" "$why" >&2
+  LUNA_WAIT_LAST_REASON="$why"
+}
+luna_waiter_log_room_reason() {
+  local wait_f="$1" why="$2" ahead="$3"
+  luna_waiter_log_reason "$wait_f" wait "$(luna_room_why_class "$why" "$ahead")"
+}
 LUNA_WAIT_AHEAD=""
 luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/FIFO, then check capacity
   local slots="$1" wait_f="$2" priority="$3" age="${4:-$SECONDS}" backend="${5:-}" now last scope runs base="${LUNA_WAIT_SECONDS:-15}" maximum="${LUNA_WAIT_MAX_SECONDS:-30}" check_interval
@@ -624,6 +685,8 @@ luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/F
       printf 'capacity gate yield waiter=%s ahead=%s\n' "${wait_f##*/}" "$LUNA_WAIT_AHEAD" >&2
       LUNA_WAIT_LOG_AT=$now
     fi
+    BOX_ROOM_WHY="fifo ahead=$LUNA_WAIT_AHEAD"
+    luna_waiter_log_room_reason "$wait_f" "$BOX_ROOM_WHY" "$LUNA_WAIT_AHEAD"
     return 1
   fi
   if [[ "$priority" != hotfix ]] && (( age < ${LUNA_AGE_ADMIT_SECONDS:-1200} )); then
@@ -636,6 +699,7 @@ luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/F
       if ! luna_cpu_sample_read; then
         BOX_ROOM_WHY="host CPU sample unavailable or stale"
         LUNA_WAIT_ROOM_CHECK_AT=""
+        luna_waiter_log_room_reason "$wait_f" "$BOX_ROOM_WHY" "$LUNA_WAIT_AHEAD"
         now=$SECONDS; last="${LUNA_CPU_SAMPLER_TRY_AT:-}"
         if [[ ! "$last" =~ ^[0-9]+$ ]] || (( now - last >= ${LUNA_CPU_SAMPLER_RETRY_SECONDS:-15} )); then
           LUNA_CPU_SAMPLER_TRY_AT=$now
@@ -646,6 +710,7 @@ luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/F
       if (( LUNA_CPU_BUSY_VALUE >= ${LUNA_CPU_TARGET:-85} )); then
         BOX_ROOM_WHY="host CPU busy ${LUNA_CPU_BUSY_VALUE}/${LUNA_CPU_TARGET:-85}%"
         LUNA_WAIT_ROOM_CHECK_AT=""
+        luna_waiter_log_room_reason "$wait_f" "$BOX_ROOM_WHY" "$LUNA_WAIT_AHEAD"
         return 1
       fi
     fi
@@ -657,7 +722,11 @@ luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/F
   (( maximum < base )) && maximum=$base
   check_interval=$((maximum + 1))
   if [[ "$last" =~ ^[0-9]+$ ]] && (( now - last < check_interval )); then return 1; fi
-  if box_has_room "$age" "$backend" shared; then return 0; fi
+  if box_has_room "$age" "$backend" shared; then
+    luna_waiter_log_reason "$wait_f" ended ""
+    return 0
+  fi
+  luna_waiter_log_room_reason "$wait_f" "$BOX_ROOM_WHY" "$LUNA_WAIT_AHEAD"
   [[ "$BOX_ROOM_WHY" == "host CPU sample unavailable or stale" ]] || LUNA_WAIT_ROOM_CHECK_AT=$SECONDS
   if [[ "$BOX_ROOM_WHY" == 'host CPU sample unavailable or stale' ]]; then
     now=$SECONDS; last="${LUNA_CPU_SAMPLER_TRY_AT:-}"

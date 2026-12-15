@@ -234,6 +234,15 @@ auto_pin_record_channel_refresh() {
   mv -f -- "$tmp" "$cache_file" || return 1
 }
 
+auto_pin_systemd_failure_alert() {
+  local service_result=${SERVICE_RESULT:-unknown} exit_code=${EXIT_CODE:-unknown} exit_status=${EXIT_STATUS:-unknown}
+  local alerts=${ZF_ALERTS_FILE:-$AGENT_HOME/logs/head-watch.alerts}
+  [[ "$service_result" != success ]] || return 0
+  mkdir -p "$(dirname -- "$alerts")" 2>/dev/null || return 0
+  printf '%s ZF-AUTO-PIN-FAILED unit=zf-auto-pin.service result=%s exit_code=%s exit_status=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$service_result" "$exit_code" "$exit_status" >> "$alerts" 2>/dev/null || return 0
+}
+
 auto_pin_resolve_selection() {
   local selection=$1 remote=${ZF_ENGINE_CHANNEL_REMOTE:-https://github.com/ZenoWangzy/zenoforge.git}
   local resolved
@@ -476,4 +485,10 @@ auto_pin_main() {
   done
   echo 'zf-auto-pin: stopped by stop file'
 }
-[[ ${BASH_SOURCE[0]} != "$0" ]] || auto_pin_main
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  if [[ ${1:-} == --systemd-failure-alert ]]; then
+    auto_pin_systemd_failure_alert
+  else
+    auto_pin_main
+  fi
+fi

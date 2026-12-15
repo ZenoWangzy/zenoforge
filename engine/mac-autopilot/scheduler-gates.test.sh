@@ -183,7 +183,7 @@ priority_admission_pacing_case() {
   cpu_busy() { printf '0\n'; }
   mkdir -p "$gate" "$LUNA_WORKER_SLICE_DIR"
   printf 'MemAvailable: 8192000 kB\n' > "$mem"
-  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=5 avg60=1 avg300=0 total=0\n' > "$psi"
   rm -f -- "$stamp"
   priority_admission_has_room normal 0 luna reserve || fail "scheduler room reservation failed: $BOX_ROOM_WHY"
   [[ ! -e "$stamp" ]] || fail 'scheduler room reservation consumed the worker admission window'
