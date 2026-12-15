@@ -52,6 +52,14 @@ export ZF_AUTO_PIN_HOME=$tmp/home ZF_STATE_HOME=$tmp/zenoforge-state ZF_HOTFIX_S
 export GH_KEY_CACHE_DIR=$tmp/gh-key-cache
 export ZF_AUTO_PIN_PSI_FILE=$tmp/cpu-pressure ZF_AUTO_PIN_LOAD_WAIT_SECS=900
 printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
+service_alerts="$tmp/service-alerts"
+SERVICE_RESULT=exit-code EXIT_CODE=exited EXIT_STATUS=17 ZF_ALERTS_FILE="$service_alerts" \
+  bash "$repo/tools/auto-pin.sh" --systemd-failure-alert
+grep -Fq 'ZF-AUTO-PIN-FAILED unit=zf-auto-pin.service result=exit-code exit_code=exited exit_status=17' "$service_alerts" \
+  || fail 'systemd failure alert omitted the unit or last exit status'
+SERVICE_RESULT=success EXIT_CODE=exited EXIT_STATUS=0 ZF_ALERTS_FILE="$service_alerts" \
+  bash "$repo/tools/auto-pin.sh" --systemd-failure-alert
+[[ $(wc -l < "$service_alerts") == 1 ]] || fail 'successful systemd stop emitted a failure alert'
 export PIN_CALLS=$tmp/calls PIN_RC=$tmp/rc TRIAGE_CALLS=$tmp/triage-calls
 export PIN_ARGS=$tmp/pin-args
 export PIN_SELECTOR_CALLS=$tmp/pin-selectors
