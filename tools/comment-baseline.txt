@@ -24,7 +24,7 @@
 9	engine/batch-units-slice.test.sh
 4	engine/bin/drive-train.sh
 4	engine/bin/install-guard.test.sh
-39	engine/bin/luna-capacity.sh
+38	engine/bin/luna-capacity.sh
 21	engine/bin/luna-gate.test.sh
 4	engine/bin/luna-wf.mjs
 11	engine/bin/quota-tab.test.mjs

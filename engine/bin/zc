@@ -63,8 +63,13 @@ if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
     fi
     luna_reload_gate_env
     if declare -F luna_waiter_has_room >/dev/null; then
-      if luna_waiter_has_room "$slots" "$wait_f" "$prio" "$SECONDS" zc; then clear_worker_gate_heartbeat; break; fi
+      if luna_waiter_has_room "$slots" "$wait_f" "$prio" "$SECONDS" zc; then
+        luna_gate_mark_admitted "$out" || { echo 'zc: could not mark capacity admission' >&2; exit 74; }
+        clear_worker_gate_heartbeat
+        break
+      fi
     elif box_has_room "$SECONDS" zc; then
+      luna_gate_mark_admitted "$out" || { echo 'zc: could not mark capacity admission' >&2; exit 74; }
       clear_worker_gate_heartbeat; break
     fi
     touch_worker_gate_heartbeat

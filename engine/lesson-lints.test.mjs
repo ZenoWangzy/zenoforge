@@ -277,7 +277,7 @@ function runLintClassFixture(lint, sources, touchRanking = false) {
   });
   const lines = [];
   try {
-    runLessonLints({ ...fixture, log: (line) => lines.push(line) });
+    runLessonLints({ ...fixture, allShellFiles: false, log: (line) => lines.push(line) });
     const line = lines.find((entry) => entry.includes(`incident_class=${lint.classTag} `));
     assert.ok(line, `${lint.classTag} should be evaluated`);
     return line;
@@ -689,7 +689,7 @@ test('the landing lint applies to changed engine shell files', () => {
   const fixture = lintRepoFixture({ headFiles: { 'engine/subscript.sh': 'unset "A[$k]"\n' } });
   const lines = [];
   try {
-    runLessonLints({ ...fixture, log: (line) => lines.push(line) });
+    runLessonLints({ ...fixture, allShellFiles: false, log: (line) => lines.push(line) });
     assert.ok(lines.some((line) => line.includes('incident_class=bash-double-expanded-array-subscript verdict=fail')
       && line.includes('found="engine/subscript.sh:1"')
       && line.includes("unset 'A[$k]'")));
@@ -712,7 +712,7 @@ test('every registered lesson lint names its alternative and documentation when 
   const fixture = lintRepoFixture();
   const lines = [];
   try {
-    assert.equal(runLessonLints({ ...fixture, log: (line) => lines.push(line) }), 2);
+    assert.equal(runLessonLints({ ...fixture, allShellFiles: false, log: (line) => lines.push(line) }), 2);
     assert(lines.some((line) => line.includes('REFUSAL found=')
       && line.includes('alternative=')
       && line.includes('documented_in=engine/lesson-lints.mjs')));
@@ -1003,7 +1003,7 @@ test('unavailable pull-request metadata defers instead of refusing the PR', () =
   const lines = [];
   process.env.PATH = `${fakeBin}:${originalPath}`;
   try {
-    assert.equal(runLessonLints({ ...fixture, pr: '303', log: (line) => lines.push(line) }), 75);
+    assert.equal(runLessonLints({ ...fixture, pr: '303', allShellFiles: false, log: (line) => lines.push(line) }), 75);
     assert.ok(lines.some((line) => line.includes('incident_class=relanded-change-has-catching-test verdict=defer')));
     assert.ok(lines.every((line) => !line.includes('incident_class=relanded-change-has-catching-test verdict=fail')));
   } finally {
@@ -1035,7 +1035,7 @@ test('the formal wiring lint runs on the head tree: refuses an unmapped model di
     const fixture = lintRepoFixture({ headFiles });
     const lines = [];
     try {
-      runLessonLints({ ...fixture, log: (line) => lines.push(line) });
+      runLessonLints({ ...fixture, allShellFiles: false, log: (line) => lines.push(line) });
       return lines.filter((line) => line.includes('formal-model-wired-to-ci') && line.includes('verdict=fail')).length;
     } finally {
       fixture.cleanup();
@@ -1055,7 +1055,7 @@ test('a lesson lint without a mode prints would-fail and does not fail the run',
   try {
     delete lint.mode;
     delete standaloneLint.mode;
-    assert.equal(runLessonLints({ ...fixture, log: (line) => lines.push(line) }), 0, 'missing mode defaults to observe');
+    assert.equal(runLessonLints({ ...fixture, allShellFiles: false, log: (line) => lines.push(line) }), 0, 'missing mode defaults to observe');
     assert(lines.some((line) => line.includes('lesson=V936') && line.includes('verdict=would-fail')));
     assert(lines.some((line) => line.includes('local-tz-z-stamp') && line.includes('verdict=would-fail')));
   } finally {
@@ -1071,7 +1071,7 @@ test('the ledger appends one row for each triggered lesson and standalone lint',
   const fixture = lintRepoFixture();
   const ledger = path.join(fixture.repo, 'state/lesson-lints.jsonl');
   try {
-    assert.equal(runLessonLints({ ...fixture, ledger, log: () => {} }), 2);
+    assert.equal(runLessonLints({ ...fixture, ledger, allShellFiles: false, log: () => {} }), 2);
     const rows = readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
     assert.deepEqual(rows.map(({ lesson, classTag, verdict }) => ({ lesson, classTag, verdict })), [
       { lesson: 'V936', classTag: 'state-single-writer', verdict: 'fail' },
@@ -1095,6 +1095,7 @@ test('a ledger write failure is logged once and does not change the lint verdict
     assert.equal(runLessonLints({
       ...fixture,
       ledger: path.join(blocker, 'lesson-lints.jsonl'),
+      allShellFiles: false,
       log: (line) => lines.push(line),
     }), 2);
     assert.equal(lines.filter((line) => line.includes('ledger-write-failed')).length, 1);
@@ -1154,7 +1155,7 @@ test('lint execution rejects duplicate lifecycle identities before reading the d
   lessonLintRegistry.push(duplicate, { ...duplicate });
   try {
     assert.throws(
-      () => runLessonLints({ repo: process.cwd(), base: 'HEAD', log: () => {} }),
+      () => runLessonLints({ repo: process.cwd(), base: 'HEAD', allShellFiles: false, log: () => {} }),
       /lesson=V2197 classTag=duplicate-execution/,
     );
   } finally {

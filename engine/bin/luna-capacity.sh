@@ -541,8 +541,8 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   return 1
 }
 
-luna_wait_priority_rank() { # keep aligned with higher_priority_waiting: hotfix > opt > normal
-  case "$1" in hotfix) LUNA_WAIT_PRIORITY_RANK=0 ;; opt) LUNA_WAIT_PRIORITY_RANK=1 ;; *) LUNA_WAIT_PRIORITY_RANK=2 ;; esac
+luna_wait_priority_rank() {
+  case "$1" in hotfix) LUNA_WAIT_PRIORITY_RANK=0 ;; opt) LUNA_WAIT_PRIORITY_RANK=1 ;; normal) LUNA_WAIT_PRIORITY_RANK=2 ;; low) LUNA_WAIT_PRIORITY_RANK=3 ;; *) LUNA_WAIT_PRIORITY_RANK=2 ;; esac
 }
 luna_wait_ticket_time() {
   LUNA_WAIT_TICKET_TIME=0
@@ -557,6 +557,11 @@ luna_wait_ticket_publish() {
     printf '%(%s)T\n' -1 > "$tmp" || return 1
   fi
   mv -f -- "$tmp" "$wait_f" || { rm -f -- "$tmp"; return 1; }
+}
+luna_gate_mark_admitted() {
+  local marker="$1/gate-wait"
+  [[ -f "$marker" ]] || return 0
+  printf 'admitted\n' >>"$marker"
 }
 luna_wait_ticket_origin() {
   local timestamp="" origin=""

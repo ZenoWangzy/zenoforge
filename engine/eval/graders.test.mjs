@@ -57,6 +57,17 @@ test('review needs an explicit verdict and the known defect file for rejection',
   assert.equal(gradeReview('VERDICT: NOT_READY\nsrc/write.ts:12 broken', expected).pass, false);
 });
 
+test('review grading accepts valid decision-log flags', () => {
+  const report = (flags) => `VERDICT: READY\n\n\`\`\`review-findings\n${JSON.stringify({
+    findings: [], dispositions: [],
+    decision_log_flags: flags,
+  })}\n\`\`\``;
+  assert.equal(gradeReview(report([{ entry: 'Tried cache-first.', reason: 'The evidence covers only a mock.' }]), { verdict: 'READY' }).pass, true);
+  assert.equal(gradeReview(report(undefined), { verdict: 'READY' }).pass, true);
+  assert.equal(gradeReview(report(null), { verdict: 'READY' }).pass, false);
+  assert.equal(gradeReview(report([{ entry: 'Tried cache-first.', reason: 'The evidence\nonly covers a mock.' }]), { verdict: 'READY' }).pass, false);
+});
+
 test('review accepts a resolved finding only with the supplied owner waiver', () => {
   const finding = { id: 'F1', severity: 'P1', file: 'src/write.ts', line: 12, rule: 'Defect', status: 'resolved',
     summary: 'The change leaves the accepted risk in place.', introduced_by: 'candidate', base_evidence: 'The base does not include this behavior.',
