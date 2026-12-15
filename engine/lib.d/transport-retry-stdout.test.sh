@@ -23,7 +23,8 @@ printf '%s\n' "$count" > "$GH_RETRY_COUNT_FILE"
 case "$GH_RETRY_MODE:$count" in
   partial:1) printf '[{"number":1},'; exit 124 ;;
   partial:2) printf '[{"number":1},{"number":2}]'; exit 0 ;;
-  partial-fail:*) printf '[{"number":1},'; exit 124 ;;
+  partial-fail:1) printf '[{"number":1},'; exit 124 ;;
+  partial-fail:2) printf '[{"number":2},'; exit 124 ;;
   single-fail:*) printf '{"partial":'; exit 17 ;;
   *) printf 'unexpected fake gh call: %s\n' "$*" >&2; exit 90 ;;
 esac
@@ -43,15 +44,6 @@ assert_eq() {
 
 assert_file_eq() {
   if cmp -s "$2" "$3"; then
-    printf 'ok - %s\n' "$1"
-  else
-    printf 'not ok - %s\n' "$1" >&2
-    FAILURES=1
-  fi
-}
-
-assert_empty() {
-  if [[ ! -s "$2" ]]; then
     printf 'ok - %s\n' "$1"
   else
     printf 'not ok - %s\n' "$1" >&2
@@ -86,12 +78,14 @@ printf '%s\n' 0 > "$test_root/count"
 gh_case partial-fail "$test_root/partial-fail.out" api --paginate 'repos/test/repo/issues?state=all&per_page=100'
 assert_eq 'an exhausted paginated read preserves its failure' 124 "$GH_CASE_STATUS"
 assert_eq 'an exhausted paginated read uses both attempts' 2 "$GH_CASE_COUNT"
-assert_empty 'an exhausted paginated read returns empty stdout' "$test_root/partial-fail.out"
+printf '%s' '[{"number":2},' > "$test_root/expected-last-failure.json"
+assert_file_eq 'an exhausted paginated read returns only the last attempt stdout' "$test_root/expected-last-failure.json" "$test_root/partial-fail.out"
 
 printf '%s\n' 0 > "$test_root/count"
 gh_case single-fail "$test_root/single-fail.out" api repos/test/repo/issues/999/comments --method POST --raw-field body=test
 assert_eq 'a failed single-call write preserves its status' 17 "$GH_CASE_STATUS"
 assert_eq 'a failed single-call write is not retried' 1 "$GH_CASE_COUNT"
-assert_empty 'a failed single call returns empty stdout' "$test_root/single-fail.out"
+printf '%s' '{"partial":' > "$test_root/expected-single-failure.json"
+assert_file_eq 'a failed single call preserves origin main stdout' "$test_root/expected-single-failure.json" "$test_root/single-fail.out"
 
 [[ "$FAILURES" == 0 ]]

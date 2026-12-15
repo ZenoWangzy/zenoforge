@@ -453,16 +453,22 @@ declare -F gh >/dev/null 2>&1 || gh() {
     }
     stderr_file="$(mktemp)" || return 1
     [ -z "$profile_started_us" ] || profile_started_us="${EPOCHREALTIME/./}"
-    response_file="$(mktemp)" || { _gh_cleanup_temp_files "$stderr_file"; return 1; }
-    if _gh_bounded_capture "$attempt_timeout" "$response_file" "$stderr_file" "$@"; then status=0; else status=$?; fi
-    if [ "$api_include" = 1 ]; then response="$(cat "$response_file")"; fi
+    if [ "$api_include" = 1 ]; then
+      response_file="$(mktemp)" || { _gh_cleanup_temp_files "$stderr_file"; return 1; }
+      if _gh_bounded_capture "$attempt_timeout" "$response_file" "$stderr_file" "$@"; then status=0; else status=$?; fi
+      response="$(cat "$response_file")"
+    elif command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" 2>"$stderr_file"; then
+      status=0
+    else
+      status=$?
+    fi
     if [ "${status:-0}" -eq 0 ]; then
       if [ -n "$profile_started_us" ]; then
         profile_ended_us="${EPOCHREALTIME/./}"
         _call_profile_record gh "$profile_started_us" "$profile_ended_us" 0 \
           "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
       fi
-      cat "$response_file"
+      [ "$api_include" = 0 ] || cat "$response_file"
       cat "$stderr_file" >&2
       _gh_cleanup_temp_files "$stderr_file" "$response_file"
       if declare -F ticket_stage_record_gh_write >/dev/null && ! ticket_stage_record_gh_write "$@"; then
@@ -509,7 +515,8 @@ declare -F gh >/dev/null 2>&1 || gh() {
     GH_RATE_LIMIT_RESPONSE=""
     [ -z "$profile_started_us" ] || profile_started_us="${EPOCHREALTIME/./}"
     if [ "$api_conditional_get" = 1 ]; then
-      if _gh_api_conditional_call "$attempt_timeout" "$stderr_file" "$api_cache_file" "$api_cache_key" "${args[@]}"; then status=0; else status=$?; fi
+      response_file="$(mktemp)" || { _gh_cleanup_temp_files "$stderr_file"; return 1; }
+      if _gh_api_conditional_call "$attempt_timeout" "$stderr_file" "$api_cache_file" "$api_cache_key" "${args[@]}" >"$response_file"; then status=0; else status=$?; fi
       response="${GH_RATE_LIMIT_RESPONSE:-}"
     else
       response_file="$(mktemp)" || { _gh_cleanup_temp_files "$stderr_file"; return 1; }
@@ -522,7 +529,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
         _call_profile_record gh "$profile_started_us" "$profile_ended_us" 0 \
           "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
       fi
-      [ "$api_conditional_get" = 1 ] || cat "$response_file"
+      cat "$response_file"
       cat "$stderr_file" >&2
       _gh_cleanup_temp_files "$stderr_file" "$response_file"
       return 0
@@ -533,9 +540,9 @@ declare -F gh >/dev/null 2>&1 || gh() {
         "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
     fi
     stderr="$(cat "$stderr_file")"
-    [ "$api_include" = 1 ] && cat "$response_file"
     if gh_rate_limit_handle_failure "$api_class" "$stderr" "$response"; then
       gh_failure_log "$stderr" >&2
+      cat "$response_file"
       _gh_cleanup_temp_files "$stderr_file" "$response_file"
       return 75
     fi
@@ -544,6 +551,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
       (( retry_delay > 30 )) && retry_delay=30
       if ! gh_tick_retry_fits "$retry_delay"; then
         gh_failure_log "$stderr" >&2
+        cat "$response_file"
         _gh_cleanup_temp_files "$stderr_file" "$response_file"
         echo 'gh: skipping read retry because its backoff and bounded attempt would cross the owner-admission deadline' >&2
         echo "gh: transient read failed after $attempt bounded attempt(s): gh $*" >&2
@@ -560,6 +568,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
       echo "gh: transient read failed after $attempt bounded attempt(s): gh $*" >&2
     fi
     gh_failure_log "$stderr" >&2
+    cat "$response_file"
     _gh_cleanup_temp_files "$stderr_file" "$response_file"
     [ "$status" -eq 124 ] && _bounded_call_timed_out \
       "gh: read timed out after $attempt attempt(s) at ${attempt_timeout}s per attempt: gh $*"
