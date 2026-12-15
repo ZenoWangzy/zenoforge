@@ -62,6 +62,13 @@ run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --a
 field() { jq -r ".stations.$1.$2" "$R/station-health.json"; }
 
 run
+jq -e '.release_queue.available == true and .release_queue.waiting == 2
+  and .release_queue.merged_not_deployed.count == null
+  and .release_queue.deployed_not_closed.count == null' "$R/station-health.json" >/dev/null \
+  || fail 'missing live proof keeps the census count and marks ancestry splits NO-DATA'
+grep -Fq 'release queue: waiting=2' "$R/station-health.txt" || fail 'release queue report omitted the census count'
+grep -Fq 'merged-not-deployed=NO-DATA deployed-not-closed=NO-DATA' "$R/station-health.txt" \
+  || fail 'release queue report guessed ancestry-dependent split counts'
 [[ "$(field review status)" == STALLED && "$(field review waiting)" == 1 && "$(field review stall_min)" == 180.0 ]] || fail 'review should be STALLED at 180 min'
 [[ "$(field review out_24h)" == 3 && "$(field review last_out)" == 2026-11-07T02:00:00Z ]] || fail 'review out counts'
 grep -q 'STATION-STALLED station=review waiting=1 stall-min=180 bound-min=60 last-out=2026-11-07T02:00:00Z' "$R/alerts/node-health.md" || fail 'no review alert line'

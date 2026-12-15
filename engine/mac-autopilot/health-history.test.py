@@ -38,6 +38,95 @@ def unit(number, end, admitted):
 
 
 class HealthHistoryTest(unittest.TestCase):
+    def test_release_queue_keeps_waiting_count_without_repository_ancestry(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / 'agent'
+            (home / 'state').mkdir(parents=True)
+            live_sha = subprocess.run(
+                ['git', '-C', str(HERE.parents[1]), 'rev-parse', 'HEAD'],
+                text=True, capture_output=True, check=True).stdout.strip()
+            (home / 'state' / 'live-sha.json').write_text(json.dumps({
+                'sha': live_sha, 'at': stamp(NOW), 'source': 'test',
+            }))
+            state = {'state': 'awaiting-release', 'deploy_state': 'pending',
+                     'state_changed_at': stamp(NOW),
+                     'run': {'evidence': {'merged_pr': {'merge_sha': 'f' * 40}}}}
+
+            summary = release_queue.summarize(
+                [(301, state)], {301}, str(home), str(Path(root) / 'not-a-repository'), NOW)
+
+            self.assertTrue(summary['available'])
+            self.assertEqual(summary['waiting'], 1)
+            self.assertIsNone(summary['merged_not_deployed']['count'])
+            self.assertIsNone(summary['deployed_not_closed']['count'])
+            self.assertEqual(release_queue.report_line(summary),
+                             'release queue: waiting=1 oldest=0h merged-not-deployed=NO-DATA deployed-not-closed=NO-DATA')
+
+    def test_release_queue_keeps_waiting_count_without_live_sha(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / 'agent'
+            (home / 'state').mkdir(parents=True)
+            state = {'state': 'awaiting-release', 'deploy_state': 'pending',
+                     'state_changed_at': stamp(NOW),
+                     'run': {'evidence': {'merged_pr': {'merge_sha': 'f' * 40}}}}
+
+            summary = release_queue.summarize(
+                [(302, state)], {302}, str(home), str(HERE.parents[1]), NOW)
+
+            self.assertTrue(summary['available'])
+            self.assertEqual(summary['waiting'], 1)
+            self.assertIsNone(summary['merged_not_deployed']['count'])
+            self.assertIsNone(summary['deployed_not_closed']['count'])
+            self.assertEqual(release_queue.report_line(summary),
+                             'release queue: waiting=1 oldest=0h merged-not-deployed=NO-DATA deployed-not-closed=NO-DATA')
+
+    def test_release_queue_splits_tickets_using_real_git_ancestry(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo = Path(root) / 'repo'
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ['git', '-C', str(repo), *args], text=True,
+                    capture_output=True, check=True).stdout.strip()
+
+            git('init', '-q')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+
+            def commit(path, contents):
+                target = repo / path
+                target.write_text(contents)
+                git('add', path)
+                git('commit', '-q', '-m', path)
+                return git('rev-parse', 'HEAD')
+
+            deployed_sha = commit('base.txt', 'base\n')
+            live_sha = commit('live.txt', 'live\n')
+            merged_sha = commit('merged.txt', 'merged\n')
+            home = Path(root) / 'agent'
+            (home / 'state').mkdir(parents=True)
+            (home / 'state' / 'live-sha.json').write_text(json.dumps({
+                'sha': live_sha, 'at': stamp(NOW), 'source': 'test',
+            }))
+            states = [
+                (303, {'state': 'awaiting-release', 'deploy_state': 'pending',
+                       'state_changed_at': stamp(NOW - timedelta(hours=48)),
+                       'run': {'evidence': {'merged_pr': {'merge_sha': deployed_sha}}}}),
+                (304, {'state': 'awaiting-release', 'deploy_state': 'pending',
+                       'state_changed_at': stamp(NOW - timedelta(hours=24)),
+                       'run': {'evidence': {'merged_pr': {'merge_sha': merged_sha}}}}),
+            ]
+
+            summary = release_queue.summarize(states, {303, 304}, str(home), str(repo), NOW)
+
+            self.assertTrue(summary['available'])
+            self.assertEqual(summary['waiting'], 2)
+            self.assertEqual(summary['merged_not_deployed']['count'], 1)
+            self.assertEqual(summary['merged_not_deployed']['oldest_wait_hours'], 24.0)
+            self.assertEqual(summary['deployed_not_closed']['count'], 1)
+            self.assertEqual(summary['deployed_not_closed']['oldest_wait_hours'], 48.0)
+
     def test_station_replay_excludes_future_and_leaves_live_files_alone(self):
         with tempfile.TemporaryDirectory() as root:
             runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
