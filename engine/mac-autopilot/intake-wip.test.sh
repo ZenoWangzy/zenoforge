@@ -368,7 +368,6 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
     exec sleep 12
   ) &
   lock_pid=$!
-  trap 'kill "$lock_pid" 2>/dev/null || true; wait "$lock_pid" 2>/dev/null || true' EXIT
   for _ in {1..100}; do [[ -e "$lock_ready" ]] && break; sleep 0.05; done
   [[ -e "$lock_ready" ]] || fail 'admission lock holder did not acquire the lock'
   ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS=8
@@ -378,6 +377,8 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   started=$SECONDS
   register_new_issues_pass 0 false
   elapsed=$((SECONDS - started))
+  kill "$lock_pid" 2>/dev/null || true
+  wait "$lock_pid" 2>/dev/null || true
   (( elapsed <= 6 )) || fail "footprint refusal waited ${elapsed}s for the admission lock"
   [[ "$(grep -Fc 'intake capacity candidates held: issue admission lock unavailable' "$LOG")" == 1 ]] \
     || fail 'footprint refusal did not log one admission-lock skip reason'
