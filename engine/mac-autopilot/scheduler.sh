@@ -13,6 +13,28 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
     SCHEDULER_TICK_CANARY_COMPLETE=false
     trap 'scheduler_station_cpu_finish' EXIT
     export AUTOPI_TICK_GUARD_STATION_CPU=true
+    SCHEDULER_PAUSE_LABEL=""
+    SCHEDULER_PAUSE_REASON=""
+    case "$SCHEDULER_STATION_CPU_MODE" in
+      dispatch-station) SCHEDULER_PAUSE_LABEL='dispatch station'; SCHEDULER_PAUSE_REASON='no dispatch' ;;
+      intake-judge) SCHEDULER_PAUSE_LABEL='intake-judge'; SCHEDULER_PAUSE_REASON='no pass' ;;
+      existing-walk) SCHEDULER_PAUSE_LABEL='existing-walk'; SCHEDULER_PAUSE_REASON='no pass' ;;
+      release-deps) SCHEDULER_PAUSE_LABEL='release-deps'; SCHEDULER_PAUSE_REASON='no pass' ;;
+      ci-admission) SCHEDULER_PAUSE_LABEL='ci station'; SCHEDULER_PAUSE_REASON='no admission' ;;
+    esac
+    if [[ -n "$SCHEDULER_PAUSE_LABEL" ]]; then
+      AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
+      PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$AGENT_HOME/PAUSE}"
+      if [[ -e "$PAUSE_FILE" ]]; then
+        A="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-${MAC_AUTOPILOT_ROOT:-${HERE%/engine/mac-autopilot}}/.scratch-supervisor}/autopi}"
+        LOG="$A/scheduler.log"
+        STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        mkdir -p -- "$A"
+        source "$HERE/../lib.d/scheduler-log.sh"
+        scheduler_log_append "$LOG" "[$STAMP] $SCHEDULER_PAUSE_LABEL paused by $PAUSE_FILE: $SCHEDULER_PAUSE_REASON"
+        exit 0
+      fi
+    fi
   fi
 fi
 source "$HERE/../merge-result-check.sh"
