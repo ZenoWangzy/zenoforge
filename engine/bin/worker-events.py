@@ -6,13 +6,18 @@ import sys
 
 
 def write_events(lines):
-    for line_number, line in enumerate(lines, 1):
+    for line in lines:
+        line = line.rstrip("\r\n")
+        if not line.strip():
+            continue
         try:
             event = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise ValueError(f"worker-events: invalid JSON at line {line_number}") from error
+        except json.JSONDecodeError:
+            print(f"worker-events: non-JSON line: {line}", file=sys.stderr)
+            continue
         if not isinstance(event, dict):
-            raise ValueError(f"worker-events: expected an event object at line {line_number}")
+            print(f"worker-events: non-JSON line: {line}", file=sys.stderr)
+            continue
         event["ts"] = (
             datetime.now(timezone.utc)
             .isoformat(timespec="milliseconds")
@@ -24,13 +29,13 @@ def write_events(lines):
 
 def run(command):
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     except OSError as error:
         print(f"worker-events: backend start failed ({type(error).__name__})", file=sys.stderr)
         return 127
     try:
         write_events(process.stdout)
-    except (BrokenPipeError, ValueError):
+    except BrokenPipeError:
         process.terminate()
         process.wait()
         raise
@@ -39,17 +44,9 @@ def run(command):
 
 
 if len(sys.argv) == 1:
-    try:
-        write_events(sys.stdin)
-    except ValueError as error:
-        print(error, file=sys.stderr)
-        raise SystemExit(1) from error
+    write_events(sys.stdin)
 elif sys.argv[1] == "--" and len(sys.argv) > 2:
-    try:
-        raise SystemExit(run(sys.argv[2:]))
-    except ValueError as error:
-        print(error, file=sys.stderr)
-        raise SystemExit(1) from error
+    raise SystemExit(run(sys.argv[2:]))
 else:
     print("worker-events: expected input or -- <backend command>", file=sys.stderr)
     raise SystemExit(2)

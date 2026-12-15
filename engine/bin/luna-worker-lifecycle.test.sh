@@ -75,6 +75,48 @@ wrapped_event = json.loads(command_result.stdout)
 assert wrapped_event["type"] == "turn.completed" and re.fullmatch(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", wrapped_event["ts"]
 )
+noisy_backend = subprocess.run(
+    [
+        sys.executable,
+        str(script),
+        "--",
+        sys.executable,
+        "-c",
+        "import json,sys; print(json.dumps({'type':'turn.started'})); print(); print('backend notice'); print(json.dumps({'type':'turn.completed'})); sys.exit(19)",
+    ],
+    text=True,
+    capture_output=True,
+)
+assert noisy_backend.returncode == 19, noisy_backend.stderr
+noisy_lines = noisy_backend.stdout.splitlines()
+assert len(noisy_lines) == 2 and all(line.startswith('{') for line in noisy_lines), noisy_backend.stdout
+noisy_events = [json.loads(line) for line in noisy_lines]
+assert [event["type"] for event in noisy_events] == ["turn.started", "turn.completed"]
+assert all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["ts"]) for event in noisy_events)
+assert noisy_backend.stderr == "worker-events: non-JSON line: backend notice\n", noisy_backend.stderr
+stdin_result = subprocess.run(
+    [sys.executable, str(script)],
+    input="\n".join((
+        '{"type":"turn.started"}',
+        "",
+        "backend notice",
+        "[1,2]",
+        '{"type":"turn.completed"}',
+        "",
+    )),
+    text=True,
+    capture_output=True,
+)
+assert stdin_result.returncode == 0, stdin_result.stderr
+stdin_lines = stdin_result.stdout.splitlines()
+assert len(stdin_lines) == 2 and all(line.startswith("{") for line in stdin_lines), stdin_result.stdout
+stdin_events = [json.loads(line) for line in stdin_lines]
+assert [event["type"] for event in stdin_events] == ["turn.started", "turn.completed"]
+assert all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["ts"]) for event in stdin_events)
+assert stdin_result.stderr == (
+    "worker-events: non-JSON line: backend notice\n"
+    "worker-events: non-JSON line: [1,2]\n"
+), stdin_result.stderr
 print("PASS worker event wrapper adds UTC timestamps without changing Codex fields")
 PY
 
