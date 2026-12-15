@@ -331,10 +331,6 @@ dispatch_pending_pass() {
     [[ "$LIVE_WORKER_CACHE_UNTIL" != 0 ]] || dispatch_live_prime
   fi
   DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
-  if [[ "$DISPATCH_PR_CENSUS" != "[]" ]] \
-    && jqf -e --argjson prs "$DISPATCH_PR_CENSUS" 'any(.units[]; . as $unit | any($prs[]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
-    jqf -c --argjson prs "$DISPATCH_PR_CENSUS" '($prs | map(select(.number != null and (.author.login // "") != "") | {key:(.number | tostring),value:(.author + {pr:.number})}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
-  fi
   if declare -F dispatch_prepare_order >/dev/null; then
     dispatch_prepare_order || true
   else

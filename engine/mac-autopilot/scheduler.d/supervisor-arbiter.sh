@@ -891,9 +891,10 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
         decided=true
       else
         supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
+        say "supervisor cap triage unit=$unit verdict=$action"
         set_unit "$unit" "del(.supervisor_cap_reask, .supervisor_cap_invalid_answers)"
         if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then
-          say "supervisor cap triage unit=$unit verdict=$action report=${report##*/}"
+          say "supervisor cap triage unit=$unit verdict=$action report=${report##*/} applied=true"
           decided=true
         fi
       fi

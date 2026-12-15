@@ -955,25 +955,26 @@ def load_prod_incidents(agent_home):
         return None
 
 
-def gated_agent_pr_share(repo):
-    """M12 from the provider's open-PR census and server-side gate label."""
+def gated_agent_pr_census(repo):
+    """Return the open-PR gate share and author rows for retro dispatch tiering."""
     try:
         # REST, not `gh pr list`: GraphQL is the rate-limited surface (#1038). node_health has no UNREADABLE state for
         # other metrics, so a gh failure stays None (NO-DATA) as before.
         result = gh_caller.run_gh(
             ["gh", "api", f"repos/{repo}/pulls?state=open&per_page=100", "--paginate",
-             "--jq", ".[] | {ref: .head.ref, labels: [.labels[].name]}"], capture_output=True, text=True)
+             "--jq", ".[] | {number, ref: .head.ref, author: {login: .user.login}, labels: [.labels[].name]}"],
+            capture_output=True, text=True)
         if result.returncode != 0:
-            return None
+            return None, []
         prs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
         active = [pr for pr in prs if isinstance(pr, dict) and
                   str(pr.get("ref") or "").startswith("agent/issue-")]
         if not active:
-            return None
+            return None, prs
         gated = sum("agent/ci-gated" in (pr.get("labels") or []) for pr in active)
-        return 100 * gated / len(active)
+        return 100 * gated / len(active), prs
     except (OSError, ValueError, TypeError):
-        return None
+        return None, []
 
 
 def _record_delivery_unavailable(name, reason, details):
@@ -1469,11 +1470,17 @@ def main():
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
-    metrics["ci.gated_pr_pct"] = gated_agent_pr_share(repo)
+    metrics["ci.gated_pr_pct"], refreshed_prs = gated_agent_pr_census(repo)
+    retro_dispatch_priority = {**dispatch_priority, "refreshed_prs": refreshed_prs}
     ticks, tick_times = retro_health.recent_ticks(log_rows, since)
     metrics["scheduler.tick_gap_p50"] = pct([(b - x).total_seconds() for x, b in zip(ticks, ticks[1:])], .5); sample_counts["scheduler.tick_gap_p50"] = max(0, len(ticks) - 1)
-    metrics.update(retro_health.collect(a, agent_home, units if ledger_ok else None, log_rows, now, paused,
-                                        paused_since, dispatch_priority, tick_times))
+    try:
+        retro_metrics = retro_health.collect(a, agent_home, units if ledger_ok else None, log_rows, now, paused,
+                                             paused_since, retro_dispatch_priority, tick_times)
+    except Exception as error:
+        retro_metrics = {metric: None for metric in retro_health.CRITERIA}
+        print(f"node health retro metric collection failed: {type(error).__name__}: {error}", file=sys.stderr)
+    metrics.update(retro_metrics)
     metrics.update({"scheduler.merge_pass_gap_min": merge_pass_gap_min(units, ledger_ok, a, now), **harvest_health.metrics(log_rows, since, now, ts, pct, sample_counts), **existing_walk_health.metrics(log_rows, since, now, ts, pct, sample_counts), **release_deps_health.metrics(log_rows, since, now, ts, pct, sample_counts)})
 
     release_batch.collect_train_metrics(metrics, a, now, ts)

@@ -6,8 +6,6 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import dashboard_factory_live
-
 PAUSED_STATION_CPU = "scheduler.paused_station_cpu_max"
 ENGINE_SYNC = "engine.sync_stalls"
 DISPATCH_STARVATION = "dispatch.starved_oldest_hours"
@@ -21,7 +19,7 @@ SYNC_FAIL = re.compile(r"\bSYNC-FAIL\b.*\bkey=(\S+)")
 DISPATCH = re.compile(r"\bdispatch\b.*\btype=(?:implement|repair|review|rereview)\b.*\bunit=(\S+)")
 ARBITER_DISPATCH = re.compile(r"supervisor arbitration dispatched .* unit=(\S+) .*?\breport=(\S+)(?:\s|$)")
 ARBITER_ACTION = re.compile(r"supervisor arbitration unit=(\S+) action=\S+ report=(\S+)(?:\s|$)")
-ARBITER_CAP_ACTION = re.compile(r"supervisor cap triage unit=(\S+) verdict=\S+ report=(\S+)(?:\s|$)")
+ARBITER_CAP_ACTION = re.compile(r"supervisor cap triage unit=(\S+) verdict=\S+ report=(\S+)(?:\s+applied=(\S+))?(?:\s|$)")
 PENDING = {"implement-pending", "review-pending", "rereview-pending", "repair-pending"}
 PARK_ENTRY = re.compile(r"(?:^|-)park$")
 RECUT_ENTRY = re.compile(r"(?:^|-)recut(?:-(?:completed|blocked-on|held|reconcile))?$")
@@ -48,7 +46,7 @@ MEANING = {
 SOURCE = {
     PAUSED_STATION_CPU: "scheduler.log 的 station-cpu 行；PAUSE 文件是否存在。",
     ENGINE_SYNC: "engine-versions/.build.* 目录修改时间和 scheduler.log 的 SYNC-FAIL key。",
-    DISPATCH_STARVATION: "当前 pending 单元的 factory_eligible_at、阻塞字段和分诊字段（dispatcher census 更新 issue 标签与 PR 作者）、共享分诊策略及 scheduler.log 的 dispatch 行。",
+    DISPATCH_STARVATION: "scheduler.log 的 dispatch 行、units.json 中 pending 单元的 factory_eligible_at 与阻塞字段、node health 已读取的 open-PR author census，以及共享分诊策略。",
     DOUBLE_HARVEST: "scheduler.log 的 regular 与 cap-triage arbiter report dispatch 和 action 行，按 unit 与 report basename 配对。",
     PARK_LOOP: "units.json 与 units-archive.json 中每个单元的 park 和 recut 历史事件时间。",
     BREAKER_REPAIR: "units.json 与 units-archive.json 中最近一次 repair-breaker 之后的 repair-breaker-evidence 和同 head repair write-start 历史。",
@@ -67,24 +65,34 @@ def _time(value):
 
 
 def _recent_history(history, since, now):
-    if not history or not isinstance(history, list) or not isinstance(history[-1], dict):
+    if not isinstance(history, list):
         return []
-    latest = _time(history[-1].get("at"))
+    valid_history = [event for event in history if isinstance(event, dict)]
+    if not valid_history:
+        return []
+    latest = _time(valid_history[-1].get("at"))
     if not latest or latest < since:
         return []
     recent = []
     for index in range(len(history) - 1, -1, -1):
         event = history[index]
+        if not isinstance(event, dict):
+            recent.append(None)
+            continue
         at = _time(event.get("at"))
         if at and at < since:
             break
         if at and at <= now:
             recent.append(event)
+        else:
+            recent.append(None)
     recent.reverse()
     return recent
 
 
 def _breaker_violations(unit, now):
+    if not isinstance(unit, dict):
+        return 0
     if unit.get("repair_breaker_pending") is not True:
         return 0
     head = unit.get("repair_breaker_head") or unit.get("stop_loss_park_head")
@@ -95,15 +103,20 @@ def _breaker_violations(unit, now):
     for event in reversed(history if isinstance(history, list) else []):
         if not isinstance(event, dict):
             continue
+        stage = event.get("stage")
+        if not isinstance(stage, str):
+            continue
         at = _time(event.get("at"))
         if not at or at > now:
             continue
-        if event.get("stage") == "repair-breaker-evidence":
+        if stage == "repair-breaker-evidence":
             return 0
-        if event.get("stage") == "repair-breaker":
+        if stage.startswith("repair-breaker"):
             result = str(event.get("result") or "")
-            return violations if not result or str(head) in result else 0
-        if (event.get("stage") == "write-start" and event.get("work_type") == "repair"
+            if stage == "repair-breaker" and result and str(head) not in result:
+                return 0
+            return violations
+        if (stage == "write-start" and event.get("work_type") == "repair"
                 and event.get("pr_head") == head):
             violations += 1
     return violations
@@ -119,9 +132,18 @@ def pause_started_at(path, marker_timestamp):
         return None
 
 
+def _engine_live_pin(live_path):
+    target = os.path.realpath(live_path)
+    match = re.search(r"(?:^|/)engine-versions/([0-9a-f]{7,40})(?:-[0-9a-f]{7,40}(?:-[0-9a-f]{7,40}){2})?/engine/?$", target)
+    if match:
+        return match.group(1)
+    version = os.path.basename(os.path.dirname(target))
+    return version if re.fullmatch(r"[0-9a-f]{7,40}", version) else None
+
+
 def _dispatch_tiers(units, config):
     payload = json.dumps({"units": units, "config": config})
-    query = 'import "intake-priority-policy" as p; . as $payload | ($payload.config) as $cfg | $payload.units | map({id, tier:p::intake_dispatch_tier(.; $cfg)})'
+    query = 'import "intake-priority-policy" as p; . as $payload | ($payload.config) as $cfg | ($cfg.refreshed_prs | p::intake_dispatch_prs) as $prs | $payload.units | map({id, tier:p::intake_dispatch_tier(p::intake_dispatch_current(.; $prs; {}; $cfg); $cfg)})'
     try:
         result = subprocess.run(
             ["jq", "-L", str(Path(__file__).resolve().parents[1]), "-c", query],
@@ -133,11 +155,14 @@ def _dispatch_tiers(units, config):
 
 
 def _dispatch_eligible(unit):
-    if unit.get("stage") not in PENDING:
+    if not isinstance(unit, dict):
         return False
-    if unit.get("stage") in {"repair-pending", "review-pending", "rereview-pending"} and not unit.get("pr"):
+    stage = unit.get("stage")
+    if not isinstance(stage, str) or stage not in PENDING:
         return False
-    if unit.get("stage") == "implement-pending" and (not unit.get("task") or not unit.get("branch")):
+    if stage in {"repair-pending", "review-pending", "rereview-pending"} and not unit.get("pr"):
+        return False
+    if stage == "implement-pending" and (not unit.get("task") or not unit.get("branch")):
         return False
     if any(unit.get(field) for field in ("blocked_on", "dep_wait_delivery", "stacked_on", "hold_handoff_waiting",
                                          "supervisor_owned", "advisor_pid", "self_fix_pending")):
@@ -167,9 +192,13 @@ def _double_harvests(log_rows, since, now):
         if match := ARBITER_DISPATCH.search(line):
             unit, report = match.groups()
             dispatched[(unit, report)] += 1
-        match = ARBITER_ACTION.search(line) or ARBITER_CAP_ACTION.search(line)
+        match = ARBITER_ACTION.search(line)
+        if not match:
+            match = ARBITER_CAP_ACTION.search(line)
+            if match and match.group(3) not in (None, "true"):
+                match = None
         if match:
-            unit, report = match.groups()
+            unit, report = match.group(1, 2)
             key = (unit, report)
             if used[key] < dispatched[key]:
                 used[key] += 1
@@ -194,7 +223,7 @@ def collect(runtime, agent_home, units, log_rows, now, paused, paused_since, dis
             dispatched_ids.add(match.group(1))
     tier_ids = pending_ids | dispatched_ids
     by_id = {str(unit.get("id")): unit for unit in units or []
-             if unit.get("id") is not None and str(unit.get("id")) in tier_ids}
+             if isinstance(unit, dict) and unit.get("id") is not None and str(unit.get("id")) in tier_ids}
     tiers = (_dispatch_tiers(list(by_id.values()), dispatch_priority) if units is not None else None)
     oldest_by_tier = {}
     max_park_count = 0
@@ -203,10 +232,12 @@ def collect(runtime, agent_home, units, log_rows, now, paused, paused_since, dis
     live_path = os.environ.get("ZF_ENGINE_LIVE") or os.path.join(agent_home, "engine-live")
     try:
         changed_at = os.lstat(live_path).st_mtime
-        live_pin = dashboard_factory_live.engine_live_pin(os.path.dirname(live_path))
+        live_pin = _engine_live_pin(live_path)
     except OSError:
         changed_at = live_pin = None
     for unit in units or []:
+        if not isinstance(unit, dict):
+            continue
         unit_id = unit.get("id")
         if str(unit_id) in pending_ids and tiers is not None:
             eligible_at = _time(unit.get("factory_eligible_at"))
@@ -216,16 +247,24 @@ def collect(runtime, agent_home, units, log_rows, now, paused, paused_since, dis
                     continue
                 if tier not in oldest_by_tier or eligible_at < oldest_by_tier[tier]:
                     oldest_by_tier[tier] = eligible_at
-        if (unit.get("stage") == "parked" and live_pin
+        unit_stage = unit.get("stage")
+        if (isinstance(unit_stage, str) and unit_stage == "parked" and live_pin
                 and str(unit.get("parked_reason") or "").startswith("self-check environment failure:")
                 and unit.get("stop_loss_environment_pin") != live_pin):
             pin_park_count += 1
         history = _recent_history(unit.get("history") or [], since, now)
         parks = 0
         for history_index, event in enumerate(history):
+            if not isinstance(event, dict):
+                continue
             at = _time(event.get("at"))
-            stage = str(event.get("stage") or "")
-            next_stage = str(history[history_index + 1].get("stage") or "") if history_index + 1 < len(history) else ""
+            stage = event.get("stage")
+            if not isinstance(stage, str):
+                continue
+            next_event = history[history_index + 1] if history_index + 1 < len(history) else None
+            next_stage = next_event.get("stage") if isinstance(next_event, dict) else ""
+            if not isinstance(next_stage, str):
+                next_stage = ""
             park_entry = bool(PARK_ENTRY.search(stage)) or stage in PARK_STAGES or stage == "repair-breaker"
             if stage == "supervisor-recut-refused" and next_stage != "supervisor-recut-resume":
                 park_entry = True
