@@ -1,4 +1,5 @@
 declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
+declare -F issue_intake_upstream_filter >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d/issue-admission.sh"
 
 # ---------- 4a. issue 收单：按可启动产能收并维持 ready buffer，不是固定 3 个 ----------
 # 2026-10-20 maintainer：8 个 worker 是雇来干活的。实测平均只 2/8 在干、近半数 tick 0 个在干，而 open issue 有 500+：
@@ -29,6 +30,133 @@ intake_gh_read() {
   "${TICK_INTAKE_GH_INVOKE:-gh}" "$@" || rc=$?
   (( SECONDS - started < 2 )) || say "intake detail gh_${1:-read}_${2:-query} secs=$((SECONDS - started))s"
   return "$rc"
+}
+intake_promote_capacity_candidates() (
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib issue-admission || return 1; fi
+  local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
+  local lock_wait="${7:-5}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_row candidate_title bypass_numbers="" regular_numbers="" normal_slots
+  local empty_cache_file="${cache_file}.capacity-empty" empty_cache_tmp empty_checked_at cache_now
+  local lock_notice_file="${cache_file}.admission-lock-unavailable-at" lock_notice_tmp lock_notice_at
+  local -a candidate_labels=()
+  [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
+  if (( slots == 0 )); then
+    cache_now="$(date +%s)"
+    empty_checked_at="$(cat "$empty_cache_file" 2>/dev/null || true)"
+    if [[ "$empty_checked_at" =~ ^[0-9]+$ ]] && (( cache_now >= empty_checked_at && cache_now - empty_checked_at < 30 )); then return 0; fi
+  fi
+  if issue_intake_admission_lock_take admission_lock_fd "$lock_wait"; then
+    :
+  else
+    cache_now="$(date +%s)"
+    lock_notice_at="$(cat "$lock_notice_file" 2>/dev/null || true)"
+    if [[ ! "$lock_notice_at" =~ ^[0-9]+$ ]] || (( cache_now < lock_notice_at || cache_now - lock_notice_at >= 30 )); then
+      lock_notice_tmp="${lock_notice_file}.tmp.${BASHPID}"
+      if printf '%s\n' "$cache_now" > "$lock_notice_tmp" && mv -- "$lock_notice_tmp" "$lock_notice_file"; then
+        say 'intake capacity candidates held: issue admission lock unavailable'
+      else
+        [[ ! -e "$lock_notice_tmp" ]] || rm -- "$lock_notice_tmp"
+        say 'intake capacity candidates held: issue admission lock unavailable'
+      fi
+    fi
+    return 0
+  fi
+  candidates_json="$(intake_gh_read issue list --repo "$repo" --state open --label capacity-candidate \
+    --limit 1000 --sort created --order asc --json number,createdAt,labels,title 2>/dev/null)" || {
+    say 'intake capacity candidates held: candidate list unavailable'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  }
+  if ! jqf -e 'type == "array" and all(.[]; (.number | type) == "number" and .number > 0 and .number == (.number | floor)
+      and (.createdAt | type) == "string" and (.labels | type) == "array" and all(.labels[]; (.name | type) == "string")
+      and ((.title // "") | type) == "string")' <<< "$candidates_json" >/dev/null; then
+    say 'intake capacity candidates held: invalid candidate list'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  while IFS= read -r candidate_row; do
+    number="$(jqf -r '.number' <<< "$candidate_row")"
+    candidate_title="$(jqf -r '.title // ""' <<< "$candidate_row")"
+    mapfile -t candidate_labels < <(jqf -r '.labels[]? | .name // empty' <<< "$candidate_row")
+    if roadmap_issue_bypasses_wip_limit "$candidate_title" /dev/null "${candidate_labels[@]}"; then
+      bypass_numbers+="${bypass_numbers:+$'\n'}$number"
+    else
+      regular_numbers+="${regular_numbers:+$'\n'}$number"
+    fi
+  done < <(jqf -c 'sort_by([.createdAt, .number])[]' <<< "$candidates_json")
+  if (( slots == 0 )) && [[ -z "$bypass_numbers" ]]; then
+    empty_cache_tmp="${empty_cache_file}.tmp.${BASHPID}"
+    if printf '%s\n' "$(date +%s)" > "$empty_cache_tmp" && mv -- "$empty_cache_tmp" "$empty_cache_file"; then :; else
+      [[ ! -e "$empty_cache_tmp" ]] || rm -- "$empty_cache_tmp"
+    fi
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  if [[ -e "$empty_cache_file" ]]; then rm -- "$empty_cache_file" || say 'intake capacity candidate empty cache could not be invalidated'; fi
+  while IFS= read -r number; do
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+    if issue_transition "$number" ready-for-agent intake-capacity-available; then
+      promoted+="${promoted:+$'\n'}$number"
+    else
+      say "intake capacity candidate promotion stopped at #$number"
+      regular_numbers=""
+      break
+    fi
+  done <<< "$bypass_numbers"
+  if (( slots > 0 )) && [[ -n "$regular_numbers" ]]; then
+    if ready_json="$(intake_gh_read issue list --repo "$repo" --state open --label ready-for-agent \
+      --limit 1000 --json number 2>/dev/null)"; then
+      if ! limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" \
+        || ! wip="$(issue_intake_wip_count "$units_file" "$ready_json")"; then
+        say 'intake capacity candidates held: WIP snapshot unavailable'
+        regular_numbers=""
+      elif [[ ! "$wip" =~ ^[0-9]+$ || ! "$limit" =~ ^[0-9]+$ ]]; then
+        regular_numbers=""
+      else
+        room=$((limit - wip))
+        (( room > 0 )) || room=0
+        normal_slots="$slots"
+        (( normal_slots <= room )) || normal_slots=$room
+        if (( normal_slots > 0 )); then
+          if numbers="$(sed -n "1,${normal_slots}p" <<< "$regular_numbers")"; then
+            regular_numbers="$numbers"
+          else
+            regular_numbers=""
+          fi
+        else
+          regular_numbers=""
+        fi
+      fi
+    else
+      say 'intake capacity candidates held: ready issue list unavailable'
+      regular_numbers=""
+    fi
+  else
+    regular_numbers=""
+  fi
+  numbers="$regular_numbers"
+  while IFS= read -r number; do
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+    if issue_transition "$number" ready-for-agent intake-capacity-available; then
+      promoted+="${promoted:+$'\n'}$number"
+    else
+      say "intake capacity candidate promotion stopped at #$number"
+      break
+    fi
+  done <<< "$numbers"
+  issue_intake_admission_lock_release "$admission_lock_fd" || say 'intake capacity candidate admission lock release failed'
+  if [[ -n "$promoted" ]]; then
+    rm -f -- "$cache_file"
+    printf '%s\n' "$promoted"
+  fi
+)
+intake_capacity_candidates_log_promoted() {
+  local promoted="$1"
+  [[ -z "$promoted" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted" | sed 's/,$//')"
+}
+intake_promote_capacity_bypasses() {
+  local promoted
+  promoted="$(intake_promote_capacity_candidates 0 "$1" "$2" "$3" "$4" "$5")" || promoted=""
+  intake_capacity_candidates_log_promoted "$promoted"
 }
 issue_unit_task() { # issue [fetched issue JSON | require-ready] → implement 任务文本
   local json body task body_blocked_by skip_labels labels criteria
@@ -190,15 +318,7 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
 declare -F footprint_waiters_revalidate >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/footprint.sh"
 source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
 
-intake_eligible_filter() { # Shared jq predicate for startable pending and eligible upstream units.
-  cat <<'JQ'
-    | select((.footprint_wait_owner // "") == "")
-    | select((.supervisor_owned // false) != true)
-    | select(((.history // [] | last // {}) as $last
-        | $last.stage == "supervisor-escalated"
-          and (($last.result // "") | startswith("size admission:"))) | not)
-JQ
-}
+intake_eligible_filter() { issue_intake_upstream_filter; }
 intake_factory_clearable_backlog_summary() {
   python3 "${BASH_SOURCE[0]%/*}/../intake_backlog.py" summary "$UNITS"
 }
@@ -227,16 +347,17 @@ intake_census_prime() { # the open-PR census the handoff block reads; register_n
   fi
 }
 register_new_issues_pass() {
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib issue-admission || return 1; fi
   if [[ -n "${PAUSE_FILE:-}" && -e "$PAUSE_FILE" ]]; then
     say "intake paused by $PAUSE_FILE: no candidate read"
     return 0
   fi
-  local enabled live pending upstream total_upstream total_room max_up ready_q max_ready want added=0 n lane title labels task_record task body_blocked_by branch busy handoff state_file acceptance
+  local enabled live pending upstream total_upstream total_room max_up ready_q max_ready want promotion_slots added=0 n lane title labels task_record task body_blocked_by branch busy handoff state_file acceptance
   local backlog_cap backlog_count backlog_classes backlog_summary intake_backlog_snapshot
   local episode existing_id existing_pr prior_pr pr_changed pr_state lane_policy handoff_all handoff_pr handoff_branch recovery_sha
   local cached_prs busy_prs issue64
   local existing_only="${1:-0}" only_pred=0 backlog_held=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
-  local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value
+  local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value promoted_capacity_candidates=''
   local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room priority_only=0 priority_pending=0 priority_upstream=0 reporter_label='' intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
   local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at candidate_ready_since intake_candidate_rows intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
   local l_ambiguous wait_ops='' wait_ops_on=1 ix_sig='' ix_ok=0 cx_src=$'\001' cx_ok=0 lookup_fast=0 known_prs known_list=() hotfix_prs l_amb l_hot l_count l_first_pr l_first_head l_ids l_hotpath row_consumed lookup_rc
@@ -245,16 +366,22 @@ register_new_issues_pass() {
   local INTAKE_FULL_SCAN_FLAG="$A/.intake-full-scan.$BASHPID.$RANDOM"
   local -A intake_known_issues=() intake_seen_candidates=() intake_skip_counts=() intake_step_secs=() intake_step_counts=() intake_skip_cache_at=() intake_skip_cache_verdict=() intake_skip_cache_stamp=() intake_skip_cache_pending=()
   local intake_step_at=$SECONDS skip_key skip_line step_name step_line
+  enabled="$(jqf -r 'if .issue_intake.enabled == false then "false" else "true" end' <<<"$CFG")"
   if [[ "$refill_mode" == true ]] && ! refill_room register_new_issues; then
     REFILL_PHASE_OUTCOME=room
+    if [[ "$enabled" == true && "$existing_only" != 1 ]]; then
+      intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    fi
     return 0
   fi
+  [[ "$enabled" == true || "$existing_only" == 1 ]] || return 0
   if [[ "$refill_mode" == true ]]; then
     fresh_seconds="$(jqf -r '.issue_intake.refill_full_tick_fresh_seconds // 600' <<<"$CFG")"
     [[ "$fresh_seconds" =~ ^[0-9]+$ ]] || fresh_seconds=600
     full_at="$(cat "$A/intake-full-tick-at" 2>/dev/null || true)"
     now="$(date +%s)"
     if [[ "$full_at" =~ ^[0-9]+$ ]] && (( fresh_seconds > 0 && now >= full_at && now - full_at <= fresh_seconds )); then
+      (( existing_only )) || intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
       say "intake detail refill_skip age=$((now - full_at))s bound=${fresh_seconds}s"
       return 0
     fi
@@ -267,9 +394,7 @@ register_new_issues_pass() {
     HANDOFF_WAIT_BRANCHES="${HANDOFF_WAIT_BRANCHES:-[]}"
   fi
   [[ "$refill_mode" == true ]] || hotfix_issue_numbers >/dev/null || say "hotfix issue list unavailable; linked issue PRs may not be classified this tick"
-  enabled="$(jqf -r 'if .issue_intake.enabled == false then "false" else "true" end' <<<"$CFG")"
-  [[ "$enabled" == true || "$existing_only" == 1 ]] || return 0
-  max_up="$(jqf -r ".issue_intake.max_upstream // $((2 * MAX))" <<<"$CFG")"; [[ "$max_up" =~ ^[0-9]+$ ]] || max_up=$((2 * MAX))
+  max_up="$(issue_intake_upstream_limit "$CFG" "$MAX")" || max_up=$((2 * MAX)); [[ "$max_up" =~ ^[0-9]+$ ]] || max_up=$((2 * MAX))
   if (( existing_only )); then
     # Existing units may consume their handoff at the normal cap, subject to the total ceiling.
     handoff_rows="$(existing_handoff_candidates)"
@@ -291,17 +416,23 @@ register_new_issues_pass() {
   done < <(jqf -r '.units[].issue | numbers' "$UNITS")
   footprint_waiters_revalidate || {
     say "intake held: could not revalidate footprint waiters"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_owners="$(intake_footprint_snapshot)" || {
     say "intake held: could not refresh footprint owners"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
   intake_footprint_waiters_reconcile "$intake_footprint_owners" || {
     say "intake held: could not reconcile footprint waiters"
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     return 0
   }
-  intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || return 0
+  intake_footprint_owners="$(jqf -c 'reverse' <<<"$intake_footprint_owners")" || {
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+    return 0
+  }
   say "intake detail footprint_snapshot secs=$((SECONDS - step_started))s"
   live="$(live_workers)"
   # Keep this predicate in one place: footprint waiters, supervisor-owned units,
@@ -310,18 +441,18 @@ register_new_issues_pass() {
   max_ready="$(jqf -r '.issue_intake.max_ready // 30' <<<"$CFG")"; [[ "$max_ready" =~ ^[0-9]+$ ]] || max_ready=30
   if [[ "$refill_mode" == true ]]; then
     free_slots=$(( MAX - live ))
-    (( free_slots > 0 && pending < free_slots )) || return 0
+    (( free_slots > 0 && pending < free_slots )) || { intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
     max_refill="$(jqf -r '.issue_intake.refill_max // 2' <<<"$CFG")"; [[ "$max_refill" =~ ^[0-9]+$ ]] || max_refill=2
     want=$(( free_slots - pending ))
     (( want <= max_refill )) || want=$max_refill
-    (( want > 0 )) || return 0
+    (( want > 0 )) || { intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
   else
     ready_buffer="$(jqf -r --argjson max "$MAX" '.issue_intake.ready_buffer // $max' <<<"$CFG")"; [[ "$ready_buffer" =~ ^[0-9]+$ ]] || ready_buffer="$MAX"
     target_pending=$(( MAX - live + ready_buffer ))
     want=$(( target_pending - pending ))
-    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || return 0; }
+    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || { intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }; }
   fi
-  upstream="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
+  upstream="$(issue_intake_upstream_count "$UNITS")"
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
@@ -339,14 +470,25 @@ register_new_issues_pass() {
       say "intake held: backlog $backlog_count >= $backlog_cap (${backlog_classes:-none=0})"
     fi
   fi
-  (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
+  (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"; return 0; }
   upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
   if (( ready_q >= max_ready )); then
+    intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
     say "intake held: $ready_q units wait to merge (max_ready $max_ready); the merge lane is the constraint; predecessors still admitted"
     only_pred=1
-  elif (( upstream_room < want && !backlog_held )); then
-    want=$upstream_room
+  else
+    if (( ! existing_only )); then
+      promotion_slots="$want"
+      (( ! priority_only && upstream_room > 0 && !backlog_held )) || promotion_slots=0
+      if (( promotion_slots > 0 )); then
+        promoted_capacity_candidates="$(intake_promote_capacity_candidates "$promotion_slots" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
+        intake_capacity_candidates_log_promoted "$promoted_capacity_candidates"
+      elif (( priority_only || upstream_room <= 0 || backlog_held )); then
+        intake_promote_capacity_bypasses "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json"
+      fi
+    fi
+    (( upstream_room < want && !backlog_held )) && want=$upstream_room
   fi
   (( want > 0 )) || { intake_hold_mark; say "intake held: $upstream units upstream (max_upstream $max_up)"; return 0; }
   (( priority_only || backlog_held )) || rm -f -- "$A/intake-held-since"
