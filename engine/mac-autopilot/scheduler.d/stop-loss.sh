@@ -163,15 +163,28 @@ stop_loss_environment_fix_named() {
 }
 
 stop_loss_environment_hold() {
-  local id="$1" from="$2" unit="$3" class="$4" pr head failed_sha condition
+  local id="$1" from="$2" unit="$3" class="$4" pr head failed_sha condition engine_pin engine_pin_patch
   [[ "$from" != supervisor-review && "$from" != parked ]] || from=repair-pending
+  engine_pin="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" current 2>/dev/null || true)"
+  [[ "$engine_pin" =~ $SHA_RE ]] || engine_pin=""
+  if [[ -n "$engine_pin" ]]; then engine_pin_patch=" | .stop_loss_environment_pin=$(js "$engine_pin")"
+  else engine_pin_patch=' | del(.stop_loss_environment_pin)'; fi
   pr="$(jqf -r '.pr // empty' <<<"$unit")"
   failed_sha="$(jqf -r '.self_check_sha // empty' <<<"$unit")"
   if [[ "$failed_sha" =~ $SHA_RE ]]; then head="$failed_sha"
   elif [[ "$pr" =~ ^[0-9]+$ ]]; then head="$(tick_pr_head "$pr" 2>/dev/null || true)"; fi
   condition="self-check environment failure: $class"
-  set_unit "$id" ".stage=\"parked\" | .parked_reason=$(js "$condition") | .unpark_condition=$(js "$condition") | .parked_from_stage=$(js "$from") | .stop_loss_park_head=$(js "$head") | .note=$(js "$condition") | del(.stop_loss_park_epoch,.stop_loss_park_main,.stop_loss_timed_requeue,.parked_main_red_sha,.stop_loss_wait)" \
+  set_unit "$id" ".stage=\"parked\" | .parked_reason=$(js "$condition") | .unpark_condition=$(js "$condition") | .parked_from_stage=$(js "$from") | .stop_loss_park_head=$(js "$head") | .note=$(js "$condition")$engine_pin_patch | del(.stop_loss_park_epoch,.stop_loss_park_main,.stop_loss_timed_requeue,.parked_main_red_sha,.stop_loss_wait)" \
     && say "stop-loss environment park unit=$id class=$class head=${head:-unavailable}"
+}
+
+stop_loss_environment_pin_change_reason() {
+  local unit="$1" engine_pin="${2:-}" stored_pin
+  if [[ -z "$engine_pin" ]]; then engine_pin="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" current 2>/dev/null || true)"; fi
+  [[ "$engine_pin" =~ $SHA_RE ]] || return 1
+  stored_pin="$(jqf -r '.stop_loss_environment_pin // empty' <<<"$unit")" || return 1
+  [[ "$stored_pin" == "$engine_pin" ]] && return 1
+  printf 'engine pin changed from %s to %s\n' "${stored_pin:-unknown}" "$engine_pin"
 }
 
 stop_loss_environment_condition_changed() {
@@ -255,31 +268,50 @@ stop_loss_pr_heads_collect() {
   for pr in "$@"; do pr_heads[$pr]="$(tick_pr_head "$pr" 2>/dev/null || true)"; done
 }
 stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed or the main red the unit waited on turned green
-  local id from head red_sha pr park_epoch park_main cur resolved why timed parked_prs unit environment_class
+  local id from head red_sha pr park_epoch park_main cur resolved why timed parked_prs unit environment_class environment_pin breaker_head env_pin breaker_evidence_patch stored_environment_pin
   local -A pr_heads=()
+  environment_pin="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" current 2>/dev/null || true)"
+  [[ "$environment_pin" =~ $SHA_RE ]] || environment_pin=""
   parked_prs="$(jqf -r '.units[] | select(.stage == "parked" and .stop_loss_park_head != null and ((.pr // "") | tostring | test("^[0-9]+$"))) | .pr' "$UNITS" | sort -u | tr '\n' ' ')"
   if [[ -n "$parked_prs" ]]; then slow_call_yield stop_loss_unpark_sweep stop_loss_pr_heads_collect $parked_prs || return 1; fi
-  while IFS=$'\t' read -r id from head red_sha pr park_epoch park_main; do
+  while IFS=$'\t' read -r id from head red_sha pr park_epoch park_main env_pin; do
     [[ -n "$id" ]] || continue
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]] \
       && ! jqf -e --arg id "$id" --arg head "$head" --arg from "$from" --arg red "$red_sha" \
-        --arg pr "$pr" --arg epoch "$park_epoch" --arg main "$park_main" \
+        --arg pr "$pr" --arg epoch "$park_epoch" --arg main "$park_main" --arg env_pin "$env_pin" \
         'any(.units[]; .id==$id and .stage=="parked"
           and ((.stop_loss_park_head | if .=="" then "-" else . end)==$head)
           and (.parked_from_stage // "-")==$from and (.parked_main_red_sha // "-")==$red
           and ((.pr // "-") | tostring)==$pr
           and ((.stop_loss_park_epoch // "-") | tostring)==$epoch
-          and ((.stop_loss_park_main // "-") | tostring)==$main)' "$UNITS" >/dev/null; then
+          and ((.stop_loss_park_main // "-") | tostring)==$main
+          and (.stop_loss_environment_pin // "-")==$env_pin)' "$UNITS" >/dev/null; then
       continue
     fi
     why=""
+    cur=""
     if [[ "$pr" =~ ^[0-9]+$ && "$head" =~ $SHA_RE ]]; then
       cur="${pr_heads[$pr]:-}"
       [[ ! "$cur" =~ $SHA_RE || "$cur" == "$head" ]] || why="PR head changed to ${cur:0:9}"
     fi
     unit="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 1
     environment_class="$(stop_loss_self_check_environment_class "$unit" 2>/dev/null || true)"
+    if [[ -z "$why" && -n "$environment_class" \
+      && "$(jqf -r '.parked_reason // empty' <<<"$unit")" == "self-check environment failure: $environment_class" \
+      && -n "$environment_pin" ]]; then
+      stored_environment_pin="$(jqf -r '.stop_loss_environment_pin // empty' <<<"$unit")"
+      if [[ "$stored_environment_pin" != "$environment_pin" ]]; then
+        why="$(stop_loss_environment_pin_change_reason "$unit" "$environment_pin")" || why=""
+      fi
+    fi
+    breaker_head="$(jqf -r '.repair_breaker_head // .stop_loss_park_head // empty' <<<"$unit")"
+    if [[ "$(jqf -r '.repair_breaker_pending // false' <<<"$unit")" == true ]]; then
+      if [[ ! "$pr" =~ ^[0-9]+$ ]]; then cur="$(jqf -r '.self_check_sha // empty' <<<"$unit")"; fi
+      if [[ "$cur" =~ $SHA_RE && "$breaker_head" =~ $SHA_RE && "$cur" != "$breaker_head" ]]; then
+        [[ -n "$why" ]] || why="new head ${cur:0:9}"
+      fi
+    fi
     if [[ -z "$why" && "$environment_class" == "implementation report unavailable" ]] \
       && stop_loss_environment_report_restored "$unit"; then
       why="implementation report restored"
@@ -300,10 +332,15 @@ stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed 
     fi
     [[ -n "$why" ]] || continue
     [[ "$from" != - ]] || from=repair-pending
-    set_unit "$id" "$(hist supervisor-requeue "stop-loss same failure: unparked, $why; budget refilled") | .stage=$(js "$from") | .note=null$timed | del(.stop_loss_park_epoch,.stop_loss_park_main,.parked_reason,.unpark_condition,.parked_main_red_sha,.parked_from_stage,.stop_loss_park_head,.stop_loss_wait)" \
+    breaker_evidence_patch=""
+    if [[ "$(jqf -r '.repair_breaker_pending // false' <<<"$unit")" == true \
+      && "$cur" =~ $SHA_RE && "$breaker_head" =~ $SHA_RE && "$cur" != "$breaker_head" ]]; then
+      breaker_evidence_patch="$(hist repair-breaker-evidence "new head $cur") | del(.repair_breaker_pending,.repair_breaker_head,.repair_breaker_waiting_for_evidence) | "
+    fi
+    set_unit "$id" "${breaker_evidence_patch}$(hist supervisor-requeue "stop-loss same failure: unparked, $why; budget refilled") | .stage=$(js "$from") | .note=null$timed | del(.stop_loss_park_epoch,.stop_loss_park_main,.parked_reason,.unpark_condition,.parked_main_red_sha,.parked_from_stage,.stop_loss_park_head,.stop_loss_wait,.stop_loss_environment_pin)" \
       && say "stop-loss same failure unit=$id requeued at $from: $why"
   done < <(jqf -r '.units[] | select(.stage == "parked" and .stop_loss_park_head != null)
-    | [.id, (.parked_from_stage // "-"), (.stop_loss_park_head | if . == "" then "-" else . end), (.parked_main_red_sha // "-"), (.pr // "-"), (.stop_loss_park_epoch // "-"), (.stop_loss_park_main // "-")] | @tsv' "$UNITS")
+    | [.id, (.parked_from_stage // "-"), (.stop_loss_park_head | if . == "" then "-" else . end), (.parked_main_red_sha // "-"), (.pr // "-"), (.stop_loss_park_epoch // "-"), (.stop_loss_park_main // "-"), (.stop_loss_environment_pin // "-")] | @tsv' "$UNITS")
   scheduler_lock_yield_between_units || return 1
 }
 
@@ -512,8 +549,13 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   return 1
 }
 dispatch_priority_ids() {
-  local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$(hand_priority_state_file)" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | select(p::intake_priority_enabled($cfg)) | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) | .id // empty' <<<"$1"
+  local issue_states="${DISPATCH_ISSUE_STATES:-}" pr_rows="${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}"
+  [[ -n "$issue_states" ]] || issue_states='{}'
+  dispatch_rank_ids "$1" urgent "$issue_states" "$pr_rows" "$CFG" "$(hand_priority_state_file)"
+}
+dispatch_rank_ids() {
+  local mode="$2" issue_states="$3" pr_rows="$4" cfg="$5" priority_state="$6"
+  jqf -L "$ENGINE_ROOT/engine" --arg mode "$mode" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$cfg")" --slurpfile config "$priority_state" --slurpfile prs <(printf '%s' "$pr_rows") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | p::intake_dispatch_current(.; $authors; $issues[0]; $cfg) as $unit | select(if $mode == "normal-rank" then p::intake_dispatch_tier($unit; $cfg) != 4 else p::intake_priority_enabled($cfg) and p::intake_dispatch_tier($unit; $cfg) < 3 end) | $unit.id // empty' <<<"$1"
 }
 dispatch_priority_enabled() {
   jqf -L "$ENGINE_ROOT/engine" -r --argjson intake "$(jqf -c '.intake_priority // {}' <<<"${CFG:-{}}")" \
@@ -623,6 +665,7 @@ dispatch_order() {
         (if .ranked.stage == "rereview-pending" then 0 elif .ranked.stage == "repair-pending" then 1 elif .ranked.stage == "review-pending" then 2 elif .ranked.stage == "implement-pending" then 3 else 4 end),
         ((if .ranked.hotpatch == true then "hotfix" elif (.ranked.lane // "") == "direct-main" or (.ranked.legacy_direct_main == true and .ranked.pr == null) then "opt" else "normal" end) as $tier
           | ($priority_order | index($tier) // ($priority_order | length))),
+        (.ranked.factory_eligible_at // .ranked.history[-1].at // ""),
         (.ranked.id // "")
       ])
     | if $candidate_limit > 0 then
@@ -782,12 +825,12 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
   [[ -z "$(jqf -r 'select(any(.history[]?; .stage == "report-gate-recovered")) | .report_gate_fail.reason // empty' <<<"$u")" ]] || return 0
   head="$(jqf -r '(.history // [])[-1] // {} | select(.stage == "repair-no-push") | (.result // "") | capture("^head (?<sha>[0-9a-f]{40}) unchanged").sha? // empty' <<<"$u" 2>/dev/null)"
   [[ "$head" =~ $SHA_RE ]] || return 0
-  n="$(jqf -r --arg r "head $head unchanged after repair" '[(.history // [])[] | select(.stage == "repair-no-push" or .stage == "repair-delivered" or .stage == "report-gate-recovered")] | reverse
+  n="$(jqf -r --arg r "head $head unchanged after repair" '[(.history // [])[] | select(.stage == "repair-no-push" or .stage == "repair-delivered" or .stage == "report-gate-recovered" or .stage == "repair-breaker-evidence")] | reverse
     | reduce .[] as $e ({n: 0, stop: false}; if .stop then . elif $e.stage == "repair-no-push" and $e.result == $r then .n += 1 else .stop = true end) | .n' <<<"$u")"
   [[ "$n" =~ ^[0-9]+$ ]] && (( n >= REPAIR_BREAKER_RUNS )) || return 0
   evidence="$(awk '/^```/ { fence = !fence; next } !fence && NF { last = $0 } END { print last }' "$2" 2>/dev/null | cut -c1-300)"
   result="head $head: $n consecutive repair runs ended on it without a push; last evidence: ${evidence:-none recorded}"
-  cap_set_unit "$1" park "$result" "" "$(hist repair-breaker "$result") | .stage=\"parked\" | .parked_reason=\"repair-breaker\" | .unpark_condition=\"a supervisor decision\" | .note=$(js "$result")" || return 1
+  cap_set_unit "$1" park "$result" "" "$(hist repair-breaker "$result") | .stage=\"parked\" | .parked_reason=\"repair-breaker\" | .unpark_condition=\"a supervisor decision\" | .parked_from_stage=\"repair-pending\" | .stop_loss_park_head=$(js "$head") | .repair_breaker_pending=true | .repair_breaker_head=$(js "$head") | .repair_breaker_waiting_for_evidence=false | .note=$(js "$result")" || return 1
   say "repair breaker unit=$1 head=${head:0:12} runs=$n -> parked"
 }
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"

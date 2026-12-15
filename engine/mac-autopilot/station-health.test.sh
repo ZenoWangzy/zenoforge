@@ -54,11 +54,21 @@ open(f"{R}/scheduler.log", "w").write(
     "[2026-11-07T05:30:00Z] dispatch claim=owned issue=1 mode=fresh reason=initial pid=7 type=review unit=issue-1\n"
     "[2026-11-07T05:31:00Z] dispatch claim=owned issue=1 mode=fresh reason=initial pid=8 type=implement unit=issue-1\n")
 PY
+jq -n --argjson created_at "$(date -u -d "$NOW" +%s)" \
+  '{schema:1,created_at:$created_at,complete:true,issues:[{number:13,state:"OPEN"},{number:14,state:"OPEN"}]}' \
+  > "$R/awaiting-release-census.json"
 touch -d "$NOW - 1 hour" "$AGENT_HOME/logs/triage-triage-batch-20261107T050000Z-1.log"
 run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$AGENT_HOME" --pause-file "$AGENT_HOME/PAUSE" --now "$NOW" --alert; }
 field() { jq -r ".stations.$1.$2" "$R/station-health.json"; }
 
 run
+jq -e '.release_queue.available == true and .release_queue.waiting == 2
+  and .release_queue.merged_not_deployed.count == null
+  and .release_queue.deployed_not_closed.count == null' "$R/station-health.json" >/dev/null \
+  || fail 'missing live proof keeps the census count and marks ancestry splits NO-DATA'
+grep -Fq 'release queue: waiting=2' "$R/station-health.txt" || fail 'release queue report omitted the census count'
+grep -Fq 'merged-not-deployed=NO-DATA deployed-not-closed=NO-DATA' "$R/station-health.txt" \
+  || fail 'release queue report guessed ancestry-dependent split counts'
 [[ "$(field review status)" == STALLED && "$(field review waiting)" == 1 && "$(field review stall_min)" == 180.0 ]] || fail 'review should be STALLED at 180 min'
 [[ "$(field review out_24h)" == 3 && "$(field review last_out)" == 2026-11-07T02:00:00Z ]] || fail 'review out counts'
 grep -q 'STATION-STALLED station=review waiting=1 stall-min=180 bound-min=60 last-out=2026-11-07T02:00:00Z' "$R/alerts/node-health.md" || fail 'no review alert line'
@@ -67,7 +77,7 @@ echo 'ok - stalled station reports and alerts'
 [[ "$(field repair status)" == OK && "$(field repair waiting)" == 0 && "$(field repair stall_min)" == 0.0 ]] || fail 'idle repair with nothing waiting must be OK'
 [[ "$(field implement status)" == OK && "$(field implement stall_min)" == 5.0 ]] || fail 'a fresh item after a long idle is not a stall'
 [[ "$(field merge waiting)" == 0 && "$(field ci waiting)" == 1 ]] || fail 'a CI-slot wait belongs to the CI buffer, not merge'
-[[ "$(field intake waiting)" == 1 && "$(field triage waiting)" == 1 && "$(field advisor waiting)" == 1 && "$(field release waiting)" == 1 ]] || fail 'buffer counts'
+[[ "$(field intake waiting)" == 1 && "$(field triage waiting)" == 1 && "$(field advisor waiting)" == 1 && "$(field release waiting)" == 2 ]] || fail 'buffer counts'
 [[ "$(field triage out_24h)" == 2 && "$(field advisor out_24h)" == 3 && "$(field advisor out_1h)" == 3 ]] || fail 'triage/advisor outs (failed advisor job is not an out)'
 [[ "$(field triage status)" == OK && "$(field advisor status)" == OK && "$(field release status)" == STALLED ]] || fail 'statuses'
 [[ "$(grep -c STATION-STALLED "$R/alerts/node-health.md")" == 2 ]] || fail 'only review and release alert'

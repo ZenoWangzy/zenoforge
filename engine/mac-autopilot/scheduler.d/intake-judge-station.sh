@@ -182,6 +182,10 @@ intake_judge_station_worker() { # issue file, result dir, repo, stale seconds
 intake_judge_station_pass() {
   local lock="${INTAKE_JUDGE_LOCK:-$A/.intake-judge-station.lock}" old rc=0 started=$SECONDS cap parallel stale_after repo repo_rc=0 candidates selected total deferred=0 judged=0 applied=0 fallback=0 work_dir result_dir issue number result j a f d w xargs_rc=0 rest_used
   local -a issue_files=() issue_numbers=()
+  if [[ -e "$PAUSE_FILE" ]]; then
+    say "intake-judge paused by $PAUSE_FILE: no pass"
+    return 0
+  fi
   cd "$ROOT" || { say "scheduler: root $ROOT unavailable"; return 1; }
   mkdir -p -- "$A" || return 1
   if ! mkdir -- "$lock" 2>/dev/null; then
@@ -196,8 +200,6 @@ intake_judge_station_pass() {
   repo="$(intake_judge_station_resolve_repo)" || repo_rc=$?
   if (( repo_rc != 0 )); then
     rc=$repo_rc
-  elif [[ -e "$PAUSE_FILE" && "${AUTOPI_INTAKE_JUDGE_DURING_PAUSE:-false}" != true ]]; then
-    say "intake-judge paused by $PAUSE_FILE: no pass"
   elif ! state_schema_ok; then
     say 'state schema invalid; intake-judge stopped before external actions'
     rc=2

@@ -8,18 +8,53 @@ SUPERVISOR_DECISION_PARK_RE='^(repair-breaker$|stop-loss same failure: )'
 supervisor_decision_park() { # unit-json → 0 for a supervisor-decision park (not a cap park)
   jqf -e --arg re "$SUPERVISOR_DECISION_PARK_RE" '.stage == "parked" and .unpark_condition == "a supervisor decision" and ((.parked_reason // "") | test($re))' <<<"$1" >/dev/null
 }
-# A repair-breaker whose no-push rounds since the last delivery recorded a backend failure (harvest: repair_backend_failure) died in the backend, not in the work.
-supervisor_backend_failure_park() { # unit-json → 0 when a no-push round since the last delivery has backend_failure
-  jqf -e '[(.history // [])[] | select(.stage == "repair-no-push" or .stage == "repair-delivered")] as $rounds
-    | ([$rounds | to_entries[] | select(.value.stage == "repair-delivered") | .key] | last // -1) as $cut
-    | any($rounds[$cut + 1:][]; .stage == "repair-no-push" and ((.backend_failure // "") != ""))' <<<"$1" >/dev/null
+supervisor_repair_breaker_pending() {
+  jqf -e '(.repair_breaker_pending // false) == true or ((.history // []) as $history
+    | ([$history | to_entries[] | select(.value.stage == "repair-breaker") | .key] | max) as $breaker
+    | ([$history | to_entries[] | select(.value.stage == "repair-breaker-evidence") | .key] | max) as $evidence
+    | $breaker != null and ($evidence == null or $breaker > $evidence))' <<<"$1" >/dev/null
 }
-supervisor_requeue_backend_failure() { # id unit-json → requeue through the existing path (it refills the stop-loss budget); the arbiter runs no model
-  local id="$1" u="$2" bf guidance decision
-  bf="$(jqf -r '[(.history // [])[] | select(.stage == "repair-no-push" and ((.backend_failure // "") != "")) | .backend_failure] | last' <<<"$u")"
-  guidance="repair-breaker: the no-push repair rounds failed in the backend ($bf); repair the same head again"
-  decision="$(decision_entry "Supervisor arbitration: requeue" "$guidance" "repair-breaker backend failure" '[]' supervisor)"
-  supervisor_requeue_unit "$id" requeue "$guidance" "$decision"
+supervisor_repair_breaker_head() {
+  local head
+  head="$(jqf -r '.repair_breaker_head // .stop_loss_park_head // .self_check_sha // .pr_head // empty' <<<"$1")"
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || head="$(jqf -r '[(.history // [])[] | select(.stage == "repair-breaker") | ((.result // "") | try capture("^head (?<sha>[0-9a-f]{40}):").sha catch "")] | last // empty' <<<"$1")"
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s\n' "$head"
+}
+supervisor_repair_breaker_evidence() {
+  local unit="$1" guidance="$2" decision="$3" breaker_head pr current tail
+  supervisor_repair_breaker_pending "$unit" || return 1
+  breaker_head="$(supervisor_repair_breaker_head "$unit")" || return 1
+  pr="$(jqf -r '.pr // empty' <<<"$unit")"
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then current="$(tick_pr_head "$pr" 2>/dev/null || true)"
+  else current="$(jqf -r '.self_check_sha // empty' <<<"$unit")"; fi
+  if [[ "$current" =~ ^[0-9a-f]{40}$ && "$current" != "$breaker_head" ]]; then
+    printf 'new head %s\n' "$current"
+    return 0
+  fi
+  if jqf -e '(.repair_breaker_waiver // false) == true or (.waiver // false) == true' <<<"$decision" >/dev/null 2>&1; then
+    printf 'waiver: %s\n' "$(jqf -r '.why // .evidence' <<<"$decision")"
+    return 0
+  fi
+  if jqf -e '(.new_fix | type) == "string" and (.new_fix | test("[^[:space:]]"))' <<<"$decision" >/dev/null 2>&1; then
+    printf 'new fix: %s\n' "$(jqf -r '.new_fix' <<<"$decision")"
+    return 0
+  fi
+  if [[ "$guidance" == New\ fix:* ]]; then
+    tail="${guidance#New fix:}"
+    tail="${tail#"${tail%%[![:space:]]*}"}"
+    [[ -n "${tail//[[:space:]]/}" ]] || return 1
+    printf 'new fix: %s\n' "$tail"
+    return 0
+  fi
+  if [[ "$guidance" == Waive\ repair\ breaker:* ]]; then
+    tail="${guidance#Waive repair breaker:}"
+    tail="${tail#"${tail%%[![:space:]]*}"}"
+    [[ -n "${tail//[[:space:]]/}" ]] || return 1
+    printf 'waiver: %s\n' "$tail"
+    return 0
+  fi
+  return 1
 }
 
 # Oldest-waiting first (when it last entered supervisor-review or a cap park; ties go to the unit holding more waiting dependents, then units.json order): in array order the front
@@ -109,15 +144,8 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     (( "$(jqf -r '.arbiter_retry_after // 0' <<<"$u")" <= "$(date +%s)" )) || continue
     supervisor_arbiter_no_change_hold "$u" && continue
     if supervisor_decision_park "$u"; then
-      # Not a cap park: it returns to supervisor-review; a backend-failed repair-breaker is then requeued without a model run.
-      backend_failed=false
-      [[ "$(jqf -r '.parked_reason' <<<"$u")" == repair-breaker ]] && supervisor_backend_failure_park "$u" && backend_failed=true
       set_unit "$id" '.stage="supervisor-review" | del(.parked_reason, .unpark_condition)'
       u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
-      if [[ "$backend_failed" == true ]]; then
-        supervisor_requeue_backend_failure "$id" "$u" || say "supervisor backend-failure requeue unit=$id: not applied; the unit stays at supervisor-review"
-        continue
-      fi
     fi
     is_swept=false
     if [[ "$(jqf -r '.stage // empty' <<<"$u")" == parked ]]; then
@@ -352,7 +380,7 @@ supervisor_requeue_hard_tokens() {
 }
 
 supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute 落地：选一个工作环节放回去
-  local id="$1" action="$2" guidance="$3" decision="$4" u target="" unit_patch="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch pr pr_state branch new_branch redo_task redo_from_main=false environment_class environment_patch=""
+  local id="$1" action="$2" guidance="$3" decision="$4" u target="" unit_patch="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch pr pr_state branch new_branch redo_task redo_from_main=false environment_class environment_patch="" breaker_head="" breaker_evidence="" breaker_history_patch=""
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed before requeue"; return $?; }
   environment_class="$(stop_loss_self_check_environment_class "$u" 2>/dev/null || true)"
@@ -426,6 +454,21 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     unit_patch=" | del(.blocked_on)$unit_patch"
     [[ "$target" == rereview-pending ]] || unit_patch=" | .reviewed_sha=null | .reviewed_pr_head=null$unit_patch"
   fi
+  if [[ "$target" == repair-pending ]] && supervisor_repair_breaker_pending "$u"; then
+    if breaker_evidence="$(supervisor_repair_breaker_evidence "$u" "$guidance" "$decision")"; then
+      breaker_history_patch="$(hist repair-breaker-evidence "$breaker_evidence" "$decision")"
+      unit_patch+=" | del(.repair_breaker_pending,.repair_breaker_head,.repair_breaker_waiting_for_evidence,.stop_loss_park_head,.parked_reason,.unpark_condition,.parked_from_stage)"
+    else
+      breaker_head="$(supervisor_repair_breaker_head "$u" || true)"
+      [[ "$breaker_head" =~ ^[0-9a-f]{40}$ ]] || breaker_head="$(jqf -r '.stop_loss_park_head // empty' <<<"$u")"
+      [[ "$breaker_head" =~ ^[0-9a-f]{40}$ ]] || breaker_head=""
+      failure="same-head repair breaker fired; requeue requires a new head, a new fix ruling, or a waiver"
+      set_unit "$id" "$(hist repair-breaker-requeue-blocked "$failure" "$decision") | .stage=\"parked\" | .parked_reason=\"repair-breaker\" | .unpark_condition=\"a supervisor decision\" | .parked_from_stage=\"repair-pending\" | .stop_loss_park_head=$(js "$breaker_head") | .repair_breaker_pending=true | .repair_breaker_head=$(js "$breaker_head") | .repair_breaker_waiting_for_evidence=true | .note=$(js "$failure")" \
+        || { supervisor_requeue_retry "$id" "could not persist same-head repair breaker park"; return $?; }
+      say "supervisor arbitration unit=$id: repair requeue held by same-head breaker"
+      return 0
+    fi
+  fi
   issue="$(jqf -r '.issue // empty' <<<"$u")"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     issue_state="$(scheduler_issue_state "$issue")" || { supervisor_requeue_retry "$id" "issue #$issue state is unreadable for requeue"; return $?; }
@@ -460,6 +503,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     fi
   fi
   history_patch=.; [[ "${SUPERVISOR_REQUEUE_RECORDED:-false}" == true ]] || history_patch="$(hist "supervisor-$action" "$guidance" "$decision")"
+  [[ -z "$breaker_history_patch" ]] || history_patch="$breaker_history_patch | $history_patch"
   if [[ "$action" == requeue && "$(jqf -r '.handoff_stale_retry.outcome // empty' <<<"$u")" == requeued ]]; then
     history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
   fi

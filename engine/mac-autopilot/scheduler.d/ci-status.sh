@@ -777,11 +777,22 @@ retry_awaiting_release() {
   scheduler_lock_yield_between_units || return 1
 }
 release_adopt_untracked_awaiting_release() {
-  local repo="${REPO:-${ZF_REPO:-}}" rows candidates contextual issue n state_json state_pr merge_pr merge_sha merged_at refs refs_pr refs_merged_at unit title
+  local repo="${REPO:-${ZF_REPO:-}}" rows candidates contextual issue n state_json state_pr merge_pr merge_sha merged_at refs refs_pr refs_merged_at unit title census_tmp census_at
   local -a candidate_rows=()
   [[ -n "$repo" ]] || return 0
   rows="$(issue_rest_list "$repo" open awaiting-release 1000 intake_gh_read 2>/dev/null)" || { say 'awaiting-release adoption issue list unavailable'; return 0; }
-  jqf -e 'type == "array"' <<<"$rows" >/dev/null 2>&1 || { say 'awaiting-release adoption issue list invalid'; return 0; }
+  jqf -e 'type == "array" and all(.[]; type == "object" and (.number | type) == "number" and .state == "OPEN")' \
+    <<<"$rows" >/dev/null 2>&1 || { say 'awaiting-release adoption issue list invalid'; return 0; }
+  census_tmp="$A/awaiting-release-census.json.tmp.$BASHPID"
+  census_at="$(date +%s)"
+  if jqf -c --argjson created_at "$census_at" \
+    '{schema:1,created_at:$created_at,complete:(length < 1000),issues:[.[] | {number,state}]}' \
+    <<<"$rows" > "$census_tmp" && mv -f -- "$census_tmp" "$A/awaiting-release-census.json"; then
+    :
+  else
+    rm -f -- "$census_tmp"
+    say 'awaiting-release census write failed'
+  fi
   candidates="$(jqf -c --slurpfile ledger <(units_history_index) '
     [.[] | select(type == "object" and (.number | type) == "number" and .state == "OPEN"
       and any(.labels[]?; .name == "awaiting-release") and all(.labels[]?; .name != "on-hold")) as $candidate
