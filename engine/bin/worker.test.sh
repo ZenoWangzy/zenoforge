@@ -93,7 +93,8 @@ if [[ $mode == hang_once || $mode == stall_once || $mode == fatal_once || $mode 
 fi
 if [[ $backend == luna ]]; then
   printf '%s\n' "${CODEX_MODEL:-gpt-6-luna}" >> "$d/models"
-  cat "$prompt" >> "$d/briefs"
+  cat "$prompt" >> "$d/briefs.full"
+  sed '/^Keep temporary files in the clone/d' "$prompt" >> "$d/briefs"
   printf '%s\n' "${4:-}" >> "$d/schemas"
   if [[ ${CODEX_MODEL:-} == gpt-6.1-terra && -f $d/slow-stop-started && ! -f $d/slow-stop-finished ]]; then touch "$d/overlap"; fi
 fi
@@ -239,6 +240,7 @@ case "$mode" in
     while :; do read -r -t 0.05 _ || true; done
     ;;
   queued)
+    printf 'capacity gate queued BOX_ROOM_WHY=memory\n' >&2
     trap 'exit 143' TERM
     while :; do read -r -t 0.05 _ || true; done
     ;;
@@ -289,6 +291,13 @@ case "$mode" in
     printf '0\n' > "$d/rc"
     printf '%s\n' "$$" > "$d/linger.pid"
     while :; do sleep 0.1; done
+    ;;
+  rm_f_refusal)
+    printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"exec_command failed: Rejected: rm -f style commands are not permitted"}}' > "$d/events.jsonl"
+    printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"exec_command failed: Rejected: rm -f style commands are not permitted"}}' >> "$d/events.jsonl"
+    printf 'success from %s\n' "$backend" > "$d/last.md"
+    printf '0\n' > "$d/rc"
+    exit 0
     ;;
   exit) exit 37 ;;
   success)
@@ -978,7 +987,7 @@ printf 'PASS invalid session gate overrides keep the default timeout\n'
 LUNA_AGE_ADMIT_SECONDS=0 run_case queued 75 queued success 1 8
 queued_dir=$CASE_DIR
 assert_file_contains "$queued_dir/failover" 'queued at the capacity gate'
-assert_file_contains "$test_root/queued.stderr" 'worker: queued at the capacity gate'
+assert_file_contains "$test_root/queued.stderr" 'worker: queued at the capacity gate for 1s: no backend process started (BOX_ROOM_WHY=memory)'
 [[ $(cat "$queued_dir/rc") == 75 && $(cat "$queued_dir/attempt-backend") == zc ]] || fail 'queue timeout did not end rc=75 on the first backend'
 [[ ! -e "$test_root/queued/.scratch/tmp/zc-breaker" ]] || fail 'queue timeout opened the provider breaker'
 [[ ! -s "$test_root/queued/.scratch/luna/rounds.log" ]] || fail 'gate timeout counted as a failed model round'
@@ -1081,6 +1090,12 @@ success_dir=$CASE_DIR
 [[ ! -e "$test_root/success/.scratch/tmp/zc-breaker" ]] || fail 'successful run opened the zc breaker'
 [[ $(cat "$success_dir/backend") == zc ]] || fail 'successful run changed backend'
 printf 'PASS success -> no failover\n'
+
+run_case rm-f-style-refusal 0 success rm_f_refusal 8 6 luna
+refusal_dir=$CASE_DIR
+assert_file_contains "$refusal_dir/briefs.full" 'temporary files in the clone’s `tmp/` directory; remove a known file with `rm -- <file>`, or let the wrapper clean it'
+assert_file_contains "$refusal_dir/worker-end.log" 'WORKER-END-REFUSALS key=test-rm-f-style-refusal rm_f_style_refusals=2'
+printf 'PASS Codex refusal alternatives reach Luna and refusal count reaches worker-end\n'
 
 run_case double 75 fatal fail 8 4
 double_dir=$CASE_DIR

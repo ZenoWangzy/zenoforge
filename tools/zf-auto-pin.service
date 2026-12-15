@@ -6,6 +6,8 @@
 # the running daemon reads its script while it runs. The leading "-" keeps the previous copy when the fetch fails.
 [Unit]
 Description=zf-auto-pin: select each new zenoforge main commit in host engine pin state
+StartLimitIntervalSec=5min
+StartLimitBurst=5
 
 [Service]
 # gh, node and pnpm live here; systemd's default PATH has none of them.
@@ -13,6 +15,7 @@ Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
 Environment=ZF_AUTO_PIN_CLONE=%h/.zenoforge/clones/pz-zf-review-verdict-clobber
 ExecStartPre=-/bin/sh -c 'git -C "${ZF_AUTO_PIN_CLONE}" fetch -q origin main && mkdir -p %h/.zenoforge/bin && git -C "${ZF_AUTO_PIN_CLONE}" show origin/main:tools/auto-pin.sh > %h/.zenoforge/bin/zf-auto-pin.new && chmod 0755 %h/.zenoforge/bin/zf-auto-pin.new && mv %h/.zenoforge/bin/zf-auto-pin.new %h/.zenoforge/bin/zf-auto-pin'
 ExecStart=/usr/bin/bash %h/.zenoforge/bin/zf-auto-pin
+ExecStopPost=-/usr/bin/bash %h/.zenoforge/bin/zf-auto-pin --systemd-failure-alert
 Restart=always
 RestartSec=30
 
