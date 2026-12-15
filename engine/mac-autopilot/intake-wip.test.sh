@@ -376,6 +376,39 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   printf '%s\n' 'clearable_backlog_disabled_gate_skips_a_failed_classifier: pass'
 )
 (
+  malformed_units="$test_env_root/intake-malformed-units-on.json"
+  printf '{' > "$malformed_units"
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  intake_factory_clearable_backlog_summary() {
+    python3 "$script_dir/intake_backlog.py" summary "$malformed_units"
+  }
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  grep -Fq 'intake held: could not count factory-clearable backlog' "$LOG" \
+    || fail 'an enabled backlog gate did not hold intake after classifier failure'
+  jqf -e 'all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
+    || fail 'an enabled backlog gate admitted ordinary intake after classifier failure'
+  printf '%s\n' 'clearable_backlog_enabled_gate_holds_on_classifier_failure: pass'
+)
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_clearable_backlog":"abc","max_ready":30,"ready_buffer":0,"refill_max":5}}'
+  jq -n '{units:[range(0;160) | {id:("park-"+tostring),issue:(1000+.),stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
+  unset -f predecessor_candidates
+  load_real_intake_footprints
+  tick_prs_rest_snapshot() { printf '[]\n'; }
+  : > "$LOG"
+  register_new_issues 0 true
+  grep -Fq 'intake backlog gate: invalid max_clearable_backlog=abc, using 160' "$LOG" \
+    || fail 'an invalid max_clearable_backlog was not reported'
+  grep -Fq 'intake held: backlog 160 >= 160 (main-red=160)' "$LOG" \
+    || fail 'an invalid max_clearable_backlog disabled the gate instead of using 160'
+  printf '%s\n' 'clearable_backlog_invalid_cap_uses_160: pass'
+)
+(
   CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
   jq -n '{units:[range(0;160) | {id:("park-"+tostring),issue:(1000+.),stage:"parked",parked_reason:"main-red",parked_main_red_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}' > "$UNITS"
   unset -f predecessor_candidates

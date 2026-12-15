@@ -325,7 +325,7 @@ register_new_issues_pass() {
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
-  backlog_cap="$(jqf -r '.issue_intake.max_clearable_backlog // 160' <<<"$CFG")"; [[ "$backlog_cap" =~ ^-?[0-9]+$ ]] || backlog_cap=0
+  backlog_cap="$(jqf -r '.issue_intake.max_clearable_backlog // 160' <<<"$CFG")"; [[ "$backlog_cap" =~ ^-?[0-9]+$ ]] || { say "intake backlog gate: invalid max_clearable_backlog=$backlog_cap, using 160"; backlog_cap=160; }
   if (( backlog_cap <= 0 )); then
     say "intake backlog gate disabled: max_clearable_backlog=$backlog_cap"
   else
