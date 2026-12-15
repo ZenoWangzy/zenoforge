@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-"""Per-node health scorecard for the Code Factory (deterministic, read-only).
+"""Read-only deterministic scorecard; NODE-HEALTH.md defines bounds, with WARN between them.
 
 Usage: node_health.py [--hours N] [--runtime DIR] [--audit FILE] [--now ISO] [--alert] [--file-issues]
 
-Each node is scored against the criteria in NODE-HEALTH.md (healthy / unhealthy bounds; between
-them is WARN). Sources: worker logs in the supervisor dir (exact start from the file name, end from
-mtime, tokens from the shared native reader or legacy "tokens used" footer), ledger history (rounds, yield, waits) and
-scheduler.log tick lines. `health-standards.json` overrides bounds only when each metric entry carries its measured basis.
---alert appends UNHEALTHY and STANDARD-INVALID rows to alerts/node-health.md (once per metric per hour);
-STANDARD-INVALID also appends a head-watch.alerts event for the running session.
---file-issues: a metric UNHEALTHY for ESCALATE_HOURS files (or comments on) a pipeline-system issue so the
-pipeline repairs itself; at most once per REFILE_HOURS per metric (state in node-health-state.json). The
-issue body routes the worker to the behavioural root cause (#4487); an issue closed during the current
-unhealthy episode (triaged onto a root-cause ticket) is not re-filed until the metric recovers and relapses.
+Sources: worker logs (filename start, mtime end, native or legacy tokens), ledger history and
+scheduler ticks. `health-standards.json` overrides only with a measured basis. `--alert` writes
+UNHEALTHY and STANDARD-INVALID rows once per metric/hour; invalid standards also append
+`head-watch.alerts`. `--file-issues` files/comments on a pipeline-system issue after
+ESCALATE_HOURS, at most once per REFILE_HOURS per metric (`node-health-state.json`). Issues route to
+#4487 and refile only after recovery followed by relapse.
 """
 import argparse, glob, json, os, re, socket, subprocess, sys, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
@@ -33,6 +29,8 @@ import health_standards
 import worker_cost, explore_health
 import workorder_cost
 import usage_reader
+import retro_health
+from retro_health import engine_follow_lag_hours
 from config_paths import zf_config_file, zf_host_ops_file, zf_incident_guards, zf_mechanism_registry, zf_scheduler_config, zcode_bin_missing
 
 
@@ -53,7 +51,7 @@ def health_doc_reference():
 
 
 # metric id: (node, description, healthy bound, unhealthy bound, higher_is_better)
-CRITERIA = {**ci_queue_wait.CRITERIA, **arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA,
+CRITERIA = {**ci_queue_wait.CRITERIA, **arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA, **retro_health.CRITERIA,
     "implement.wall_p50":      ("implement", "implement run minutes p50", 30, 60, False),
     "implement.no_output_pct": ("implement", "implement runs with no report %", 5, 15, False),
     "merge.conflict_repairs_per_day": ("ci+merge", "merge conflicts that a repair run followed, in 24 h", 20, 27, False),
@@ -141,7 +139,7 @@ def resolve_health_standards(criteria=None):
 
 
 # What each number means, in the dashboard's words. Every metric above needs one (node_health.test.sh).
-MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING,
+MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING, **retro_health.MEANING,
     "implement.wall_p50": "一次开发从派出到交付的中位时长。偏长多半是任务太大，或卡在环境上。",
     "implement.no_output_pct": "开发员跑完却没交报告的比例：这些 token 全白花，多是进程被杀或崩溃。",
     "merge.conflict_repairs_per_day": "过去 24 小时内发生了合并冲突（merge-conflict）、随后由修复运行接手的次数。多个任务可以同时改同一个文件，撞上了由原任务自己修；这个数偏高说明撞得太多，修复拖慢交付。24 小时值 20 以内健康，27 以上不健康；这两个界来自 9 个有效日的账本均值 15.6、标准差 5.5。",
@@ -210,7 +208,7 @@ MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.M
     "delivery.unlinked_incidents_30d": "过去 30 天线上事故账本（与负责人邮件同源）里未关联接受单元的事故，加上 head-watch 的线上告警次数（PROD-DB-TIMEOUT，间隔 30 分钟内算一次，与负责人邮件线上告警同口径）；告警不带 issue，一律未关联。告警日志只从 2026-11-04 开始，所以这是下限而非完整 30 天；不会猜测归属。",
 }
 # Where each number comes from (dashboard "来源" column). node_health.test.sh requires one per metric.
-SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE,
+SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE, **retro_health.SOURCE,
     "implement.wall_p50": "worker 日志 *.worker.log：文件名里的开始时间 → 最后写入时间；只算交了报告的开发轮；24 h 窗口",
     "implement.no_output_pct": "同上；已结束（10 分钟没写日志）却没有报告 .md 的开发轮",
     "merge.conflict_repairs_per_day": "units.json（含 units-archive.json）单元历史：merge-conflict 事件之后出现 write-start（修复运行）的次数，固定滚动 24h。",
@@ -620,7 +618,6 @@ SUPERVISOR_EVENTS = ("supervisor-requeue", "supervisor-approve", "supervisor-clo
                      "supervisor-decision", "supervisor-reroute", "supervisor-unblock", "arbiter-review")
 # The live line is `dispatch claim=owned issue=N mode=.. reason=.. pid=P type=T unit=U` (station_health.py reads the same); older logs had no claim/issue/reason.
 DISPATCH_RE = re.compile(r"^\[(\S+)\] dispatch (?:claim=\S+ )?(?:issue=\S+ )?mode=\S+ (?:reason=\S+ )?pid=\d+ type=(repair|rereview|review) unit=(\S+)")
-LINE_RE = re.compile(r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\] tick done")
 
 
 @lru_cache(maxsize=65536)
@@ -716,14 +713,6 @@ def github_net_failures_per_hour(since, now):
 
 
 STALE_WORKTREE_HOURS = 2
-
-
-def engine_follow_lag_hours(agent_home, now):
-    try:
-        since = int(open(os.path.join(agent_home, "engine-versions", ".lag-since")).read().strip())
-    except (OSError, ValueError):
-        return 0.0
-    return round(max(0.0, now.timestamp() - since) / 3600, 2)
 
 
 def stale_worktrees(now, root=None):
@@ -1348,12 +1337,15 @@ def main():
     queue = release_queue.read_summary(a, agent_home, now)
     since = now - timedelta(hours=args.hours)
     criteria, minimums, standard_bases, invalid_standards = resolve_health_standards(); sample_counts = {}
-    daily_budget = zf_scheduler_config(a, agent_home).get("daily_token_budget")
+    scheduler_config = zf_scheduler_config(a, agent_home)
+    daily_budget = scheduler_config.get("daily_token_budget")
+    dispatch_priority = retro_health.priority_config(scheduler_config, zf_config_file("state/hand-priority.json"))
     if type(daily_budget) is int and daily_budget >= 0 and "tokens.worker_per_day" not in standard_bases:
         node, desc, _, _, higher = criteria["tokens.worker_per_day"]
         criteria["tokens.worker_per_day"] = (node, desc, daily_budget, daily_budget + 1, higher)
 
     units = ledger_history.load_units(a)
+    ledger_ok = ledger_history.live_ledger_readable(a)
     cost_rows = worker_cost.run_rows(sup); worker_cost.attach_provider_usage(cost_rows, units)  # every row: a ticket's fresh total needs all its runs
     token_efficiency = worker_cost.token_efficiency_kpis(cost_rows, units, now)
     runs = worker_runs(cost_rows, since, now)
@@ -1387,6 +1379,11 @@ def main():
     repo = os.environ.get("ZF_REPO", "")
     log = os.path.join(a, "scheduler.log")
     log_rows, future_stamped = ledger_history.scheduler_health_log_lines(log, now); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
+    pause_file = os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE")
+    factory_pause_file = os.path.join(os.environ.get("ZF_FACTORY_HOME") or os.environ.get("ZF_HOME") or agent_home, "PAUSE")
+    pause_states = dashboard_factory_live.read_pause_states(pause_file, factory_pause_file, now.timestamp())
+    paused = os.path.exists(pause_file)
+    paused_since = retro_health.pause_started_at(pause_file, pause_states["target_line"]["since"])
     release_events = ledger_history.release_acceptances(a, now=now, scheduler_rows=log_rows)
     delivery_unavailable, delivery_served = {}, {}
     issue_rows, pr_rows = gh_delivery_rows(repo, now, units, release_events, delivery_unavailable,
@@ -1465,7 +1462,7 @@ def main():
     metrics["flow.slot_idle_hours"] = slot_idle_hours(queue_waits, cost_rows, since)
     metrics["flow.main_red_hours"] = main_red_hours(args.main_red_dir, since, now)
     flow_details = {"entered": entered, "merged": merged, "wip_age": wip_rows, "wait_by_cause": wait_by_cause}
-    ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
+    metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
     metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now); metrics.update(ci_queue_wait.metrics(spend, now)); sample_counts.update(ci_queue_wait.sample_counts(spend, now)); short_windows.update(ci_queue_wait.windows(spend, now))
     metrics[ci_wall_health.METRIC_ID], pr_wall_p90 = ci_wall_health.score_values(spend, now, ts)
@@ -1473,13 +1470,11 @@ def main():
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
     metrics["ci.gated_pr_pct"] = gated_agent_pr_share(repo)
-    ticks = []
-    for raw in log_rows or []:
-        m = LINE_RE.match(raw)
-        if m and (t := ts(m.group(1))) and t >= since:
-            ticks.append(t)
+    ticks, tick_times = retro_health.recent_ticks(log_rows, since)
     metrics["scheduler.tick_gap_p50"] = pct([(b - x).total_seconds() for x, b in zip(ticks, ticks[1:])], .5); sample_counts["scheduler.tick_gap_p50"] = max(0, len(ticks) - 1)
-    metrics.update({"scheduler.merge_pass_gap_min": merge_pass_gap_min(units, ledger_history.live_ledger_readable(a), a, now), **harvest_health.metrics(log_rows, since, now, ts, pct, sample_counts), **existing_walk_health.metrics(log_rows, since, now, ts, pct, sample_counts), **release_deps_health.metrics(log_rows, since, now, ts, pct, sample_counts)})
+    metrics.update(retro_health.collect(a, agent_home, units if ledger_ok else None, log_rows, now, paused,
+                                        paused_since, dispatch_priority, tick_times))
+    metrics.update({"scheduler.merge_pass_gap_min": merge_pass_gap_min(units, ledger_ok, a, now), **harvest_health.metrics(log_rows, since, now, ts, pct, sample_counts), **existing_walk_health.metrics(log_rows, since, now, ts, pct, sample_counts), **release_deps_health.metrics(log_rows, since, now, ts, pct, sample_counts)})
 
     release_batch.collect_train_metrics(metrics, a, now, ts)
     blockers = read_json(os.path.join(a, "release-blockers.json"))
@@ -1497,8 +1492,7 @@ def main():
     except OSError:
         metrics["pipeline.orphan_prs"] = None
 
-    pause_states = dashboard_factory_live.read_pause_states(os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE"), os.path.join(os.environ.get("ZF_FACTORY_HOME") or os.environ.get("ZF_HOME") or agent_home, "PAUSE"), now.timestamp())
-    short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), pause_states)
+    short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), pause_states, set(retro_health.CRITERIA))
     future_note = f" future_stamped={future_stamped}" if future_stamped else ""
     print(f"node health {now:%Y-%m-%dT%H:%MZ} window={args.hours:g}h tokens={tokens} runs={len(runs)}{future_note}")
     print("  " + release_queue.report_line(queue))

@@ -281,7 +281,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     jqf --argjson w "$w" '.workers += [$w]' "$WORKERS" | write_state "$WORKERS"
     run_fields="$(jqf -cn --argjson input_ref "$input_ref" --arg profile "$arbiter_profile" '{input_ref:$input_ref,profile:$profile,verdict:"pending"}')"
     set_unit "$id" "$(hist supervisor-arbiter "dispatched to profile $arbiter_profile") | .history[-1] += $run_fields | .supervise_report=$(js "$report")"
-    say "supervisor arbitration dispatched pid=$pid unit=$id profile=$arbiter_profile"
+    say "supervisor arbitration dispatched pid=$pid unit=$id profile=$arbiter_profile report=${report##*/}"
     [[ "$over_stop" == true ]] || codex_credits_log arbiter "$id"
     in_flight=$((in_flight + 1))
     [[ "$cap_triage" == true ]] && cap_triaged=$((cap_triaged + 1))
@@ -891,9 +891,11 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
         decided=true
       else
         supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
-        say "supervisor cap triage unit=$unit verdict=$action"
         set_unit "$unit" "del(.supervisor_cap_reask, .supervisor_cap_invalid_answers)"
-        if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then decided=true; fi # not applied: the next tick may ask again
+        if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then
+          say "supervisor cap triage unit=$unit verdict=$action report=${report##*/}"
+          decided=true
+        fi
       fi
     else
       supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
@@ -915,7 +917,7 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
         supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
       else
         supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
-        say "supervisor arbitration unit=$unit action=$action"
+        say "supervisor arbitration unit=$unit action=$action report=${report##*/}"
         supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report"
       fi
     else
