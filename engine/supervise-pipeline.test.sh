@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUPERVISOR_SRC="$SCRIPT_DIR/supervise-pipeline.sh"
 FAKE_REAL_GIT_BIN="$(type -P git)"
 CHECK_HAND_DISPATCHES_FN="$(sed -n '/^check_hand_dispatches() {/,/^}/p' "$SUPERVISOR_SRC")"
+CHECK_HOTFIX_LIVE_AGE_FN="$(sed -n '/^check_hotfix_live_age() {/,/^}/p' "$SUPERVISOR_SRC")"
+MAIN_FN="$(sed -n '/^main() {/,/^}/p' "$SUPERVISOR_SRC")"
 
 FAILED=0
 TMP_DIRS=()
@@ -61,6 +63,61 @@ assert_ne() {
     FAILED=1
   fi
 }
+
+HOTFIX_LIVE_AGE_FIXTURE="$(mktemp -d)"
+TMP_DIRS+=("$HOTFIX_LIVE_AGE_FIXTURE")
+mkdir -p "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix"
+cat > "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix/hf-live-age.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' live-age >> "$HF_LIVE_AGE_CALL_LOG"
+case "$HF_LIVE_AGE_EXIT" in
+  0) printf '%s\n' 'hf-live-age: all within limit' ;;
+  1)
+    printf '%s\n' \
+      'hf-live-age: warning=30 min' \
+      'hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1' \
+      'hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1'
+    ;;
+  2) printf '%s\n' 'hf-live-age: cannot read PR #17' >&2 ;;
+esac
+exit "$HF_LIVE_AGE_EXIT"
+SH
+chmod +x "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix/hf-live-age.sh"
+
+run_hotfix_live_age_case() {
+  local status="$1" expected="$2" calls="$HOTFIX_LIVE_AGE_FIXTURE/calls-$1" findings
+  : > "$calls"
+  findings="$(
+    eval "$CHECK_HOTFIX_LIVE_AGE_FN"
+    eval "$MAIN_FN"
+    SCRIPT_DIR="$HOTFIX_LIVE_AGE_FIXTURE/engine"
+    MODE=observe DRY_RUN=1 FOUND=0
+    export HF_LIVE_AGE_EXIT="$status" HF_LIVE_AGE_CALL_LOG="$calls"
+    finding() { printf '[%s] %s\n' "$1" "$2"; }
+    check_hotfix_stale() { printf '%s\n' stale >> "$HF_LIVE_AGE_CALL_LOG"; }
+    check_shared_browser_tabs() { :; }
+    check_advisor_ruled_at_regression() { :; }
+    check_recut_marker_regression() { :; }
+    check_dispatch_stall() { :; }
+    check_repeating_implement_skips() { :; }
+    check_repeating_advisor_lease_bails() { :; }
+    check_ticket_cycling() { :; }
+    check_stalled_prs() { :; }
+    check_tick_liveness() { :; }
+    check_quarantine_health() { :; }
+    check_spend_velocity() { :; }
+    check_hand_dispatches() { :; }
+    reconcile_stale_web_advisor_provider_jobs() { :; }
+    check_release_reconciliation() { :; }
+    main
+  )" 2>/dev/null
+  assert_eq "hotfix live-age exit $status finding" "$expected" "$findings"
+  assert_eq "hotfix stale then live-age runs in main for exit $status" $'stale\nlive-age' "$(cat "$calls")"
+}
+
+run_hotfix_live_age_case 0 ''
+run_hotfix_live_age_case 1 '[hotfix-live-age] hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1 hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1'
+run_hotfix_live_age_case 2 '[hotfix-live-age-error] hf-live-age: cannot read PR #17'
 
 # Empty PR metadata must use check_stalled_prs' existing "age zero" fallback.
 source "$SCRIPT_DIR/lib.sh"
