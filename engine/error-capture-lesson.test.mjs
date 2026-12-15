@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { capturedErrorFailures, runLessonLints } from './lesson-lints.mjs';
 
 const scan = (source) => capturedErrorFailures(['engine/fixture.sh'], () => source);
@@ -19,6 +20,67 @@ const goodCapture = [
   '  say "failed: $detail"',
   'fi',
 ].join('\n');
+
+function shellLintRepo() {
+  const repo = mkdtempSync(path.join(os.tmpdir(), 'captured-error-scope-'));
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const write = (file, contents) => {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    writeFileSync(path.join(repo, file), contents);
+  };
+  write('lessons/recurrence-ranking.json', '{"ranking":[]}');
+  write('engine/captured-error-baseline.txt', '');
+  write('engine/changed.sh', goodCapture);
+  write('engine/unchanged.sh', 'if ! detail="$(other-command 2>&1)"; then\n  say "failed"\nfi\n');
+  git('init', '-q');
+  git('config', 'user.name', 'Lesson lint test');
+  git('config', 'user.email', 'lesson-lint-test@example.invalid');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD').trim();
+  write('engine/changed.sh', badCapture);
+  git('add', 'engine/changed.sh');
+  git('commit', '-qm', 'change one shell file');
+  return { repo, base, cleanup: () => rmSync(repo, { recursive: true, force: true }) };
+}
+
+function fakeShfmt(root) {
+  const bin = path.join(root, 'bin');
+  const counter = path.join(root, 'shfmt-count');
+  mkdirSync(bin, { recursive: true });
+  const executable = path.join(bin, 'shfmt');
+  writeFileSync(executable, '#!/bin/sh\nprintf x >> "$SHFMT_COUNT"\nprintf \'{"Stmts":[]}\\n\'\n');
+  chmodSync(executable, 0o755);
+  return { bin, counter };
+}
+
+function shfmtCount(counter) {
+  try {
+    return readFileSync(counter, 'utf8').length;
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
+  }
+}
+
+function runLessonLintCli(fixture, shfmt, cacheDir, allShellFiles) {
+  const args = [
+    fileURLToPath(new URL('./lesson-lints.mjs', import.meta.url)),
+    '--repo', fixture.repo,
+    '--base', fixture.base,
+    '--head', 'HEAD',
+  ];
+  if (allShellFiles) args.push('--all-shell-files');
+  return spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${shfmt.bin}${path.delimiter}${process.env.PATH ?? ''}`,
+      SHFMT_COUNT: shfmt.counter,
+      ZF_CAPTURED_ERROR_CACHE_DIR: cacheDir,
+    },
+  });
+}
 
 test('captured command errors reach an unconditional log on the failure path', () => {
   assert.deepEqual(scan(badCapture), ['engine/fixture.sh:1']);
@@ -145,10 +207,49 @@ test('the changed-file baseline observes only hits above the recorded count', ()
     git('add', '.');
     git('commit', '-qm', 'head');
     const lines = [];
-    assert.equal(runLessonLints({ repo, base, log: (line) => lines.push(line) }), 0);
+    assert.equal(runLessonLints({ repo, base, allShellFiles: false, log: (line) => lines.push(line) }), 0);
     assert(lines.some((line) => line.includes('captured-command-error') && line.includes('verdict=would-fail') && line.includes('engine/new.sh:1')));
     assert(!lines.some((line) => line.includes('captured-command-error') && line.includes('engine/old.sh:1')));
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('changed shell scope and content cache avoid repeated shfmt parses', () => {
+  const fixture = shellLintRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), 'captured-error-cache-'));
+  const shfmt = fakeShfmt(root);
+  const cacheDir = path.join(root, 'cache');
+  try {
+    const firstRun = runLessonLintCli(fixture, shfmt, cacheDir, false);
+    assert.equal(firstRun.status, 0, firstRun.stderr);
+    assert.equal(shfmtCount(shfmt.counter), 1, 'only the changed shell file is parsed');
+    const secondRun = runLessonLintCli(fixture, shfmt, cacheDir, false);
+    assert.equal(secondRun.status, 0, secondRun.stderr);
+    assert.equal(shfmtCount(shfmt.counter), 1, 'the second run reuses the content parse');
+  } finally {
+    fixture.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the explicit all-shell flag scans the complete engine tree', () => {
+  const fixture = shellLintRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), 'captured-error-all-shells-'));
+  const shfmt = fakeShfmt(root);
+  try {
+    const result = runLessonLintCli(fixture, shfmt, path.join(root, 'cache'), true);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(shfmtCount(shfmt.counter), 2, 'the all-shell flag parses changed and unchanged shell files');
+  } finally {
+    fixture.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('direct lesson-lint calls require an explicit shell scan scope', () => {
+  assert.throws(
+    () => runLessonLints({ repo: process.cwd(), base: 'HEAD', log: () => {} }),
+    /allShellFiles must be a boolean/,
+  );
 });
