@@ -217,7 +217,7 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     && mv -f -- "$A/.dispatch-why.tmp" "$A/.dispatch-why" || :
   DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
 }
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/dispatch-host-capacity.sh"
+source "${BASH_SOURCE[0]%/*}/dispatch-host-capacity.sh"
 
 dispatch_order_row_stream() {
   jqf -rsj '
@@ -302,7 +302,7 @@ dispatch_pending_pass() {
   local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids dispatch_order_metadata_file dispatch_pr dep_wait_delivery handoff_waiting supervisor_owned advisor_pid dispatch_title dispatch_lane dispatch_fresh_tokens
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   if dispatch_host_capacity_fast_skip \
-    "$TICK_DISPATCH_HOST_CAPACITY_BLOCKED" "$PAUSE_FILE" "$TICK_FOOTPRINT_CAP_HIT" "$local_refill" \
+    "$TICK_DISPATCH_HOST_CAPACITY_BLOCKED" "${PAUSE_FILE:-}" "$TICK_FOOTPRINT_CAP_HIT" "$local_refill" \
     "$UNITS" "$CFG" "$DISPATCH_FIRST_ISSUES" "$DISPATCH_ISSUE_STATES" "$dispatch_host_capacity_pr_rows" \
     "$dispatch_candidate_limit" "$dispatch_selection_limit" "$dispatch_host_capacity_station_active" \
     "$dispatch_host_capacity_station_cursor" "$dispatch_host_capacity_cursor_file"; then

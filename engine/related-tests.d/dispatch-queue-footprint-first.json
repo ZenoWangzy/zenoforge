@@ -1,0 +1,13 @@
+{
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": [
+    "engine/mac-autopilot/dispatch-queue-footprint-first.test.sh",
+    "engine/mac-autopilot/scheduler-init-budget.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch-host-capacity.sh": [
+    "engine/mac-autopilot/dispatch-queue-footprint-first.test.sh",
+    "engine/mac-autopilot/scheduler-init-budget.test.sh"
+  ],
+  "engine/related-tests.d/dispatch-queue-footprint-first.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}
