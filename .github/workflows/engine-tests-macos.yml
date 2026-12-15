@@ -75,6 +75,10 @@ jobs:
         env:
           ZF_RUNNER: pidfile
         run: bash engine/portable-shim/zf_units.test.sh
+      - name: Install Homebrew Bash for Intel portable tests
+        run: |
+          brew install bash
+          printf '%s\n' "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
       - name: Run hostinfo tests
         run: bash engine/hostinfo.test.sh
       - name: Run execution admission tests
