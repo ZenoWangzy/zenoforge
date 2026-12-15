@@ -139,6 +139,23 @@ if [[ $mode == db_locked* ]]; then
   fi
   mode=success
 fi
+if [[ $mode == workspace_routing_timeout_once || $mode == workspace_routing_timeout || $mode == workspace_routing_timeout_completed ]]; then
+  timeout_count=$(($(cat "$scratch/tmp/workspace-routing-timeout-$key.count" 2>/dev/null || echo 0) + 1))
+  printf '%s\n' "$timeout_count" > "$scratch/tmp/workspace-routing-timeout-$key.count"
+  printf '%s\n' \
+    '{"type":"error","message":"Reconnecting... 5/5 (workspace routing discovery timed out)"}' \
+    '{"type":"error","message":"workspace routing discovery timed out"}' \
+    '{"type":"turn.failed","error":{"message":"workspace routing discovery timed out"}}' > "$d/events.jsonl"
+  if [[ $mode == workspace_routing_timeout_completed ]]; then
+    printf '%s\n' '{"type":"item.completed","item":{"type":"reasoning"}}' >> "$d/events.jsonl"
+  fi
+  if [[ $mode != workspace_routing_timeout_once || $timeout_count == 1 ]]; then exit 1; fi
+  mode=success
+fi
+if [[ $mode == other_turn_failed ]]; then
+  printf '%s\n' '{"type":"turn.failed","error":{"message":"another backend error"}}' > "$d/events.jsonl"
+  exit 1
+fi
 if [[ $mode == auth_turn_failed ]]; then
   printf 'codex_models_manager: failed to refresh available models: unexpected status 401\n' >> "$d/stderr.log"
   printf '%s\n' '{"type":"turn.failed","error":{"code":"authentication_error","message":"Authentication failed: token expired (401)"}}' > "$d/events.jsonl"
@@ -725,6 +742,32 @@ nonzero_retry_dir=$CASE_DIR
 [[ $(cat "$nonzero_retry_dir/backend") == luna && $(wc -l < "$nonzero_retry_dir/models") == 1 && $(cat "$nonzero_retry_dir/rc") == 37 ]] || fail 'an unclassified Luna exit did not keep its rc without relaunching'
 [[ ! -e "$nonzero_retry_dir/failover" ]] || fail 'an unclassified Luna exit opened the retry path'
 printf 'PASS an unclassified Luna exit keeps its rc without relaunching\n'
+
+export WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS=0
+run_case backend-unreachable-retry 0 success workspace_routing_timeout_once 8 30 luna
+unreachable_retry_dir=$CASE_DIR
+[[ $(cat "$unreachable_retry_dir/backend") == luna && $(wc -l < "$unreachable_retry_dir/models") == 2 ]] || fail 'workspace routing timeout did not retry the same Luna backend once'
+assert_file_contains "$unreachable_retry_dir"/events.luna.*.jsonl 'workspace routing discovery timed out'
+printf 'PASS workspace routing timeout retries Luna and then succeeds\n'
+
+run_case backend-unreachable-exhausted 75 success workspace_routing_timeout 8 30 luna
+unreachable_exhausted_dir=$CASE_DIR
+[[ $(cat "$unreachable_exhausted_dir/backend") == luna && $(wc -l < "$unreachable_exhausted_dir/models") == 6 ]] || fail 'workspace routing timeout did not stop after five retries on Luna'
+[[ $(head -n 1 "$unreachable_exhausted_dir/rc") == 75 ]] || fail 'workspace routing timeout did not preserve rc=75'
+assert_file_contains "$unreachable_exhausted_dir/rc" 'reason=BACKEND-UNREACHABLE:'
+assert_file_contains "$unreachable_exhausted_dir/worker-end.log" 'BACKEND-UNREACHABLE key=test-backend-unreachable-exhausted rc=75'
+assert_file_contains "$unreachable_exhausted_dir/worker-end.log" 'reason=workspace routing discovery timed out after five retries'
+assert_file_contains "$unreachable_exhausted_dir/failover" 'rc=75 reason=BACKEND-UNREACHABLE:'
+printf 'PASS exhausted workspace routing retries end as BACKEND-UNREACHABLE\n'
+
+run_case backend-unreachable-with-completed-item 1 success workspace_routing_timeout_completed 8 30 luna
+[[ $(wc -l < "$CASE_DIR/models") == 1 ]] || fail 'workspace routing timeout retried after item.completed'
+printf 'PASS workspace routing timeout with item.completed is not retried\n'
+
+run_case backend-other-turn-failed 1 success other_turn_failed 8 30 luna
+[[ $(wc -l < "$CASE_DIR/models") == 1 ]] || fail 'an unrelated turn.failed message was retried'
+printf 'PASS unrelated turn.failed message keeps rc=1 without retrying\n'
+unset WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS
 
 gate_wait_polls=80
 export FAKE_GATE_WAIT_POLLS=$gate_wait_polls
