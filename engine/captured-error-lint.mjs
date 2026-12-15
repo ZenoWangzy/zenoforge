@@ -1,6 +1,35 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+
+function parseCachePath(source) {
+  const directory = process.env.ZF_CAPTURED_ERROR_CACHE_DIR
+    || join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'zenoforge', 'captured-error-shfmt-v1');
+  const digest = createHash('sha256').update(source).digest('hex');
+  return join(directory, `${digest}.json`);
+}
+
+function readParseCache(file) {
+  try {
+    const tree = JSON.parse(readFileSync(file, 'utf8'));
+    return tree && typeof tree === 'object' && Array.isArray(tree.Stmts) ? tree : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeParseCache(file, tree) {
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(temporary, JSON.stringify(tree), { flag: 'wx' });
+    renameSync(temporary, file);
+  } catch {
+    try { unlinkSync(temporary); } catch {}
+  }
+}
 
 export function shellPath(file) {
   return /^engine\/(?!vendor\/).*(?:\.(?:sh|bash)|\/[^/.]+)$/.test(file);
@@ -123,6 +152,19 @@ function statusFailureBranch(clause, source, statusNames) {
   return compares('!=|-ne') ? branchStatements(clause) : null;
 }
 
+function parseShell(source) {
+  const cacheFile = parseCachePath(source);
+  const cached = readParseCache(cacheFile);
+  if (cached) return cached;
+  const options = { input: source, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
+  let parsed = spawnSync('shfmt', ['--to-json', '-ln', 'bash'], options);
+  if (parsed.error?.code === 'ENOENT') parsed = spawnSync(join(homedir(), '.local', 'bin', 'shfmt'), ['--to-json', '-ln', 'bash'], options);
+  if (parsed.error || parsed.status !== 0) throw new Error(`shell parser unavailable or failed: ${parsed.error?.code ?? parsed.stderr.trim()}`);
+  const tree = JSON.parse(parsed.stdout);
+  writeParseCache(cacheFile, tree);
+  return tree;
+}
+
 function followingStatements(ancestors, target) {
   for (const ancestor of ancestors) {
     const index = (ancestor.Stmts ?? []).findIndex((stmt) => within(target, stmt));
@@ -132,11 +174,7 @@ function followingStatements(ancestors, target) {
 }
 
 function shellFailures(source) {
-  const options = { input: source, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 };
-  let parsed = spawnSync('shfmt', ['--to-json', '-ln', 'bash'], options);
-  if (parsed.error?.code === 'ENOENT') parsed = spawnSync(join(homedir(), '.local', 'bin', 'shfmt'), ['--to-json', '-ln', 'bash'], options);
-  if (parsed.error || parsed.status !== 0) throw new Error(`shell parser unavailable or failed: ${parsed.error?.code ?? parsed.stderr.trim()}`);
-  const tree = JSON.parse(parsed.stdout);
+  const tree = parseShell(source);
   const stderrFiles = stderrFileVariables(tree);
   const assignments = [];
   const clauses = [];
