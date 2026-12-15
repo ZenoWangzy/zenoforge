@@ -73,15 +73,15 @@ def _recent_history(history, since, now):
     for index in range(len(history) - 1, -1, -1):
         event = history[index]
         if not isinstance(event, dict):
-            recent.append(None)
+            recent.append((index, None))
             continue
         at = _time(event.get("at"))
         if not at:
-            recent.append(None)
+            recent.append((index, None))
             continue
         if at < since:
             break
-        recent.append(event if at <= now else None)
+        recent.append((index, event if at <= now else None))
     recent.reverse()
     return recent
 
@@ -281,16 +281,19 @@ def collect(runtime, agent_home, units, log_rows, now, paused, paused_since, dis
                 and str(unit.get("parked_reason") or "").startswith("self-check environment failure:")
                 and unit.get("stop_loss_environment_pin") != live_pin):
             pin_park_count += 1
-        history = _recent_history(unit.get("history") or [], since, now)
+        original_history = unit.get("history")
+        if not isinstance(original_history, list):
+            original_history = []
+        history = _recent_history(original_history, since, now)
         parks = 0
-        for history_index, event in enumerate(history):
+        for history_index, event in history:
             if not isinstance(event, dict):
                 continue
             at = _time(event.get("at"))
             stage = event.get("stage")
             if not isinstance(stage, str):
                 continue
-            next_event = history[history_index + 1] if history_index + 1 < len(history) else None
+            next_event = original_history[history_index + 1] if history_index + 1 < len(original_history) else None
             next_stage = next_event.get("stage") if isinstance(next_event, dict) else ""
             if not isinstance(next_stage, str):
                 next_stage = ""

@@ -7,15 +7,6 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
-mkdir -p "$test_env_root/bin"
-node_health_journalctl="$test_env_root/bin/journalctl"
-cat > "$node_health_journalctl" <<'JOURNALCTL'
-#!/usr/bin/env bash
-exit 1
-JOURNALCTL
-chmod +x "$node_health_journalctl"
-export NODE_HEALTH_JOURNALCTL="$node_health_journalctl"
-export PATH="$test_env_root/bin:$PATH"
 if [[ "${NODE_HEALTH_TEST_RELEASE_QUEUE_ONLY:-}" == 1 ]]; then
   python3 - "$script_dir" "$repo_root" <<'CHECK'
 import datetime as dt, json, pathlib, subprocess, sys, tempfile

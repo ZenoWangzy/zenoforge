@@ -525,7 +525,7 @@ supervisor_apply_action() { # id action report-path —— 六动作落地，决
       supervisor_requeue_unit "$id" "$action" "$guidance" "$decision" ;;
     approve) supervisor_approve_unit "$id" "$decision" ;;
     park)
-      supervisor_park_verdict "$id" "${reason:-parked by supervisor arbitration}" "$decision"
+      supervisor_park_verdict "$id" "${reason:-parked by supervisor arbitration}" "$decision" || return $?
       say "supervisor arbitration unit=$id: park" ;;
     close)
       pr="$(unit_field "$id" '.pr // empty')"
@@ -926,7 +926,6 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
         else
           say "supervisor arbitration applied unit=$unit action=$action report=${report##*/} applied=false"
         fi
-        (( apply_rc == 0 )) || return "$apply_rc"
       fi
     else
       supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1

@@ -81,6 +81,12 @@ with tempfile.TemporaryDirectory() as root:
     ]}]
     assert retro_health.collect(str(runtime), str(home), units, [], NOW, False,
                                 NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[PARK_LOOP_METRIC] == 1
+    units[0]["history"] = [
+        {"stage": "supervisor-recut-refused", "at": "2026-12-15T06:00:00Z"},
+        {"stage": "supervisor-recut-resume"},
+    ]
+    assert retro_health.collect(str(runtime), str(home), units, [], NOW, False,
+                                NOW - timedelta(minutes=3), EMPTY_PRIORITY, [])[PARK_LOOP_METRIC] == 0
 
 with tempfile.TemporaryDirectory() as root:
     home = Path(root, "home")
