@@ -31,6 +31,7 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true ]]; then
         mkdir -p -- "$A"
         case "$SCHEDULER_STATION_CPU_MODE" in
           existing-walk) date +%s > "$A/.existing-walk-epoch" ;;
+          release-deps) date +%s > "$A/.release-deps-epoch" ;;
           ci-admission) date +%s > "$A/.ci-station-epoch" ;;
         esac
         source "$HERE/../lib.d/scheduler-log.sh"

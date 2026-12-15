@@ -60,6 +60,7 @@ run_paused_station() {
   local mode="$1" paused_line="$2" cpu_mode="$3" sources log="$runtime/scheduler.log" output rc=0 cpu_row cpu_value heartbeat=""
   case "$cpu_mode" in
     existing-walk) heartbeat="$runtime/.existing-walk-epoch" ;;
+    release-deps) heartbeat="$runtime/.release-deps-epoch" ;;
     ci-admission) heartbeat="$runtime/.ci-station-epoch" ;;
   esac
   [[ -z "$heartbeat" ]] || rm -f -- "$heartbeat"
