@@ -1,4 +1,5 @@
 declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
+declare -F issue_intake_upstream_filter >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d/issue-admission.sh"
 
 # ---------- 4a. issue 收单：按可启动产能收并维持 ready buffer，不是固定 3 个 ----------
 # 2026-10-20 maintainer：8 个 worker 是雇来干活的。实测平均只 2/8 在干、近半数 tick 0 个在干，而 open issue 有 500+：
@@ -30,6 +31,76 @@ intake_gh_read() {
   (( SECONDS - started < 2 )) || say "intake detail gh_${1:-read}_${2:-query} secs=$((SECONDS - started))s"
   return "$rc"
 }
+intake_promote_capacity_candidates() (
+  local slots="$1" repo="$2" config_json="$3" max_workers="$4" units_file="$5" cache_file="$6"
+  local lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" admission_lock_fd="" candidates_json ready_json limit wip room numbers number promoted="" candidate_count
+  [[ "$slots" =~ ^[0-9]+$ && "$max_workers" =~ ^[0-9]+$ && -n "$repo" ]] || return 0
+  (( slots > 0 )) || return 0
+  if issue_intake_admission_lock_take admission_lock_fd "$lock_wait"; then
+    :
+  else
+    say 'intake capacity candidates held: issue admission lock unavailable'
+    return 0
+  fi
+  candidates_json="$(intake_gh_read issue list --repo "$repo" --state open --label capacity-candidate \
+    --limit 1000 --sort created --order asc --json number,createdAt,labels 2>/dev/null)" || {
+    say 'intake capacity candidates held: candidate list unavailable'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  }
+  if ! jqf -e 'type == "array" and all(.[]; (.number | type) == "number" and .number > 0
+      and (.createdAt | type) == "string" and (.labels | type) == "array")' <<< "$candidates_json" >/dev/null; then
+    say 'intake capacity candidates held: invalid candidate list'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  candidate_count="$(jqf -r 'length' <<< "$candidates_json")" || candidate_count=0
+  (( candidate_count > 0 )) || { issue_intake_admission_lock_release "$admission_lock_fd" || true; return 0; }
+  ready_json="$(intake_gh_read issue list --repo "$repo" --state open --label ready-for-agent \
+    --limit 1000 --json number 2>/dev/null)" || {
+    say 'intake capacity candidates held: ready issue list unavailable'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  }
+  if ! limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" \
+    || ! wip="$(issue_intake_wip_count "$units_file" "$ready_json")"; then
+    say 'intake capacity candidates held: WIP snapshot unavailable'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  [[ "$wip" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || {
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  }
+  room=$((limit - wip))
+  (( room > 0 )) || { issue_intake_admission_lock_release "$admission_lock_fd" || true; return 0; }
+  (( slots <= room )) || slots=$room
+  if ! numbers="$(jqf -r --argjson slots "$slots" '
+    if type != "array" or any(.[]; (.number | type) != "number" or .number < 1 or (.createdAt | type) != "string" or (.labels | type) != "array") then
+      error("invalid capacity-candidate issue list")
+    else
+      sort_by([.createdAt, .number])[:$slots][] | .number
+    end
+  ' <<< "$candidates_json")"; then
+    say 'intake capacity candidates held: invalid candidate list'
+    issue_intake_admission_lock_release "$admission_lock_fd" || true
+    return 0
+  fi
+  while IFS= read -r number; do
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+    if issue_transition "$number" ready-for-agent intake-capacity-available; then
+      promoted+="${promoted:+$'\n'}$number"
+    else
+      say "intake capacity candidate promotion stopped at #$number"
+      break
+    fi
+  done <<< "$numbers"
+  issue_intake_admission_lock_release "$admission_lock_fd" || say 'intake capacity candidate admission lock release failed'
+  if [[ -n "$promoted" ]]; then
+    rm -f -- "$cache_file"
+    printf '%s\n' "$promoted"
+  fi
+)
 issue_unit_task() { # issue [fetched issue JSON | require-ready] → implement 任务文本
   local json body task body_blocked_by skip_labels labels criteria
   if [[ "${2:-}" == require-ready ]]; then
@@ -185,15 +256,7 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
 declare -F footprint_waiters_revalidate >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/footprint.sh"
 source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
 
-intake_eligible_filter() { # Shared jq predicate for startable pending and eligible upstream units.
-  cat <<'JQ'
-    | select((.footprint_wait_owner // "") == "")
-    | select((.supervisor_owned // false) != true)
-    | select(((.history // [] | last // {}) as $last
-        | $last.stage == "supervisor-escalated"
-          and (($last.result // "") | startswith("size admission:"))) | not)
-JQ
-}
+intake_eligible_filter() { issue_intake_upstream_filter; }
 startable_pending_count() { # pending units eligible to start under intake's #153 capacity predicate
   footprint_waiters_revalidate || return 1
   jqf "[.units[] | select(.stage | test(\"-pending$\")) $(intake_eligible_filter)] | length" "$UNITS"
@@ -227,7 +290,7 @@ register_new_issues_pass() {
   local episode existing_id existing_pr prior_pr pr_changed pr_state lane_policy handoff_all handoff_pr handoff_branch recovery_sha
   local cached_prs busy_prs issue64
   local existing_only="${1:-0}" only_pred=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
-  local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value
+  local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value promoted_capacity_candidates=''
   local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room priority_only=0 priority_pending=0 priority_upstream=0 reporter_label='' intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
   local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at candidate_ready_since intake_candidate_rows intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
   local l_ambiguous wait_ops='' wait_ops_on=1 ix_sig='' ix_ok=0 cx_src=$'\001' cx_ok=0 lookup_fast=0 known_prs known_list=() hotfix_prs l_amb l_hot l_count l_first_pr l_first_head l_ids l_hotpath row_consumed lookup_rc
@@ -260,7 +323,7 @@ register_new_issues_pass() {
   [[ "$refill_mode" == true ]] || hotfix_issue_numbers >/dev/null || say "hotfix issue list unavailable; linked issue PRs may not be classified this tick"
   enabled="$(jqf -r 'if .issue_intake.enabled == false then "false" else "true" end' <<<"$CFG")"
   [[ "$enabled" == true || "$existing_only" == 1 ]] || return 0
-  max_up="$(jqf -r ".issue_intake.max_upstream // $((2 * MAX))" <<<"$CFG")"; [[ "$max_up" =~ ^[0-9]+$ ]] || max_up=$((2 * MAX))
+  max_up="$(issue_intake_upstream_limit "$CFG" "$MAX")" || max_up=$((2 * MAX)); [[ "$max_up" =~ ^[0-9]+$ ]] || max_up=$((2 * MAX))
   if (( existing_only )); then
     # Existing units may consume their handoff at the normal cap, subject to the total ceiling.
     handoff_rows="$(existing_handoff_candidates)"
@@ -312,7 +375,7 @@ register_new_issues_pass() {
     want=$(( target_pending - pending ))
     (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || return 0; }
   fi
-  upstream="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
+  upstream="$(issue_intake_upstream_count "$UNITS")"
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
   (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
@@ -351,6 +414,10 @@ register_new_issues_pass() {
     (( intake_budget <= intake_left )) || intake_budget=$(( intake_left > 0 ? intake_left : 0 ))
   fi
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
+  if (( ! existing_only && ! only_pred && ! priority_only )); then
+    promoted_capacity_candidates="$(intake_promote_capacity_candidates "$want" "${REPO:-${ZF_REPO:-}}" "$CFG" "$MAX" "$UNITS" "$A/intake-candidates.json")" || promoted_capacity_candidates=""
+    [[ -z "$promoted_capacity_candidates" ]] || say "intake capacity candidates promoted=$(tr '\n' ',' <<< "$promoted_capacity_candidates" | sed 's/,$//')"
+  fi
   intake_candidate_rows="$(if (( existing_only )); then printf '%s\n' "$handoff_rows"; else predecessor_candidates; (( only_pred )) || intake_candidates "$refill_mode" "$intake_started" "$intake_budget"; fi)"
   intake_skip_ledger_load
   if [[ -n "$intake_candidate_rows" ]]; then

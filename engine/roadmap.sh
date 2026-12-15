@@ -13,6 +13,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/gh-key-cache.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/gh-graphql-fallback.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-rest-fallback.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/issue-admission.sh"
 gh_query_resource_limit_error() { # stdin: gh stderr → 0 when the query was refused for size
   grep -q 'Resource limits for this query exceeded'
 }
@@ -354,11 +355,88 @@ roadmap_source_issue() {
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-body-check.sh" # roadmap_body_check_refuse
 
+roadmap_issue_runtime_dir() {
+  local host_root
+  if [[ -n "${MAC_AUTOPILOT_RUNTIME_DIR:-}" ]]; then
+    printf '%s\n' "$MAC_AUTOPILOT_RUNTIME_DIR"
+  elif declare -F zf_factory_host_state_root >/dev/null 2>&1 && host_root="$(zf_factory_host_state_root 2>/dev/null)"; then
+    printf '%s/.scratch-supervisor/autopi\n' "$host_root"
+  elif [[ -n "${MAC_AUTOPILOT_SUPERVISOR_DIR:-}" ]]; then
+    printf '%s/autopi\n' "$MAC_AUTOPILOT_SUPERVISOR_DIR"
+  else
+    printf '%s/.scratch-supervisor/autopi\n' "${REPO_DIR:-$PWD}"
+  fi
+}
+
+roadmap_issue_bypasses_wip_limit() {
+  local title="${1,,}" body_file="$2" label issue_labels_json issue_json
+  shift 2
+  for label in "$@"; do
+    case "${label,,}" in founder-test|hotfix|main-red|main-red-incident|main-ci-red) return 0 ;; esac
+  done
+  if declare -F is_hotfix_lane_issue >/dev/null 2>&1; then
+    issue_labels_json="$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length > 0) | {name:.})')" || return 1
+    issue_json="$(jq -cn --arg title "$title" --argjson labels "$issue_labels_json" '{title:$title,labels:$labels}')" || return 1
+    is_hotfix_lane_issue "$issue_json" && return 0
+  fi
+  [[ "$title" =~ ^([[:space:]]*\[(main[-[:space:]]red|main[-[:space:]]ci|hotfix|热修)\]|[[:space:]]*(main[-[:space:]]red|main[-[:space:]]ci[[:space:]]red|red[[:space:]]main|repair[[:space:]]main[-[:space:]]red|hotfix:|热修)) ]] && return 0
+  sed -n '1,4p' "$body_file" 2>/dev/null | grep -Eiq '^[[:space:]#>*-]*(main[- ]red|main[- ]ci[[:space:]]red|red main|hotfix|热修)([[:space:]:：]|$)'
+}
+
+roadmap_issue_wip_admission() {
+  local repo="$1" runtime_dir config_file config_source config_json max_workers limit ready_json wip count
+  runtime_dir="$(roadmap_issue_runtime_dir)" || return 1
+  config_file="$runtime_dir/config.json"
+  if [[ ! -e "$runtime_dir/units.json" && ! -e "$config_file" ]]; then return 3; fi
+  [[ -r "$runtime_dir/units.json" ]] || { echo 'roadmap: cannot read live units for WIP admission' >&2; return 1; }
+  if [[ -r "$config_file" ]]; then
+    config_source="$config_file"
+  else
+    config_source="$(zf_config_file mac-autopilot/config.template.json)" || { echo 'roadmap: cannot read intake capacity defaults' >&2; return 1; }
+  fi
+  config_json="$(zf_config_choices mac-autopilot/config.template.json "$config_source" max_workers issue_intake.max_upstream)" || {
+    echo 'roadmap: cannot resolve intake capacity config' >&2
+    return 1
+  }
+  max_workers="$(jq -er '.max_workers | select(type == "number" and . >= 1 and . == floor)' <<< "$config_json")" || {
+    echo 'roadmap: invalid max_workers in intake capacity config' >&2
+    return 1
+  }
+  limit="$(issue_intake_upstream_limit "$config_json" "$max_workers")" || {
+    echo 'roadmap: invalid issue_intake.max_upstream in intake capacity config' >&2
+    return 1
+  }
+  ready_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 20s \
+    issue list --repo "$repo" --state open --label ready-for-agent --limit 1000 --json number)" || {
+    echo 'roadmap: cannot read ready-for-agent issues for WIP admission' >&2
+    return 1
+  }
+  jq -e 'type == "array"' <<< "$ready_json" >/dev/null || { echo 'roadmap: invalid ready-for-agent issue list' >&2; return 1; }
+  count="$(jq -r 'length' <<< "$ready_json")" || return 1
+  wip="$(issue_intake_wip_count "$runtime_dir/units.json" "$ready_json")" || {
+    echo 'roadmap: cannot compute in-flight WIP for issue admission' >&2
+    return 1
+  }
+  if (( count >= 1000 && wip < limit )); then wip="$limit"; fi
+  printf '%s\t%s\n' "$wip" "$limit"
+}
+
+roadmap_ensure_capacity_candidate_label() {
+  local repo="$1" available_labels
+  available_labels="$(gh label list --repo "$repo" --limit 1000 --json name -q '.[].name')" || return 1
+  grep -Fxq capacity-candidate <<< "$available_labels" && return 0
+  if ! guarded_write gh label create capacity-candidate --repo "$repo" --color 6f42c1 \
+    --description 'Ready work deferred by the live WIP limit' >/dev/null; then
+    available_labels="$(gh label list --repo "$repo" --limit 1000 --json name -q '.[].name')" || available_labels=""
+    grep -Fxq capacity-candidate <<< "$available_labels" || return 1
+  fi
+}
+
 roadmap_issue_create() {
   local -a command_args=("$@")
   local -a labels=() parsed_labels=() parentless_args=() parent_option_indexes=()
   local target_repo="${REPO:-}" engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" title="" body_file="" source="" requested_parent="" parent_epic="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage="" path_result="" path_list="" path_reason="" path_count=0 existing_count=0
-  local i parent_option_index=0 cache_valid=0 has_stage_label=0 has_non_triage_stage=0 has_explicit_parent=0 host_owner="" available_labels
+  local i label parent_option_index=0 cache_valid=0 has_stage_label=0 has_non_triage_stage=0 has_explicit_parent=0 host_owner="" available_labels admission_result admission_status admission_wip admission_limit admission_lock_fd="" lock_wait="${ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS:-60}" is_capacity_candidate=0 label_arg_inserted=0
   [[ "${command_args[0]:-}" == gh && "${command_args[1]:-}" == issue && "${command_args[2]:-}" == create ]] || return 64
   if [[ "${DRY_RUN:-0}" == 1 ]]; then
     ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}"
@@ -565,10 +643,69 @@ roadmap_issue_create() {
   fi
   if ((has_explicit_parent)); then command_args+=(--parent "$parent_epic"); fi
 
+  for value in "${labels[@]}"; do [[ "$value" != ready-for-agent ]] || has_stage_label=1; done
+  if [[ " ${labels[*]} " == *' ready-for-agent '* ]] && ! roadmap_issue_bypasses_wip_limit "$title" "$body_file" "${labels[@]}"; then
+    [[ "$lock_wait" =~ ^[0-9]+$ ]] || lock_wait=60
+    if issue_intake_admission_lock_take admission_lock_fd "$lock_wait"; then
+      :
+    else
+      admission_status=$?
+      echo "roadmap: issue admission lock wait failed after ${lock_wait}s" >&2
+      rm -rf -- "$temp_dir"
+      return "$admission_status"
+    fi
+    if admission_result="$(roadmap_issue_wip_admission "$target_repo")"; then
+      IFS=$'\t' read -r admission_wip admission_limit <<< "$admission_result"
+      if [[ "$admission_wip" =~ ^[0-9]+$ && "$admission_limit" =~ ^[0-9]+$ ]] && (( admission_wip >= admission_limit )); then
+        roadmap_ensure_capacity_candidate_label "$target_repo" || {
+          echo 'roadmap: cannot ensure capacity-candidate label' >&2
+          issue_intake_admission_lock_release "$admission_lock_fd" || true
+          rm -rf -- "$temp_dir"
+          return 1
+        }
+        for ((i = 0; i < ${#labels[@]}; i++)); do
+          [[ "${labels[i]}" != ready-for-agent ]] || labels[i]=capacity-candidate
+        done
+        local -a rewritten_args=()
+        for ((i = 0; i < ${#command_args[@]}; i++)); do
+          case "${command_args[i]}" in
+            --label|-l) ((i += 1)) ;;
+            --label=*|-l=*) ;;
+            --)
+              for label in "${labels[@]}"; do rewritten_args+=(--label "$label"); done
+              rewritten_args+=("${command_args[@]:i}")
+              label_arg_inserted=1
+              break
+              ;;
+            *) rewritten_args+=("${command_args[i]}") ;;
+          esac
+        done
+        if (( ! label_arg_inserted )); then
+          for label in "${labels[@]}"; do rewritten_args+=(--label "$label"); done
+        fi
+        command_args=("${rewritten_args[@]}")
+        stage=capacity-candidate
+        is_capacity_candidate=1
+      fi
+    else
+      admission_status=$?
+      if (( admission_status != 3 )); then
+        issue_intake_admission_lock_release "$admission_lock_fd" || true
+        rm -rf -- "$temp_dir"
+        return "$admission_status"
+      fi
+    fi
+  fi
+
   if created_url="$(ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}")"; then
-    :
+    status=0
   else
     status=$?
+  fi
+  if [[ -n "$admission_lock_fd" ]]; then
+    issue_intake_admission_lock_release "$admission_lock_fd" || status=1
+  fi
+  if (( status != 0 )); then
     rm -rf -- "$temp_dir"
     return "$status"
   fi
@@ -578,6 +715,9 @@ roadmap_issue_create() {
     echo "roadmap: issue create returned no issue number; refusing success (output: $created_url)" >&2
     rm -rf -- "$temp_dir"
     return 1
+  fi
+  if (( is_capacity_candidate )); then
+    echo "issue #$issue_number created as candidate: $admission_limit reached" >&2
   fi
   if ! issue_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 20s issue view "$issue_number" --repo "$target_repo" --json number,title,body,state,labels)"; then
     echo "roadmap: issue #$issue_number was created at $created_url but could not be read for parent placement" >&2
@@ -603,7 +743,7 @@ roadmap_issue_create() {
 
 roadmap_stage_requires_parent() {
   case "${1:-}" in
-    needs-triage|needs-info|ready-for-agent|ready-for-human|needs-owner|checks-blocked|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health|on-hold) return 0 ;;
+    needs-triage|needs-info|ready-for-agent|capacity-candidate|ready-for-human|needs-owner|checks-blocked|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health|on-hold) return 0 ;;
     *) return 1 ;;
   esac
 }

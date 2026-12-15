@@ -12,6 +12,7 @@ printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+intake_promote_capacity_candidates() { :; }
 MAX=8
 CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
 HANDOFF_PR_CENSUS='[]' HANDOFF_CENSUS_PARTIAL=0
