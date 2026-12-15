@@ -496,15 +496,18 @@ stop_backend_group() {
   kill -KILL -- "-$pid" 2>/dev/null || true
   return 1
 }
-capacity_gate_reason_class() {
-  local log_file=$1 line reason_class=''
-  [[ -r $log_file ]] || return 0
-  while IFS= read -r line; do
-    case "$line" in
-      'capacity gate queued BOX_ROOM_WHY='*|'capacity gate wait reason BOX_ROOM_WHY='*) reason_class=${line##*=} ;;
-    esac
-  done < "$log_file"
-  case "$reason_class" in run-cap|memory|cpu|pace|fifo) printf '%s' "$reason_class" ;; esac
+capacity_gate_timeout_reason() {
+  local log_file=$1 queue_after=$2 line reason_class=''
+  if [[ -r $log_file ]]; then
+    while IFS= read -r line; do
+      case "$line" in
+        'capacity gate queued BOX_ROOM_WHY='*|'capacity gate wait reason BOX_ROOM_WHY='*) reason_class=${line##*=} ;;
+      esac
+    done < "$log_file"
+  fi
+  case "$reason_class" in run-cap|memory|cpu|pace|fifo) ;; *) reason_class='' ;; esac
+  printf 'queued at the capacity gate for %ss: no backend process started%s (codex.pid absent; see gate-wait)' \
+    "$queue_after" "${reason_class:+ (BOX_ROOM_WHY=$reason_class)}"
 }
 run_reason=''
 run_rc=0
@@ -516,7 +519,7 @@ run_backend() {
   local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0 events_offset=0
   local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
   local backend_rc='' backend_rc_ready=0
-  local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md" gate_reason_class=''
+  local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
   local attempt_prev attempt_stamp sleep_pid finished_pid wait_status backend_waited=0
   local -a backend_cmd backend_access=(ZF_AGENT_ACCESS=write ZF_WORKER_BRIEF_READ_ONLY=0)
   if (( brief_read_only )); then
@@ -587,8 +590,7 @@ run_backend() {
         queue_heartbeat_seen=1
       fi
       if (( queue_now_us - queue_started_us >= queue_after * 1000000 )); then
-        gate_reason_class=$(capacity_gate_reason_class "$d/backend-run.stderr.log")
-        monitor_reason="queued at the capacity gate for ${queue_after}s: no backend process started${gate_reason_class:+ (BOX_ROOM_WHY=$gate_reason_class)} (codex.pid absent; see gate-wait)"
+        monitor_reason=$(capacity_gate_timeout_reason "$d/backend-run.stderr.log" "$queue_after")
         run_queued=1; should_stop=1; break
       fi
       if (( queue_now_us - queue_activity_us >= stall_after_ns / 1000 )); then
@@ -637,8 +639,7 @@ run_backend() {
       if [[ ! -s $d/codex.pid ]]; then
         if [[ ! -e $d/gate-wait && $gate_heartbeat_fresh == 0 ]]; then last_activity=$activity_now; fi
         if (( now - run_started >= queue_after )); then
-          gate_reason_class=$(capacity_gate_reason_class "$d/backend-run.stderr.log")
-          monitor_reason="queued at the capacity gate for ${queue_after}s: no backend process started${gate_reason_class:+ (BOX_ROOM_WHY=$gate_reason_class)} (codex.pid absent; see gate-wait)"
+          monitor_reason=$(capacity_gate_timeout_reason "$d/backend-run.stderr.log" "$queue_after")
           run_queued=1; should_stop=1; break
         fi
       fi
