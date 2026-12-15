@@ -736,7 +736,7 @@ function readyQueueDetail(D) {
   const F = FR(D), Q = F.ready_queue;
   if (!Q) return unavailable("待实现队列拆分", (F.errors||{}).ready_queue || "派发状态不可用");
   const classes = (Q.classes||[]).map(c => `<div class="srow"><div class="nm">${esc(c.name)}</div><b>${num(c.count)}</b><div class="sub">${esc(c.reason)}</div></div>`).join("");
-  return `<div class="lg"><b>${num(Q.dispatchable)}</b> 可派发 <span class="sub">/ ${num(Q.total)} 张待实现，${num(Q.active)} 张已有单元，${num(Q.held)} 张阻塞或停放</span></div>
+  return `<div class="lg"><b>${num(Q.dispatchable)}</b> 可派发 <span class="sub">/ ${num(Q.total)} 张待实现，${num(Q.active)} 张已有单元，${num(Q.held)} 张阻塞或停放；工厂可自行推进的阻塞或停放单元 ${num(Q.factory_clearable_backlog)}</span></div>
     ${classes ? `<div class="rows" style="margin-top:12px">${classes}</div>` : `<div class="empty">没有阻塞或停放的待实现票</div>`}`;
 }
 function vIntake(D) {

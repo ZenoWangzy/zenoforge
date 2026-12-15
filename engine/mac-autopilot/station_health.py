@@ -39,7 +39,9 @@ WORK_OUT = {"implement": "implement", "repair": "repair"}
 # The live line is `dispatch claim=owned issue=N mode=.. reason=.. pid=P type=T unit=U`; older logs had no claim/issue/reason.
 DISPATCH_RE = re.compile(r"^\[(\S+)\] dispatch .*?\btype=(review|rereview)\b.*?\bunit=(\S+)")
 INTAKE_HOLD_RE = re.compile(r"^\[(\S+)\] intake held: (?:startable pending \d+ meets target \d+ \(live \d+ max \d+\)|"
-                            r"\d+ total units upstream \(ceiling \d+\)|\d+ units upstream \(max_upstream \d+\))$")
+                            r"\d+ total units upstream \(ceiling \d+\)|\d+ units upstream \(max_upstream \d+\)|"
+                            r"could not count factory-clearable backlog|"
+                            r"backlog \d+ >= \d+ \([a-z0-9-]+=\d+(?: [a-z0-9-]+=\d+)*\))$")
 
 
 def production_deployments():
