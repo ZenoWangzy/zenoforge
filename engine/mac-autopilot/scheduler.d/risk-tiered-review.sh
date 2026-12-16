@@ -23,24 +23,24 @@ risk_tiered_review_try_skip() {
 }
 
 review_approve_unit() {
-  local unit="$1" workdir="$2" sha="$3" pr_head="$4" reviewed="$5" stages reason="" tree="" safe_id label="" report gate
+  local unit="$1" workdir="$2" sha="$3" pr_head="$4" reviewed="$5" stages eval_reason="" eval_tree="" safe_id label="" report gate
   if stages="$(decision_eval_stages "$workdir" "$sha")"; then
     :
   else
     stages='triage advisor implement review end-to-end'
-    reason='candidate diff unavailable; eval reports every stage'
+    eval_reason='candidate diff unavailable; eval reports every stage'
   fi
   if [[ -n "${stages//[[:space:]]/}" ]]; then
-    tree="$(git -C "$workdir" rev-parse "$sha^{tree}" 2>/dev/null)" || tree=""
-    if [[ -z "$tree" ]]; then
+    eval_tree="$(git -C "$workdir" rev-parse "$sha^{tree}" 2>/dev/null)" || eval_tree=""
+    if [[ -z "$eval_tree" ]]; then
       stages='triage advisor implement review end-to-end'
-      reason='candidate tree unavailable; eval reports every stage'
+      eval_reason='candidate tree unavailable; eval reports every stage'
     fi
     safe_id="$(tr -c 'A-Za-z0-9._-' '-' <<<"$unit" | sed 's/-$//')"
-    report="eval-gate-${safe_id}-${tree:-pending}.json"
-    [[ -z "$tree" ]] || label="gate-$tree"
-    gate="$(jqf -cn --arg sha "$sha" --arg pr_head "$pr_head" --arg tree "$tree" \
-      --arg label "$label" --arg workdir "$workdir" --arg report "$report" --arg reason "$reason" --arg stages "$stages" \
+    report="eval-gate-${safe_id}-${eval_tree:-pending}.json"
+    [[ -z "$eval_tree" ]] || label="gate-$eval_tree"
+    gate="$(jqf -cn --arg sha "$sha" --arg pr_head "$pr_head" --arg tree "$eval_tree" \
+      --arg label "$label" --arg workdir "$workdir" --arg report "$report" --arg reason "$eval_reason" --arg stages "$stages" \
       '{status:"pending",sha:$sha,pr_head:$pr_head,tree:$tree,label:$label,workdir:$workdir,report:$report,stages:($stages | split(" ") | map(select(length>0)))} + (if $reason=="" then {} else {reason:$reason} end)')"
     set_unit "$unit" "$(hist review-approve "$sha") | $reviewed | .approved_sha=$(js "$sha") | .stale_base_hop_used=false | del(.behind_main_hops,.stale_hops) | .ready_since=(.ready_since // $NOW_EPOCH) | .eval_gate=$gate | .stage=\"ready-to-merge\""
     post_approved_status "$unit" "$pr_head"
@@ -54,12 +54,12 @@ review_approve_unit() {
 final_fix_due() {
   jqf -e '(.merge_rebase_pending // false) != true
     and ([(.history // [])[].stage | select(IN("review-approve", "review-request-changes", "review-block"))]
-      | last == "review-request-changes" and (map(select(. == "review-request-changes")) | length) >= 2)' <<<"$1" >/dev/null 2>&1
+      | last == "review-request-changes" and (map(select(. == "review-request-changes")) | length) == 2)' <<<"$1" >/dev/null 2>&1
 }
 
 final_fix_delivered_head() {
   jqf -r '[(.history // [])[] | select(.stage | IN("review-approve", "review-request-changes", "review-block", "arbiter-review", "repair-delivered", "repair-no-push"))]
-    | select((map(select(.stage == "review-request-changes")) | length) >= 2)
+    | select((map(select(.stage == "review-request-changes")) | length) == 2)
     | last | select(.stage == "repair-delivered" and .head_class == "changed") | .head // empty' <<<"$1" 2>/dev/null
 }
 

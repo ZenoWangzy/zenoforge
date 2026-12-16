@@ -38,6 +38,7 @@ unit() { jq -cn --argjson h "[$1]" --argjson extra "${2:-{\}}" '{history:$h} + $
 ! final_fix_due "$(unit "$rc")" || fail 'the first request-changes must stay with the implementer'
 final_fix_due "$(unit "$rc,$(delivered "$H2"),$rc")" || fail 'the second request-changes must go to the reviewer'
 final_fix_due "$(unit "$rc,$ok,$rc")" || fail 'the count covers the whole life of the unit'
+! final_fix_due "$(unit "$rc,$rc,$rc")" || fail 'a third request-changes must keep the arbiter route'
 ! final_fix_due "$(unit "$rc,$rc,$ok,{\"stage\":\"ci-red\"}")" || fail 'a CI red after the final approval must use the implementer'
 ! final_fix_due "$(unit "$rc,$rc" '{"merge_rebase_pending":true}')" || fail 'a rebase repair must keep its own route'
 [[ "$(final_fix_delivered_head "$(unit "$rc,$rc,$(delivered "$H2")")")" == "$H2" ]] || fail 'the delivered final fix was not found'
@@ -104,9 +105,12 @@ run repair-pending "$rc" "$H1"
 [[ "$(cat "$dispatched")" == 'repair implementer true' || "$(cat "$dispatched")" == 'repair implementer '* ]] || fail "first repair went to: $(cat "$dispatched")"
 grep -q '最后一次返修' "$fixture/prompt" && fail 'the first repair prompt must not announce the final fix'
 
-run repair-pending "$rc,$(delivered "$H1"),$rc,$(delivered "$H1"),$rc" "$H1"
+run repair-pending "$rc,$(delivered "$H1"),$rc" "$H1"
 [[ "$(cat "$dispatched")" == 'repair reviewer reviewer-final-fix' ]] || fail "final fix went to: $(cat "$dispatched")"
 grep -q '最后一次返修' "$fixture/prompt" || fail 'the reviewer was not told that no review follows'
+
+run repair-pending "$rc,$(delivered "$H1"),$rc,$(delivered "$H1"),$rc" "$H1"
+[[ "$(cat "$dispatched")" == advisor ]] || fail "a third rejection went to: $(cat "$dispatched")"
 
 run rereview-pending "$rc,$(delivered "$H2")" "$H2"
 [[ "$(cat "$dispatched")" == 'rereview reviewer'* ]] || fail "the first repair was not reviewed again: $(cat "$dispatched")"
