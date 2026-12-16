@@ -461,6 +461,9 @@ run_closed_issue_upsert() { # issue lookup row -> real upsert with issue-state c
       fi
     }
     guarded_issue_comment() { printf 'comment %s\n' "$1" >>"$held_calls"; }
+    state_read() { printf '{"state":"%s"}\n' "${fixture_state:-concluded}"; }
+    issue_transition_allowed() { [[ "$1 $2 $3" != 'awaiting-release needs-triage prod-anomaly-recurred' ]]; }
+    health_prod_errors_create_anomaly_issue() { printf 'create %s\n' "$(tail -n 1 -- "$2")" >>"$held_calls"; printf '7702\n'; }
     health_prod_errors_upsert_issue "$held_marker" 'Target anomaly held fixture' "$held_body"
   )
 }
@@ -506,6 +509,25 @@ assert_eq 'closed non-held anomaly with no lookup labels still reopens' 0 "$rc"
 assert_eq 'closed non-held anomaly with no lookup labels returns its issue number' 3946 "$held_result"
 assert_eq 'non-held live labels preserve transition and comment path' \
   $'label-read #3946\ntransition 3946 needs-triage prod-anomaly-recurred\ncomment 3946' "$(cat -- "$held_calls")"
+
+: >"$held_calls"
+rc=0
+held_result="$(fixture_state=awaiting-release run_closed_issue_upsert "$openable_lookup" 2>"$tmp/held-stderr")" || rc=$?
+assert_eq 'closed anomaly that cannot reopen does not fail the run' 0 "$rc"
+assert_eq 'closed anomaly that cannot reopen gets a new ticket' 7702 "$held_result"
+assert_eq 'the new ticket names the earlier one and nothing is reopened' \
+  'create Earlier ticket with this signature: #3946 (closed in state awaiting-release, cannot be reopened)' "$(cat -- "$held_calls")"
+
+failed_calls="$tmp/failed-calls"; : >"$failed_calls"; rc=0
+(
+  ZF_CONFIG_ROOT="$config_root" ZF_PACK_DIR="$pack_dir" source "$script_dir/node-health-rules.sh"
+  supervisor_inbox_append_once() { :; }
+  health_prod_errors_ensure_anomaly_label() { :; }
+  health_prod_errors_upsert_issue() { printf '%s\n' "$1" >>"$failed_calls"; return 1; }
+  health_prod_errors_route "$(rest_alerts "$rest_key_a")" BROKEN '' "$tmp/state.json"
+) >/dev/null 2>&1 || rc=$?
+assert_eq 'a failed ticket still fails the run' 1 "$rc"
+assert_eq 'a failed ticket does not repeat the missing-trace comment' 1 "$(wc -l <"$failed_calls")"
 
 budget_calls="$tmp/budget-calls" budget_acks="$tmp/budget-acks"
 run_budget_route() {
