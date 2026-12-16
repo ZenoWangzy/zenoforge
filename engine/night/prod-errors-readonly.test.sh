@@ -28,6 +28,7 @@ cat > "$tmp/bin/docker" <<'DOCKER'
 set -euo pipefail
 case "$1" in
   ps)
+    [[ -z "${DOCKER_PS_EXIT:-}" ]] || exit "$DOCKER_PS_EXIT"
     printf '%s\n' \
       'abcdef123456|target-app' 'bcdef1234567|target-db' 'cdef12345678|target-shard-1' \
       'def123456789|pack-app' 'ef123456789a|unconfigured'
@@ -84,6 +85,9 @@ TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/
   )
 diff "$tmp/result" "$tmp/stdin-result"
 diff /dev/null "$tmp/stdin-errors"
+if ZF_NIGHT_CONFIG_JSON="$(cat "$config_root/night.json")" DOCKER_PS_EXIT=124 TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db \
+  PATH="$tmp/bin:$PATH" bash "$script_dir/prod-errors-readonly.sh" > "$tmp/ps-result"; then exit 1; fi
+diff "$tmp/ps-result" <(printf '__PROD_ERRORS_READ_FAILED__\ndocker ps failed: exit=124 (124 is the 3 s limit)\n')
 grep -Fq 'target-shard-1' "$tmp/result"
 grep -Fq 'FIXTURE_FAILURE fixture failure' "$tmp/result"
 grep -Fxq target-app "$tmp/docker-logs"

@@ -86,10 +86,10 @@ if [[ ! "$database_user" =~ ^[A-Za-z0-9_.-]+$ || ! "$database_name" =~ ^[A-Za-z0
   exit 0
 fi
 
-if ! inventory="$(timeout 3 docker ps -a --format '{{.ID}}|{{.Names}}')"; then
-  printf '__PROD_ERRORS_READ_FAILED__\n'
+inventory="$(timeout 3 docker ps -a --format '{{.ID}}|{{.Names}}')" || {
+  printf '__PROD_ERRORS_READ_FAILED__\ndocker ps failed: exit=%s (124 is the 3 s limit)\n' "$?"
   exit 1
-fi
+}
 is_production_container() {
   local name="${1#/}" configured
   for configured in "${production_names[@]}"; do
@@ -104,7 +104,7 @@ shards=()
 while IFS='|' read -r id name extra; do
   [[ -z "$id$name$extra" ]] && continue
   [[ -z "$extra" && "$id" =~ ^[a-f0-9]{12,64}$ && "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || {
-    printf '__PROD_ERRORS_READ_FAILED__\n'
+    printf '__PROD_ERRORS_READ_FAILED__\ndocker ps printed an unexpected line\n'
     exit 1
   }
   if is_production_container "$name"; then
