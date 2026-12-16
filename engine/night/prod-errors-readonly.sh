@@ -2,7 +2,7 @@
 # Read bounded container, trace and request-experience evidence for configured services.
 set -euo pipefail
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-}")" && pwd -P)"
 night_config=""
 night_config_tmp=""
 if [[ -n "${ZF_NIGHT_CONFIG_JSON:-}" ]]; then

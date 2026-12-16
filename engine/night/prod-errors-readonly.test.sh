@@ -78,11 +78,12 @@ TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/
 grep -Fxq '__PROD_ERRORS_OK__' "$tmp/result"
 [[ "$(tail -n 1 "$tmp/result")" == __PROD_ERRORS_END__ ]]
 TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/stdin-logs" PATH="$tmp/bin:$PATH" \
-  bash -s > "$tmp/stdin-result" < <(
+  bash -s > "$tmp/stdin-result" 2> "$tmp/stdin-errors" < <(
     printf 'ZF_NIGHT_CONFIG_JSON=%q\nexport ZF_NIGHT_CONFIG_JSON\n' "$(cat "$config_root/night.json")"
     cat "$script_dir/prod-errors-readonly.sh"
   )
 diff "$tmp/result" "$tmp/stdin-result"
+diff /dev/null "$tmp/stdin-errors"
 grep -Fq 'target-shard-1' "$tmp/result"
 grep -Fq 'FIXTURE_FAILURE fixture failure' "$tmp/result"
 grep -Fxq target-app "$tmp/docker-logs"
