@@ -73,6 +73,22 @@ def test_truncated_read_is_not_ok():
     print("ok - a read without the end marker is unknown and leaves the state alone")
 
 
+def test_partial_read_names_its_containers():
+    raw = "\n".join([
+        "__PROD_ERRORS_OK__",
+        "__CONTAINER_STATE__\tmodel-service\t0\tfalse\t0\t0001-01-01T00:00:00Z\ttrue",
+        "__PROD_ERRORS_TRUNCATED__\tmodel-service",
+        "__PROD_ERRORS_READ_FAILED__\tworker-secret-one",
+        "__PROD_ERRORS_READ_FAILED__\tworker-secret-two",
+    ])
+    with tempfile.TemporaryDirectory() as temporary:
+        partial = assess(raw, Path(temporary) / "state.json")
+    assert partial["verdict"] == "UNKNOWN", partial
+    assert "coverage=partial partial-reads=line-limit:model-service*1,unread:worker-<id>*2 " in partial["detail"], partial
+    assert "secret" not in partial["detail"], partial
+    print("ok - a partial read names the containers and the cause")
+
+
 def test_masks_credentials_and_private_identifiers():
     raw = "\n".join([
         "__PROD_ERRORS_OK__",
@@ -211,6 +227,7 @@ def test_only_all_primary_services_stopped_trigger_immediate_down_alert():
 
 if __name__ == "__main__":
     test_truncated_read_is_not_ok()
+    test_partial_read_names_its_containers()
     test_masks_credentials_and_private_identifiers()
     test_gateway_counters_and_configured_labels()
     test_configured_ux_rules_and_container_aliases()

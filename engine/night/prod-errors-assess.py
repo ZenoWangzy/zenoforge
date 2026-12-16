@@ -454,6 +454,7 @@ def assess(raw, state_path, window="10m", min_requests=10, non_2xx_percent=20, n
     traces = []
     current_containers = {}
     incomplete = False
+    partial_reads = Counter()
     container_state_ok = True
     trace_read_failed = False
     ux_turns = []
@@ -464,6 +465,9 @@ def assess(raw, state_path, window="10m", min_requests=10, non_2xx_percent=20, n
             continue
         if line.startswith("__PROD_ERRORS_READ_FAILED__") or line.startswith("__PROD_ERRORS_TRUNCATED__"):
             incomplete = True
+            marker, _, name = line.partition("\t")
+            cause = "line-limit" if marker == "__PROD_ERRORS_TRUNCATED__" else "unread"
+            partial_reads[f"{cause}:{container_label(name, settings)}"] += 1
             continue
         if line == "__CONTAINER_STATE_READ_FAILED__":
             incomplete = True
@@ -739,11 +743,14 @@ def assess(raw, state_path, window="10m", min_requests=10, non_2xx_percent=20, n
     gateway_label = summary_names.get("service_gateway", settings["service_gateway_label"])
     ux_label = summary_names.get("ux", settings["ux_detail_label"])
     ux_turns_label = summary_names.get("ux_turns", settings["ux_detail_label"])
+    partial_reads_detail = "partial-reads=" + ",".join(
+        f"{name}*{count}" for name, count in sorted(partial_reads.items())) + " " if partial_reads else ""
     detail = (
         f"window={window} reasons={','.join(reasons) or 'none'} log-errors={signature_count} alerts={len(alerts)} "
         f"containers={len(current_containers)} {model_gateway_label} requests={total_requests} non2xx={total_non2xx} ratio={ratio:.0f}% groups={group_summary} "
         f"{gateway_label} span_failed={gateway_span_failed} statuses={statuses} 5xx={gateway_5xx} database-errors={gateway_database_errors} "
         f"coverage={'partial' if incomplete or not container_state_ok else 'complete'} "
+        f"{partial_reads_detail}"
         f"trace-join={'unavailable' if trace_read_failed else 'available'} "
         f"{ux_turns_label}-turns={len(ux_turns)} {ux_label}={'unavailable' if ux_read_failed else 'available'}"
     )
