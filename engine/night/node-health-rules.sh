@@ -445,7 +445,7 @@ health_prod_errors_ensure_roadmap_cache() {
 health_prod_errors_route() {
   local result="$1" verdict="$2" detail="$3" state_file="$4" failed=0 event_failed
   local alert key event_id container count first trace_id request_id service route evidence body_file marker title trace_output issue_id now next_update force_individual reason label_rc upsert_rc skipped=0
-  local anomaly_dir="$NIGHT/prod-anomalies"
+  local anomaly_dir="$NIGHT/prod-anomalies" filing_seconds=30 filing_started
   local -A inbox_ok=()
   mkdir -p -- "$anomaly_dir" || return 1
   while IFS= read -r alert; do
@@ -478,8 +478,13 @@ health_prod_errors_route() {
   flock -n 8 || return 0
   # One issue list per run, shared by every alert below; each issue create empties it. Removed on the way out.
   PROD_ERRORS_ISSUE_LIST_FILE="$(mktemp "$anomaly_dir/.issue-list.XXXXXX")" || PROD_ERRORS_ISSUE_LIST_FILE=
+  filing_started=$SECONDS
   while IFS= read -r alert; do
     [[ -n "$alert" ]] || continue
+    if (( SECONDS - filing_started >= filing_seconds )); then
+      printf 'deferred: filing time used, pending alerts wait for the next run\n'
+      break
+    fi
     key="$(jq -r '.key // empty' <<< "$alert")"
     [[ "$key" =~ ^[a-f0-9]{20}$ ]] || continue
     event_id="$(jq -r '.event_id // .reason // "first-seen"' <<< "$alert" | tr -cd 'A-Za-z0-9._:-')"

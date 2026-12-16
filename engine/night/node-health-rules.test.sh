@@ -507,6 +507,33 @@ assert_eq 'closed non-held anomaly with no lookup labels returns its issue numbe
 assert_eq 'non-held live labels preserve transition and comment path' \
   $'label-read #3946\ntransition 3946 needs-triage prod-anomaly-recurred\ncomment 3946' "$(cat -- "$held_calls")"
 
+budget_calls="$tmp/budget-calls" budget_acks="$tmp/budget-acks"
+run_budget_route() {
+  (
+    ZF_CONFIG_ROOT="$config_root" ZF_PACK_DIR="$pack_dir" source "$script_dir/node-health-rules.sh"
+    supervisor_inbox_append_once() { :; }
+    health_prod_errors_ensure_anomaly_label() { SECONDS=$((SECONDS + alert_seconds)); }
+    health_prod_errors_upsert_issue() { printf '%s\n' "$1" >>"$budget_calls"; printf '41\n'; }
+    prod_errors_ack_alert() { printf '%s\n' "$2" >>"$budget_acks"; }
+    health_prod_errors_route "$budget_alerts" BROKEN '' "$tmp/state.json"
+  )
+}
+budget_alerts="$(rest_alerts "$rest_key_a" "$rest_key_b" "$(printf 'rest-c' | sha256sum | cut -c1-20)" \
+  | jq -c '.alerts |= map(.sample_request_id = "req-1")')"
+: >"$budget_calls"; : >"$budget_acks"; rc=0
+alert_seconds=20 run_budget_route >"$tmp/budget-out" || rc=$?
+assert_eq 'filing stops starting alerts after its time is used' 2 "$(wc -l <"$budget_calls")"
+assert_eq 'only filed alerts are acked' 2 "$(wc -l <"$budget_acks")"
+assert_eq 'a deferred alert is not a failed run' 0 "$rc"
+grep -Fxq 'deferred: filing time used, pending alerts wait for the next run' "$tmp/budget-out"
+: >"$budget_calls"; : >"$budget_acks"
+alert_seconds=300 run_budget_route >"$tmp/budget-out"
+assert_eq 'one slow alert still makes progress' 1 "$(wc -l <"$budget_acks")"
+: >"$budget_calls"; : >"$budget_acks"
+alert_seconds=1 run_budget_route >"$tmp/budget-out"
+assert_eq 'quick alerts are all filed in one run' 3 "$(wc -l <"$budget_acks")"
+! grep -Fq 'deferred' "$tmp/budget-out"
+
 snapshot_calls="$tmp/snapshot-calls"
 run_roadmap_cache() {
   (
