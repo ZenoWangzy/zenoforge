@@ -59,7 +59,18 @@ def row(container, fields, minute="01"):
 
 
 def assess(raw, state, config=None):
-    return monitor.assess(raw, state, now_epoch=1791720060, config=config or settings())
+    return monitor.assess(raw + "\n__PROD_ERRORS_END__", state, now_epoch=1791720060, config=config or settings())
+
+
+def test_truncated_read_is_not_ok():
+    raw = "__PROD_ERRORS_OK__\n__CONTAINER_STATE__\tmodel-service\t0\tfalse\t0\t0001-01-01T00:00:00Z\ttrue"
+    with tempfile.TemporaryDirectory() as temporary:
+        state = Path(temporary) / "state.json"
+        truncated = monitor.assess(raw, state, now_epoch=1791720060, config=settings())
+        assert truncated["verdict"] == "UNKNOWN" and "end marker missing" in truncated["detail"], truncated
+        assert not state.exists()
+        assert assess(raw, state)["verdict"] == "OK"
+    print("ok - a read without the end marker is unknown and leaves the state alone")
 
 
 def test_masks_credentials_and_private_identifiers():
@@ -199,6 +210,7 @@ def test_only_all_primary_services_stopped_trigger_immediate_down_alert():
 
 
 if __name__ == "__main__":
+    test_truncated_read_is_not_ok()
     test_masks_credentials_and_private_identifiers()
     test_gateway_counters_and_configured_labels()
     test_configured_ux_rules_and_container_aliases()

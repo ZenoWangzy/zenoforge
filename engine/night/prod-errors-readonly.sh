@@ -138,7 +138,7 @@ trace_sql="COPY (SELECT jsonb_build_object(
     AND (lower(COALESCE(event::text,'')) LIKE '%error%' OR lower(COALESCE(event::text,'')) LIKE '%fail%'
       OR lower(COALESCE(status::text,'')) IN ('error','failed') OR error_hash IS NOT NULL)
   ORDER BY started_at DESC LIMIT $trace_limit) TO STDOUT"
-trace_rows="$(timeout 4 docker exec -i "$database_container" psql -U "$database_user" \
+trace_rows="$(timeout 4 docker exec "$database_container" psql -U "$database_user" \
   -d "$database_name" -At -c "$trace_sql" 2>/dev/null)" || {
   printf '__TRACE_READ_FAILED__\n'
   trace_rows=""
@@ -158,7 +158,7 @@ ux_sql="COPY (SELECT jsonb_build_object(
   FROM $trace_table
   WHERE span = '$ux_span' AND channel = '$ux_channel' AND started_at >= now() - interval '$window'
   GROUP BY trace_id ORDER BY min(started_at) DESC LIMIT $ux_limit) TO STDOUT"
-ux_rows="$(timeout 4 docker exec -i "$database_container" psql -U "$database_user" \
+ux_rows="$(timeout 4 docker exec "$database_container" psql -U "$database_user" \
   -d "$database_name" -At -c "$ux_sql" 2>/dev/null)" || {
   printf '__UX_READ_FAILED__\n'
   ux_rows=""
@@ -207,3 +207,4 @@ done | xargs -0 -r -n 3 -P 32 bash -c 'prod_errors_read_one "$@"' _
 for ((i = 0; i < ${#containers[@]}; i++)); do
   [[ -f "$tmp_dir/$i" ]] && cat -- "$tmp_dir/$i"
 done
+printf '__PROD_ERRORS_END__\n'

@@ -45,6 +45,7 @@ case "$1" in
     done
     ;;
   exec)
+    [[ " $* " != *' -i '* ]] || cat >/dev/null
     [[ "$*" == *'target-db'* ]]
     if [[ "$*" == *"span = 'target-span'"* ]]; then
       printf '%s\n' '{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","first_visible_ms":10,"silent_gap_ms":20,"errored":false,"stuck":false}'
@@ -75,6 +76,13 @@ TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/
   bash "$script_dir/prod-errors-readonly.sh" > "$tmp/result"
 
 grep -Fxq '__PROD_ERRORS_OK__' "$tmp/result"
+[[ "$(tail -n 1 "$tmp/result")" == __PROD_ERRORS_END__ ]]
+TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/stdin-logs" PATH="$tmp/bin:$PATH" \
+  bash -s > "$tmp/stdin-result" < <(
+    printf 'ZF_NIGHT_CONFIG_JSON=%q\nexport ZF_NIGHT_CONFIG_JSON\n' "$(cat "$config_root/night.json")"
+    cat "$script_dir/prod-errors-readonly.sh"
+  )
+diff "$tmp/result" "$tmp/stdin-result"
 grep -Fq 'target-shard-1' "$tmp/result"
 grep -Fq 'FIXTURE_FAILURE fixture failure' "$tmp/result"
 grep -Fxq target-app "$tmp/docker-logs"

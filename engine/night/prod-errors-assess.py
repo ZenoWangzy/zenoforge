@@ -444,6 +444,8 @@ def assess(raw, state_path, window="10m", min_requests=10, non_2xx_percent=20, n
         reason = " ".join(mask_text("\n".join(lines[1:])).split())[:600] if lines and lines[0] == "__PROD_ERRORS_READ_FAILED__" else ""
         detail = "production log read failed" + (": " + reason if reason else "")
         return {"verdict": "UNKNOWN", "detail": detail, "alerts": [], "new_signatures": []}
+    if lines[-1] != "__PROD_ERRORS_END__":
+        return {"verdict": "UNKNOWN", "detail": "production log read stopped early: end marker missing", "alerts": [], "new_signatures": []}
     state, state_error, legacy_state = load_state(Path(state_path))
     if state_error:
         return {"verdict": "UNKNOWN", "detail": state_error, "alerts": [], "new_signatures": []}
@@ -457,7 +459,7 @@ def assess(raw, state_path, window="10m", min_requests=10, non_2xx_percent=20, n
     ux_turns = []
     ux_read_failed = False
     malformed = False
-    for line in lines[1:]:
+    for line in lines[1:-1]:
         if not line:
             continue
         if line.startswith("__PROD_ERRORS_READ_FAILED__") or line.startswith("__PROD_ERRORS_TRUNCATED__"):
