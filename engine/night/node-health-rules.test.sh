@@ -507,4 +507,34 @@ assert_eq 'closed non-held anomaly with no lookup labels returns its issue numbe
 assert_eq 'non-held live labels preserve transition and comment path' \
   $'label-read #3946\ntransition 3946 needs-triage prod-anomaly-recurred\ncomment 3946' "$(cat -- "$held_calls")"
 
+snapshot_calls="$tmp/snapshot-calls"
+run_roadmap_cache() {
+  (
+    source "$script_dir/../roadmap.sh"
+    ZF_CONFIG_ROOT="$config_root" ZF_PACK_DIR="$pack_dir" source "$script_dir/node-health-rules.sh"
+    unset ZF_ROADMAP_TREE_CACHE_FILE ZF_OPEN_ISSUES_CACHE_FILE ZF_ROADMAP_SNAPSHOT_FILE ROADMAP_TREE_READ_ATTEMPTED
+    roadmap_switch_value() { printf 'true\n'; }
+    roadmap_fetch_tree() { printf 'fetch\n' >>"$snapshot_calls"; printf '{"roots":[]}\n' >"$1"; }
+    health_prod_errors_ensure_roadmap_cache
+    jq -c '.roots | length' "$ZF_ROADMAP_TREE_CACHE_FILE"
+  )
+}
+write_roadmap_snapshot() {
+  mkdir -p "$AGENT_HOME/night"
+  jq -cn --arg repo "$REPO" --argjson age "$1" '{repo:$repo,fetched_at:((now | floor) - $age),tree:{roots:[
+    {number:1,title:"Roadmap",state:"open",createdAt:"",updatedAt:"",labels:["roadmap"],milestone:null,dependents_count:0,
+     dependents_truncated:false,blockedBy:[],blockers_truncated:false,children_total:0,children_truncated:false,children:[]}]}}' \
+    >"$AGENT_HOME/night/roadmap-tree.snapshot.json"
+}
+: >"$snapshot_calls"
+write_roadmap_snapshot 86400
+assert_eq 'a day-old roadmap snapshot supplies the filing tree' 1 "$(run_roadmap_cache)"
+assert_eq 'a usable roadmap snapshot needs no tree fetch' 0 "$(wc -l <"$snapshot_calls")"
+write_roadmap_snapshot 1209600
+assert_eq 'an expired roadmap snapshot is replaced by a fetch' 0 "$(run_roadmap_cache)"
+assert_eq 'an expired roadmap snapshot fetches once' 1 "$(wc -l <"$snapshot_calls")"
+rm -f -- "$AGENT_HOME/night/roadmap-tree.snapshot.json"
+assert_eq 'a missing roadmap snapshot falls back to a fetch' 0 "$(run_roadmap_cache)"
+assert_eq 'a missing roadmap snapshot fetches once' 2 "$(wc -l <"$snapshot_calls")"
+
 echo 'ok - production monitor uses .zenoforge overrides and skips when unset'

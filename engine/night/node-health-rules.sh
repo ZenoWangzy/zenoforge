@@ -424,7 +424,7 @@ health_prod_errors_upsert_issue() {
 }
 
 health_prod_errors_ensure_roadmap_cache() {
-  local cache_file="${ZF_ROADMAP_TREE_CACHE_FILE:-}"
+  local cache_file="${ZF_ROADMAP_TREE_CACHE_FILE:-}" snapshot_ttl=604800
   [[ "$(roadmap_switch_value)" == true ]] || return 0
   [[ -n "$cache_file" && -r "$cache_file" ]] && roadmap_tree_is_valid "$(cat -- "$cache_file")" && return 0
   [[ "${ROADMAP_TREE_READ_ATTEMPTED:-0}" != 1 ]] || return 1
@@ -432,6 +432,10 @@ health_prod_errors_ensure_roadmap_cache() {
   ZF_OPEN_ISSUES_CACHE_FILE="${ZF_OPEN_ISSUES_CACHE_FILE:-$NIGHT/.open-issues-production-anomaly-$(date -u +%Y%m%dT%H%M%SZ)-$$.json}"
   ZF_ROADMAP_TREE_CACHE_FILE="$(roadmap_cache_path "$ZF_OPEN_ISSUES_CACHE_FILE")"
   export ZF_OPEN_ISSUES_CACHE_FILE ZF_ROADMAP_TREE_CACHE_FILE
+  if roadmap_snapshot_load_for_repo "$REPO" "$(date +%s)" "$snapshot_ttl" \
+    && roadmap_snapshot_cache_write "$ZF_ROADMAP_TREE_CACHE_FILE" "$ROADMAP_SNAPSHOT_TREE"; then
+    return 0
+  fi
   roadmap_fetch_tree "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO" || {
     rm -f -- "$ZF_ROADMAP_TREE_CACHE_FILE" "$ZF_ROADMAP_TREE_CACHE_FILE.linked"
     return 1
