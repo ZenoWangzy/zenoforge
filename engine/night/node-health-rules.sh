@@ -339,7 +339,7 @@ health_prod_errors_rollup_issue() {
 
 health_prod_errors_upsert_issue() {
   local marker="$1" title="$2" body_file="$3" force_individual="${4:-0}"
-  local anomaly=0 results lookup_results issue state issue_json issue_url legacy_results recent_count held live_labels labels_json
+  local anomaly=0 results lookup_results issue state issue_json issue_url legacy_results recent_count held live_labels labels_json tracked_state
   [[ "$marker" != "$PROD_ERRORS_SIGNATURE_MARKER_PREFIX"* ]] || anomaly=1
   results="$(health_prod_errors_issue_list)" || return $?
   jq -e 'type == "array"' <<< "$results" >/dev/null || return 1
@@ -414,6 +414,13 @@ health_prod_errors_upsert_issue() {
       printf 'prod-anomaly: #%s on-hold; recurrence recorded, not reopened\n' "$issue" >&2
       printf '%s\n' "$issue"
       return 0
+    fi
+    tracked_state="$(state_read "$issue" | jq -r '.state // "untracked"')" || return 1
+    if ! issue_transition_allowed "$tracked_state" needs-triage prod-anomaly-recurred; then
+      printf '\n\nEarlier ticket with this signature: #%s (closed in state %s, cannot be reopened)\n' \
+        "$issue" "$tracked_state" >> "$body_file" || return 1
+      health_prod_errors_create_anomaly_issue "$title" "$body_file"
+      return $?
     fi
     [[ "$(roadmap_switch_value)" != true ]] || health_prod_errors_ensure_roadmap_cache || return 1
     health_prod_errors_issue_list_drop
@@ -569,7 +576,7 @@ health_prod_errors_route() {
     fi
     rm -f -- "$body_file"
 
-    if [[ "$(jq -r '.source // "log"' <<< "$alert")" == log && -z "$trace_id" && -z "$request_id" ]]; then
+    if [[ "$event_failed" == 0 && "$(jq -r '.source // "log"' <<< "$alert")" == log && -z "$trace_id" && -z "$request_id" ]]; then
       local service_hash missing_marker missing_title missing_body
       service_hash="$(printf '%s' "$service" | sha256sum | cut -c1-20)"
       missing_marker="$PROD_ERRORS_MISSING_TRACE_MARKER_PREFIX$service_hash -->"
