@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 config_root="$tmp/.zenoforge"
 pack_dir="$tmp/pack"
 mkdir -p "$config_root" "$pack_dir" "$tmp/bin"
@@ -28,6 +28,7 @@ cat > "$tmp/bin/docker" <<'DOCKER'
 set -euo pipefail
 case "$1" in
   ps)
+    [[ -z "${DOCKER_PS_EXIT:-}" ]] || exit "$DOCKER_PS_EXIT"
     printf '%s\n' \
       'abcdef123456|target-app' 'bcdef1234567|target-db' 'cdef12345678|target-shard-1' \
       'def123456789|pack-app' 'ef123456789a|unconfigured'
@@ -45,6 +46,7 @@ case "$1" in
     done
     ;;
   exec)
+    [[ " $* " != *' -i '* ]] || cat >/dev/null
     [[ "$*" == *'target-db'* ]]
     if [[ "$*" == *"span = 'target-span'"* ]]; then
       printf '%s\n' '{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","first_visible_ms":10,"silent_gap_ms":20,"errored":false,"stuck":false}'
@@ -75,6 +77,17 @@ TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/
   bash "$script_dir/prod-errors-readonly.sh" > "$tmp/result"
 
 grep -Fxq '__PROD_ERRORS_OK__' "$tmp/result"
+[[ "$(tail -n 1 "$tmp/result")" == __PROD_ERRORS_END__ ]]
+TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db PROD_ERRORS_DOCKER_LOGS="$tmp/stdin-logs" PATH="$tmp/bin:$PATH" \
+  bash -s > "$tmp/stdin-result" 2> "$tmp/stdin-errors" < <(
+    printf 'ZF_NIGHT_CONFIG_JSON=%q\nexport ZF_NIGHT_CONFIG_JSON\n' "$(cat "$config_root/night.json")"
+    cat "$script_dir/prod-errors-readonly.sh"
+  )
+diff "$tmp/result" "$tmp/stdin-result"
+diff /dev/null "$tmp/stdin-errors"
+if ZF_NIGHT_CONFIG_JSON="$(cat "$config_root/night.json")" DOCKER_PS_EXIT=124 TEST_DB_USER=fixture-user TEST_DB_NAME=fixture-db \
+  PATH="$tmp/bin:$PATH" bash "$script_dir/prod-errors-readonly.sh" > "$tmp/ps-result"; then exit 1; fi
+diff "$tmp/ps-result" <(printf '__PROD_ERRORS_READ_FAILED__\ndocker ps failed: exit=124 (124 is the 3 s limit)\n')
 grep -Fq 'target-shard-1' "$tmp/result"
 grep -Fq 'FIXTURE_FAILURE fixture failure' "$tmp/result"
 grep -Fxq target-app "$tmp/docker-logs"
