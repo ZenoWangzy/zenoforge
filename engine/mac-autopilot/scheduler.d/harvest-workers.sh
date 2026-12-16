@@ -370,39 +370,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
               if proof_review_gate "$unit" "$w" "$wsha" "$reviewed"; then
                 :
               elif [[ "$wprhead" =~ $SHA_RE ]]; then
-                local eval_stages eval_reason eval_workdir eval_tree eval_label eval_report eval_safe_id eval_stages_json eval_gate
-                eval_workdir="$(jqf -r '.workdir // empty' <<<"$w")"
-                eval_reason=""
-                if eval_stages="$(decision_eval_stages "$eval_workdir" "$wsha")"; then
-                  :
-                else
-                  eval_stages='triage advisor implement review end-to-end'
-                  eval_reason='candidate diff unavailable; eval reports every stage'
-                fi
-                if [[ -n "${eval_stages//[[:space:]]/}" ]]; then
-                  eval_tree="$(git -C "$eval_workdir" rev-parse "$wsha^{tree}" 2>/dev/null)" || eval_tree=""
-                  if [[ -z "$eval_tree" ]]; then
-                    eval_stages='triage advisor implement review end-to-end'
-                    eval_reason='candidate tree unavailable; eval reports every stage'
-                  fi
-                  eval_safe_id="$(tr -c 'A-Za-z0-9._-' '-' <<<"$unit" | sed 's/-$//')"
-                  eval_label=""
-                  eval_report="eval-gate-${eval_safe_id}-${eval_tree:-pending}.json"
-                  [[ -n "$eval_tree" ]] && eval_label="gate-$eval_tree"
-                  eval_stages_json="$(jqf -cn --arg stages "$eval_stages" '$stages | split(" ") | map(select(length>0))')"
-                  eval_gate="$(jqf -cn --arg sha "$wsha" --arg pr_head "$wprhead" --arg tree "$eval_tree" \
-                    --arg label "$eval_label" --arg workdir "$eval_workdir" --arg report "$eval_report" \
-                    --arg reason "$eval_reason" --argjson stages "$eval_stages_json" \
-                    '{status:"pending",sha:$sha,pr_head:$pr_head,tree:$tree,label:$label,workdir:$workdir,report:$report,stages:$stages} + (if $reason=="" then {} else {reason:$reason} end)')"
-                  # #4656（裁决 architecture-ships-evals-alongside）：架构面改动照常批准进 ready-to-merge，
-                  # eval_gate 只是并行报告任务的派发凭据，不是交付前置。
-                  set_unit "$unit" "$(hist review-approve "$wsha") | $reviewed | .approved_sha=$(js "$wsha") | .stale_base_hop_used=false | del(.behind_main_hops,.stale_hops) | .ready_since=(.ready_since // $NOW_EPOCH) | .eval_gate=$eval_gate | .stage=\"ready-to-merge\""
-                  post_approved_status "$unit" "$wprhead"
-                  say "review approved unit=$unit sha=$wsha; eval reporting stages=$(tr ' ' ',' <<<"${eval_stages% }") runs alongside delivery"
-                else
-                  set_unit "$unit" "$(hist review-approve "$wsha") | $reviewed | .approved_sha=$(js "$wsha") | .stale_base_hop_used=false | del(.behind_main_hops,.stale_hops) | .ready_since=(.ready_since // $NOW_EPOCH) | del(.eval_gate) | .stage=\"ready-to-merge\""
-                  post_approved_status "$unit" "$wprhead"
-                fi
+                review_approve_unit "$unit" "$(jqf -r '.workdir // empty' <<<"$w")" "$wsha" "$wprhead" "$reviewed"
               else
                 set_unit "$unit" "$reviewed | .approved_sha=null"
                 to_supervisor "$unit" "review worker $report did not record the observed PR head"

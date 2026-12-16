@@ -22,6 +22,70 @@ risk_tiered_review_try_skip() {
   return 0
 }
 
+review_approve_unit() {
+  local unit="$1" workdir="$2" sha="$3" pr_head="$4" reviewed="$5" stages reason="" tree="" safe_id label="" report gate
+  if stages="$(decision_eval_stages "$workdir" "$sha")"; then
+    :
+  else
+    stages='triage advisor implement review end-to-end'
+    reason='candidate diff unavailable; eval reports every stage'
+  fi
+  if [[ -n "${stages//[[:space:]]/}" ]]; then
+    tree="$(git -C "$workdir" rev-parse "$sha^{tree}" 2>/dev/null)" || tree=""
+    if [[ -z "$tree" ]]; then
+      stages='triage advisor implement review end-to-end'
+      reason='candidate tree unavailable; eval reports every stage'
+    fi
+    safe_id="$(tr -c 'A-Za-z0-9._-' '-' <<<"$unit" | sed 's/-$//')"
+    report="eval-gate-${safe_id}-${tree:-pending}.json"
+    [[ -z "$tree" ]] || label="gate-$tree"
+    gate="$(jqf -cn --arg sha "$sha" --arg pr_head "$pr_head" --arg tree "$tree" \
+      --arg label "$label" --arg workdir "$workdir" --arg report "$report" --arg reason "$reason" --arg stages "$stages" \
+      '{status:"pending",sha:$sha,pr_head:$pr_head,tree:$tree,label:$label,workdir:$workdir,report:$report,stages:($stages | split(" ") | map(select(length>0)))} + (if $reason=="" then {} else {reason:$reason} end)')"
+    set_unit "$unit" "$(hist review-approve "$sha") | $reviewed | .approved_sha=$(js "$sha") | .stale_base_hop_used=false | del(.behind_main_hops,.stale_hops) | .ready_since=(.ready_since // $NOW_EPOCH) | .eval_gate=$gate | .stage=\"ready-to-merge\""
+    post_approved_status "$unit" "$pr_head"
+    say "review approved unit=$unit sha=$sha; eval reporting stages=$(tr ' ' ',' <<<"${stages% }") runs alongside delivery"
+  else
+    set_unit "$unit" "$(hist review-approve "$sha") | $reviewed | .approved_sha=$(js "$sha") | .stale_base_hop_used=false | del(.behind_main_hops,.stale_hops) | .ready_since=(.ready_since // $NOW_EPOCH) | del(.eval_gate) | .stage=\"ready-to-merge\""
+    post_approved_status "$unit" "$pr_head"
+  fi
+}
+
+final_fix_due() {
+  jqf -e '(.merge_rebase_pending // false) != true
+    and ([(.history // [])[].stage | select(IN("review-approve", "review-request-changes", "review-block"))]
+      | last == "review-request-changes" and (map(select(. == "review-request-changes")) | length) >= 2)' <<<"$1" >/dev/null 2>&1
+}
+
+final_fix_delivered_head() {
+  jqf -r '[(.history // [])[] | select(.stage | IN("review-approve", "review-request-changes", "review-block", "arbiter-review", "repair-delivered", "repair-no-push"))]
+    | select((map(select(.stage == "review-request-changes")) | length) >= 2)
+    | last | select(.stage == "repair-delivered" and .head_class == "changed") | .head // empty' <<<"$1" 2>/dev/null
+}
+
+final_fix_prompt_rule() {
+  final_fix_due "$1" || return 0
+  printf '%s' $'\n【最后一次返修】你是这个单元的评审模型，这张票已经被打回两次，不再交还给原来的实现者。由你直接改完报告里每一条 open 发现，逐条写 disposition。你推送之后不再评审，由 PR CI（测试、lint、typecheck）决定能否合并，所以不要把任何一条留给下一轮。'
+}
+
+pick_repair_for_unit() {
+  final_fix_due "$1" || { pick implement "$1"; return $?; }
+  pick_review_for_unit "$1" || return 1
+  PICK_HARD=false PICK_REASON=reviewer-final-fix PICK_ROUTE_PROVIDER="$PICK_PROVIDER"
+}
+
+final_fix_accept() {
+  local id="$1" unit="$2" workdir="$3" sha="$4" pr_head="$5" delivered label
+  delivered="$(final_fix_delivered_head "$unit")"
+  [[ "$delivered" =~ $SHA_RE ]] && git -C "$workdir" merge-base --is-ancestor "$delivered" "$sha" 2>/dev/null || return 1
+  [[ -z "$(decision_log_gate_reason "$unit")$(how_why_gate_reason "$unit")$(incident_report_gate_reason "$unit" "" "$workdir" "$pr_head")" ]] || return 1
+  label="$(engine_override_approved_label "$CFG")"
+  [[ "$(engine_override_review_verdict "$(jqf -r '.pr // empty' <<<"$unit")" "$label" "$workdir" "$sha" READY)" == READY ]] || return 1
+  ! review_proof_blocks "$(review_proof_result "$unit" "$workdir" "$sha")" || return 1
+  review_approve_unit "$id" "$workdir" "$sha" "$pr_head" ".history[-1].final_fix=true | .reviewed_sha=$(js "$sha") | .reviewed_pr_head=$(js "$pr_head")"
+  say "final-fix approved unit=$id head=$sha: no further review after the second request-changes; PR CI decides the merge"
+}
+
 risk_tiered_review_body() {
   local unit="${1:-}" event names sha
   event="$(jqf -c '[(.history // [])[] | select(.stage == "review-skip")] | last // empty' <<<"$unit")"
