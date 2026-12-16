@@ -10,10 +10,12 @@
     "engine/mac-autopilot/risk-tiered-review-runtime.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/risk-tiered-review.sh": [
+    "engine/mac-autopilot/reviewer-final-fix.test.sh",
     "engine/mac-autopilot/risk-tiered-review-runtime.test.sh",
     "engine/mac-autopilot/risk-tiered-review.test.mjs"
   ],
   "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": [
+    "engine/mac-autopilot/reviewer-final-fix.test.sh",
     "engine/mac-autopilot/risk-tiered-review-runtime.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/self-check.sh": [

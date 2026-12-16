@@ -245,6 +245,7 @@ jq -e '
   ([.metrics[] | select(.id == "efficiency.fresh_tokens_per_merged_7d")][0] | .value == 1500 and .healthy == 800000 and .unhealthy == 4800000 and .source != "")
   and ([.metrics[] | select(.id == "efficiency.unmerged_waste_pct_7d")][0] | (.value - (100 * 1100 / 5100) | abs) < 0.0001 and .healthy == 35 and .unhealthy == 50)
   and ([.metrics[] | select(.id == "efficiency.first_pass_yield_pct_7d")][0] | .value == 50 and .healthy == 65 and .unhealthy == 50)
+  and ([.metrics[] | select(.id == "efficiency.second_pass_yield_pct_7d")][0] | .value == 100 and .healthy == 85 and .unhealthy == 75)
   and ([.metrics[] | select(.id == "efficiency.repair_phase_pct_7d")][0] | (.value - (100 * 1700 / 5100) | abs) < 0.0001 and .healthy == 30 and .unhealthy == 45)' \
   "$token_a/node-health.json" >/dev/null || fail 'node_health omitted the token-efficiency scorecard rows'
 PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py" || fail 'gen_dashboard failed on token-efficiency fixture'
@@ -261,6 +262,7 @@ jq -e '
   and ((.summary.token_efficiency.waste_pct - (100 * 1100 / 5100) | abs) < 0.0001)
   and .summary.token_efficiency.first_pass_units == 1
   and .summary.token_efficiency.first_pass_pct == 50
+  and .summary.token_efficiency.second_pass_pct == 100
   and .summary.token_efficiency.repair_tokens == 1700
   and ((.summary.token_efficiency.repair_pct - (100 * 1700 / 5100) | abs) < 0.0001)
   and .summary.token_efficiency.unattributed.ledger_keys == 1
@@ -346,6 +348,18 @@ jq -e '
        | .unknown_runs == 1 and .tokens == 0)' \
   <<<"$token_dashboard" >/dev/null \
   || fail 'dashboard did not keep unknown usage out of token KPI denominators'
+
+python3 - "$script_dir" <<'PY' || fail 'second-pass yield counted a unit with two rejections'
+import sys
+from datetime import datetime, timezone
+sys.path.insert(0, sys.argv[1])
+import worker_cost
+now = datetime.now(timezone.utc)
+stages = [["merged"], ["review-request-changes", "merged"], ["review-request-changes", "review-request-changes", "merged"]]
+units = [{"id": f"issue-{i}", "stage": "merged", "history": [{"stage": s, "at": now.isoformat()} for s in row]} for i, row in enumerate(stages)]
+kpis = worker_cost.token_efficiency_kpis([], units, now)
+assert (kpis["first_pass_units"], kpis["second_pass_units"]) == (1, 2), kpis
+PY
 
 # 每票 fresh p90 无缓存拆分时是 NO-DATA（不是 0，也不是旧的 580k）：票的 run 没有用量记录
 nd="$test_env_root/cost-nodata"; nda="$nd/supervisor/autopi"; mkdir -p "$nda"

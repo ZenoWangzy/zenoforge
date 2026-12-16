@@ -495,6 +495,17 @@ def aggregate(rows, units, now):
             "unknown_runs": sum(t["unknown_runs"] for t in by_unit.values())}
 
 
+def efficiency_metrics(kpis):
+    return {
+        "efficiency.fresh_tokens_per_merged_7d": kpis["fresh_tokens_per_merged"],
+        "efficiency.unmerged_waste_pct_7d": kpis["waste_pct"],
+        "efficiency.first_pass_yield_pct_7d": kpis["first_pass_pct"],
+        "efficiency.second_pass_yield_pct_7d": kpis["second_pass_pct"],
+        "efficiency.repair_phase_pct_7d": kpis["repair_pct"],
+        "review.same_provider_per_day": kpis["same_provider_reviews_per_day"],
+    }
+
+
 def token_efficiency_kpis(rows, units, now, ledger=None):
     """Seven-day completed-unit token KPIs from the cost ledger and full unit history.
 
@@ -556,7 +567,7 @@ def token_efficiency_kpis(rows, units, now, ledger=None):
             total["fresh"] += item["fresh"]
 
     merged_ids, waste_ids = set(), set()
-    first_pass_ids = set()
+    first_pass_ids, second_pass_ids = set(), set()
     merge_stages = {"merged", "landed"}
     waste_stages = {"closed", "parked"}
     for unit_id, unit in by_id.items():
@@ -573,8 +584,11 @@ def token_efficiency_kpis(rows, units, now, ledger=None):
         merge_events = [(at, stage) for at, stage in parsed if stage in merge_stages]
         if any(start <= at <= stop for at, _ in merge_events):
             merged_ids.add(unit_id)
-            if not any(event.get("stage") in ("review-request-changes", "review-block") for event in history):
+            rejections = sum(event.get("stage") in ("review-request-changes", "review-block") for event in history)
+            if rejections == 0:
                 first_pass_ids.add(unit_id)
+            if rejections <= 1:
+                second_pass_ids.add(unit_id)
         elif not merge_events:
             stage = str(unit.get("stage") or "")
             end_at = max((at for at, _ in parsed), default=None)
@@ -650,6 +664,8 @@ def token_efficiency_kpis(rows, units, now, ledger=None):
         else (0.0 if token_metrics_available else None),
         "first_pass_units": len(first_pass_ids),
         "first_pass_pct": 100 * len(first_pass_ids) / merged_count if merged_count else None,
+        "second_pass_units": len(second_pass_ids),
+        "second_pass_pct": 100 * len(second_pass_ids) / merged_count if merged_count else None,
         "repair_tokens": repair_tokens,
         "repair_pct": 100 * repair_tokens / window_tokens if token_metrics_available and window_tokens
         else (0.0 if token_metrics_available else None),
@@ -689,6 +705,7 @@ TOKEN_EFFICIENCY_CRITERIA = {
     "efficiency.fresh_tokens_per_merged_7d": ("efficiency", "fresh tokens per merged unit, rolling 7 d", 800_000, 4_800_000, False),
     "efficiency.unmerged_waste_pct_7d": ("efficiency", "tokens on unmerged terminal units / terminal cohort tokens, rolling 7 d %", 35, 50, False),
     "efficiency.first_pass_yield_pct_7d": ("efficiency", "merged units with no review changes or blocks, rolling 7 d %", 65, 50, True),
+    "efficiency.second_pass_yield_pct_7d": ("efficiency", "merged units with at most one review change or block, rolling 7 d %", 85, 75, True),
     "efficiency.repair_phase_pct_7d": ("efficiency", "repair phase share of terminal cohort tokens, rolling 7 d %", 30, 45, False),
     "review.same_provider_per_day": ("review", "same-provider review runs in rolling 24 h", 0, -1, True),
 }
@@ -696,6 +713,7 @@ TOKEN_EFFICIENCY_MEANING = {
     "efficiency.fresh_tokens_per_merged_7d": "近 7 天合并单元中所有 run 均测得的单元，其生命周期 fresh token（未缓存输入 + 输出）均值；run 覆盖率低于 90% 时为 NO-DATA，90% ≤ 覆盖率 < 95% 时展示并标 WARN，95% 及以上按完整数据判定。健康线沿用工作单 fresh token p90 的静态尺度 800k，异常线为历史 p90 的两倍 4.8M。",
     "efficiency.unmerged_waste_pct_7d": "近 7 天终态单元中所有 run 均测得的单元里，closed / parked / blocked 且从未合并的 token 占比；run 覆盖率低于 90% 时为 NO-DATA，90% ≤ 覆盖率 < 95% 时展示并标 WARN，95% 及以上按完整数据判定，越低越好。健康线 35% 要比已测匹配台账 43% 少 8 个百分点；50% 比基线高 7 个百分点，作为异常线。",
     "efficiency.first_pass_yield_pct_7d": "近 7 天合并单元中，历史从未出现 review-request-changes 或 review-block 的比例；高说明少返工。健康线 65% 接近最近窗口的 67% / 前一窗口的 71%；异常线 50% 低于 58% 的全时基线。",
+    "efficiency.second_pass_yield_pct_7d": "近 7 天合并单元中，历史里 review-request-changes 与 review-block 合计不超过一次的比例；高说明第二次评审就能通过，没有走到评审模型的最后一次返修。健康线 85% 接近 2026-12-16 测得的近 30 天 84.4%（270 单）；异常线 75% 低于全时 82.7%（996 单）。",
     "efficiency.repair_phase_pct_7d": "近 7 天终态单元中所有 run 均测得的单元里，repair phase token ÷ 全部 token；run 覆盖率低于 90% 时为 NO-DATA，90% ≤ 覆盖率 < 95% 时展示并标 WARN，95% 及以上按完整数据判定，越低越好。健康线 30% 比已测全时 36.4% 少 6.4 个百分点；45% 高于基线 8.6 个百分点，作为异常线。",
     "review.same_provider_per_day": "固定滚动 24 小时内，review / rereview worker 的 provider 与单元 implementer provider 相同的运行次数；provider 未知的运行不计。",
 }
@@ -703,6 +721,7 @@ TOKEN_EFFICIENCY_SOURCE = {
     "efficiency.fresh_tokens_per_merged_7d": "cost_ledger.by_unit 的 lifetime fresh（缓存读取除外）按 units.json + units-archive.json 的 merged/landed 历史事件筛选近 7 天，再除以窗口合并单元数。",
     "efficiency.unmerged_waste_pct_7d": "cost_ledger.by_unit 按 units.json + units-archive.json 的终态历史筛选近 7 天；从未合并的 closed / parked / blocked token ÷ 同 cohort 全部 token。未归属 key 单列，不并入分子或分母。",
     "efficiency.first_pass_yield_pct_7d": "units.json + units-archive.json 的 merged/landed 事件筛选近 7 天；合并单元全历史中没有 review-request-changes / review-block 的比例。",
+    "efficiency.second_pass_yield_pct_7d": "units.json + units-archive.json 的 merged/landed 事件筛选近 7 天；合并单元全历史中 review-request-changes / review-block 合计不超过一次的比例。",
     "efficiency.repair_phase_pct_7d": "worker_cost repair phase 用量 + units.json / units-archive.json 的近 7 天终态单元 cohort；repair token ÷ 同 cohort cost_ledger token。",
     "review.same_provider_per_day": "supervisor *.worker.log 对应的 worker provider、phase、unit 和开始时间，按 units.json + units-archive.json 的 implement_identity / implement_provider / implement_backend 对照；固定滚动 24 小时。",
 }

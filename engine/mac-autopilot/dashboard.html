@@ -1585,6 +1585,9 @@ function vOverview(D) {
     ${teCard("review", "一次通过率", pct(TE.first_pass_pct),
       `${num(TE.first_pass_units || 0)} / ${num(TE.merged_units || 0)} 个合并单元`,
       "efficiency.first_pass_yield_pct_7d", "units.json 与 units-archive.json 的近 7 天合并单元；全历史 0 次 review-request-changes 与 review-block。")}
+    ${teCard("review", "二次通过率", pct(TE.second_pass_pct),
+      `${num(TE.second_pass_units || 0)} / ${num(TE.merged_units || 0)} 个合并单元`,
+      "efficiency.second_pass_yield_pct_7d", "units.json 与 units-archive.json 的近 7 天合并单元；全历史最多 1 次 review-request-changes 或 review-block。")}
     ${teCard("repair", "返工阶段 token 占比", pct(TE.repair_pct),
       `${ft(TE.repair_tokens)} / ${ft(TE.window_tokens)} tokens`,
       "efficiency.repair_phase_pct_7d", "worker_cost repair phase 与同一 7 天终态单元 cohort；repair tokens ÷ cohort 全部 tokens。")}
