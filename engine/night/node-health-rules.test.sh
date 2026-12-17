@@ -109,6 +109,36 @@ issue_calls="$tmp/issues"
 incident_mail_calls="$tmp/incident-mails"
 outage_ack_calls="$tmp/outage-acks"
 touch "$outage_ack_calls"
+
+invalid_alert='{"alerts":[{"key":"invalid-key","event_id":"invalid"}]}'
+invalid_alert_failure_log="$tmp/invalid-alert-route.stderr"
+invalid_alert_status=0
+if health_prod_errors_route "$invalid_alert" BROKEN '' "$tmp/invalid-alert-state.json" 2>"$invalid_alert_failure_log"; then
+  invalid_alert_status=0
+else
+  invalid_alert_status=$?
+fi
+assert_eq 'an invalid anomaly alert fails routing' 1 "$invalid_alert_status"
+assert_eq 'a routing failure reports its cause' \
+  'production anomaly routing failed: invalid alert key' \
+  "$(cat -- "$invalid_alert_failure_log")"
+
+exec 9>"$NIGHT/prod-errors-issues.lock"
+flock -x 9
+locked_route_failure_log="$tmp/locked-route-failure.stderr"
+locked_route_status=0
+if health_prod_errors_route "$invalid_alert" BROKEN '' "$tmp/locked-alert-state.json" 2>"$locked_route_failure_log"; then
+  locked_route_status=0
+else
+  locked_route_status=$?
+fi
+flock -u 9
+exec 9>&-
+assert_eq 'lock contention preserves an earlier routing failure' 1 "$locked_route_status"
+assert_eq 'lock contention still logs the earlier failure cause' \
+  'production anomaly routing failed: invalid alert key' \
+  "$(cat -- "$locked_route_failure_log")"
+
 supervisor_inbox_append_once() { printf '%s\n' "$2" >> "$inbox"; }
 health_prod_errors_upsert_issue() {
   printf '%s\t%s\n' "$1" "$2" >> "$issue_calls"
