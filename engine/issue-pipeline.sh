@@ -1291,7 +1291,7 @@ maintenance_defer_optional_step() { # section tick resume file cutoff
   [ "$DRY_RUN" = "1" ] || maintenance_record_deferred_step "$step" "$tick"
 }
 
-maintenance_run_optional_step() { # bounded maintenance work that can yield to required recovery
+maintenance_run_optional_step() { # bounded work yields to required recovery
   case "$1" in
     checks-blocked-sweep)
       if [ "$DRY_RUN" != "1" ] && ! checks_blocked_sweep; then
@@ -1313,6 +1313,11 @@ maintenance_run_optional_step() { # bounded maintenance work that can yield to r
     closed-state-sweep)
       if [ "$DRY_RUN" != "1" ] && ! sweep_closed_ready_states; then
         echo "issue-pipeline: closed ready-for-agent sweep failed; retrying next tick" >&2
+      fi
+      ;;
+    closed-incomplete-sweep)
+      if [ "$DRY_RUN" != "1" ] && ! sweep_incomplete_closed_issues; then
+        echo "issue-pipeline: incomplete-closure sweep failed; retry next tick" >&2
       fi
       ;;
     hand-completion-events)
@@ -1382,9 +1387,7 @@ maintenance_run_optional_step() { # bounded maintenance work that can yield to r
 }
 
 run_post_dispatch_maintenance() {
-  # The 24-hour timing sample measured needs-info-email at 37s p90 and
-  # needs-info-recovery at 16s p90. Split a 55s slot into 37s for bounded mail
-  # polling and 18s for reopen recovery, plus the existing 15s hard-timeout reserve.
+  # Reserve the measured p90 for mail and reopen recovery, plus timeout reserve.
   local budget="${TICK_UNIT_TIMEOUT_SECONDS:-1200}" timeout_reserve="${MAINTENANCE_STEP_RESERVE_SECONDS:-240}"
   local required_slot="${MAINTENANCE_REQUIRED_SLOT_SECONDS:-55}"
   local reopen_slot="${MAINTENANCE_REOPEN_SLOT_SECONDS:-18}" email_slot email_stop_at max_email_stop_at
@@ -1393,7 +1396,7 @@ run_post_dispatch_maintenance() {
   local resume_suffix=0 original_gh_deadline="${ZF_GH_CALL_DEADLINE_EPOCH_MS:-}"
   local original_gmail_deadline="${ZF_GMAIL_CALL_DEADLINE_EPOCH_MS:-}" original_email_stop_at="${ZF_NEEDS_INFO_EMAIL_STOP_AT_SECONDS:-}"
   local -a prefix_steps=(checks-blocked-sweep hold-sweep supervisor-hold-sweep hand-completion-events founder-outcome-recovery)
-  local -a suffix_steps=(needs-info-unlabeled needs-info-loop roadmap-completion-sweep hold-comment-review-sweep closed-state-sweep main-red-bisect batch-state needs-info-blocker-roots) # roots last: it spends all the time it gets and resumes by its own cursor
+  local -a suffix_steps=(needs-info-unlabeled needs-info-loop roadmap-completion-sweep hold-comment-review-sweep closed-state-sweep closed-incomplete-sweep main-red-bisect batch-state needs-info-blocker-roots) # roots last: it spends all the time it gets and resumes by its own cursor
   [[ "$required_slot" =~ ^[1-9][0-9]*$ ]] || required_slot=55
   [[ "$reopen_slot" =~ ^[1-9][0-9]*$ ]] || reopen_slot=18
   (( required_slot >= 55 )) || required_slot=55
@@ -1452,7 +1455,7 @@ run_post_dispatch_maintenance() {
     maintenance_set_optional_deadline "$suffix_stop_at" "$original_gh_deadline" "$original_gmail_deadline"
     for ((i = suffix_start; i < ${#suffix_steps[@]}; i++)); do
       step="${suffix_steps[$i]}"
-      # A step needs time for one bounded read, or it only meets the deadline and no cursor is left (blocker roots: 12s read, 15s left, 20 hours).
+      # Defer a step when its minimum read window cannot fit.
       step_floor=15
       [ "$step" != needs-info-blocker-roots ] || step_floor=40
       if [ "$((SECONDS + step_floor))" -ge "$suffix_stop_at" ]; then
