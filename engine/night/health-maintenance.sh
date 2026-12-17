@@ -246,10 +246,8 @@ run_production_monitor() {
   fi
   if [[ "$status" != 0 ]]; then
     printf 'health-maintenance: %s\n' "$detail" >&2
-    if [[ "$monitor_status" != 0 ]]; then
-      printf 'health-maintenance: production monitor output follows:\n' >&2
-      cat -- "$output" >&2
-    fi
+    printf 'health-maintenance: production monitor output follows:\n' >&2
+    cat -- "$output" >&2
   fi
   rm -f -- "$output"
   [[ "$status" == 0 ]]
