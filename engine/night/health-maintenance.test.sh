@@ -74,7 +74,7 @@ run_maintenance() {
   WORKTREE_REAP_TIMEOUT_FILE="$tmp/worktree-reap-timeout" \
   WORKTREE_REAP_PATCH_BATCHES_FILE="$tmp/worktree-reap-patch-batches" \
   ZF_WORKTREE_REAP_TIMEOUT_SECONDS="$reaper_timeout" \
-  PATH="$tmp/bin:$PATH" \
+  PATH="${MAINTENANCE_TEST_PATH:-$tmp/bin}:$PATH" \
     bash "$fixture_repo/engine/night/health-maintenance.sh" maintenance
 }
 
@@ -101,18 +101,76 @@ jq -e '.verdict == "OK" and .detail == "production monitor completed"' \
   "$fixture_agent/night/production-monitor-last-result.json" >/dev/null
 echo 'ok - ten-minute health maintenance invokes bounded maintenance steps'
 
+monitor_failure_output=$'production monitor failure detail\nproduction monitor verdict=UNKNOWN read failed'
 for expected in 1 2 3; do
-  if run_maintenance 7 'production monitor last exit text' ''; then
+  failure_log="$tmp/production-monitor-failure-${expected}.stderr"
+  if run_maintenance 7 "$monitor_failure_output" '' 2>"$failure_log"; then
     printf 'not ok - BROKEN production monitor run %s returned success\n' "$expected" >&2
     exit 1
   fi
+  assert_eq "BROKEN production monitor run $expected logs its failure detail" \
+    $'health-maintenance: production monitor failed (exit 7): production monitor verdict=UNKNOWN read failed\nhealth-maintenance: production monitor output follows:\nproduction monitor failure detail\nproduction monitor verdict=UNKNOWN read failed' \
+    "$(cat -- "$failure_log")"
   assert_eq "BROKEN production monitor run increments streak to $expected" "$expected" \
     "$(jq -r '.broken_streak // "missing"' "$fixture_agent/night/production-monitor-last-result.json")"
 done
 assert_eq 'production monitor result keeps the latest failure text' \
-  'production monitor failed (exit 7): production monitor last exit text' \
+  'production monitor failed (exit 7): production monitor verdict=UNKNOWN read failed' \
   "$(jq -r '.detail' "$fixture_agent/night/production-monitor-last-result.json")"
 printf 'ok - three BROKEN production monitor runs persist the failure streak and detail\n'
+
+large_monitor_output='primary cause marker'
+for ((index = 0; index < 5000; index += 1)); do
+  large_monitor_output+=$'\nmonitor diagnostic chunk'
+done
+large_monitor_output+=$'\nproduction monitor final summary'
+large_failure_log="$tmp/large-production-monitor-failure.stderr"
+if run_maintenance 7 "$large_monitor_output" '' 2>"$large_failure_log"; then
+  printf 'not ok - large production monitor failure returned success\n' >&2
+  exit 1
+fi
+logged_large_output="$(sed -n '3,$p' "$large_failure_log")"
+if [[ "$logged_large_output" != "$large_monitor_output" ]]; then
+  printf 'not ok - production monitor journal output is incomplete\n' >&2
+  exit 1
+fi
+printf 'ok - large production monitor failure logs its complete output\n'
+
+monitor_log_path="$fixture_agent/night/production-monitor.log"
+rm -- "$monitor_log_path"
+mkdir -- "$monitor_log_path"
+retention_failure_log="$tmp/production-monitor-retention-failure.stderr"
+if run_maintenance 0 'retention failure cause marker' '' 2>"$retention_failure_log"; then
+  printf 'not ok - production monitor output retention failure returned success\n' >&2
+  exit 1
+fi
+grep -Fxq 'retention failure cause marker' "$retention_failure_log" \
+  || { printf 'not ok - output retention failure dropped captured output\n' >&2; exit 1; }
+rmdir -- "$monitor_log_path"
+printf 'ok - output retention failure logs captured output\n'
+
+mkdir -p -- "$tmp/fail-production-output-bin"
+cat > "$tmp/fail-production-output-bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  */.production-monitor-output.XXXXXX) exit 1 ;;
+esac
+exec /usr/bin/mktemp "$@"
+EOF
+chmod +x "$tmp/fail-production-output-bin/mktemp"
+failure_log="$tmp/production-monitor-output-create.stderr"
+if MAINTENANCE_TEST_PATH="$tmp/fail-production-output-bin:$tmp/bin" \
+  run_maintenance 0 'unused monitor output' '' 2>"$failure_log"; then
+  printf 'not ok - production monitor output creation failure returned success\n' >&2
+  exit 1
+fi
+assert_eq 'production monitor output creation failure logs its reason' \
+  'health-maintenance: could not create monitor output file' \
+  "$(cat -- "$failure_log")"
+jq -e '.verdict == "BROKEN" and .detail == "could not create monitor output file"' \
+  "$fixture_agent/night/production-monitor-last-result.json" >/dev/null
+printf 'ok - production monitor output creation failure stays BROKEN\n'
 
 run_maintenance 0 'production monitor recovered' ''
 assert_eq 'an OK production monitor run clears the broken streak' '0' \

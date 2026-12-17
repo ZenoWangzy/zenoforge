@@ -205,28 +205,50 @@ run_maintenance() {
 }
 
 run_production_monitor() {
-  local output status detail verdict
+  local output status monitor_status retention_status=0 detail verdict
   [[ -r "$ENGINE_DIR/night/node-health.sh" ]] || return 0
-  output="$(mktemp "$NIGHT/.production-monitor-output.XXXXXX")" || {
-    write_production_monitor_result "$NIGHT/production-monitor-last-result.json" BROKEN 'could not create monitor output file'
-    return $?
-  }
+  if ! output="$(mktemp "$NIGHT/.production-monitor-output.XXXXXX")"; then
+    detail='could not create monitor output file'
+    if ! write_production_monitor_result "$NIGHT/production-monitor-last-result.json" BROKEN "$detail"; then
+      detail="$detail; production monitor result could not be recorded"
+    fi
+    printf 'health-maintenance: %s\n' "$detail" >&2
+    return 1
+  fi
   if timeout -k 5 "${ZF_PRODUCTION_MONITOR_TIMEOUT_SECONDS:-150}" \
     bash "$ENGINE_DIR/night/node-health.sh" --prod-anomaly-only >"$output" 2>&1; then
-    status=0
-    verdict=OK
+    monitor_status=0
   else
-    status=$?
-    verdict=BROKEN
+    monitor_status=$?
   fi
-  retain_output production-monitor "$output" || status=1
+  retain_output production-monitor "$output" || retention_status=$?
+  status="$monitor_status"
   detail="$(last_output_line "$output")"
-  if [[ "$status" == 0 ]]; then
+  if [[ "$monitor_status" == 0 ]]; then
+    verdict=OK
     detail="${detail:-production monitor completed}"
   else
-    detail="production monitor failed (exit $status)${detail:+: $detail}"
+    verdict=BROKEN
+    detail="production monitor failed (exit $monitor_status)${detail:+: $detail}"
   fi
-  write_production_monitor_result "$NIGHT/production-monitor-last-result.json" "$verdict" "$detail" || status=1
+  if [[ "$retention_status" != 0 ]]; then
+    status=1
+    verdict=BROKEN
+    if [[ "$monitor_status" == 0 ]]; then
+      detail='production monitor output could not be retained'
+    else
+      detail="$detail; production monitor output could not be retained"
+    fi
+  fi
+  if ! write_production_monitor_result "$NIGHT/production-monitor-last-result.json" "$verdict" "$detail"; then
+    status=1
+    detail="${detail:+$detail; }production monitor result could not be recorded"
+  fi
+  if [[ "$status" != 0 ]]; then
+    printf 'health-maintenance: %s\n' "$detail" >&2
+    printf 'health-maintenance: production monitor output follows:\n' >&2
+    cat -- "$output" >&2
+  fi
   rm -f -- "$output"
   [[ "$status" == 0 ]]
 }

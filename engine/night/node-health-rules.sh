@@ -449,16 +449,31 @@ health_prod_errors_ensure_roadmap_cache() {
   }
 }
 
+health_prod_errors_log_route_failure() {
+  local detail
+  for detail in "$@"; do
+    printf 'production anomaly routing failed: %s\n' "$detail" >&2
+  done
+}
+
 health_prod_errors_route() {
   local result="$1" verdict="$2" detail="$3" state_file="$4" failed=0 event_failed
   local alert key event_id container count first trace_id request_id service route evidence body_file marker title trace_output issue_id now next_update force_individual reason label_rc upsert_rc skipped=0
   local anomaly_dir="$NIGHT/prod-anomalies" filing_seconds=30 filing_started
+  local -a failure_details=()
   local -A inbox_ok=()
-  mkdir -p -- "$anomaly_dir" || return 1
+  mkdir -p -- "$anomaly_dir" || {
+    health_prod_errors_log_route_failure 'could not create evidence directory'
+    return 1
+  }
   while IFS= read -r alert; do
     [[ -n "$alert" ]] || continue
     key="$(jq -r '.key // empty' <<< "$alert")"
-    [[ "$key" =~ ^[a-f0-9]{20}$ ]] || { failed=1; continue; }
+    [[ "$key" =~ ^[a-f0-9]{20}$ ]] || {
+      failed=1
+      failure_details+=('invalid alert key')
+      continue
+    }
     event_id="$(jq -r '.event_id // .reason // "first-seen"' <<< "$alert" | tr -cd 'A-Za-z0-9._:-')"
     reason="$(jq -r '.reason // ""' <<< "$alert")"
     if [[ "$reason" == production-recovered || ( "$reason" == production-down && "$(jq -r '.production_down == true' <<< "$result")" != true ) ]]; then
@@ -472,17 +487,26 @@ health_prod_errors_route() {
     service="$(jq -r '.service // .container // "unknown"' <<< "$alert" | tr -cd 'A-Za-z0-9_.:-<>')"
     route="$(jq -r '.route // "unknown"' <<< "$alert" | tr -d '\r\n\t' | cut -c1-120)"
     evidence="$anomaly_dir/$key.md"
-    if ! health_prod_errors_write_evidence "$alert" "$evidence"; then failed=1; continue; fi
+    if ! health_prod_errors_write_evidence "$alert" "$evidence"; then
+      failed=1
+      failure_details+=('could not write anomaly evidence')
+      continue
+    fi
     if ! supervisor_inbox_append_once "$PROD_ERRORS_ISSUE_LABEL:$key:$event_id" \
       "$PROD_ERRORS_ISSUE_LABEL sig=$key container=$container count=$count first=$first route=${route:-unknown} request_id=${request_id:-none} trace=${trace_id:-none} evidence=$evidence"; then
       failed=1
+      failure_details+=('could not append anomaly to supervisor inbox')
     else
       inbox_ok["$event_id"]=1
     fi
   done < <(jq -c '.alerts[]?' <<< "$result")
 
   exec 8>"$NIGHT/prod-errors-issues.lock"
-  flock -n 8 || return 0
+  if ! flock -n 8; then
+    [[ "$failed" == 0 ]] && return 0
+    health_prod_errors_log_route_failure "${failure_details[@]}"
+    return 1
+  fi
   # One issue list per run, shared by every alert below; each issue create empties it. Removed on the way out.
   PROD_ERRORS_ISSUE_LIST_FILE="$(mktemp "$anomaly_dir/.issue-list.XXXXXX")" || PROD_ERRORS_ISSUE_LIST_FILE=
   filing_started=$SECONDS
@@ -498,16 +522,27 @@ health_prod_errors_route() {
     reason="$(jq -r '.reason // ""' <<< "$alert")"
     event_failed=0
     if [[ "$reason" == production-recovered ]]; then
-      now="$(date +%s)" || { failed=1; continue; }
+      now="$(date +%s)" || {
+        failed=1
+        failure_details+=('could not timestamp production recovery')
+        continue
+      }
       if ! maintainer_health_mail_incidents_production_recovered "$NIGHT/founder-health-mail.json" "$now"; then
         failed=1
+        failure_details+=('could not record production recovery')
         continue
       fi
-      health_prod_errors_ack_routed_alert "$state_file" "$event_id" || failed=1
+      health_prod_errors_ack_routed_alert "$state_file" "$event_id" || {
+        failed=1
+        failure_details+=('could not acknowledge routed alert')
+      }
       continue
     fi
     if [[ "$reason" == production-down && "$(jq -r '.production_down == true' <<< "$result")" != true ]]; then
-      health_prod_errors_ack_routed_alert "$state_file" "$event_id" || failed=1
+      health_prod_errors_ack_routed_alert "$state_file" "$event_id" || {
+        failed=1
+        failure_details+=('could not acknowledge routed alert')
+      }
       continue
     fi
     trace_id="$(jq -r '.trace_id // ""' <<< "$alert")"
@@ -516,11 +551,19 @@ health_prod_errors_route() {
     if [[ "$trace_id" =~ ^[a-fA-F0-9]{32}$ ]]; then
       trace_output="$(prod_errors_trace_diagnose "$trace_id" 2>/dev/null | prod_errors_trace_summary || true)"
     fi
-    if ! health_prod_errors_write_evidence "$alert" "$evidence" "$trace_output"; then failed=1; continue; fi
+    if ! health_prod_errors_write_evidence "$alert" "$evidence" "$trace_output"; then
+      failed=1
+      failure_details+=('could not write anomaly evidence')
+      continue
+    fi
 
     marker="$PROD_ERRORS_SIGNATURE_MARKER_PREFIX$key -->"
     title="$PROD_ERRORS_ISSUE_TITLE_PREFIX$key"
-    body_file="$(mktemp "$anomaly_dir/.issue-body.XXXXXX")" || { failed=1; continue; }
+    body_file="$(mktemp "$anomaly_dir/.issue-body.XXXXXX")" || {
+      failed=1
+      failure_details+=('could not create anomaly issue body')
+      continue
+    }
     printf '%s\n%s\n\n' "$BOT_DISCLAIMER" "$marker" > "$body_file"
     cat -- "$evidence" >> "$body_file"
     force_individual=0
@@ -543,16 +586,33 @@ health_prod_errors_route() {
     elif (( upsert_rc != 0 )); then
       failed=1
       event_failed=1
+      failure_details+=("anomaly issue upsert failed (exit $upsert_rc)")
     elif [[ "$force_individual" == 1 ]]; then
       if [[ "$issue_id" =~ ^[1-9][0-9]*$ ]] && declare -F maintainer_health_mail_incident_open >/dev/null; then
-        now="$(date +%s)" || { failed=1; event_failed=1; }
+        now="$(date +%s)" || {
+          failed=1
+          event_failed=1
+          failure_details+=('could not timestamp production outage')
+        }
         if [[ "$now" =~ ^[0-9]+$ ]]; then
-          next_update="$(TZ=Asia/Shanghai date -d "@${now}" +%F)" || { failed=1; event_failed=1; }
+          next_update="$(TZ=Asia/Shanghai date -d "@${now}" +%F)" || {
+            failed=1
+            event_failed=1
+            failure_details+=('could not calculate outage follow-up date')
+          }
           if [[ -n "$next_update" ]]; then
-            next_update="$(TZ=Asia/Shanghai date -d "$next_update 08:00:00" +%s)" || { failed=1; event_failed=1; }
+            next_update="$(TZ=Asia/Shanghai date -d "$next_update 08:00:00" +%s)" || {
+              failed=1
+              event_failed=1
+              failure_details+=('could not calculate outage follow-up time')
+            }
             if [[ "$next_update" =~ ^[0-9]+$ ]] && (( next_update <= now )); then next_update=$((next_update + 86400)); fi
           fi
-          [[ "$next_update" =~ ^[0-9]+$ ]] || { failed=1; event_failed=1; }
+          [[ "$next_update" =~ ^[0-9]+$ ]] || {
+            failed=1
+            event_failed=1
+            failure_details+=('outage follow-up time is invalid')
+          }
         else
           next_update=''
         fi
@@ -564,14 +624,17 @@ health_prod_errors_route() {
             '工厂正在自动排查并恢复服务。' "$next_update" "$now" 1 >/dev/null || {
               failed=1
               event_failed=1
+              failure_details+=('could not record production outage notification')
             }
         else
           failed=1
           event_failed=1
+          failure_details+=('could not prepare production outage notification')
         fi
       else
         failed=1
         event_failed=1
+        failure_details+=('outage issue could not be opened for notification')
       fi
     fi
     rm -f -- "$body_file"
@@ -581,7 +644,11 @@ health_prod_errors_route() {
       service_hash="$(printf '%s' "$service" | sha256sum | cut -c1-20)"
       missing_marker="$PROD_ERRORS_MISSING_TRACE_MARKER_PREFIX$service_hash -->"
       missing_title="$PROD_ERRORS_MISSING_TRACE_TITLE_PREFIX$service"
-      missing_body="$(mktemp "$anomaly_dir/.missing-trace.XXXXXX")" || { failed=1; continue; }
+      missing_body="$(mktemp "$anomaly_dir/.missing-trace.XXXXXX")" || {
+        failed=1
+        failure_details+=('could not create missing-trace issue body')
+        continue
+      }
       printf '%s\n%s\n\n%s\n\n%s%s\n%s%s\n%s%s\n%s%s\n' \
         "$BOT_DISCLAIMER" "$missing_marker" "$PROD_ERRORS_MISSING_TRACE_BODY" \
         "$PROD_ERRORS_MISSING_TRACE_HEADING_SERVICE" "$service" \
@@ -592,11 +659,18 @@ health_prod_errors_route() {
       health_prod_errors_upsert_issue "$missing_marker" "$missing_title" "$missing_body" >/dev/null || upsert_rc=$?
       rm -f -- "$missing_body"
       if (( upsert_rc == 75 )); then skipped=1; break; fi
-      if (( upsert_rc != 0 )); then failed=1; event_failed=1; fi
+      if (( upsert_rc != 0 )); then
+        failed=1
+        event_failed=1
+        failure_details+=("missing-trace issue upsert failed (exit $upsert_rc)")
+      fi
     fi
     if [[ "$event_failed" == 0 && "${inbox_ok[$event_id]:-}" == 1 ]]; then
       # Same lock file as the node-health monitor run: an ack must not interleave with a fresh probe writing state.
-      health_prod_errors_ack_routed_alert "$state_file" "$event_id" || failed=1
+      health_prod_errors_ack_routed_alert "$state_file" "$event_id" || {
+        failed=1
+        failure_details+=('could not acknowledge routed alert')
+      }
     fi
   done < <(jq -c '.alerts[]?' <<< "$result")
   flock -u 8
@@ -604,5 +678,8 @@ health_prod_errors_route() {
   [[ -z "$PROD_ERRORS_ISSUE_LIST_FILE" ]] || rm -f -- "$PROD_ERRORS_ISSUE_LIST_FILE"
   PROD_ERRORS_ISSUE_LIST_FILE=
   (( skipped == 0 )) || printf 'skipped: rate-limited\n'
-  [ "$failed" -eq 0 ] || return 1
+  if [ "$failed" -ne 0 ]; then
+    health_prod_errors_log_route_failure "${failure_details[@]}"
+    return 1
+  fi
 }
