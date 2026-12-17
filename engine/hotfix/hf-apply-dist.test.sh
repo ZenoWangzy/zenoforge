@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../test-env.sh"
 p=$(cd "$(dirname "$0")" && pwd); t=$(mktemp -d -p "$p/../../.git")
 mkdir -p "$t/engine/hotfix" "$t/bin" "$t/config" "$t/pack/hotfix" "$t/repo" "$t/work"
-cp "$p/hf-apply-dist.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"; cp "$p/../config.sh" "$t/engine/"; cp -a "$p/../lib.d" "$t/engine/"
+cp "$p/hf-apply-dist.sh" "$p/apply-dist-config.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"; cp "$p/../config.sh" "$t/engine/"; cp -a "$p/../lib.d" "$t/engine/"
 printf '#!/usr/bin/env bash\nprintf "accept:%%s\\n" "$HF_SHA" >> "$CALLS"\n' > "$t/engine/hotfix/hf-accept.sh"
 for c in git systemctl scp ssh tar build install restart date; do
   cat > "$t/bin/$c" <<'STUB'
@@ -84,6 +84,7 @@ grep -Fq 'restart: <container> <first>' "$CALLS"
 grep -Fq 'restart: <container> <second>' "$CALLS"
 grep -Fq 'accept:abcdef1' "$CALLS"
 grep -Fq 'docker cp "$S/dist/." "$c:$target/"' "$REMOTE"
+printf 'ok: target configuration supplies apply_dist to hf-apply-dist\n'
 mkdir -p "$TEST_REMOTE_STAGE/dist" "$TEST_CONTAINER_ROOT/first/app/dist"
 printf 'unchanged\n' > "$TEST_REMOTE_STAGE/dist/unchanged.js"
 cp "$TEST_REMOTE_STAGE/dist/unchanged.js" "$TEST_CONTAINER_ROOT/first/app/dist/unchanged.js"
@@ -96,10 +97,21 @@ last_registry_row=$(tail -n 1 "$t/registry")
 [[ "$last_registry_row" == *$'\t/app/dist/unchanged.js\t'* ]] || { printf 'last registry row omitted unchanged dist file: %s\n' "$last_registry_row" >&2; exit 1; }
 [[ $(wc -l < "$t/registry") -eq 1 ]]
 mv "$t/config/hotfix.json" "$t/config/saved"
-"$t/engine/hotfix/hf-apply-dist.sh" abcdef1 tag "$t/coord"
-grep -Fq '<packhost:/backups/tag-dist.tgz>' "$CALLS"
+calls_before=$(wc -l < "$CALLS")
+set +e
+"$t/engine/hotfix/hf-apply-dist.sh" abcdef1 tag "$t/coord" > "$t/out" 2> "$t/err"
+rc=$?
+set -e
+[[ $rc == 1 ]]
+grep -Fxq 'hf-apply-dist: missing target configuration: apply_dist' "$t/err"
+[[ $(wc -l < "$CALLS") == "$calls_before" ]]
+printf 'ok: missing target apply_dist refuses before pack fallback\n'
 mv "$t/pack/hotfix.json" "$t/pack/saved"
-! "$t/engine/hotfix/hf-apply-dist.sh" abcdef1 tag "$t/coord" >/dev/null 2>&1
 printf '#!/usr/bin/env bash\nprintf legacy > "$CALLS"\n' > "$t/pack/hotfix/hf-apply-dist.sh"
-"$t/engine/hotfix/hf-apply-dist.sh" abcdef1 tag "$t/coord"
-[[ $(cat "$CALLS") == legacy ]]
+set +e
+"$t/engine/hotfix/hf-apply-dist.sh" abcdef1 tag "$t/coord" > "$t/out" 2> "$t/err"
+rc=$?
+set -e
+[[ $rc == 1 ]]
+grep -Fxq 'hf-apply-dist: missing target configuration: apply_dist' "$t/err"
+[[ $(cat "$CALLS") != legacy ]]
