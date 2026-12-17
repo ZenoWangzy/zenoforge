@@ -4,6 +4,27 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 engine="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$engine/bin/luna-worker-lifecycle.sh"
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+python3 - "$engine/bin/agent-sandbox-run" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+script = Path(sys.argv[1])
+with tempfile.TemporaryDirectory() as directory:
+    marker = Path(directory) / "started"
+    env = os.environ | {"ZF_WORKER_STARTED_FILE": str(marker)}
+    result = subprocess.run(
+        [str(script), "codex", "read", directory, str(Path(directory) / "last.md"), "--", "/bin/true"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert marker.is_file(), "agent sandbox did not record backend start"
+print("PASS agent sandbox records a backend start after validation")
+PY
 python3 - "$engine/bin/worker-remote.py" <<'PY'
 import importlib.util
 from pathlib import Path
@@ -13,9 +34,78 @@ source = Path(sys.argv[1]).resolve()
 spec = importlib.util.spec_from_file_location("worker_remote", source)
 remote = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(remote)
-required = {"bin/luna-worker-lifecycle.sh", "bin/worker-stop"}
+required = {"bin/luna-worker-lifecycle.sh", "bin/worker-stop", "bin/worker-events.py"}
 assert required <= set(remote.RUNTIME_FILES), "remote runtime bundle omits worker lifecycle files"
 assert all((source.parent.parent / name).is_file() for name in required)
+luna_source = (source.parent / "luna").read_text()
+assert 'env ZF_WORKER_STARTED_FILE="$out/started" python3 "$engine_bin_dir/worker-events.py" --' in luna_source
+zc_source = (source.parent / "zc").read_text()
+assert 'env ZF_WORKER_STARTED_FILE="$out/started" python3 "$B/worker-events.py" --' in zc_source, "zc does not timestamp its event output"
+PY
+
+python3 - "$engine/bin/worker-events.py" <<'PY'
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+script = Path(sys.argv[1])
+def stamped_line(original, actual):
+    match = re.search(rb'"ts":"([^"\\]+)"', actual)
+    assert match, actual
+    assert re.fullmatch(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", match[1]), actual
+    ending = b"\n" if original.endswith(b"\n") else b""
+    raw = original[:-1] if ending else original
+    separator = b"," if json.loads(original) else b""
+    expected = raw[:-1] + separator + b'"ts":"' + match[1] + b'"}' + ending
+    assert actual == expected, (actual, expected)
+    assert "ts" in json.loads(actual)
+
+payload = (
+    b'{"type":"turn.started"}\n\nrate limit 429\n\xff\n'
+    b'{"s":"\\ud800"}\n[1,2]\n{"type":"turn.completed"}'
+)
+backend_code = "import sys; sys.stdout.buffer.write(" + repr(payload) + "); sys.exit(23)"
+backend = subprocess.run(
+    [sys.executable, str(script), "--", sys.executable, "-c", backend_code],
+    capture_output=True,
+)
+assert backend.returncode == 23, (backend.returncode, backend.stderr)
+assert backend.stderr == b"", backend.stderr
+lines = backend.stdout.splitlines(keepends=True)
+assert len(lines) == 7, backend.stdout
+stamped_line(b'{"type":"turn.started"}\n', lines[0])
+assert lines[1] == b"\n"
+assert lines[2] == b"rate limit 429\n"
+assert lines[3] == b"\xff\n"
+stamped_line(b'{"s":"\\ud800"}\n', lines[4])
+assert json.loads(lines[4])["s"] == "\ud800"
+assert lines[5] == b"[1,2]\n"
+stamped_line(b'{"type":"turn.completed"}', lines[6])
+assert not lines[6].endswith(b"\n")
+
+source = (
+    b'{"type":"item.completed","ts":"not-a-utc-timestamp","item":{"type":"command_execution","command":"printf ok","exit_code":0}}\n'
+    b'{"type":"turn.completed","turn_id":"turn-1"}\n\nrate limit 429\n\xff\n[1,2]\n'
+)
+stdin_result = subprocess.run([sys.executable, str(script)], input=source, capture_output=True)
+assert stdin_result.returncode == 0, stdin_result.stderr
+assert stdin_result.stderr == b"", stdin_result.stderr
+source_lines = source.splitlines(keepends=True)
+stdin_lines = stdin_result.stdout.splitlines(keepends=True)
+assert len(stdin_lines) == 6
+assert stdin_lines[0] == source_lines[0]
+stamped_line(source_lines[1], stdin_lines[1])
+assert json.loads(stdin_lines[1])["turn_id"] == "turn-1"
+assert stdin_lines[2:] == [b"\n", b"rate limit 429\n", b"\xff\n", b"[1,2]\n"]
+
+empty_result = subprocess.run([sys.executable, str(script)], input=b"{}", capture_output=True)
+assert empty_result.returncode == 0, empty_result.stderr
+assert empty_result.stderr == b"", empty_result.stderr
+stamped_line(b"{}", empty_result.stdout)
+assert not empty_result.stdout.endswith(b"\n")
+print("PASS worker event wrapper timestamps JSON objects and preserves all other bytes")
 PY
 
 fixture="$test_env_root/luna-worker-lifecycle"

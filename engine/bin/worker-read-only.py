@@ -164,13 +164,21 @@ def main():
                    ZCODE_CREDENTIALS_FILE=str(home / '.zcode/v2/credentials.json'))
         for key in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'GH_TOKEN', 'GITHUB_TOKEN'):
             env.pop(key, None)
+        started_file = os.environ.get('ZF_WORKER_STARTED_FILE') or None
+        if started_file:
+            exec_status_read, exec_status_write = os.pipe()
+            os.set_inheritable(exec_status_write, False)
         pid = os.fork()
         if pid == 0:
+            if started_file:
+                os.close(exec_status_read)
             try:
                 restrict([Path(temp)], files)
                 os.chdir(checkout)
                 os.execvpe(command[0], command, env)
-            except (OSError, RuntimeError) as error:
+            except Exception as error:
+                if started_file:
+                    os.write(exec_status_write, b'1')
                 print(f'worker: read-only enforcement unavailable: {error}', file=sys.stderr)
                 os._exit(126)
         def forward(signum, _frame):
@@ -180,9 +188,24 @@ def main():
                 pass
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, forward)
+        start_status = 0
+        if started_file:
+            os.close(exec_status_write)
+            exec_failed = os.read(exec_status_read, 1)
+            os.close(exec_status_read)
+            if not exec_failed:
+                try:
+                    Path(started_file).touch()
+                except OSError:
+                    print('worker: cannot record backend start', file=sys.stderr)
+                    start_status = 74
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
         _, status = os.waitpid(pid, 0)
         result = os.waitstatus_to_exitcode(status)
-        return result if result >= 0 else 128 - result
+        return start_status or (result if result >= 0 else 128 - result)
 
 
 if __name__ == '__main__':

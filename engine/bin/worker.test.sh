@@ -149,7 +149,10 @@ if [[ $mode == model_not_found || $mode == model_404 || $mode == model_404_turn_
   exit 1
 fi
 [[ $mode == gated ]] && { sleep 7; mode=success; }   # queued at the capacity gate past the stall threshold
+if [[ $mode == prestart_failure ]]; then echo $$ > "$d/codex.pid"; exit 37; fi
 [[ $mode == hang || $mode == builtin_noise || $mode == queued || $mode == capacity_gate_wait || $mode == capacity_gate_no_heartbeat || $mode == capacity_gate_stale_heartbeat ]] || echo $$ > "$d/codex.pid"   # real backends write it once past the capacity gate
+[[ $mode == hang || $mode == builtin_noise || $mode == queued || $mode == capacity_gate_wait || $mode == capacity_gate_no_heartbeat || $mode == capacity_gate_stale_heartbeat ]] \
+  || [[ -z ${ZF_WORKER_STARTED_FILE:-} ]] || : > "$ZF_WORKER_STARTED_FILE"
 if [[ $mode == capacity_gate_wait || $mode == capacity_gate_no_heartbeat || $mode == capacity_gate_stale_heartbeat ]]; then
   : > "$d/gate-wait"
   gate_polls=${FAKE_CAPACITY_GATE_POLLS:-40}
@@ -171,6 +174,7 @@ if [[ $mode == capacity_gate_wait || $mode == capacity_gate_no_heartbeat || $mod
   rm -f -- "$d/gate-wait"
   [[ -z ${ZF_WORKER_GATE_HEARTBEAT_FILE:-} ]] || rm -f -- "$ZF_WORKER_GATE_HEARTBEAT_FILE"
   echo $$ > "$d/codex.pid"
+  [[ -z ${ZF_WORKER_STARTED_FILE:-} ]] || : > "$ZF_WORKER_STARTED_FILE"
   mode=success
 fi
 if [[ $mode == gate_wait ]]; then
@@ -221,6 +225,7 @@ case "$mode" in
     trap 'touch "$d/hang-terminated"; wait; exit 143' TERM
     while [[ ! -e $d/hang-child-ready ]]; do read -r -t 0.05 _ || true; done
     echo $$ > "$d/codex.pid"
+    [[ -z ${ZF_WORKER_STARTED_FILE:-} ]] || : > "$ZF_WORKER_STARTED_FILE"
     while :; do
       if [[ $mode == builtin_noise ]]; then
         printf 'ZCode Built-in synced\n' >> "$d/stderr.log"
@@ -324,7 +329,7 @@ cat > "$test_root/bin/unshare" <<'EOF'
 exit 73
 EOF
 chmod +x "$test_root/bin/unshare"
-cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
+cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$script_dir/worker-exec.py" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
 cp "$script_dir/zc" "$test_root/bin/real-zc"
@@ -508,6 +513,67 @@ run_auto_pick() {
     fail "$name returned rc=$rc, expected rc=0: stderr=$(cat "$test_root/$name.stderr" 2>/dev/null || true) placement=$(cat "$root/luna/$name/placement.log" 2>/dev/null || true) backend=$(cat "$root/luna/$name/backend" 2>/dev/null || true) attempt=$(cat "$root/luna/$name/attempt-backend" 2>/dev/null || true) run_rc=$(cat "$root/luna/$name/rc" 2>/dev/null || true)"
   fi
 }
+
+run_previous_reason_case() {
+  local name=$1 expected=$2 source=$3
+  local d="$test_root/$name/.scratch/luna/test-$name"
+  mkdir -p "$d"
+  case "$source" in
+    ci) printf 'CI red job_id=987654321\n' > "$d/ci-987654321-failures" ;;
+    ci_filename) printf 'CI red\n' > "$d/ci-987654321-failures" ;;
+    review) printf '{"verdict":"NOT_READY"}\n' > "$d/last.md" ;;
+    rc) printf '9\n' > "$d/rc" ;;
+    refused) printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"printf forbidden","aggregated_output":"command refused by policy","exit_code":1}}' > "$d/events.jsonl" ;;
+    refused_stderr) printf 'rm -f style commands are not permitted\n' > "$d/stderr.log" ;;
+    timeout) printf 'worker timed out after 90 seconds\n' > "$d/stderr.log"; printf '124\n' > "$d/rc" ;;
+    stale_timeout) printf 'worker timed out in an older round\n' > "$d/stderr.luna.090000.1.log"; printf '9\n' > "$d/rc" ;;
+    stall_timeout) printf '[2026-12-14T00:00:00Z] rc=75 reason=no progress for 90s: events/output unchanged\n' > "$d/failover"; printf '75\n' > "$d/rc" ;;
+    queue_timeout) printf '[2026-12-14T00:00:00Z] rc=75 reason=queued at the capacity gate for 90s: no backend process started\n' > "$d/failover"; printf '75\n' > "$d/rc" ;;
+    stale_ci_review)
+      printf 'CI red job_id=987654321\n' > "$d/ci-987654321-failures"
+      printf '{"verdict":"NOT_READY"}\n' > "$d/last.md"
+      touch -t 200001010000 "$d/ci-987654321-failures"
+      touch -t 200001020000 "$d/last.md"
+      ;;
+    stale_ci_rc)
+      printf 'CI red job_id=987654321\n' > "$d/ci-987654321-failures"
+      printf '9\n' > "$d/rc"
+      touch -t 200001010000 "$d/ci-987654321-failures"
+      touch -t 200001020000 "$d/rc"
+      ;;
+    session) printf 'prior round\n' > "$d/placement.log" ;;
+  esac
+  if [[ "$source" == session || "$source" == session-initial ]]; then
+    ZF_LAUNCH_ORIGIN=session run_case "$name" 0 success success 8 20 luna gpt-6-luna "test-$name"
+  else
+    run_case "$name" 0 success success 8 20 luna gpt-6-luna "test-$name"
+  fi
+  assert_file_contains "$CASE_DIR/placement.log" "prepared; previous_reason=$expected"
+}
+
+run_previous_reason_case previous-reason-unknown unknown none
+run_previous_reason_case previous-reason-ci 'ci-red job_id=987654321' ci
+run_previous_reason_case previous-reason-ci-filename 'ci-red job_id=987654321' ci_filename
+run_previous_reason_case previous-reason-review 'review verdict=NOT_READY' review
+run_previous_reason_case previous-reason-rc 'worker-rc rc=9' rc
+run_previous_reason_case previous-reason-refused 'command-refused command=printf\ forbidden' refused
+run_previous_reason_case previous-reason-refused-stderr command-refused refused_stderr
+run_previous_reason_case previous-reason-timeout 'timeout rc=124' timeout
+run_previous_reason_case previous-reason-stale-timeout 'worker-rc rc=9' stale_timeout
+run_previous_reason_case previous-reason-stall-timeout 'timeout rc=75' stall_timeout
+run_previous_reason_case previous-reason-queue-timeout 'timeout rc=75' queue_timeout
+run_previous_reason_case previous-reason-stale-ci-review 'review verdict=NOT_READY' stale_ci_review
+run_previous_reason_case previous-reason-stale-ci-rc 'worker-rc rc=9' stale_ci_rc
+run_previous_reason_case previous-reason-session 'session-relaunch brief=brief.md' session
+run_previous_reason_case previous-reason-session-initial unknown session-initial
+printf 'PASS worker placement records the previous round cause from its files\n'
+
+run_case prestart-failure 37 success prestart_failure 8 20 luna gpt-6-luna test-prestart-failure
+[[ $(cat "$CASE_DIR/rc") == 37 ]] || fail 'worker did not retain the rc from an attempt that never started'
+grep -Fq 'ended before started rc=37' "$CASE_DIR/placement.log" \
+  || fail "pre-start terminal placement entry missing: placement=$(cat "$CASE_DIR/placement.log") stderr=$(cat "$test_root/prestart-failure.stderr")"
+[[ ! -s "$test_root/prestart-failure/.scratch/luna/rounds.log" ]] || fail 'a pre-start failure was counted in rounds.log'
+printf 'PASS a prepared worker that never starts records rc without counting a round\n'
 
 run_case luna-rc-before-wrapper-exit 0 success linger_after_rc 8 5 luna
 linger_pid="$(cat "$CASE_DIR/linger.pid")"
@@ -808,6 +874,7 @@ env HOME="$test_root/missing-home" WORKER_SCRATCH_ROOT="$test_root/missing/.scra
 [[ $missing_rc == 2 ]] || fail "missing prompt file returned rc=$missing_rc, expected 2"
 assert_file_contains "$test_root/missing.stderr" 'worker: prompt file not found: brief text, not a path'
 assert_file_contains "$test_root/missing/.scratch/luna/test-missing/startup-error.log" 'worker: prompt file not found: brief text, not a path'
+[[ $(cat "$test_root/missing/.scratch/luna/test-missing/rc") == 2 ]] || fail 'startup failure did not record rc=2'
 printf 'PASS a prompt that is not a file fails with rc=2\n'
 
 brief_home="$test_root/session-home"
@@ -1288,11 +1355,12 @@ timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env ZF_WOR
   FAKE_REMOTE_LUNA=1 REAL_LUNA_SCRIPT="$script_dir/luna" CODEX_MODEL=gpt-6-luna \
   bash "$worker_script" remote-sync "$remote_worktree" "$remote_prompt" \
   > "$remote_case.stdout" 2> "$remote_case.stderr" || remote_timeout=$?
-[[ $remote_timeout == 0 ]] || fail "remote run returned rc=$remote_timeout: $(cat "$remote_case.stderr")"
+[[ $remote_timeout == 0 ]] || fail "remote run returned rc=$remote_timeout: worker=$(cat "$remote_case.stderr" 2>/dev/null || true) backend=$(cat "$remote_scratch/luna/remote-sync/backend-run.stderr.log" 2>/dev/null || true) luna=$(cat "$remote_scratch/luna/remote-sync/stderr.log" 2>/dev/null || true)"
 remote_dir="$remote_scratch/luna/remote-sync"
 assert_file_contains "$remote_dir/events.jsonl" 'remote.event'
 assert_file_contains "$remote_dir/last.md" 'remote last message'
 [[ $(cat "$remote_dir/rc") == 0 && -s "$remote_dir/codex.pid" ]] || fail 'remote run did not sync rc and codex.pid'
+[[ -e "$remote_dir/started" ]] || fail 'remote run did not sync its backend start marker'
 if grep -Eq 'matt-skills\.sh: No such file or directory|proc\.sh: No such file or directory' \
   "$remote_scratch/luna/remote-sync/backend-run.stderr.log"; then
   fail 'remote luna runtime is missing a required engine file'
@@ -1306,7 +1374,7 @@ assert_file_contains "$remote_task_root/prompt-with-task-resume.md" 'remote sync
 ! grep -Fq 'unrelated task must stay local' "$remote_task_root/prompt-with-task-resume.md" \
   || fail 'remote luna received unrelated task state'
 assert_file_contains "$remote_root/systemctl.log" 'set-property --runtime zf-remote.slice CPUWeight=20'
-printf 'PASS remote run syncs events, last.md, rc and codex.pid\n'
+printf 'PASS remote run syncs events, last.md, rc, codex.pid and started marker\n'
 
 gate_case="$test_root/remote-gate"; gate_scratch="$gate_case/.scratch"; gate_worktree="$gate_case/worktree"
 gate_prompt="$gate_case/brief.md"; gate_home="$gate_case/home"; gate_agent_home="$gate_case/agent-home"
@@ -1450,9 +1518,10 @@ timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="
   LUNA_WORKER_SLICE_DIR="$unreachable_case/no-slice" FAKE_REMOTE_LUNA=1 REAL_LUNA_SCRIPT="$script_dir/luna" \
   bash "$worker_script" remote-unreachable "$unreachable_worktree" "$unreachable_prompt" \
   > "$unreachable_case.stdout" 2> "$unreachable_case.stderr" || remote_timeout=$?
-[[ $remote_timeout == 0 ]] || fail "unreachable host run returned rc=$remote_timeout: $(cat "$unreachable_case.stderr")"
+[[ $remote_timeout == 0 ]] || fail "unreachable host run returned rc=$remote_timeout: worker=$(cat "$unreachable_case.stderr" 2>/dev/null || true) backend=$(cat "$unreachable_scratch/luna/remote-unreachable/backend-run.stderr.log" 2>/dev/null || true) luna=$(cat "$unreachable_scratch/luna/remote-unreachable/stderr.log" 2>/dev/null || true)"
 [[ ! -e "$unreachable_root/roots/remote-unreachable" ]] || fail 'unreachable host started a remote clone'
 assert_file_contains "$unreachable_scratch/luna/remote-unreachable/events.jsonl" 'local.event'
+[[ -e "$unreachable_scratch/luna/remote-unreachable/started" ]] || fail 'unreachable host local fallback did not mark the backend as started'
 printf 'PASS unreachable host is skipped promptly and local capacity runs the worker\n'
 
 stop_case="$test_root/remote-stop"; stop_root="$test_root/fake-remote-stop"
@@ -1694,7 +1763,10 @@ for factory_name in alpha beta; do
     || fail "$factory_name worker fixture did not stop after preparing its isolated state: $factory_worker_output"
   factory_host_state="$alpha_host_state"
   [[ "$factory_name" != beta ]] || factory_host_state="$beta_host_state"
-  [[ -d "$factory_host_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its host identity scratch root"
+  factory_run="$factory_host_state/scratch/luna/$factory_name-worker"
+  [[ -d "$factory_run" ]] || fail "$factory_name worker did not use its host identity scratch root"
+  [[ $(cat "$factory_run/rc") == 2 ]] || fail "$factory_name startup failure did not retain rc=2"
+  [[ $(grep -Fc 'ended before started rc=2' "$factory_run/placement.log") == 1 ]] || fail "$factory_name startup failure did not write one terminal placement record"
 done
 [[ ! -d "$shared_scratch" ]] || fail 'configured factories reused caller scratch state'
 remote_inner_root="$factory_remote_test/remote-inner"

@@ -25,3 +25,4 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Unit**: one work item the unit loop runs (implement, review, self-fix, land), recorded in the unit ledger. Used in: `docs/architecture.md`.
 - **Unit loop**: the loop that runs workers and owns the merge queue. Used in: `docs/architecture.md`.
 - **Worker (AI 员工)**: a detached process that runs one agent CLI on one piece of work, started by a tick or by a supervisor, for any repo on any host; agent CLIs run only inside workers, never inside a tick. Avoid: 员工 alone, agent. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`, `engine/mac-autopilot/dashboard.html`.
+- **Worker round**: one attempt by a Worker to carry out its assigned task; a task may need multiple rounds before completion. Used in: `engine/bin/worker`, `docs/agents/practices.d/issue-3839-worker-round-events.md`.
