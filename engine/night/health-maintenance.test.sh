@@ -136,6 +136,19 @@ if [[ "$logged_large_output" != "$large_monitor_output" ]]; then
 fi
 printf 'ok - large production monitor failure logs its complete output\n'
 
+monitor_log_path="$fixture_agent/night/production-monitor.log"
+rm -- "$monitor_log_path"
+mkdir -- "$monitor_log_path"
+retention_failure_log="$tmp/production-monitor-retention-failure.stderr"
+if run_maintenance 0 'retention failure cause marker' '' 2>"$retention_failure_log"; then
+  printf 'not ok - production monitor output retention failure returned success\n' >&2
+  exit 1
+fi
+grep -Fxq 'retention failure cause marker' "$retention_failure_log" \
+  || { printf 'not ok - output retention failure dropped captured output\n' >&2; exit 1; }
+rmdir -- "$monitor_log_path"
+printf 'ok - output retention failure logs captured output\n'
+
 mkdir -p -- "$tmp/fail-production-output-bin"
 cat > "$tmp/fail-production-output-bin/mktemp" <<'EOF'
 #!/usr/bin/env bash
