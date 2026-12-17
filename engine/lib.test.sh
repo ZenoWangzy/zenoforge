@@ -825,6 +825,7 @@ state_labels_complete() {
   local joined=" ${ALL_STATE_LABELS[*]} "
   [[ "$joined" == *" needs-triage "* ]] \
     && [[ "$joined" == *" ready-for-agent "* ]] \
+    && [[ "$joined" == *" capacity-candidate "* ]] \
     && [[ "$joined" == *" awaiting-release "* ]] \
     && [[ "$joined" == *" released "* ]] \
     && [[ "$joined" == *" checks-blocked "* ]] \
@@ -906,7 +907,7 @@ ISSUE_TRANSITION_OUTPUT="$(AGENT_HOME="$ISSUE_TRANSITION_HOME" REPO=test/repo \
     ensure_state_labels() { :; }
     recut_parent_has_open_child() { return 1; }
     roadmap_ensure_issue_parent() { :; }
-    for retirement_state in untracked needs-triage needs-info ready-for-agent ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded on-hold tracker; do
+    for retirement_state in untracked needs-triage needs-info ready-for-agent capacity-candidate ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded on-hold tracker; do
       issue_transition_allowed "$retirement_state" tracker recut-parent-retired || exit 23
       if issue_transition_allowed "$retirement_state" tracker unrelated; then exit 24; fi
     done
@@ -914,6 +915,10 @@ ISSUE_TRANSITION_OUTPUT="$(AGENT_HOME="$ISSUE_TRANSITION_HOME" REPO=test/repo \
     if issue_transition_allowed finish-first needs-triage reopened-by-human; then exit 22; fi
     issue_transition_allowed finish-first awaiting-release merged-pr || exit 27
     if issue_transition_allowed finish-first awaiting-release pipeline-requeue; then exit 28; fi
+    issue_transition_allowed ready-for-agent capacity-candidate intake-wip-full || exit 31
+    if issue_transition_allowed ready-for-agent capacity-candidate unrelated; then exit 32; fi
+    issue_transition_allowed capacity-candidate ready-for-agent intake-capacity-available || exit 33
+    if issue_transition_allowed capacity-candidate ready-for-agent unrelated; then exit 34; fi
     issue_transition_allowed needs-advisor released all-children-released || exit 25
     if issue_transition_allowed needs-advisor released unrelated; then exit 26; fi
     issue_transition_allowed needs-advisor awaiting-release merged-pr || exit 29
@@ -982,7 +987,7 @@ LIB_STATE_WRITE_AUDIT="$(awk '
   /^issue_transition\(\) \($/ { inside_transition=1 }
   /^\)$/ && inside_transition { inside_transition=0; next }
   /\.state[[:space:]]*=[[:space:]]*[^=]/ && !inside_transition && $0 !~ /^[[:space:]]*#/ { print FNR ":" $0 }
-  /--(add|remove)-label[[:space:]]+(needs-triage|needs-info|ready-for-agent|ready-for-human|needs-owner|checks-blocked|duplicate|finish-first|wontfix|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health|released|concluded|on-hold)/ && !inside_transition && $0 !~ /^[[:space:]]*#/ { print FNR ":" $0 }
+  /--(add|remove)-label[[:space:]]+(needs-triage|needs-info|ready-for-agent|capacity-candidate|ready-for-human|needs-owner|checks-blocked|duplicate|finish-first|wontfix|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health|released|concluded|on-hold)/ && !inside_transition && $0 !~ /^[[:space:]]*#/ { print FNR ":" $0 }
 ' "$SCRIPT_DIR/lib.sh")"
 assert_eq "lib.sh has no state writes outside issue_transition" "" "$LIB_STATE_WRITE_AUDIT"
 

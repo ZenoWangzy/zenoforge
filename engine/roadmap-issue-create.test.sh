@@ -34,6 +34,14 @@ case "${1:-}:${2:-}:${3:-}" in
     label="${3:?}"
     grep -qx -- "$label" "$FAKE_LABELS" || printf '%s\n' "$label" >> "$FAKE_LABELS"
     ;;
+  issue:list:*)
+    if [[ " $* " == *' --label capacity-candidate '* ]]; then
+      printf '%s\n' "${FAKE_CAPACITY_CANDIDATES:-[]}"
+    else
+      [[ "${FAKE_READY_ISSUES_FAIL:-0}" != 1 ]] || { echo 'simulated ready issue list failure' >&2; exit 29; }
+      printf '%s\n' "${FAKE_READY_ISSUES:-[]}"
+    fi
+    ;;
   issue:create:*)
     echo "https://github.com/example-maintainer/example-repo/issues/${FAKE_NEXT_ISSUE:?}"
     ;;
@@ -78,6 +86,8 @@ export FAKE_LABELS="$test_tmp/labels"
 export FAKE_ISSUE_TITLE='Unrelated follow-up'
 export FAKE_ISSUE_BODY='Observed evidence with no category keyword.'
 export FAKE_MILESTONE_FAIL=0
+export MAC_AUTOPILOT_RUNTIME_DIR="$test_tmp/no-admission-runtime"
+export FAKE_READY_ISSUES='[]' FAKE_CAPACITY_CANDIDATES='[]'
 : > "$FAKE_GH_LOG"
 printf '%s\n' needs-triage pipeline-system > "$FAKE_LABELS"
 
@@ -208,6 +218,135 @@ assert_eq 'pipeline issue create returns URL after linking' \
   'https://github.com/example-maintainer/example-repo/issues/99001' "$pipeline_url"
 assert_eq 'pipeline-system label selects pipeline roadmap theme' true \
   "$(grep -Fq 'repos/example-maintainer/example-repo/issues/912/sub_issues' "$FAKE_GH_LOG" && echo true || echo false)"
+
+admission_runtime="$test_tmp/admission-runtime"
+mkdir -p "$admission_runtime"
+jq -n '{max_workers:1,issue_intake:{max_upstream:2}}' > "$admission_runtime/config.json"
+jq -n '{units:[{id:"active-1",stage:"implement-pending"},{id:"active-2",stage:"review"}]}' \
+  > "$admission_runtime/units.json"
+export MAC_AUTOPILOT_RUNTIME_DIR="$admission_runtime"
+FAKE_NEXT_ISSUE=99200 FAKE_ISSUE_TITLE='Domain pack capacity candidate' \
+  FAKE_ISSUE_BODY='## What to build
+Defer this ready issue while the work queue is full.
+
+## Paths
+- engine/roadmap.sh
+
+## Acceptance criteria
+- [ ] The issue remains in the roadmap tree.' \
+  FAKE_ISSUE_LABELS=capacity-candidate,bug
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS
+: > "$FAKE_GH_LOG"
+candidate_url="$(guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" \
+  --body "$FAKE_ISSUE_BODY" --label ready-for-agent --label bug 2> "$test_tmp/candidate.log")"
+assert_eq 'at the WIP limit, issue creation still returns the created URL' \
+  'https://github.com/example-maintainer/example-repo/issues/99200' "$candidate_url"
+assert_eq 'at the WIP limit, issue creation adds the candidate label' true \
+  "$(grep -Eq '^issue create .*--label capacity-candidate' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'at the WIP limit, the created issue is not ready for intake' false \
+  "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'at the WIP limit, other labels are passed with separate label flags' true \
+  "$(grep -Eq '^issue create .*--label capacity-candidate --label bug([[:space:]]|$)' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'at the WIP limit, the issue remains in the roadmap tree' true \
+  "$(grep -Fq 'repos/example-maintainer/example-repo/issues/902/sub_issues' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'at the WIP limit, the candidate message names the limit' true \
+  "$(grep -Fq 'issue #99200 created as candidate: 2 reached' "$test_tmp/candidate.log" && echo true || echo false)"
+
+assert_unknown_wip_candidate() {
+  local name="$1" number="$2" failure="$3" expected_reason="$4" url="" status=0
+  jq -n '{max_workers:1,issue_intake:{max_upstream:2}}' > "$admission_runtime/config.json"
+  jq -n '{units:[{id:"active-1",stage:"implement-pending"}]}' > "$admission_runtime/units.json"
+  FAKE_READY_ISSUES='[]' FAKE_READY_ISSUES_FAIL=0
+  case "$failure" in
+    units) printf '%s\n' '{invalid json' > "$admission_runtime/units.json" ;;
+    gh) FAKE_READY_ISSUES_FAIL=1 ;;
+    config) jq -n '{max_workers:"invalid",issue_intake:{max_upstream:2}}' > "$admission_runtime/config.json" ;;
+  esac
+  FAKE_NEXT_ISSUE="$number" FAKE_ISSUE_TITLE="Domain pack WIP unknown $failure" FAKE_ISSUE_LABELS=capacity-candidate,bug
+  export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_LABELS FAKE_READY_ISSUES FAKE_READY_ISSUES_FAIL
+  : > "$FAKE_GH_LOG"
+  if url="$(guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" \
+    --body "$FAKE_ISSUE_BODY" --label ready-for-agent --label bug 2> "$test_tmp/$failure-wip.log")"; then
+    status=0
+  else
+    status=$?
+  fi
+  assert_eq "$name creates the issue after unknown WIP" 0 "$status"
+  assert_eq "$name returns the created URL" \
+    "https://github.com/example-maintainer/example-repo/issues/$number" "$url"
+  assert_eq "$name creates as capacity-candidate" true \
+    "$(grep -Eq '^issue create .*--label capacity-candidate' "$FAKE_GH_LOG" && echo true || echo false)"
+  assert_eq "$name does not create as ready-for-agent" false \
+    "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+  assert_eq "$name preserves the other label" true \
+    "$(grep -Eq '^issue create .*--label capacity-candidate --label bug([[:space:]]|$)' "$FAKE_GH_LOG" && echo true || echo false)"
+  assert_eq "$name reports the unknown WIP candidate route once" 1 \
+    "$(grep -Fc 'WIP 读不到，先进候选池' "$test_tmp/$failure-wip.log" || true)"
+  assert_eq "$name reports the reason" true \
+    "$(grep -Fq "$expected_reason" "$test_tmp/$failure-wip.log" && echo true || echo false)"
+}
+
+assert_unknown_wip_candidate 'unreadable units' 99210 units 'cannot compute in-flight WIP for issue admission'
+assert_unknown_wip_candidate 'GH read failure' 99211 gh 'cannot read ready-for-agent issues for WIP admission'
+assert_unknown_wip_candidate 'invalid config' 99212 config 'invalid max_workers in intake capacity config'
+jq -n '{max_workers:1,issue_intake:{max_upstream:2}}' > "$admission_runtime/config.json"
+
+jq '.units = [{id:"active-1",stage:"implement-pending"}]' "$admission_runtime/units.json" > "$admission_runtime/units.next.json"
+mv "$admission_runtime/units.next.json" "$admission_runtime/units.json"
+FAKE_NEXT_ISSUE=99201 FAKE_ISSUE_TITLE='Domain pack below capacity' FAKE_ISSUE_LABELS=ready-for-agent
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_LABELS
+: > "$FAKE_GH_LOG"
+below_limit_url="$(guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" \
+  --body "$FAKE_ISSUE_BODY" --label ready-for-agent)"
+assert_eq 'below the WIP limit, issue creation returns the created URL' \
+  'https://github.com/example-maintainer/example-repo/issues/99201' "$below_limit_url"
+assert_eq 'below the WIP limit, the issue stays ready for intake' true \
+  "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'below the WIP limit, the candidate label is absent' false \
+  "$(grep -Eq '^issue create .*--label capacity-candidate' "$FAKE_GH_LOG" && echo true || echo false)"
+
+jq -n '{units:(
+  [range(0;14) as $i | {id:("implement-"+($i|tostring)),stage:"implement-pending"}]
+  + [range(0;5) as $i | {id:("repair-"+($i|tostring)),stage:"repair-pending"}]
+  + [{id:"review-1",stage:"review-pending"},{id:"rereview-1",stage:"rereview-pending"}]
+)}' > "$admission_runtime/units.next.json"
+mv "$admission_runtime/units.next.json" "$admission_runtime/units.json"
+jq -n '{max_workers:99,issue_intake:{max_upstream:16}}' > "$admission_runtime/config.json"
+FAKE_READY_ISSUES='[{"number":9301},{"number":9302},{"number":9303},{"number":9304},{"number":9305},{"number":9306}]'
+export FAKE_READY_ISSUES
+assert_eq 'live admission fixture is above max_upstream' $'27\t16' "$(roadmap_issue_wip_admission "$REPO")"
+assert_wip_bypass() {
+  local name="$1" number="$2" title="$3" labels="$4" url
+  FAKE_NEXT_ISSUE="$number" FAKE_ISSUE_TITLE="$title" FAKE_ISSUE_LABELS="$labels"
+  export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_LABELS
+  : > "$FAKE_GH_LOG"
+  url="$(guarded_write gh issue create --repo "$REPO" --title "$title" --body "$FAKE_ISSUE_BODY" --label "$labels" --parent 902)"
+  assert_eq "$name bypass creates the issue" "https://github.com/example-maintainer/example-repo/issues/$number" "$url"
+  assert_eq "$name bypass keeps ready label" true \
+    "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+  assert_eq "$name bypass does not query WIP" false \
+    "$(grep -Eq '^issue list ' "$FAKE_GH_LOG" && echo true || echo false)"
+}
+assert_wip_bypass 'founder request' 99202 'Domain pack founder request' 'ready-for-agent,founder-test'
+assert_wip_bypass 'main-red recovery' 99203 'Main red: restore checks' 'ready-for-agent'
+assert_wip_bypass 'hotfix' 99204 '【热修】 restore service' 'ready-for-agent'
+assert_wip_bypass 'pipeline-system intake lane' 99205 'Pipeline system: repair worker dispatch' 'ready-for-agent,pipeline-system'
+MAC_AUTOPILOT_RUNTIME_DIR="$test_tmp/no-admission-runtime"
+export MAC_AUTOPILOT_RUNTIME_DIR
+
+FAKE_NEXT_ISSUE=99213 FAKE_ISSUE_TITLE='Domain pack without factory state' FAKE_ISSUE_LABELS=ready-for-agent
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_LABELS
+: > "$FAKE_GH_LOG"
+factory_state_url="$(guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" \
+  --body "$FAKE_ISSUE_BODY" --label ready-for-agent 2> "$test_tmp/no-factory-state.log")"
+assert_eq 'missing factory state still creates the issue' \
+  'https://github.com/example-maintainer/example-repo/issues/99213' "$factory_state_url"
+assert_eq 'missing factory state keeps ready-for-agent unchanged' true \
+  "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'missing factory state does not add capacity-candidate' false \
+  "$(grep -Eq '^issue create .*--label capacity-candidate' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'missing factory state reports its directory and unapplied WIP limit' true \
+  "$(grep -Fq "no factory state at $MAC_AUTOPILOT_RUNTIME_DIR; WIP limit not applied" "$test_tmp/no-factory-state.log" && echo true || echo false)"
 
 cat > "$test_tmp/capacity-tree.json" <<'JSON'
 {"roots":[{"number":900,"title":"the product Roadmap","state":"OPEN","labels":["roadmap"],"children":[{"number":3279,"title":"开发流水线与运行稳定","state":"OPEN","milestone":"开发流水线与运行稳定","labels":["roadmap-theme"],"children":[{"number":3304,"title":"生产异常被发现并有人修复","state":"OPEN","labels":["roadmap-epic"],"children_total":100,"children":[]},{"number":3309,"title":"生产日志异常自动诊断","state":"OPEN","labels":["roadmap-epic"],"children_total":15,"children":[]}]}]}]}
