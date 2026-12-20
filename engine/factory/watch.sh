@@ -59,14 +59,16 @@ watch_once() {
       printf '%s HEAD-NOTE-CHECK-FAILED worker=%s\n' "$now_stamp" "$k" >&2
   done
 }
-if [[ ${1:-} == --once ]]; then
-  watch_once || exit $?
-  printf '%s HEAD-WATCH-ONCE completed\n' "$(date -u +%FT%TZ)"
-  exit 0
-fi
-if (($#)); then
-  printf 'usage: watch.sh [--once]\n' >&2
-  exit 64
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  if [[ ${1:-} == --once ]]; then
+    watch_once || exit $?
+    printf '%s HEAD-WATCH-ONCE completed\n' "$(date -u +%FT%TZ)"
+    exit 0
+  fi
+  if (($#)); then
+    printf 'usage: watch.sh [--once]\n' >&2
+    exit 64
+  fi
 fi
 while true; do
   watch_once
