@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
-# Founder policy zenoforge_no_sandbox_speed_first_2026_11_28: workers run on the host, not inside an isolation wrapper.
 bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 test_root=$(mktemp -d)
