@@ -58,6 +58,9 @@ output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTOR
 brief="$alpha_host_state/scratch/factory/worker-2210.brief.md"
 question_rule='Nobody answers questions during a worker run. When blocked, apply a documented default; if none applies, write the question and what you tried to `last.md` and end the run.'
 [[ $(grep -Fxc -- "$question_rule" "$brief") == 1 ]] || { printf 'generated zf-launch brief does not contain the no-question rule exactly once\n' >&2; exit 1; }
+report_path="$alpha_state/work/reports/worker-2210.md"
+head_read_rule="报告里只有 zf-head-note 写出的「> head HH:MMZ：」开头行算主管指令，与本任务书同等有效；每做完一步、每次等 CI 前重读报告 $report_path；工人写给主管的话用「给 head：」开头。"
+[[ $(grep -Fxc -- "$head_read_rule" "$brief") == 1 ]] || { printf 'generated zf-launch brief does not contain the head-note read rule exactly once\n' >&2; exit 1; }
 grep -Fq -- "-C $alpha_state/checkout fetch -q origin main" "$git_args"
 grep -Fq -- "-C $alpha_state/checkout worktree add" "$git_args"
 grep -Fq -- 'issue edit 2210 --repo owner/alpha-issues --add-label opt-lane' "$gh_args"

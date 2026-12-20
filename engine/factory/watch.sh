@@ -4,6 +4,7 @@ transport_path="$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-toplevel)/engine/lib.d/transport.sh"; fi
 source "$transport_path"
 ENGINE_DIR="$(cd -- "$(dirname -- "$transport_path")/.." && pwd -P)"
+source "$ENGINE_DIR/lib.d/head-notes.sh"
 source "$ENGINE_DIR/config.sh"
 zf_factory_resolve || exit $?
 if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
@@ -44,7 +45,29 @@ watch_once() {
       printf '%s\n' "$line"
     done < "$d/worker-end.log"
   done
+  local reports_dir now_epoch now_stamp
+  if ! reports_dir=$(head_notes_report_dir); then
+    printf '%s HEAD-NOTE-CHECK-FAILED report-directory=invalid\n' "$(date -u +%FT%TZ)" >&2
+    return 1
+  fi
+  now_epoch=$(date -u +%s)
+  now_stamp=$(date -u +%FT%TZ)
+  for d in "$L"/*; do
+    [[ -d $d && -s $d/head-notes.jsonl ]] || continue
+    k=${d##*/}
+    head_notes_sync_worker "$d" "$k" "$reports_dir" "$now_epoch" "$now_stamp" ||
+      printf '%s HEAD-NOTE-CHECK-FAILED worker=%s\n' "$now_stamp" "$k" >&2
+  done
 }
+if [[ ${1:-} == --once ]]; then
+  watch_once || exit $?
+  printf '%s HEAD-WATCH-ONCE completed\n' "$(date -u +%FT%TZ)"
+  exit 0
+fi
+if (($#)); then
+  printf 'usage: watch.sh [--once]\n' >&2
+  exit 64
+fi
 while true; do
   watch_once
   sleep 60
