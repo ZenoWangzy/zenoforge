@@ -28,7 +28,6 @@ RUNTIME_FILES = (
     "bin/worker-stop",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
-    "bin/worker-pid-namespace", "bin/worker-pid-namespace-init.py",
     "bin/worker_remote_login.py",
     "bin/worker_remote_admission.py",
     "config.sh",
