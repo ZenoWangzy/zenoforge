@@ -627,7 +627,10 @@ pidfile_launcher_pid=""
 [[ "$(cat "$local_root/scratch/luna/fallback-zc/cwd")" == "$local_root/worktree" ]] || fail 'zc did not record the requested worker cwd'
 scope_timeout_case zc 15 "$local_root/zc-systemd-run.args"
 echo 'ok - zc records the requested worker cwd'
-echo 'ok - local luna and zc pid files stay in the host PID namespace'
+for launcher in "$bin/luna" "$bin/zc"; do
+  grep -Eq 'unshare|bwrap|PrivateUsers' "$launcher" && fail "$(basename "$launcher") wraps workers in isolation: founder-policy zenoforge_no_sandbox_speed_first_2026_11_28 禁止给工人套隔离"
+done
+echo 'ok - local luna and zc pid files are host PIDs, with no isolation wrapper'
 
 mkdir -p "$remote_root/writable-root" "$local_root/probe-bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$local_root/probe-bin/codex"; chmod +x "$local_root/probe-bin/codex"
@@ -649,12 +652,7 @@ script, repo, prompt, archive, task_resume = sys.argv[1:]
 worker_remote = runpy.run_path(script)
 worker_remote['make_payload'](pathlib.Path(repo), pathlib.Path(repo), prompt, '', 'namespace', 'main', pathlib.Path(archive), 'luna', 'default', task_resume)
 with tarfile.open(archive) as payload:
-    for relative in ('bin/worker-pid-namespace', 'bin/worker-pid-namespace-init.py'):
-        member = 'runtime/engine/' + relative
-        info = payload.getmember(member)
-        if not info.mode & 0o111:
-            raise SystemExit(f'{member} is not executable in the remote runtime bundle')
     if payload.extractfile('task-resume.md').read() != b'Active task: issue-596\n':
         raise SystemExit('task resume was not preserved in the remote payload')
-print('ok - remote runtime includes the PID namespace launcher and init')
+print('ok - remote runtime bundle preserves task resume')
 PY
