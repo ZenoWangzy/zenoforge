@@ -9,11 +9,13 @@ mkdir -p "$t" "$t/engine/hotfix" "$t/engine/lib.d" "$t/engine/repo" "$t/config" 
 cp "$p/hf-apply-runtime-dist.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
 cp "$p/../config.sh" "$t/engine/"
 cp -a "$p/../lib.d/." "$t/engine/lib.d/"
+REAL_GIT=$(command -v git)
+export REAL_GIT
 export PATH="$t/bin:$PATH"
 export AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$t/config" ZF_REPO_DIR="$t/engine/repo" VECTA_REPO_DIR="$t/product"
 export TEST_SHA=0123456789012345678901234567890123456789 BASE_SHA=0123456789012345678901234567890123456789
 export TEST_BUILD_CONTAINER=build-container TEST_CONTAINER_ROOT="$t/containers"
-export CALLS="$t/calls" REMOTE="$t/remote-script" REMOTE_BIN="$t/remote-bin" REMOTE_TMP="$t/remote/tmp" GH_LOG="$t/gh-log" RESTART_BUSY_FLAG="$t/restart-busy" OLD_RESTART="$t/remote/old-restart-when-idle.sh" LEGACY_RESTART_PATH=/remote/installed/restart-when-idle.sh
+export CALLS="$t/calls" REMOTE="$t/remote-script" REMOTE_BIN="$t/remote-bin" REMOTE_TMP="$t/remote/tmp" GH_LOG="$t/gh-log" PR_QUERY_LOG="$t/pr-query-log" RESTART_BUSY_FLAG="$t/restart-busy" OLD_RESTART="$t/remote/old-restart-when-idle.sh" LEGACY_RESTART_PATH=/remote/installed/restart-when-idle.sh
 export RELEASE_RC=1 FAKE_DIFF_PATHS='' HF_RUNTIME_IDLE_WAIT_SECONDS=10 HF_RUNTIME_IDLE_POLL_SECONDS=0 RESTART_BUSY_ONCE=0
 : > "$CALLS"
 
@@ -78,6 +80,7 @@ exit "$RELEASE_RC"
 STUB
 cat > "$t/bin/git" << 'STUB'
 #!/usr/bin/env bash
+if [[ ${SOURCE_LOOKUP_MODE:-} == real ]]; then exec "$REAL_GIT" "$@"; fi
 case "$*" in
   *'rev-parse --show-toplevel'*) printf '%s\n' "$VECTA_REPO_DIR" ;;
   *'rev-parse --verify'*) printf '%s\n' "$TEST_SHA" ;;
@@ -106,7 +109,11 @@ if [[ $1 == repo && $2 == view ]]; then
   printf 'ZenoWangzy/vecta\n'
   exit 0
 fi
-if [[ $1 == pr && $2 == list ]]; then exit 0; fi
+if [[ $1 == pr && $2 == list ]]; then
+  printf '%s\n' "$*" >> "$PR_QUERY_LOG"
+  printf '%s\n' "${HOTFIX_PR_JSON:-[]}"
+  exit 0
+fi
 [[ $1 == api ]] || exit 1
 case "$2" in
   repos/ZenoWangzy/vecta/deployments\?environment=production\&per_page=100)
@@ -486,6 +493,102 @@ RELEASE_RC=0 run fleet-gateway "$TEST_SHA" release-active > "$t/out" 2>&1 || sta
 }
 ! grep -Fq 'scp:' "$CALLS" || {
   echo 'active release reached remote copy' >&2
+  exit 1
+}
+
+source_origin=$t/pr-origin.git
+source_checkout=$t/pr-source-checkout
+source_author=$t/pr-author
+source_no_pr=$t/no-pr-checkout
+"$REAL_GIT" init --bare -q "$source_origin"
+"$REAL_GIT" -C "$source_origin" symbolic-ref HEAD refs/heads/main
+"$REAL_GIT" init -q -b main "$source_checkout"
+"$REAL_GIT" -C "$source_checkout" remote add origin "$source_origin"
+printf 'base source\n' > "$source_checkout/source.js"
+"$REAL_GIT" -C "$source_checkout" add source.js
+"$REAL_GIT" -C "$source_checkout" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'fixture main source'
+"$REAL_GIT" -C "$source_checkout" push -q -u origin main
+PR_BASE_SHA=$("$REAL_GIT" -C "$source_checkout" rev-parse HEAD)
+"$REAL_GIT" clone -q --branch main "$source_origin" "$source_no_pr"
+"$REAL_GIT" clone -q --branch main "$source_origin" "$source_author"
+"$REAL_GIT" -C "$source_author" switch -q -c agent/runtime-dist-test
+printf 'PR source\n' > "$source_author/source.js"
+"$REAL_GIT" -C "$source_author" add source.js
+"$REAL_GIT" -C "$source_author" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'fixture hotfix PR source'
+PR_HEAD_SHA=$("$REAL_GIT" -C "$source_author" rev-parse HEAD)
+"$REAL_GIT" -C "$source_author" push -q origin HEAD:refs/pull/42/head
+PR_SHORT_SHA=${PR_HEAD_SHA:0:7}
+source_status=0
+source_output=$(HOTFIX_PR_JSON="[{\"number\":42,\"headRefOid\":\"$PR_HEAD_SHA\"}]" \
+  SOURCE_LOOKUP_MODE=real BASE_SHA="$PR_BASE_SHA" VECTA_REPO_DIR="$source_checkout" \
+  run fleet-gateway "$PR_SHORT_SHA" gateway-pr-head --build-only 2>&1) || source_status=$?
+[[ $source_status == 0 ]] || {
+  echo "missing local PR head returned $source_status" >&2
+  printf '%s\n' "$source_output" >&2
+  exit 1
+}
+[[ $("$REAL_GIT" -C "$source_checkout" rev-parse --verify 'FETCH_HEAD^{commit}') == "$PR_HEAD_SHA" ]] || {
+  echo 'missing local PR head did not fetch the matching PR head' >&2
+  exit 1
+}
+[[ $(wc -l < "$PR_QUERY_LOG") == 1 ]] || {
+  echo 'missing local PR head did not reuse one open-hotfix PR query' >&2
+  cat "$PR_QUERY_LOG" >&2
+  exit 1
+}
+grep -Fq "artifact_ready=app/packages/fleet-gateway/dist" <<< "$source_output" || {
+  echo 'missing local PR head did not reach a successful runtime artifact build' >&2
+  printf '%s\n' "$source_output" >&2
+  exit 1
+}
+
+duplicate_suffix=$(printf '%033d' 0)
+duplicate_head_sha=$PR_SHORT_SHA$duplicate_suffix
+duplicate_status=0
+HOTFIX_PR_JSON="[{\"number\":42,\"headRefOid\":\"$PR_HEAD_SHA\"},{\"number\":43,\"headRefOid\":\"$duplicate_head_sha\"}]" \
+  SOURCE_LOOKUP_MODE=real BASE_SHA="$PR_BASE_SHA" VECTA_REPO_DIR="$source_no_pr" \
+  run fleet-gateway "$PR_SHORT_SHA" gateway-duplicate-pr --build-only > "$t/out" 2>&1 || duplicate_status=$?
+[[ $duplicate_status == 1 ]] || {
+  echo "short SHA matching multiple PR heads returned $duplicate_status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fxq 'hf-apply-runtime-dist: source SHA matches multiple open hotfix PR heads' "$t/out" || {
+  echo 'short SHA matching multiple PR heads did not fail as ambiguous' >&2
+  cat "$t/out" >&2
+  exit 1
+}
+
+local_non_pr_status=0
+HOTFIX_PR_JSON='[]' SOURCE_LOOKUP_MODE=real BASE_SHA="$PR_BASE_SHA" VECTA_REPO_DIR="$source_checkout" \
+  run fleet-gateway "$PR_SHORT_SHA" gateway-local-non-pr --build-only > "$t/out" 2>&1 || local_non_pr_status=$?
+[[ $local_non_pr_status == 1 ]] || {
+  echo "local non-PR SHA returned $local_non_pr_status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fxq 'hf-apply-runtime-dist: source is neither on main nor an open hotfix PR head' "$t/out" || {
+  echo 'local non-PR SHA changed its original error' >&2
+  cat "$t/out" >&2
+  exit 1
+}
+
+unavailable_status=0
+HOTFIX_PR_JSON='[]' SOURCE_LOOKUP_MODE=real BASE_SHA="$PR_BASE_SHA" VECTA_REPO_DIR="$source_no_pr" \
+  run fleet-gateway "$PR_SHORT_SHA" gateway-no-pr --build-only > "$t/out" 2>&1 || unavailable_status=$?
+[[ $unavailable_status == 1 ]] || {
+  echo "missing SHA without a PR returned $unavailable_status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fxq 'fatal: Needed a single revision' "$t/out" || {
+  echo 'missing SHA without a PR changed the original Git error' >&2
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fxq 'hf-apply-runtime-dist: source SHA is unavailable' "$t/out" || {
+  echo 'missing SHA without a PR changed its original error' >&2
+  cat "$t/out" >&2
   exit 1
 }
 printf 'hf-apply-runtime-dist.test.sh: ok\n'

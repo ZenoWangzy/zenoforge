@@ -310,9 +310,41 @@ RESTORE
 fi
 
 git -C "$repo" fetch -q origin main
-candidate_sha=$(git -C "$repo" rev-parse --verify "$requested_sha^{commit}") || {
+hotfix_prs=
+pr_number=
+pr_head_sha=
+list_open_hotfix_prs() {
+  local source_repo=$1
+  (cd "$source_repo" && gh pr list --label hotfix --state open --json number,headRefOid)
+}
+source_unavailable() {
+  if [[ -n ${source_resolution_error:-} ]]; then printf '%s\n' "$source_resolution_error" >&2; fi
   echo 'hf-apply-runtime-dist: source SHA is unavailable' >&2
   exit 1
+}
+candidate_sha=$(git -C "$repo" rev-parse --verify "$requested_sha^{commit}" 2>&1) || {
+  source_resolution_error=$candidate_sha
+  hotfix_prs=$(list_open_hotfix_prs "$repo") || source_unavailable
+  pr_match_count=$(jq --arg requested_sha "$requested_sha" \
+    '[.[] | select(.headRefOid | startswith($requested_sha))] | length' <<< "$hotfix_prs") || source_unavailable
+  if ((pr_match_count > 1)); then
+    echo 'hf-apply-runtime-dist: source SHA matches multiple open hotfix PR heads' >&2
+    exit 1
+  fi
+  ((pr_match_count == 1)) || source_unavailable
+  IFS=$'\t' read -r pr_number pr_head_sha < <(jq -r --arg requested_sha "$requested_sha" \
+    '[.[] | select(.headRefOid | startswith($requested_sha))] | .[0] | [.number,.headRefOid] | @tsv' <<< "$hotfix_prs")
+  [[ $pr_number =~ ^[1-9][0-9]*$ && $pr_head_sha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || source_unavailable
+  git -C "$repo" fetch -q origin "pull/$pr_number/head" || source_unavailable
+  fetched_pr_sha=$(git -C "$repo" rev-parse --verify 'FETCH_HEAD^{commit}' 2>&1) || {
+    source_resolution_error=$fetched_pr_sha
+    source_unavailable
+  }
+  candidate_sha=$(git -C "$repo" rev-parse --verify "$requested_sha^{commit}" 2>&1) || {
+    source_resolution_error=$candidate_sha
+    source_unavailable
+  }
+  [[ $fetched_pr_sha == "$pr_head_sha" && $candidate_sha == "$pr_head_sha" ]] || source_unavailable
 }
 [[ $candidate_sha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
   echo 'hf-apply-runtime-dist: invalid source SHA' >&2
@@ -322,13 +354,16 @@ set_service_paths || exit 2
 if git -C "$repo" merge-base --is-ancestor "$candidate_sha" origin/main 2> /dev/null; then
   carrier=$candidate_sha
 else
-  pr_number=$(cd "$repo" && gh pr list --label hotfix --state open --json number,headRefOid \
-    -q ".[] | select(.headRefOid == \"$candidate_sha\") | .number" | head -1)
+  if [[ -z $pr_number ]]; then
+    hotfix_prs=$(list_open_hotfix_prs "$repo")
+    pr_number=$(jq -r --arg candidate_sha "$candidate_sha" \
+      'first(.[] | select(.headRefOid == $candidate_sha) | .number) // empty' <<< "$hotfix_prs")
+  fi
   [[ $pr_number =~ ^[1-9][0-9]*$ ]] || {
     echo 'hf-apply-runtime-dist: source is neither on main nor an open hotfix PR head' >&2
     exit 1
   }
-  git -C "$repo" fetch -q origin "pull/$pr_number/head"
+  [[ -n $pr_head_sha ]] || git -C "$repo" fetch -q origin "pull/$pr_number/head"
   carrier=$pr_number
 fi
 deployment_repo=$(cd "$repo" && gh repo view --json nameWithOwner -q .nameWithOwner) || {
