@@ -366,7 +366,7 @@ HF_COVERAGE_CARRIER=$carrier
 coverage_route="runtime-dist:$service"
 if ((build_only)); then coverage_route=none; fi
 hf_coverage_begin "$repo" "$candidate_sha" "$coverage_route" "$coord"
-for path in "\${HF_COVERAGE_PATHS[@]}"; do
+for path in "${HF_COVERAGE_PATHS[@]}"; do
   [[ $(hf_coverage_route "$path") == image ]] || continue
   printf 'hf-apply-runtime-dist: %s -> %s\n' "$path" "$(hf_coverage_route_label image)" >&2
   hf_coverage_finish
