@@ -10,15 +10,23 @@ mode=install
 service=
 requested_sha=
 tag=
+build_only=0
 if (($# == 2)) && [[ $1 == --restore && $2 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
   mode=restore
   tag=$2
-elif (($# == 3)) && [[ $1 =~ ^[a-z][a-z0-9-]*$ && $2 =~ ^[0-9a-f]{7,64}$ && $3 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+elif (($# == 3 || $# == 4)) && [[ $1 =~ ^[a-z][a-z0-9-]*$ && $2 =~ ^[0-9a-f]{7,64}$ && $3 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
   service=$1
   requested_sha=$2
   tag=$3
+  if (($# == 4)); then
+    [[ $4 == --build-only ]] || {
+      echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> [--build-only] | --restore <tag>' >&2
+      exit 2
+    }
+    build_only=1
+  fi
 else
-  echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> | --restore <tag>' >&2
+  echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> [--build-only] | --restore <tag>' >&2
   exit 2
 fi
 
@@ -166,7 +174,7 @@ set_deployment_status() {
 
 work=
 worktree_added=0
-build_container=
+remote_work=
 image_tag=
 cleanup() {
   local rc=$?
@@ -175,8 +183,7 @@ cleanup() {
     set +e
     set_deployment_status failure
   fi
-  if [[ -n $build_container ]]; then docker rm "$build_container" > /dev/null 2>&1 || true; fi
-  if [[ -n $image_tag ]]; then docker image rm "$image_tag" > /dev/null 2>&1 || true; fi
+  if [[ -n $remote_work ]]; then ssh -n -o ConnectTimeout=8 "$host" "rm -rf -- '$remote_work'" > /dev/null 2>&1 || true; fi
   if ((worktree_added)); then git -C "$repo" worktree remove --force "$work/tree" > /dev/null 2>&1 || true; fi
   if [[ -n $work && -d $work ]]; then rm -rf -- "$work"; fi
   exit "$rc"
@@ -372,13 +379,43 @@ work=$(mktemp -d -p "$HOME/.zenoforge/scratch" hf-runtime-dist.XXXXXX)
 git -C "$repo" worktree add -q --detach "$work/tree" "$candidate_sha"
 worktree_added=1
 image_tag=zf-runtime-hot-install-$service-$BASHPID
-docker build --quiet --file "$work/tree/$dockerfile" --target "$build_target" \
-  --tag "$image_tag" "$work/tree" > /dev/null
-build_container=$(docker create "$image_tag")
 artifact_root=$work/artifacts
 mkdir -p "$artifact_root"
-while IFS=$'\t' read -r source _; do
-  mkdir -p "$artifact_root/$(dirname -- "$source")"
+printf '%s\n' "$path_map" > "$work/runtime-paths"
+remote_work=$(ssh -n -o ConnectTimeout=8 "$host" 'mktemp -d /tmp/hf-runtime-dist.XXXXXXXXXX') || {
+  echo 'hf-apply-runtime-dist: cannot create remote build context' >&2
+  exit 1
+}
+[[ $remote_work =~ ^/tmp/hf-runtime-dist\.[A-Za-z0-9]+$ ]] || {
+  remote_work=
+  echo 'hf-apply-runtime-dist: invalid remote build context' >&2
+  exit 1
+}
+tar -C "$work" --exclude='tree/.git' -czf - tree runtime-paths |
+  ssh -o ConnectTimeout=8 "$host" "tar -xzf - -C '$remote_work'"
+ssh -o ConnectTimeout=8 "$host" "bash -s -- '$remote_work' '$dockerfile' '$build_target' '$image_tag'" << 'BUILD'
+set -euo pipefail
+remote_work=$1 dockerfile=$2 build_target=$3 image_tag=$4
+build_container=
+remote_build_cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n $build_container ]]; then docker rm "$build_container" > /dev/null 2>&1 || true; fi
+  if [[ -n $image_tag ]]; then docker image rm "$image_tag" > /dev/null 2>&1 || true; fi
+  if ((rc != 0)); then rm -rf -- "$remote_work"; fi
+  exit "$rc"
+}
+trap remote_build_cleanup EXIT
+artifact_root=$remote_work/artifacts
+path_map=$(cat "$remote_work/runtime-paths")
+[[ ! -e "$remote_work/tree/.git" ]] || exit 1
+docker build --quiet --file "$remote_work/tree/$dockerfile" --target "$build_target" \
+  --tag "$image_tag" "$remote_work/tree" > /dev/null
+build_container=$(docker create "$image_tag")
+mkdir -p -- "$artifact_root"
+while IFS=$'\t' read -r source target; do
+  [[ -n $source && $source != /* && $source != *../* && $target == /* && $target != *../* ]] || exit 1
+  mkdir -p -- "$artifact_root/$(dirname -- "$source")"
   docker cp "$build_container:/$source" "$artifact_root/$source"
   [[ -d "$artifact_root/$source" ]] || {
     echo "hf-apply-runtime-dist: release artifact missing: $source" >&2
@@ -389,13 +426,36 @@ docker rm "$build_container" > /dev/null
 build_container=
 docker image rm "$image_tag" > /dev/null
 image_tag=
-artifact=$work/artifact.tar.gz
 printf '%s\n' "$path_map" > "$artifact_root/runtime-paths"
+mapfile -t artifact_paths < <(cut -f1 <<< "$path_map")
+artifact_paths+=(runtime-paths)
+tar -C "$artifact_root" -czf "$remote_work/artifact.tar.gz" "${artifact_paths[@]}"
+BUILD
+ssh -n -o ConnectTimeout=8 "$host" "cat -- '$remote_work/artifact.tar.gz'" | tar -C "$artifact_root" -xzf -
+[[ $(cat "$artifact_root/runtime-paths") == "$path_map" ]] || {
+  echo 'hf-apply-runtime-dist: returned artifact map differs from the requested paths' >&2
+  exit 1
+}
+artifact_count=0
+while IFS=$'\t' read -r source _; do
+  [[ -d "$artifact_root/$source" ]] || {
+    echo "hf-apply-runtime-dist: release artifact missing: $source" >&2
+    exit 1
+  }
+  artifact_count=$((artifact_count + 1))
+  printf 'artifact_ready=%s\n' "$source"
+done <<< "$path_map"
+ssh -n -o ConnectTimeout=8 "$host" "rm -rf -- '$remote_work'"
+remote_work=
+if ((build_only)); then
+  echo "service=$service operation=build-only tag=$tag artifacts=$artifact_count duration_seconds=$((SECONDS - started))"
+  exit 0
+fi
+artifact=$work/artifact.tar.gz
 mapfile -t artifact_paths < <(cut -f1 <<< "$path_map")
 artifact_paths+=(runtime-paths)
 tar -C "$artifact_root" -czf "$artifact" "${artifact_paths[@]}"
 deployment_id=
-deployment_repo=$(cd "$repo" && gh repo view --json nameWithOwner -q .nameWithOwner)
 ssh -o ConnectTimeout=8 "$host" "bash -s -- $backup_root $tag" << 'PREPARE'
 set -euo pipefail
 backup_root=$1 tag=$2
