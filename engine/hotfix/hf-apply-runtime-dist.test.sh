@@ -6,7 +6,7 @@ p=$(cd -- "$(dirname -- "$0")" && pwd -P)
 t=$test_env_root/hf-runtime-dist-test
 trap 'rm -rf -- "$test_env_root"' EXIT
 mkdir -p "$t" "$t/engine/hotfix" "$t/engine/lib.d" "$t/engine/repo" "$t/config" "$t/bin" "$t/remote-bin" "$t/remote/tmp" "$t/product/scripts/ops" "$t/product/packages/employee-runtime" "$t/remote" "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist" "$t/agent"
-cp "$p/hf-apply-runtime-dist.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
+cp "$p/hf-apply-runtime-dist.sh" "$p/hf-coverage.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
 cp "$p/../config.sh" "$t/engine/"
 cp -a "$p/../lib.d/." "$t/engine/lib.d/"
 REAL_GIT=$(command -v git)
@@ -83,6 +83,7 @@ cat > "$t/bin/git" << 'STUB'
 if [[ ${SOURCE_LOOKUP_MODE:-} == real ]]; then exec "$REAL_GIT" "$@"; fi
 case "$*" in
   *'rev-parse --show-toplevel'*) printf '%s\n' "$VECTA_REPO_DIR" ;;
+  *'rev-parse --verify '*^1*) printf '%s\n' "$TEST_SHA" ;;
   *'rev-parse --verify'*) printf '%s\n' "$TEST_SHA" ;;
   *'show '*) cat "$VECTA_REPO_DIR/packages/employee-runtime/Dockerfile" ;;
   *'archive --format=tar '*)
@@ -97,7 +98,7 @@ case "$*" in
     printf 'local worktree pointer\n' > "$previous/.git" ;;
   *'worktree remove'*) exit 0 ;;
   *'merge-base --is-ancestor'*) exit 0 ;;
-  *'diff --no-renames --name-only'*) printf '%s' "$FAKE_DIFF_PATHS" ;;
+  *'diff --no-renames --name-only'*) [[ -z $FAKE_DIFF_PATHS ]] || printf '%s\0' "$FAKE_DIFF_PATHS" ;;
   *'fetch -q origin main'*) exit 0 ;;
   *) exit 0 ;;
 esac
@@ -337,8 +338,12 @@ install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test 
   cat "$CALLS" >&2
   exit 1
 }
-[[ ! -e "$ZF_REPO_DIR/tmp" ]] || {
-  echo 'install created runtime work inside the target checkout' >&2
+[[ -s "$ZF_REPO_DIR/tmp/hf-apply-runtime-dist-gateway-test.md" ]] || {
+  echo 'install did not record candidate coverage' >&2
+  exit 1
+}
+grep -Fq 'OK' "$ZF_REPO_DIR/tmp/hf-apply-runtime-dist-gateway-test.md" || {
+  echo 'install did not record its coverage result' >&2
   exit 1
 }
 [[ -d "$HOME/.zenoforge/scratch" ]] || {
@@ -452,13 +457,20 @@ run --restore employee-test
 }
 : > "$CALLS"
 status=0
-FAKE_DIFF_PATHS=pnpm-lock.yaml run fleet-gateway "$TEST_SHA" denied > "$t/out" 2>&1 || status=$?
+denied_coord="$t/denied-lockfile.md"
+printf 'denied lockfile case\n' > "$denied_coord"
+FAKE_DIFF_PATHS=pnpm-lock.yaml run fleet-gateway "$TEST_SHA" denied "$denied_coord" > "$t/out" 2>&1 || status=$?
 [[ $status == 3 ]] || {
   echo "lockfile diff returned $status" >&2
   cat "$t/out" >&2
   exit 1
 }
 grep -Fq '需镜像发版' "$t/out" || {
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fq 'PARTIAL: 1 个文件没送' "$t/out" || {
+  echo 'lockfile refusal did not report its undelivered file' >&2
   cat "$t/out" >&2
   exit 1
 }
@@ -470,10 +482,16 @@ grep -Fq '需镜像发版' "$t/out" || {
   echo 'release-only diff reached remote copy' >&2
   exit 1
 }
+release_index=0
 for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml migrations/001/up.sql; do
+  release_index=$((release_index + 1))
+  denied_coord="$t/denied-release-$release_index.md"
+  printf 'denied release case\n' > "$denied_coord"
   status=0
-  FAKE_DIFF_PATHS=$release_path run fleet-gateway "$TEST_SHA" denied > "$t/out" 2>&1 || status=$?
-  if [[ $status != 3 ]] || ! grep -Fq '需镜像发版' "$t/out"; then
+  FAKE_DIFF_PATHS=$release_path run fleet-gateway "$TEST_SHA" denied "$denied_coord" > "$t/out" 2>&1 || status=$?
+  if [[ $status != 3 ]] || ! grep -Fq '需镜像发版' "$t/out" || \
+    ! grep -Fq 'PARTIAL: 1 个文件没送' "$t/out" || \
+    ! grep -Fq "NOT-SHIPPED: $release_path -> 需镜像发版" "$denied_coord"; then
     echo "release-only path was not refused: $release_path" >&2
     cat "$t/out" >&2
     exit 1
@@ -538,6 +556,12 @@ source_output=$(HOTFIX_PR_JSON="[{\"number\":42,\"headRefOid\":\"$PR_HEAD_SHA\"}
 }
 grep -Fq "artifact_ready=app/packages/fleet-gateway/dist" <<< "$source_output" || {
   echo 'missing local PR head did not reach a successful runtime artifact build' >&2
+  printf '%s\n' "$source_output" >&2
+  exit 1
+}
+grep -Fq 'NOT-SHIPPED: source.js -> 需镜像发版' <<< "$source_output" && \
+  grep -Fq 'PARTIAL: 1 个文件没送' <<< "$source_output" || {
+  echo 'build-only did not report its undelivered image path' >&2
   printf '%s\n' "$source_output" >&2
   exit 1
 }

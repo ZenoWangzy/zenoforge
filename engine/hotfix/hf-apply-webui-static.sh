@@ -6,6 +6,7 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
+source "$here/hf-coverage.sh"
 config=$(zf_config_file hotfix.json) || config=
 usage() {
   echo 'usage: hf-apply-webui-static.sh <sha> <tag> <coord.md> | --restore <tag>' >&2
@@ -81,6 +82,7 @@ if [[ $mode == install ]]; then
     carrier=$pr
   fi
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo 'hf-apply-webui-static: invalid source revision' >&2; exit 1; }
+  hf_coverage_begin "$repo" "$sha" webui-static "$coord"
   git -C "$repo" show "$sha:scripts/checks/build-image-parity.sh" > "$work/build-image-parity.sh"
   npm_registry_default=$(sed -nE 's/^[[:space:]]*npm_registry="\$\{NPM_REGISTRY:-([^}]*)\}"$/\1/p' "$work/build-image-parity.sh" | head -1)
   alpine_mirror_default=$(sed -nE 's/^[[:space:]]*alpine_mirror="\$\{ALPINE_MIRROR:-([^}]*)\}"$/\1/p' "$work/build-image-parity.sh" | head -1)
@@ -238,10 +240,13 @@ git -C "$repo" merge-base --is-ancestor "$baseline_sha" "$sha" 2>/dev/null || {
   exit 1
 }
 while IFS= read -r -d '' changed_path; do
-  case "$changed_path" in
-    packages/ui-blocks/*|infra/open-webui/source-patches/*|infra/open-webui/patches/branding/*) ;;
-    *) echo "hf-apply-webui-static: $changed_path 需镜像发版" >&2; exit 3 ;;
-  esac
+  route=$(hf_coverage_route "$changed_path")
+  if ! hf_coverage_route_matches "$route" webui-static; then
+    printf 'hf-apply-webui-static: %s -> %s\n' "$changed_path" "$(hf_coverage_route_label "$route")" >&2
+    hf_coverage_mark_not_shipped "$changed_path"
+    hf_coverage_finish
+    exit 3
+  fi
 done < <(git -C "$repo" diff --name-only -z "$baseline_sha" "$sha")
 
 actor=$(gh api user | jq -er '.login | select(type == "string")')
@@ -424,3 +429,4 @@ REMOTE
 gh api "repos/$source_repository/deployments/$deployment_id/statuses" -f state=success -f environment=production -f "description=webui static installed $tag" >/dev/null
 deployment_status_pending=0
 echo "hf-apply-webui-static: installed sha=$sha tag=$tag"
+hf_coverage_finish
