@@ -32,9 +32,10 @@ git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm old
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
 cp "$repo_root/engine/engine-sync.sh" "$repo_root/engine/pin-build.sh" "$engine_repo/engine/"
-mkdir -p "$engine_repo/engine/mac-autopilot" "$engine_repo/.agents/skills/ask-zeno"
+mkdir -p "$engine_repo/engine/lib.d" "$engine_repo/engine/mac-autopilot" "$engine_repo/.agents/skills/ask-zeno"
 mkdir -p "$engine_repo/engine/eval" "$engine_repo/engine/prompts"
 cp "$repo_root/engine/eval/decision-stages.sh" "$engine_repo/engine/eval/"
+cp "$repo_root/engine/lib.d/scheduler-log.sh" "$engine_repo/engine/lib.d/"
 printf 'candidate triage prompt\n' > "$engine_repo/engine/prompts/triage.md"
 printf 'router\n' > "$engine_repo/.agents/skills/ask-zeno/SKILL.md"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${CANARY_CALLS:?}"\n' > "$engine_repo/engine/mac-autopilot/engine-canary.sh"
@@ -138,6 +139,7 @@ printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$new_engine
 printf '%s\n' "$new_engine" > "$state/engine-pin"
 git -C "$engine_repo" checkout -q --detach "$old_engine"
 mkdir -p "$fixture/runtime" "$agent/eval/accepted-old"
+printf '{"engine":{"eval_on_pin":{"stages":["triage","end-to-end"]}}}\n' > "$fixture/runtime/config.json"
 printf '{"results":[]}\n' > "$agent/eval/accepted-old/results.json"
 printf '{"%s":"accepted-old"}\n' "$old_engine" > "$agent/engine-versions/.eval-baselines.json"
 printf 'pass\n' > "$fixture/verdict"
