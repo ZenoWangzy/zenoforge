@@ -164,7 +164,7 @@ priority_admission_has_room() {
   host_admission_calls=$((host_admission_calls + 1))
   [[ "${LUNA_CPU_TARGET:-}" == "${AUTOPI_DISPATCH_CPU_TARGET:-101}" ]] || fail "pass host probe changed CPU target to ${LUNA_CPU_TARGET:-unset}"
   [[ "$2" == 0 ]] || fail "pass host probe used waiter age $2 instead of the fresh-waiter age"
-  local cache_key="$1:$2:${LUNA_CPU_TARGET:-85}"
+  local cache_key="$1:$2:${LUNA_CPU_TARGET:-90}"
   TICK_PRIORITY_ADMISSION_CACHE[$cache_key]='hold|fixture host full'
   BOX_ROOM_WHY='fixture host full'; return 1
 }
