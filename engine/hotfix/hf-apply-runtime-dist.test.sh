@@ -457,13 +457,20 @@ run --restore employee-test
 }
 : > "$CALLS"
 status=0
-FAKE_DIFF_PATHS=pnpm-lock.yaml run fleet-gateway "$TEST_SHA" denied > "$t/out" 2>&1 || status=$?
+denied_coord="$t/denied-lockfile.md"
+printf 'denied lockfile case\n' > "$denied_coord"
+FAKE_DIFF_PATHS=pnpm-lock.yaml run fleet-gateway "$TEST_SHA" denied "$denied_coord" > "$t/out" 2>&1 || status=$?
 [[ $status == 3 ]] || {
   echo "lockfile diff returned $status" >&2
   cat "$t/out" >&2
   exit 1
 }
 grep -Fq '需镜像发版' "$t/out" || {
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fq 'PARTIAL: 1 个文件没送' "$t/out" || {
+  echo 'lockfile refusal did not report its undelivered file' >&2
   cat "$t/out" >&2
   exit 1
 }
@@ -475,10 +482,16 @@ grep -Fq '需镜像发版' "$t/out" || {
   echo 'release-only diff reached remote copy' >&2
   exit 1
 }
+release_index=0
 for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml migrations/001/up.sql; do
+  release_index=$((release_index + 1))
+  denied_coord="$t/denied-release-$release_index.md"
+  printf 'denied release case\n' > "$denied_coord"
   status=0
-  FAKE_DIFF_PATHS=$release_path run fleet-gateway "$TEST_SHA" denied > "$t/out" 2>&1 || status=$?
-  if [[ $status != 3 ]] || ! grep -Fq '需镜像发版' "$t/out"; then
+  FAKE_DIFF_PATHS=$release_path run fleet-gateway "$TEST_SHA" denied "$denied_coord" > "$t/out" 2>&1 || status=$?
+  if [[ $status != 3 ]] || ! grep -Fq '需镜像发版' "$t/out" || \
+    ! grep -Fq 'PARTIAL: 1 个文件没送' "$t/out" || \
+    ! grep -Fq "NOT-SHIPPED: $release_path -> 需镜像发版" "$denied_coord"; then
     echo "release-only path was not refused: $release_path" >&2
     cat "$t/out" >&2
     exit 1
