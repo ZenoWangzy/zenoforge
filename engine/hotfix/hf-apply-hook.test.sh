@@ -40,7 +40,7 @@ mkdir -p "$t/repo/scripts/ops"
 cat > "$t/repo/scripts/ops/restart-when-idle.sh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ ${1:-} == shard-stop && ${2:-} == vecta-shard-t-f635af91-8df8475b ]] || exit 2
+[[ ${1:-} == shard-stop && ${2:-} == gateway ]] || exit 2
 count_file=${SHARD_BUSY_COUNT_FILE:-$CALLS.stop-count}
 stop_count=$(cat "$count_file" 2>/dev/null || printf 0)
 busy_limit=${SHARD_BUSY_REMAINING:-0}

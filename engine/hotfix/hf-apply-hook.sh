@@ -67,7 +67,7 @@ commit_blob=$(git -C "$source_repo" rev-parse "$source_sha:$source_path" 2>/dev/
 tag=$2
 hf_coverage_begin "$source_repo" "$source_sha" hook "$3" "$source_path"
 ! systemctl --user is-active --quiet "$unit" || { echo 'hf-apply-hook: release is active; hold' >&2; exit 1; }
-hf_apply_hook_wait_idle bash "$ZF_REPO_DIR/scripts/ops/restart-when-idle.sh" shard-stop vecta-shard-t-f635af91-8df8475b
+hf_apply_hook_wait_idle bash "$ZF_REPO_DIR/scripts/ops/restart-when-idle.sh" shard-stop "$container"
 scp -q "$1" "$host:$backup/$tag-patched.py"
 if [[ -n $installed_from ]]; then scp -q "$here/register-release-drift-carried.sh" "$host:$backup/$tag-register-release-drift-carried.sh"; fi
 scp -q "$3" "$host:$coord_root/COORD-$(date -u +%Y%m%d)-hotfix-$tag.md"
