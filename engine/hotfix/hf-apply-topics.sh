@@ -141,7 +141,11 @@ if [[ ! -x $repo/scripts/ops/employee-runtime-target.sh ]]; then
   echo 'hf-apply-topics: employee runtime resolver is missing' >&2
   exit 1
 fi
-target_rows=$(ZF_RUNTIME_HOST="$host" bash "$repo/scripts/ops/employee-runtime-target.sh" --fruit-tenant "$tenant") || {
+target_rows=$(ZF_RUNTIME_HOST="$host" bash -c '
+  set -euo pipefail
+  source "$1"
+  employee_runtime_targets "$2" "$3"
+' bash "$repo/scripts/ops/employee-runtime-target.sh" --fruit-tenant "$tenant") || {
   echo "hf-apply-topics: cannot resolve Fruit profiles for tenant $tenant" >&2
   exit 1
 }
