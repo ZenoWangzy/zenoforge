@@ -36,7 +36,15 @@ git -C "$repo" fetch -q origin main
 if git -C "$repo" merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
   main_sha=$(git -C "$repo" rev-parse --verify "$sha^{commit}")
 else
-  main_sha=$(unset GH_TOKEN; gh pr list --label hotfix --state open --json number,headRefOid -q ".[] | select(.headRefOid | startswith(\"$sha\")) | .number" | head -1)
+  repository=$(cd "$repo" && unset GH_TOKEN && gh repo view --json nameWithOwner -q .nameWithOwner) || {
+    echo 'hf-apply-dist: cannot identify source repository' >&2
+    exit 1
+  }
+  [[ $repository =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
+    echo 'hf-apply-dist: invalid source repository' >&2
+    exit 1
+  }
+  main_sha=$(unset GH_TOKEN; gh pr list -R "$repository" --label hotfix --state open --json number,headRefOid -q ".[] | select(.headRefOid | startswith(\"$sha\")) | .number" | head -1)
   [[ $main_sha =~ ^[0-9]+$ ]] || { echo "hf-apply-dist: $sha is neither on origin/main nor an open hotfix PR head" >&2; exit 1; }
   git -C "$repo" fetch -q origin "pull/$main_sha/head"
 fi

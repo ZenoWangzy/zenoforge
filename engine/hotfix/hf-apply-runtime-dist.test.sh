@@ -486,7 +486,8 @@ grep -Fq 'PARTIAL: 1 个文件没送' "$t/out" || {
   exit 1
 }
 release_index=0
-for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml migrations/001/up.sql; do
+for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml migrations/001/up.sql \
+  .zenoforge/pnpm-lock.yaml .zenoforge/migrations/001/up.sql .zenoforge/build/Dockerfile .zenoforge/build/compose.yml; do
   release_index=$((release_index + 1))
   denied_coord="$t/denied-release-$release_index.md"
   printf 'denied release case\n' > "$denied_coord"
@@ -500,7 +501,7 @@ for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml m
     exit 1
   fi
 done
-nonruntime_paths=$'packages/employee-runtime/tests/unit/runtime.test.ts\npackages/employee-runtime/test/unit/route.spec.ts\npackages/employee-runtime/src/__tests__/route.ts\npackages/employee-runtime/fixtures/runtime.json\npackages/employee-runtime/src/route.test.ts\npackages/employee-runtime/src/route.spec.ts\npackages/employee-runtime/src/test_route.py\nlessons/hf-coverage.md\ndocs/hotfix.md\n.github/workflows/coverage.yml\n.agents/skills/coverage/SKILL.md'
+nonruntime_paths=$'packages/employee-runtime/tests/unit/runtime.test.ts\npackages/employee-runtime/test/unit/route.spec.ts\npackages/employee-runtime/src/__tests__/route.ts\npackages/employee-runtime/fixtures/runtime.json\npackages/employee-runtime/src/route.test.ts\npackages/employee-runtime/src/route.spec.ts\npackages/employee-runtime/src/test_route.py\nlessons/hf-coverage.md\ndocs/hotfix.md\n.github/workflows/coverage.yml\n.agents/skills/coverage/SKILL.md\n.zenoforge/build/pack/scripts/agent/hotfix/hf-coverage.sh'
 nonruntime_coord="$t/nonruntime.md"
 printf 'nonruntime candidate case\n' > "$nonruntime_coord"
 status=0
