@@ -191,7 +191,7 @@ cleanup() {
 trap cleanup EXIT
 
 restart_container() {
-  local container=$1 reason=$2 deadline restart_rc wait_seconds poll_seconds
+  local container=$1 reason=$2 deadline restart_rc wait_seconds poll_seconds remote_command remote_script
   wait_seconds=$(printenv HF_RUNTIME_IDLE_WAIT_SECONDS 2> /dev/null || true)
   poll_seconds=$(printenv HF_RUNTIME_IDLE_POLL_SECONDS 2> /dev/null || true)
   [[ -n $wait_seconds ]] || wait_seconds=1800
@@ -203,12 +203,19 @@ restart_container() {
   deadline=$((SECONDS + wait_seconds))
   while :; do
     set +e
-    ZF_PROD_SSH="$host" bash "$repo/scripts/ops/restart-when-idle.sh" container "$container" --reason "$reason"
+    printf -v remote_script 'set -euo pipefail; work=$(mktemp -d /tmp/hf-runtime-dist-restart.XXXXXXXXXX); trap '\''rm -rf -- "$work"'\'' EXIT; tar -xf - -C "$work"; bash "$work/scripts/ops/restart-when-idle.sh" --local container %q --reason %q' \
+      "$container" "$reason"
+    printf -v remote_command 'bash -c %q' "$remote_script"
+    git -C "$repo" archive --format=tar "$candidate_sha" -- \
+      scripts/ops/restart-when-idle.sh scripts/ops/employee-runtime-target.sh scripts/ops/hermes-busy-turns.py |
+      ssh -o ConnectTimeout=8 "$host" "$remote_command"
     restart_rc=$?
     set -e
     ((restart_rc == 0)) && return 0
     if ((restart_rc != 3 || SECONDS >= deadline)); then
       echo "hf-apply-runtime-dist: idle restart failed for $container (rc=$restart_rc)" >&2
+      printf 'hf-apply-runtime-dist: manual recovery: %s=%q bash %q container %q\n' \
+        "$host_env" "$host" "$repo/scripts/ops/restart-when-idle.sh" "$container" >&2
       return "$restart_rc"
     fi
     sleep "$poll_seconds"
@@ -302,10 +309,6 @@ RESTORE
   exit 0
 fi
 
-[[ -f "$repo/scripts/ops/restart-when-idle.sh" ]] || {
-  echo 'hf-apply-runtime-dist: restart-when-idle.sh is missing' >&2
-  exit 1
-}
 git -C "$repo" fetch -q origin main
 candidate_sha=$(git -C "$repo" rev-parse --verify "$requested_sha^{commit}") || {
   echo 'hf-apply-runtime-dist: source SHA is unavailable' >&2

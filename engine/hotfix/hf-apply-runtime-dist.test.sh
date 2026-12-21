@@ -13,7 +13,7 @@ export PATH="$t/bin:$PATH"
 export AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$t/config" ZF_REPO_DIR="$t/engine/repo" VECTA_REPO_DIR="$t/product"
 export TEST_SHA=0123456789012345678901234567890123456789 BASE_SHA=0123456789012345678901234567890123456789
 export TEST_BUILD_CONTAINER=build-container TEST_CONTAINER_ROOT="$t/containers"
-export CALLS="$t/calls" REMOTE="$t/remote-script" REMOTE_BIN="$t/remote-bin" REMOTE_TMP="$t/remote/tmp" GH_LOG="$t/gh-log" RESTART_BUSY_FLAG="$t/restart-busy"
+export CALLS="$t/calls" REMOTE="$t/remote-script" REMOTE_BIN="$t/remote-bin" REMOTE_TMP="$t/remote/tmp" GH_LOG="$t/gh-log" RESTART_BUSY_FLAG="$t/restart-busy" OLD_RESTART="$t/remote/old-restart-when-idle.sh" LEGACY_RESTART_PATH=/remote/installed/restart-when-idle.sh
 export RELEASE_RC=1 FAKE_DIFF_PATHS='' HF_RUNTIME_IDLE_WAIT_SECONDS=10 HF_RUNTIME_IDLE_POLL_SECONDS=0 RESTART_BUSY_ONCE=0
 : > "$CALLS"
 
@@ -23,13 +23,36 @@ JSON
 cat > "$t/product/scripts/ops/restart-when-idle.sh" << 'RESTART'
 #!/usr/bin/env bash
 set -euo pipefail
-printf 'restart:%s\n' "$*" >> "$CALLS"
+if [[ ${1:-} != --local ]]; then
+  printf -v call '%q ' "$LEGACY_RESTART_PATH" --local "$@"
+  exec ssh -o ConnectTimeout=8 "$ZF_PROD_SSH" "$call"
+fi
+shift
+[[ ${1:-} == container && $# -ge 2 ]] || exit 2
+container=$2
+shift 2
+[[ ${1:-} == --reason && $# == 2 ]] || exit 2
+printf 'restart:container %s --reason %s\n' "$container" "$2" >> "$CALLS"
+[[ ${RESTART_FAIL:-0} != 1 ]] || exit 4
 if [[ $RESTART_BUSY_ONCE == 1 && ! -e "$RESTART_BUSY_FLAG" ]]; then
   : > "$RESTART_BUSY_FLAG"
   exit 3
 fi
 RESTART
 chmod +x "$t/product/scripts/ops/restart-when-idle.sh"
+printf 'resolver from source\n' > "$t/product/scripts/ops/employee-runtime-target.sh"
+printf 'busy probe from source\n' > "$t/product/scripts/ops/hermes-busy-turns.py"
+cat > "$OLD_RESTART" << 'OLD_RESTART'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ${1:-} == --local ]]; then shift; fi
+if [[ $# != 2 || ${1:-} != container ]]; then
+  printf 'unknown option: %s\n' "${3:-${1:-missing}}" >&2
+  exit 2
+fi
+printf 'old-restart:container %s\n' "$2" >> "$CALLS"
+OLD_RESTART
+chmod +x "$OLD_RESTART"
 cat > "$t/product/scripts/ops/employee-runtime-target.sh" << 'TARGETS'
 #!/usr/bin/env bash
 printf 'employee-1|openclaw-employee-one|/data/openclaw/hermes\n'
@@ -59,6 +82,10 @@ case "$*" in
   *'rev-parse --show-toplevel'*) printf '%s\n' "$VECTA_REPO_DIR" ;;
   *'rev-parse --verify'*) printf '%s\n' "$TEST_SHA" ;;
   *'show '*) cat "$VECTA_REPO_DIR/packages/employee-runtime/Dockerfile" ;;
+  *'archive --format=tar '*)
+    printf 'git-archive:%s\n' "$*" >> "$CALLS"
+    tar -C "$VECTA_REPO_DIR" -cf - \
+      scripts/ops/restart-when-idle.sh scripts/ops/employee-runtime-target.sh scripts/ops/hermes-busy-turns.py ;;
   *'worktree add'*)
     previous=
     current=
@@ -129,6 +156,17 @@ fi
 printf '%s:%s\n' "$prefix" "$remote_command" >> "$CALLS"
 remote_prefix=/tmp/hf-runtime-dist.fixture
 local_prefix=$REMOTE_TMP/hf-runtime-dist.fixture
+if [[ $remote_command == "$LEGACY_RESTART_PATH"* ]]; then
+  printf 'ssh-old:%s\n' "$remote_command" >> "$CALLS"
+  remote_args=${remote_command#"$LEGACY_RESTART_PATH "}
+  read -r -a args <<< "$remote_args"
+  bash "$OLD_RESTART" "${args[@]}"
+  exit $?
+fi
+if [[ $remote_command == *hf-runtime-dist-restart.* ]]; then
+  REMOTE_DOCKER=1 PATH="$REMOTE_BIN:$PATH" bash -c "$remote_command"
+  exit $?
+fi
 case "$remote_command" in
   'mktemp -d /tmp/hf-runtime-dist.XXXXXXXXXX')
     mkdir -p -- "$local_prefix"
@@ -208,6 +246,17 @@ case "$1" in
   *) exit 95 ;;
 esac
 STUB
+cat > "$t/remote-bin/mktemp" << 'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ${1:-} == -d && ${2:-} == /tmp/hf-runtime-dist-restart.XXXXXXXXXX ]]; then
+  path=$REMOTE_TMP/restart-$BASHPID
+  mkdir -p -- "$path"
+  printf '%s\n' "$path"
+else
+  exec /usr/bin/mktemp "$@"
+fi
+STUB
 chmod +x "$t/bin/"* "$t/remote-bin/"* "$t/engine/hotfix/"*.sh
 
 run() { bash "$t/engine/hotfix/hf-apply-runtime-dist.sh" "$@"; }
@@ -273,7 +322,14 @@ fi
   exit 1
 }
 : > "$CALLS"
-install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test)
+install_status=0
+install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test 2>&1) || install_status=$?
+[[ $install_status == 0 ]] || {
+  echo "install returned $install_status" >&2
+  printf '%s\n' "$install_output" >&2
+  cat "$CALLS" >&2
+  exit 1
+}
 [[ ! -e "$ZF_REPO_DIR/tmp" ]] || {
   echo 'install created runtime work inside the target checkout' >&2
   exit 1
@@ -296,6 +352,21 @@ grep -Fq 'restart:container openclaw-fleet-gateway --reason hf-apply-runtime-dis
   grep '^restart:' "$CALLS" >&2
   exit 1
 }
+grep -Fq "git-archive:-C $VECTA_REPO_DIR archive --format=tar $TEST_SHA -- scripts/ops/restart-when-idle.sh" "$CALLS" || {
+  echo 'install did not stream the restart helper from the requested source SHA' >&2
+  grep 'git-archive:' "$CALLS" >&2
+  exit 1
+}
+! grep -Fq 'ssh-old:' "$CALLS" || {
+  echo 'install used the stale remote restart helper' >&2
+  grep 'ssh-old:' "$CALLS" >&2
+  exit 1
+}
+grep -Fq 'state=success' "$GH_LOG" || {
+  echo 'successful install did not set the deployment status to success' >&2
+  cat "$GH_LOG" >&2
+  exit 1
+}
 grep -Fq 'container=openclaw-fleet-gateway cmp=passed files=' <<< "$install_output" || {
   echo 'install did not compare the installed files against the build artifacts' >&2
   printf '%s\n' "$install_output" >&2
@@ -312,6 +383,32 @@ grep -Fq 'container=openclaw-fleet-gateway cmp=passed files=' <<< "$install_outp
 ! grep -Fq '/app/packages/fleet-gateway/dist/removed.js' "$t/remote/registry" || {
   echo 'install retained stale carried files under the replaced dist path' >&2
   cat "$t/remote/registry" >&2
+  exit 1
+}
+
+: > "$GH_LOG"
+: > "$CALLS"
+restart_failure_status=0
+RESTART_FAIL=1 run fleet-gateway "$TEST_SHA" gateway-restart-failed > "$t/out" 2>&1 || restart_failure_status=$?
+[[ $restart_failure_status == 4 ]] || {
+  echo "restart failure returned $restart_failure_status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fq 'state=failure' "$GH_LOG" || {
+  echo 'restart failure did not set the deployment status to failure' >&2
+  cat "$GH_LOG" >&2
+  exit 1
+}
+printf -v manual_script '%q' "$VECTA_REPO_DIR/scripts/ops/restart-when-idle.sh"
+grep -Fq "manual recovery: TEST_HOST=fixture bash $manual_script container openclaw-fleet-gateway" "$t/out" || {
+  echo 'restart failure did not print the manual recovery command' >&2
+  cat "$t/out" >&2
+  exit 1
+}
+! grep -Fq 'state=success' "$GH_LOG" || {
+  echo 'restart failure also set the deployment status to success' >&2
+  cat "$GH_LOG" >&2
   exit 1
 }
 
