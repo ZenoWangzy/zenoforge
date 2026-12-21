@@ -95,20 +95,34 @@ mode=$1 tag=$2 backup_root=$3 registry=$4 B=$3/$2-topics
   echo 'hf-apply-topics: backup is missing or incomplete' >&2
   exit 1
 }
+exec 2> >(tee -a "$B/install.log" >&2)
+run_destination() {
+  local destination_index=$1 container=$2 path=$3
+  shift 3
+  if ! "$@"; then
+    printf 'hf-apply-topics: destination #%s failed at %s:%s\n' "$destination_index" "$container" "$path" >&2
+    exit 1
+  fi
+}
+index=0
 while IFS=$'\t' read -r container path state key; do
+  index=$((index + 1))
   [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && $path == /* && /$path/ != */../* && $key =~ ^[0-9]{4,6}$ ]] || {
     echo 'hf-apply-topics: invalid restore manifest' >&2
     exit 1
   }
   if [[ $state == present ]]; then
-    docker exec "$container" mkdir -p -- "$(dirname -- "$path")"
-    docker cp "$B/files/$key" "$container:$path"
+    run_destination "$index" "$container" "$path" docker exec "$container" mkdir -p -- "$(dirname -- "$path")"
+    run_destination "$index" "$container" "$path" docker cp "$B/files/$key" "$container:$path"
     restored=$B/verify-$key
-    docker cp "$container:$path" "$restored"
-    cmp -s "$B/files/$key" "$restored" || { echo "hf-apply-topics: restore cmp failed for $container:$path" >&2; exit 1; }
+    run_destination "$index" "$container" "$path" docker cp "$container:$path" "$restored"
+    run_destination "$index" "$container" "$path" cmp -s "$B/files/$key" "$restored"
   elif [[ $state == missing ]]; then
-    if docker exec "$container" test -f "$path"; then docker exec "$container" rm -- "$path"; fi
-    if docker exec "$container" test -f "$path"; then echo "hf-apply-topics: restore removal failed for $container:$path" >&2; exit 1; fi
+    if docker exec "$container" test -f "$path"; then run_destination "$index" "$container" "$path" docker exec "$container" rm -- "$path"; fi
+    if docker exec "$container" test -f "$path"; then
+      printf 'hf-apply-topics: destination #%s failed at %s:%s\n' "$index" "$container" "$path" >&2
+      exit 1
+    fi
   else
     echo 'hf-apply-topics: invalid restore state' >&2
     exit 1
@@ -168,6 +182,8 @@ if ((${#profile_rows[@]} == 0)); then
   exit 1
 fi
 
+mkdir -p "$ZF_REPO_DIR/tmp"
+will_send_file=$(mktemp "$ZF_REPO_DIR/tmp/hf-topics-will-send.XXXXXX")
 for path in "${topic_paths[@]}"; do
   topic_parent=${path%/topics/*}
   skill=${topic_parent##*/}
@@ -177,19 +193,22 @@ for path in "${topic_paths[@]}"; do
   variant_path=${runtime_path#runtime/vecta/variants/}
   variant=${variant_path%%/*}
   template_path=$template_root/$variant/runtime/vecta/variants/$variant_path
-  printf 'WILL-SEND: %s -> template %s:%s; profiles=%s\n' "$path" "$template_container" "$template_path" "${#profile_rows[@]}"
+  printf 'topic %s\n' "$path" >> "$will_send_file"
+  printf 'template %s:%s\n' "$template_container" "$template_path" >> "$will_send_file"
   for row in "${profile_rows[@]}"; do
     IFS='|' read -r container home <<< "$row"
-    printf 'WILL-SEND: %s -> profile %s:%s/skills/managed/%s/topics/%s and %s:%s/runtime-skills/%s/topics/%s\n' \
-      "$path" "$container" "$home" "$skill" "$filename" "$container" "$home" "$skill" "$filename"
+    printf 'profile %s:%s/skills/managed/%s/topics/%s\nprofile %s:%s/runtime-skills/%s/topics/%s\n' \
+      "$container" "$home" "$skill" "$filename" "$container" "$home" "$skill" "$filename" >> "$will_send_file"
   done
+  printf 'WILL-SEND: %s -> template=1 profile=%s x 2=%s\n' \
+    "$path" "${#profile_rows[@]}" "$(( ${#profile_rows[@]} * 2 ))"
 done
+printf 'WILL-SEND-DETAILS: %s\n' "$will_send_file"
 if [[ $mode == dry-run ]]; then
   hf_coverage_finish
   exit
 fi
 
-mkdir -p "$ZF_REPO_DIR/tmp"
 work=$(mktemp -d -p "$ZF_REPO_DIR/tmp" hf-topics.XXXXXX)
 trap 'rm -r -- "$work"' EXIT
 mkdir -p "$work/files"
@@ -239,8 +258,18 @@ B=$backup_root/$tag-topics
 }
 [[ ! -e $B ]] || { echo 'hf-apply-topics: backup tag already exists' >&2; exit 1; }
 stage=$backup_root/.$tag-topics-stage-$BASHPID
-mkdir -p "$B/files" "$stage"
+mkdir -p "$B/files"
+exec 2> >(tee -a "$B/install.log" >&2)
+mkdir -p "$stage"
 trap 'rm -r -- "$stage"; rm -- "$bundle" "$register"' EXIT
+run_destination() {
+  local destination_index=$1 container=$2 path=$3
+  shift 3
+  if ! "$@"; then
+    printf 'hf-apply-topics: destination #%s failed at %s:%s\n' "$destination_index" "$container" "$path" >&2
+    exit 1
+  fi
+}
 tar -C "$stage" -xzf "$bundle"
 [[ -s $stage/plan.tsv && -s $stage/profiles.tsv && -r $register ]] || {
   echo 'hf-apply-topics: staged topic plan is incomplete' >&2
@@ -266,7 +295,15 @@ while IFS=$'\t' read -r action key skill filename source_path template_path extr
     echo 'hf-apply-topics: invalid staged topic plan' >&2
     exit 1
   }
-  printf '%s\t%s\t%s\t%s\n' "$action" "$key" "$template_container" "$template_path" >> "$destinations"
+  if ! template_directory_state=$(docker exec "$template_container" sh -c 'if test -d "$1"; then printf present; else printf missing; fi' sh "$(dirname -- "$template_path")"); then
+    printf 'hf-apply-topics: cannot inspect template directory at %s:%s\n' "$template_container" "$template_path" >&2
+    exit 1
+  fi
+  case "$template_directory_state" in
+    present) printf '%s\t%s\t%s\t%s\n' "$action" "$key" "$template_container" "$template_path" >> "$destinations" ;;
+    missing) printf 'SKIPPED template %s:%s: template directory does not exist\n' "$template_container" "$template_path" ;;
+    *) printf 'hf-apply-topics: invalid template directory state for %s:%s\n' "$template_container" "$template_path" >&2; exit 1 ;;
+  esac
   while IFS='|' read -r container home extra; do
     [[ -n $container ]] || continue
     [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && \
@@ -288,7 +325,7 @@ while IFS=$'\t' read -r action key container path; do
   }
   if docker exec "$container" test -f "$path"; then
     key=$(printf '%06d' "$index")
-    docker cp "$container:$path" "$B/files/$key"
+    run_destination "$index" "$container" "$path" docker cp "$container:$path" "$B/files/$key"
     printf '%s\t%s\tpresent\t%s\n' "$container" "$path" "$key" >> "$B/manifest.tsv"
   else
     key=$(printf '%06d' "$index")
@@ -299,15 +336,18 @@ index=0
 while IFS=$'\t' read -r action key container path; do
   index=$((index + 1))
   if [[ $action == copy ]]; then
-    docker exec "$container" mkdir -p -- "$(dirname -- "$path")"
-    docker cp "$stage/files/$key" "$container:$path"
+    run_destination "$index" "$container" "$path" docker exec "$container" mkdir -p -- "$(dirname -- "$path")"
+    run_destination "$index" "$container" "$path" docker cp "$stage/files/$key" "$container:$path"
     installed=$B/installed-$index
-    docker cp "$container:$path" "$installed"
-    cmp -s "$stage/files/$key" "$installed" || { echo "hf-apply-topics: install cmp failed for $container:$path" >&2; exit 1; }
-    bash "$register" "$registry" "$container" "$path" "$carrier" "$installed"
+    run_destination "$index" "$container" "$path" docker cp "$container:$path" "$installed"
+    run_destination "$index" "$container" "$path" cmp -s "$stage/files/$key" "$installed"
+    run_destination "$index" "$container" "$path" bash "$register" "$registry" "$container" "$path" "$carrier" "$installed"
   else
-    if docker exec "$container" test -f "$path"; then docker exec "$container" rm -- "$path"; fi
-    if docker exec "$container" test -f "$path"; then echo "hf-apply-topics: delete verification failed for $container:$path" >&2; exit 1; fi
+    if docker exec "$container" test -f "$path"; then run_destination "$index" "$container" "$path" docker exec "$container" rm -- "$path"; fi
+    if docker exec "$container" test -f "$path"; then
+      printf 'hf-apply-topics: destination #%s failed at %s:%s\n' "$index" "$container" "$path" >&2
+      exit 1
+    fi
     registry_tmp=$B/registry-clean-$index
     if [[ -r $registry ]]; then
       awk -F '\t' -v container="$container" -v path="$path" '$1 != container || $2 != path' "$registry" > "$registry_tmp"
