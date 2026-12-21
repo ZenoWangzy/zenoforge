@@ -27,7 +27,7 @@ hf_coverage_route() {
       return
       ;;
   esac
-  if [[ $path =~ (^|/)(tests|test|__tests__|fixtures|lessons|docs|\.github|\.agents)/ ]] || \
+  if [[ $path =~ (^|/)(tests|test|__tests__|fixtures|lessons|docs|\.github|\.agents|\.zenoforge)/ ]] || \
     [[ $name == *.test.* || $name == *.spec.* || $name == test_*.py ]]; then
     printf 'none\n'
     return

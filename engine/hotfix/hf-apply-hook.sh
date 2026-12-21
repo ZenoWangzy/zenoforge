@@ -31,9 +31,7 @@ hf_apply_hook_wait_idle() {
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
 config=$(zf_config_file hotfix.json) || config=
-# The engine's shipped default hotfix.json carries other seams' keys: without an apply_hook key it is no hook
-# config and the legacy fallback stays reachable. A config-root or pack file still selects the seam as before.
-if [[ -n $config && $config == "${ZF_ENGINE_DIR%/}/hotfix.json" ]]; then
+if [[ -n $config ]]; then
   jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-apply-hook: invalid hotfix.json' >&2; exit 1; }
   jq -e 'type == "object" and has("apply_hook")' "$config" >/dev/null 2>&1 || config=
 fi

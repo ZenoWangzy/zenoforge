@@ -6,6 +6,7 @@ t=$(mktemp -d -p "$p/../../.git")
 mkdir -p "$t/engine/hotfix" "$t/bin" "$t/config" "$t/pack/hotfix" "$t/repo"
 cp "$p/hf-apply-hook.sh" "$p/hf-coverage.sh" "$t/engine/hotfix/"
 cp "$p/../config.sh" "$t/engine/"
+cp -a "$p/../lib.d" "$t/engine/"
 cat > "$t/engine/hotfix/hf-source-check.sh" <<'STUB'
 #!/usr/bin/env bash
 exit "${SOURCE_RC:-0}"
@@ -58,6 +59,27 @@ cat > "$t/bin/restart" <<'STUB'
 printf 'restart:%s\n' "$*" >> "$CALLS"
 STUB
 chmod +x "$t/bin/"* "$t/engine/hotfix/"*.sh
+CALLS="$t/calls"
+test_home="$t/home"
+mkdir -p "$test_home"
+printf '#!/usr/bin/env bash\nprintf legacy > "$CALLS"\n' > "$t/pack/hotfix/hf-apply-hook.sh"
+printf c > "$t/coord"
+for config_root in "$t/repo" "$test_home"; do
+  mkdir -p "$config_root/.zenoforge"
+  printf '{}\n' > "$config_root/.zenoforge/hotfix.json"
+  : > "$CALLS"
+  if ! (cd "$config_root" && env PATH="$t/bin:$PATH" HOME="$test_home" ZF_CONFIG_ROOT="$config_root/.zenoforge" \
+    ZF_PACK_DIR="$t/pack" ZF_REPO_DIR="$config_root" CALLS="$CALLS" REMOTE="$t/remote" \
+    "$t/engine/hotfix/hf-apply-hook.sh" "$t/repo/$hook_path" tag "$t/coord"); then
+    echo "hook did not use legacy pack from cwd $config_root" >&2
+    exit 1
+  fi
+  [[ $(cat "$CALLS") == legacy ]] || {
+    echo "hook selected a different path from cwd $config_root: $(cat "$CALLS")" >&2
+    exit 1
+  }
+done
+: > "$CALLS"
 export PATH="$t/bin:$PATH" ZF_CONFIG_ROOT=$t/config ZF_PACK_DIR=$t/pack ZF_REPO_DIR=$t/repo CALLS=$t/calls REMOTE=$t/remote
 printf c > "$t/coord"
 cat > "$t/config/hotfix.json" <<'JSON'
