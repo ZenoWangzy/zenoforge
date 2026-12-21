@@ -1,0 +1,482 @@
+#!/usr/bin/env bash
+set -euo pipefail
+transport_path="$(dirname -- "$0")/../lib.d/transport.sh"
+if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-toplevel)/engine/lib.d/transport.sh"; fi
+source "$transport_path"
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+source "$here/../config.sh"
+started=$SECONDS
+mode=install
+service=
+requested_sha=
+tag=
+if (($# == 2)) && [[ $1 == --restore && $2 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+  mode=restore
+  tag=$2
+elif (($# == 3)) && [[ $1 =~ ^[a-z][a-z0-9-]*$ && $2 =~ ^[0-9a-f]{7,64}$ && $3 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+  service=$1
+  requested_sha=$2
+  tag=$3
+else
+  echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> | --restore <tag>' >&2
+  exit 2
+fi
+
+config=$(zf_config_file hotfix.json) || config=
+[[ -n $config ]] || {
+  echo 'hf-apply-runtime-dist: configure apply_dist in hotfix.json' >&2
+  exit 1
+}
+if ! jq -e '.apply_dist | type == "object"
+  and ([.host,.host_env,.repo_env,.release_unit,.backup_root,.registry,.repo_home_relative]
+    | all(.[]; type == "string" and test("^[A-Za-z0-9_./@-]+$")))
+  and ([.host_env,.repo_env] | all(.[]; test("^[A-Za-z_][A-Za-z0-9_]*$")))
+  and ([.backup_root,.registry] | all(.[]; startswith("/")))
+  and (.repo_home_relative | startswith("/") | not)
+  and (.repo_home_relative | split("/") | all(.[]; . != "" and . != "." and . != ".."))' "$config" > /dev/null; then
+  echo 'hf-apply-runtime-dist: invalid apply_dist configuration' >&2
+  exit 1
+fi
+IFS=$'\t' read -r host host_env repo_env unit backup_root registry repo_home_relative \
+  < <(jq -r '.apply_dist | [.host,.host_env,.repo_env,.release_unit,.backup_root,.registry,.repo_home_relative] | @tsv' "$config")
+host_override=$(printenv "$host_env" 2> /dev/null || true)
+repo_override=$(printenv "$repo_env" 2> /dev/null || true)
+[[ -z $host_override ]] || host=$host_override
+[[ -n $repo_override ]] || repo_override="$HOME/$repo_home_relative"
+repo=$repo_override
+[[ $host =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ && $unit =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ && -d $repo ]] || {
+  echo 'hf-apply-runtime-dist: invalid host or source repository' >&2
+  exit 1
+}
+
+mkdir -p "$AGENT_HOME/locks"
+exec 9> "$AGENT_HOME/locks/hf-apply-runtime-dist.lock"
+flock -n 9 || {
+  echo 'hf-apply-runtime-dist: another runtime install is active' >&2
+  exit 1
+}
+if systemctl --user is-active --quiet "$unit"; then
+  echo 'hf-apply-runtime-dist: release is active; hold' >&2
+  exit 1
+fi
+
+path_map=
+dockerfile=
+build_target=
+containers=
+set_service_paths() {
+  case "$service" in
+    fleet-gateway)
+      dockerfile=packages/fleet-gateway/Dockerfile
+      build_target=builder
+      path_map=$'app/packages/shared/dist\t/app/packages/shared/dist\napp/packages/auth-tokens/dist\t/app/packages/auth-tokens/dist\napp/packages/agent-runtime/dist\t/app/packages/agent-runtime/dist\napp/packages/doc-tools/dist\t/app/packages/doc-tools/dist\napp/packages/workflow-engine/dist\t/app/packages/workflow-engine/dist\napp/packages/fruit-industry-pack/dist\t/app/packages/fruit-industry-pack/dist\napp/packages/sports-rights-industry-pack/dist\t/app/packages/sports-rights-industry-pack/dist\napp/packages/fleet-gateway/dist\t/app/packages/fleet-gateway/dist\napp/packages/fleet-gateway/assets\t/app/packages/fleet-gateway/assets'
+      containers=openclaw-fleet-gateway
+      ;;
+    channel-gateway)
+      dockerfile=packages/channel-gateway/Dockerfile
+      build_target=builder
+      path_map=$'app/packages/channel-gateway/dist\t/app/packages/channel-gateway/dist\napp/packages/agent-runtime/dist\t/app/packages/agent-runtime/dist\napp/packages/shared/dist\t/app/packages/shared/dist\napp/packages/auth-tokens/dist\t/app/packages/auth-tokens/dist\napp/packages/doc-tools/dist\t/app/packages/doc-tools/dist'
+      containers=openclaw-channel-gateway
+      ;;
+    employee-runtime)
+      dockerfile=packages/employee-runtime/Dockerfile
+      build_target=employee-runtime
+      local dockerfile_source python_runner
+      dockerfile_source=$(git -C "$repo" show "$candidate_sha:$dockerfile") || return 1
+      python_runner=$(awk '/python3 -m venv / { for (i = 1; i <= NF; i++) if ($i == "venv") { print $(i + 1); exit } }' <<< "$dockerfile_source")
+      [[ $python_runner =~ ^/opt/[A-Za-z0-9._-]+$ ]] || {
+        echo 'hf-apply-runtime-dist: employee Python runner path is missing from its release Dockerfile' >&2
+        return 1
+      }
+      path_map=$'app/employee-runtime\t/app/employee-runtime\napp/scripts/office\t/app/scripts/office\nopt/hermes\t/opt/hermes'
+      path_map+=$'\n'"${python_runner#/}"$'\t'"$python_runner"
+      ;;
+    *)
+      echo "hf-apply-runtime-dist: unsupported service: $service" >&2
+      return 2
+      ;;
+  esac
+}
+
+release_only_path() {
+  local name
+  name=$(basename -- "$1")
+  case "$name" in
+    package.json | pnpm-lock.yaml | package-lock.json | npm-shrinkwrap.json | yarn.lock | bun.lock | bun.lockb | \
+      Cargo.lock | Gemfile.lock | Pipfile.lock | poetry.lock | uv.lock | composer.lock | *.lock | *.lockb | *lock.yaml | *lock.yml | \
+      .npmrc | pnpm-workspace.yaml | requirements*.txt | *constraints*.txt | \
+      Dockerfile* | *.Dockerfile | *.dockerfile)
+      return 0
+      ;;
+  esac
+  case "$1" in
+    *compose*.yml | *compose*.yaml | migrations | migrations/* | */migrations | */migrations/* | \
+      migration | migration/* | */migration | */migration/*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+latest_successful_production_sha() {
+  local deployments id ref payload_sha statuses state
+  deployments=$(gh api "repos/$deployment_repo/deployments?environment=production&per_page=100") || {
+    echo 'hf-apply-runtime-dist: cannot read production deployment records' >&2
+    return 1
+  }
+  jq -e 'type == "array" and all(.[]; (.id | type == "number") and (.sha | type == "string") and ((.payload // {}) | type == "object"))' \
+    <<< "$deployments" > /dev/null || {
+    echo 'hf-apply-runtime-dist: invalid deployment records' >&2
+    return 1
+  }
+  while IFS=$'\t' read -r id ref payload_sha; do
+    statuses=$(gh api "repos/$deployment_repo/deployments/$id/statuses?per_page=100") || return 1
+    state=$(jq -r 'if type == "array" and length > 0 then max_by(.created_at // "") | .state else empty end' <<< "$statuses")
+    if [[ $state == success ]]; then
+      if [[ -n $payload_sha ]]; then printf '%s\n' "$payload_sha"; else printf '%s\n' "$ref"; fi
+      return 0
+    fi
+  done < <(jq -r '.[] | [.id,.sha,(.payload.sha // "")] | @tsv' <<< "$deployments")
+  echo 'hf-apply-runtime-dist: no successful production deployment baseline' >&2
+  return 1
+}
+
+deployment_id=
+deployment_repo=
+candidate_sha=
+create_deployment() {
+  local deployed_sha=$1 previous_sha=$2 operation=$3 actor body response
+  actor=$(printenv GITHUB_ACTOR 2> /dev/null || true)
+  [[ -n $actor ]] || actor=unknown
+  body=$(jq -cn --arg sha "$deployed_sha" --arg source "$candidate_sha" --arg previous "$previous_sha" \
+    --arg operation "$operation" --arg service "$service" --arg tag "$tag" --arg actor "$actor" \
+    '{ref:$sha,environment:"production",auto_merge:false,required_contexts:[],
+      payload:{sha:$sha,source_sha:$source,previous_sha:$previous,lane:"dist-hot-install",
+        operation:$operation,target:$service,tag:$tag,actor:$actor}}')
+  response=$(gh api "repos/$deployment_repo/deployments" --input - <<< "$body") || return 1
+  deployment_id=$(jq -er '.id | select(type == "number")' <<< "$response") || return 1
+  gh api "repos/$deployment_repo/deployments/$deployment_id/statuses" -f state=in_progress \
+    -f environment=production -f "description=dist hot-install $operation $service $tag" > /dev/null
+}
+
+set_deployment_status() {
+  gh api "repos/$deployment_repo/deployments/$deployment_id/statuses" -f "state=$1" \
+    -f environment=production -f "description=dist hot-install $1 $service $tag" > /dev/null
+}
+
+work=
+worktree_added=0
+build_container=
+image_tag=
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n $deployment_id && $rc != 0 ]]; then
+    set +e
+    set_deployment_status failure
+  fi
+  if [[ -n $build_container ]]; then docker rm "$build_container" > /dev/null 2>&1 || true; fi
+  if [[ -n $image_tag ]]; then docker image rm "$image_tag" > /dev/null 2>&1 || true; fi
+  if ((worktree_added)); then git -C "$repo" worktree remove --force "$work/tree" > /dev/null 2>&1 || true; fi
+  if [[ -n $work && -d $work ]]; then rm -rf -- "$work"; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+
+restart_container() {
+  local container=$1 reason=$2 deadline restart_rc wait_seconds poll_seconds
+  wait_seconds=$(printenv HF_RUNTIME_IDLE_WAIT_SECONDS 2> /dev/null || true)
+  poll_seconds=$(printenv HF_RUNTIME_IDLE_POLL_SECONDS 2> /dev/null || true)
+  [[ -n $wait_seconds ]] || wait_seconds=1800
+  [[ -n $poll_seconds ]] || poll_seconds=15
+  [[ $wait_seconds =~ ^[1-9][0-9]*$ && $poll_seconds =~ ^[0-9]+$ ]] || {
+    echo 'hf-apply-runtime-dist: invalid idle wait settings' >&2
+    return 1
+  }
+  deadline=$((SECONDS + wait_seconds))
+  while :; do
+    set +e
+    ZF_PROD_SSH="$host" bash "$repo/scripts/ops/restart-when-idle.sh" container "$container" --reason "$reason"
+    restart_rc=$?
+    set -e
+    ((restart_rc == 0)) && return 0
+    if ((restart_rc != 3 || SECONDS >= deadline)); then
+      echo "hf-apply-runtime-dist: idle restart failed for $container (rc=$restart_rc)" >&2
+      return "$restart_rc"
+    fi
+    sleep "$poll_seconds"
+  done
+}
+
+if [[ $mode == restore ]]; then
+  restore_manifest=$(
+    ssh -o ConnectTimeout=8 "$host" "bash -s -- $backup_root/$tag" << 'READ'
+set -euo pipefail
+B=$1
+[[ -r "$B/metadata" && -r "$B/container-list" ]] || { echo 'hf-apply-runtime-dist: restore tag is unavailable' >&2; exit 1; }
+cat "$B/metadata"
+while IFS= read -r container; do printf 'container=%s\n' "$container"; done < "$B/container-list"
+while IFS= read -r path; do printf 'path=%s\n' "$path"; done < "$B/paths"
+READ
+  ) || {
+    echo 'hf-apply-runtime-dist: cannot read restore metadata' >&2
+    exit 1
+  }
+  service=$(awk -F= '$1=="service" {print $2; exit}' <<< "$restore_manifest")
+  carrier=$(awk -F= '$1=="revision" {print $2; exit}' <<< "$restore_manifest")
+  baseline=$(awk -F= '$1=="baseline" {print $2; exit}' <<< "$restore_manifest")
+  candidate_sha=$(awk -F= '$1=="source_sha" {print $2; exit}' <<< "$restore_manifest")
+  deployment_repo=$(awk -F= '$1=="deployment_repo" {print $2; exit}' <<< "$restore_manifest")
+  [[ $service =~ ^(fleet-gateway|channel-gateway|employee-runtime)$ &&
+    $carrier =~ ^([0-9a-f]{40}|[0-9a-f]{64}|[1-9][0-9]*)$ &&
+    $baseline =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ &&
+    $candidate_sha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ &&
+    $deployment_repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
+    echo 'hf-apply-runtime-dist: invalid restore metadata' >&2
+    exit 1
+  }
+  set_service_paths
+  expected_containers=$containers
+  containers=$(sed -n 's/^container=//p' <<< "$restore_manifest")
+  actual_paths=$(sed -n 's/^path=//p' <<< "$restore_manifest")
+  expected_paths=$(printf '%s' "$path_map")
+  [[ -n $containers && $actual_paths == "$expected_paths" ]] || {
+    echo 'hf-apply-runtime-dist: restore manifest does not match service paths' >&2
+    exit 1
+  }
+  if [[ -n $expected_containers && $containers != "$expected_containers" ]] ||
+    [[ $(sort -u <<< "$containers") != "$containers" ]]; then
+    echo 'hf-apply-runtime-dist: restore manifest has invalid containers' >&2
+    exit 1
+  fi
+  while IFS= read -r container; do
+    [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || {
+      echo 'hf-apply-runtime-dist: invalid restore container' >&2
+      exit 1
+    }
+  done <<< "$containers"
+  create_deployment "$baseline" "$candidate_sha" restore || {
+    echo 'hf-apply-runtime-dist: deployment record failed' >&2
+    exit 1
+  }
+  ssh -o ConnectTimeout=8 "$host" "bash -s -- $backup_root $registry $tag $service" << 'RESTORE'
+set -euo pipefail
+backup_root=$1 registry=$2 tag=$3 service=$4 B=$1/$3
+[[ $service =~ ^(fleet-gateway|channel-gateway|employee-runtime)$ && -r "$B/metadata" && -r "$B/container-list" && -r "$B/paths" ]] || exit 1
+[[ $(awk -F= '$1=="service" {print $2; exit}' "$B/metadata") == "$service" ]] || exit 1
+path_map=$(cat "$B/paths")
+case "$service" in
+  fleet-gateway) [[ $(cat "$B/container-list") == openclaw-fleet-gateway ]] || exit 1 ;;
+  channel-gateway) [[ $(cat "$B/container-list") == openclaw-channel-gateway ]] || exit 1 ;;
+  employee-runtime) [[ -s "$B/container-list" && $(sort -u "$B/container-list") == "$(cat "$B/container-list")" ]] || exit 1 ;;
+esac
+while IFS= read -r container; do
+  [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || exit 1
+  while IFS=$'\t' read -r source target; do
+    [[ -n "$source" && -n "$target" && "$source" != /* && "$source" != *../* && "$target" == /* && "$target" != *../* ]] || exit 1
+    [[ -d "$B/files/$container/$source" ]] || exit 1
+    docker exec "$container" rm -rf -- "$target"
+    docker exec "$container" mkdir -p -- "$target"
+    docker cp "$B/files/$container/$source/." "$container:$target/"
+  done <<< "$path_map"
+done < "$B/container-list"
+mkdir -p -- "$(dirname -- "$registry")"
+if [[ $(cat "$B/registry.existed") == 1 ]]; then
+  cp -p -- "$B/registry" "$registry"
+elif [[ -e "$registry" ]]; then
+  rm -- "$registry"
+fi
+echo "restored=$B"
+RESTORE
+  while IFS= read -r container; do restart_container "$container" "hf-apply-runtime-dist-restore-$tag"; done <<< "$containers"
+  set_deployment_status success
+  deployment_id=
+  echo "service=$service operation=restore tag=$tag duration_seconds=$((SECONDS - started))"
+  exit 0
+fi
+
+[[ -f "$repo/scripts/ops/restart-when-idle.sh" ]] || {
+  echo 'hf-apply-runtime-dist: restart-when-idle.sh is missing' >&2
+  exit 1
+}
+git -C "$repo" fetch -q origin main
+candidate_sha=$(git -C "$repo" rev-parse --verify "$requested_sha^{commit}") || {
+  echo 'hf-apply-runtime-dist: source SHA is unavailable' >&2
+  exit 1
+}
+[[ $candidate_sha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
+  echo 'hf-apply-runtime-dist: invalid source SHA' >&2
+  exit 1
+}
+set_service_paths || exit 2
+if git -C "$repo" merge-base --is-ancestor "$candidate_sha" origin/main 2> /dev/null; then
+  carrier=$candidate_sha
+else
+  pr_number=$(cd "$repo" && gh pr list --label hotfix --state open --json number,headRefOid \
+    -q ".[] | select(.headRefOid == \"$candidate_sha\") | .number" | head -1)
+  [[ $pr_number =~ ^[1-9][0-9]*$ ]] || {
+    echo 'hf-apply-runtime-dist: source is neither on main nor an open hotfix PR head' >&2
+    exit 1
+  }
+  git -C "$repo" fetch -q origin "pull/$pr_number/head"
+  carrier=$pr_number
+fi
+deployment_repo=$(cd "$repo" && gh repo view --json nameWithOwner -q .nameWithOwner) || {
+  echo 'hf-apply-runtime-dist: cannot resolve source repository' >&2
+  exit 1
+}
+[[ $deployment_repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
+  echo 'hf-apply-runtime-dist: invalid source repository' >&2
+  exit 1
+}
+baseline=$(latest_successful_production_sha) || exit 1
+[[ $baseline =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
+  echo 'hf-apply-runtime-dist: invalid production baseline' >&2
+  exit 1
+}
+changed_paths=$(git -C "$repo" diff --no-renames --name-only "$baseline" "$candidate_sha") || exit 1
+refused=0
+while IFS= read -r path; do
+  [[ -n $path ]] || continue
+  if release_only_path "$path"; then
+    printf '需镜像发版：%s\n' "$path" >&2
+    refused=1
+  fi
+done <<< "$changed_paths"
+((refused == 0)) || exit 3
+
+if [[ $service == employee-runtime ]]; then
+  [[ -f "$repo/scripts/ops/employee-runtime-target.sh" ]] || {
+    echo 'hf-apply-runtime-dist: employee runtime resolver is missing' >&2
+    exit 1
+  }
+  target_rows=$(ZF_RUNTIME_HOST="$host" bash "$repo/scripts/ops/employee-runtime-target.sh" --all) || {
+    echo 'hf-apply-runtime-dist: cannot resolve employee runtime containers' >&2
+    exit 1
+  }
+  containers=$(awk -F'|' 'NF == 3 && $2 != "" {print $2}' <<< "$target_rows" | sort -u)
+  [[ -n $containers ]] || {
+    echo 'hf-apply-runtime-dist: no active employee runtime containers' >&2
+    exit 1
+  }
+  while IFS= read -r container; do
+    [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || {
+      echo 'hf-apply-runtime-dist: invalid employee runtime container' >&2
+      exit 1
+    }
+  done <<< "$containers"
+fi
+
+mkdir -p "$ZF_REPO_DIR/tmp"
+work=$(mktemp -d -p "$ZF_REPO_DIR/tmp" hf-runtime-dist.XXXXXX)
+git -C "$repo" worktree add -q --detach "$work/tree" "$candidate_sha"
+worktree_added=1
+image_tag=zf-runtime-hot-install-$service-$BASHPID
+docker build --quiet --file "$work/tree/$dockerfile" --target "$build_target" \
+  --tag "$image_tag" "$work/tree" > /dev/null
+build_container=$(docker create "$image_tag")
+artifact_root=$work/artifacts
+mkdir -p "$artifact_root"
+while IFS=$'\t' read -r source _; do
+  mkdir -p "$artifact_root/$(dirname -- "$source")"
+  docker cp "$build_container:/$source" "$artifact_root/$source"
+  [[ -d "$artifact_root/$source" ]] || {
+    echo "hf-apply-runtime-dist: release artifact missing: $source" >&2
+    exit 1
+  }
+done <<< "$path_map"
+docker rm "$build_container" > /dev/null
+build_container=
+docker image rm "$image_tag" > /dev/null
+image_tag=
+artifact=$work/artifact.tar.gz
+printf '%s\n' "$path_map" > "$artifact_root/runtime-paths"
+mapfile -t artifact_paths < <(cut -f1 <<< "$path_map")
+artifact_paths+=(runtime-paths)
+tar -C "$artifact_root" -czf "$artifact" "${artifact_paths[@]}"
+deployment_id=
+deployment_repo=$(cd "$repo" && gh repo view --json nameWithOwner -q .nameWithOwner)
+ssh -o ConnectTimeout=8 "$host" "bash -s -- $backup_root $tag" << 'PREPARE'
+set -euo pipefail
+backup_root=$1 tag=$2
+mkdir -p -- "$backup_root"
+[[ ! -e "$backup_root/$tag" ]] || { echo 'hf-apply-runtime-dist: backup tag already exists' >&2; exit 1; }
+PREPARE
+create_deployment "$candidate_sha" "$baseline" install || {
+  echo 'hf-apply-runtime-dist: deployment record failed' >&2
+  exit 1
+}
+scp -q "$artifact" "$host:$backup_root/.$tag-artifact.tar.gz"
+scp -q "$here/register-release-drift-carried.sh" "$host:$backup_root/.$tag-register-release-drift-carried.sh"
+container_args=$(tr '\n' ' ' <<< "$containers")
+remote_command="bash -s -- install $tag $carrier $candidate_sha $baseline $deployment_repo $service $backup_root $registry $container_args"
+ssh -o ConnectTimeout=8 "$host" "$remote_command" << 'INSTALL'
+set -euo pipefail
+mode=$1 tag=$2 carrier=$3 source_sha=$4 baseline=$5 deployment_repo=$6 service=$7 backup_root=$8 registry=$9
+shift 9
+[[ $mode == install && $tag =~ ^[a-z0-9][a-z0-9-]{0,62}$ && $carrier =~ ^([0-9a-f]{40}|[0-9a-f]{64}|[1-9][0-9]*)$ \
+  && $source_sha =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && $baseline =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ \
+  && $deployment_repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $service =~ ^(fleet-gateway|channel-gateway|employee-runtime)$ \
+  && $backup_root == /* && $registry == /* && $# -gt 0 ]] || exit 2
+B=$backup_root/$tag
+archive=$backup_root/.$tag-artifact.tar.gz
+register_script=$backup_root/.$tag-register-release-drift-carried.sh
+[[ ! -e "$B" && -r "$archive" && -r "$register_script" ]] || exit 1
+mkdir -- "$B"
+trap '[[ ! -e "$archive" ]] || rm -- "$archive"; [[ ! -e "$register_script" ]] || rm -- "$register_script"' EXIT
+mkdir -p -- "$B/stage" "$(dirname -- "$registry")"
+tar -C "$B/stage" -xzf "$archive"
+[[ -r "$B/stage/runtime-paths" ]] || exit 1
+path_map=$(cat "$B/stage/runtime-paths")
+[[ -n $path_map ]] || exit 1
+printf 'service=%s\nrevision=%s\nbaseline=%s\nsource_sha=%s\ndeployment_repo=%s\n' \
+  "$service" "$carrier" "$baseline" "$source_sha" "$deployment_repo" > "$B/metadata"
+printf '%s\n' "$@" > "$B/container-list"
+printf '%s\n' "$path_map" > "$B/paths"
+if [[ -e "$registry" ]]; then cp -p -- "$registry" "$B/registry"; printf '1\n' > "$B/registry.existed"; else printf '0\n' > "$B/registry.existed"; fi
+while (($#)); do
+  container=$1
+  shift
+  [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || exit 2
+  while IFS=$'\t' read -r source target; do
+    [[ "$source" != /* && "$source" != *../* && "$target" == /* && "$target" != *../* && -d "$B/stage/$source" ]] || exit 1
+    mkdir -p -- "$B/files/$container/$(dirname -- "$source")"
+    docker cp "$container:$target" "$B/files/$container/$source"
+  done <<< "$path_map"
+done
+while IFS= read -r container; do
+  while IFS=$'\t' read -r source target; do
+    registry_tmp=$(mktemp "$registry.tmp.XXXXXX")
+    if [[ -r "$registry" ]]; then
+      awk -F '\t' -v container="$container" -v target="$target" \
+        '$1 != container || ($2 != target && index($2, target "/") != 1)' "$registry" > "$registry_tmp"
+    fi
+    mv -f -- "$registry_tmp" "$registry"
+  done <<< "$path_map"
+done < "$B/container-list"
+while IFS= read -r container; do
+  verified_files=0
+  while IFS=$'\t' read -r source target; do
+    docker exec "$container" rm -rf -- "$target"
+    docker exec "$container" mkdir -p -- "$target"
+    docker cp "$B/stage/$source/." "$container:$target/"
+    while IFS= read -r -d '' file; do
+      relative=$(realpath --relative-to="$B/stage/$source" "$file")
+      container_file=$target/$relative
+      installed_file=$B/installed/$container/$source/$relative
+      mkdir -p -- "$(dirname -- "$installed_file")"
+      docker cp "$container:$container_file" "$installed_file"
+      cmp -s "$file" "$installed_file" || { echo "hf-apply-runtime-dist: installed file differs: $container:$container_file" >&2; exit 1; }
+      verified_files=$((verified_files + 1))
+      bash "$register_script" "$registry" "$container" "$container_file" "$carrier" "$installed_file"
+    done < <(find "$B/stage/$source" \( -type f -o -type l \) -print0)
+  done <<< "$path_map"
+  [[ $verified_files -gt 0 ]] || { echo "hf-apply-runtime-dist: no files installed for $container" >&2; exit 1; }
+  echo "container=$container cmp=passed files=$verified_files"
+done < "$B/container-list"
+echo "backup=$B"
+INSTALL
+while IFS= read -r container; do restart_container "$container" "hf-apply-runtime-dist-$service-$tag"; done <<< "$containers"
+set_deployment_status success
+deployment_id=
+echo "service=$service operation=install tag=$tag duration_seconds=$((SECONDS - started))"
