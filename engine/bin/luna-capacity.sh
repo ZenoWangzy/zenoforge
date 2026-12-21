@@ -97,7 +97,6 @@ luna_run_cap() { local cap="${LUNA_MAX:-$LUNA_RUNS_HARD_CAP}"; (( cap < LUNA_RUN
 cpu_busy() { host_cpu_busy_pct "${LUNA_PROC_STAT:-}"; }
 luna_cpu_sample_read() {
   local sampled_at sample now ttl="${LUNA_CPU_SAMPLE_STALE_SECONDS:-45}"
-  LUNA_CPU_BUSY_VALUE=""
   read -r sampled_at sample 2>/dev/null < "$LUNA_CPU_BUSY_FILE" || return 1
   [[ "$sampled_at" =~ ^[0-9]+$ && "$sample" =~ ^[0-9]{1,3}$ ]] || return 1
   printf -v now '%(%s)T' -1
@@ -497,13 +496,17 @@ luna_cpu_slice_has_room() {
 }
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
   local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" slots="${5:-${LUNA_SLOTS:-}}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line admission_floor slice_shmem_bytes slice_shmem_mb cpu_sample_available=1
+  local direct_cpu_value="${LUNA_CPU_BUSY_VALUE:-}"
   BOX_ROOM_WHY=""
   luna_reload_gate_env
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
-  if [[ "$admission_mode" != probe && -n "$slots" ]] && ! luna_cpu_sample_read; then
-    if [[ "$shared_cpu" == shared ]] || luna_cpu_sampler_has_waiter "$slots"; then
-      luna_cpu_sampler_start "$slots" || :
+  if [[ "$admission_mode" != probe && -n "$slots" ]]; then
+    if ! luna_cpu_sample_read; then
+      if [[ "$shared_cpu" == shared ]] || luna_cpu_sampler_has_waiter "$slots"; then
+        luna_cpu_sampler_start "$slots" || :
+      fi
     fi
+    [[ "$shared_cpu" == shared ]] || LUNA_CPU_BUSY_VALUE="$direct_cpu_value"
   fi
   runs=$(codex_runs)
   scope_runs=$(worker_scope_runs)

@@ -96,6 +96,31 @@ printf '0\n' > "$worker_slice/memory.current"
 printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
 rm -- "$LUNA_MEMORY_SHED_FILE"
 printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' > "$root/proc/pressure/memory"
+LUNA_CPU_TARGET=90 LUNA_ADMIT_PACE_S=0 LUNA_WORKER_PEAK_MB=512
+LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95
+if [[ -e "$LUNA_CPU_BUSY_FILE" ]]; then rm -- "$LUNA_CPU_BUSY_FILE"; fi
+if box_has_room 0 luna; then
+  printf 'FAIL a missing shared sample erased the local CPU reading and admitted at 95%%\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'cpu 95/90%'* ]]; then
+  printf 'PASS a missing shared sample preserves the local 95%% CPU reading\n'
+else
+  printf 'FAIL a missing shared sample changed the local CPU reason: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+mkdir -p "${LUNA_CPU_BUSY_FILE%/*}"
+printf '%s 30\n' "$(date +%s)" > "$LUNA_CPU_BUSY_FILE"
+LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95
+if box_has_room 0 luna; then
+  printf 'FAIL a fresh shared sample replaced the local CPU reading and admitted at 95%%\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'cpu 95/90%'* ]]; then
+  printf 'PASS a fresh shared sample preserves the local 95%% CPU reading\n'
+else
+  printf 'FAIL a fresh shared sample changed the local CPU reason: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+LUNA_CPU_TARGET=101 LUNA_ADMIT_PACE_S=0
 
 make_n_scopes 0
 printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
