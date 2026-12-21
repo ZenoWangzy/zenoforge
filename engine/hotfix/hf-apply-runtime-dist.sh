@@ -366,12 +366,14 @@ HF_COVERAGE_CARRIER=$carrier
 coverage_route="runtime-dist:$service"
 if ((build_only)); then coverage_route=none; fi
 hf_coverage_begin "$repo" "$candidate_sha" "$coverage_route" "$coord"
-for path in "${HF_COVERAGE_PATHS[@]}"; do
-  [[ $(hf_coverage_route "$path") == image ]] || continue
-  printf 'hf-apply-runtime-dist: %s -> %s\n' "$path" "$(hf_coverage_route_label image)" >&2
-  hf_coverage_finish
-  exit 3
-done
+if ((build_only == 0)); then
+  for path in "${HF_COVERAGE_PATHS[@]}"; do
+    [[ $(hf_coverage_route "$path") == image ]] || continue
+    printf 'hf-apply-runtime-dist: %s -> %s\n' "$path" "$(hf_coverage_route_label image)" >&2
+    hf_coverage_finish
+    exit 3
+  done
+fi
 deployment_repo=$(cd "$repo" && gh repo view --json nameWithOwner -q .nameWithOwner) || {
   echo 'hf-apply-runtime-dist: cannot resolve source repository' >&2
   exit 1
@@ -387,14 +389,16 @@ baseline=$(latest_successful_production_sha) || exit 1
 }
 mapfile -d '' -t baseline_paths < <(git -C "$repo" diff --no-renames --name-only -z "$baseline" "$candidate_sha")
 refused=0
-for path in "${baseline_paths[@]}"; do
-  [[ $(hf_coverage_route "$path") == image ]] || continue
-  hf_coverage_mark_not_shipped "$path"
-  refused=1
-done
-if ((refused)); then
-  hf_coverage_finish
-  exit 3
+if ((build_only == 0)); then
+  for path in "${baseline_paths[@]}"; do
+    [[ $(hf_coverage_route "$path") == image ]] || continue
+    hf_coverage_mark_not_shipped "$path"
+    refused=1
+  done
+  if ((refused)); then
+    hf_coverage_finish
+    exit 3
+  fi
 fi
 if [[ $service == employee-runtime ]]; then
   [[ -f "$repo/scripts/ops/employee-runtime-target.sh" ]] || {

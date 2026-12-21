@@ -559,6 +559,12 @@ grep -Fq "artifact_ready=app/packages/fleet-gateway/dist" <<< "$source_output" |
   printf '%s\n' "$source_output" >&2
   exit 1
 }
+grep -Fq 'NOT-SHIPPED: source.js -> 需镜像发版' <<< "$source_output" && \
+  grep -Fq 'PARTIAL: 1 个文件没送' <<< "$source_output" || {
+  echo 'build-only did not report its undelivered image path' >&2
+  printf '%s\n' "$source_output" >&2
+  exit 1
+}
 
 duplicate_suffix=$(printf '%033d' 0)
 duplicate_head_sha=$PR_SHORT_SHA$duplicate_suffix
