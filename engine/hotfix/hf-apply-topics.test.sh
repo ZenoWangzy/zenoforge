@@ -29,10 +29,11 @@ git -C "$t/product" commit -qm candidate
 git -C "$t/product" push -q origin main
 candidate=$(git -C "$t/product" rev-parse HEAD)
 cat > "$t/product/scripts-setup.tmp" <<'TARGETS'
-#!/usr/bin/env bash
-[[ "$1" == --fruit-tenant && "$2" == fixture-tenant ]]
-printf '%s\n' 'fruit-1|vecta-shard-one|/data/vecta/hermes/profiles/profile-one' \
-  'fruit-2|vecta-shard-one|/data/vecta/hermes/profiles/profile-two'
+employee_runtime_targets() {
+  [[ "$1" == --fruit-tenant && "$2" == fixture-tenant ]] || return 2
+  printf '%s\n' 'fruit-1|vecta-shard-one|/data/vecta/hermes/profiles/profile-one' \
+    'fruit-2|vecta-shard-one|/data/vecta/hermes/profiles/profile-two'
+}
 TARGETS
 mkdir -p "$t/product/scripts/ops"
 mv "$t/product/scripts-setup.tmp" "$t/product/scripts/ops/employee-runtime-target.sh"
