@@ -1,5 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
+hf_apply_hook_wait_idle() {
+  local wait_seconds poll_seconds started deadline rc waited remaining
+  wait_seconds=$(printenv HF_RUNTIME_IDLE_WAIT_SECONDS 2> /dev/null || true)
+  poll_seconds=$(printenv HF_RUNTIME_IDLE_POLL_SECONDS 2> /dev/null || true)
+  [[ -n $wait_seconds ]] || wait_seconds=1800
+  [[ -n $poll_seconds ]] || poll_seconds=15
+  [[ $wait_seconds =~ ^[1-9][0-9]*$ && $poll_seconds =~ ^[0-9]+$ ]] || {
+    echo 'hf-apply-hook: invalid idle wait settings' >&2
+    return 1
+  }
+  started=$SECONDS
+  deadline=$((started + wait_seconds))
+  while :; do
+    if "$@"; then return 0; else rc=$?; fi
+    if ((rc != 3)); then
+      echo "hf-apply-hook: idle gate failed (rc=$rc)" >&2
+      return "$rc"
+    fi
+    if ((SECONDS >= deadline)); then
+      waited=$((SECONDS - started))
+      echo "hf-apply-hook: idle gate remained busy after waiting ${waited}s (limit ${wait_seconds}s)" >&2
+      return 3
+    fi
+    remaining=$((deadline - SECONDS))
+    ((remaining > poll_seconds)) || poll_seconds=$remaining
+    sleep "$poll_seconds"
+  done
+}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
 config=$(zf_config_file hotfix.json) || config=
@@ -39,6 +67,7 @@ commit_blob=$(git -C "$source_repo" rev-parse "$source_sha:$source_path" 2>/dev/
 tag=$2
 hf_coverage_begin "$source_repo" "$source_sha" hook "$3" "$source_path"
 ! systemctl --user is-active --quiet "$unit" || { echo 'hf-apply-hook: release is active; hold' >&2; exit 1; }
+hf_apply_hook_wait_idle bash "$ZF_REPO_DIR/scripts/ops/restart-when-idle.sh" shard-stop "$container"
 scp -q "$1" "$host:$backup/$tag-patched.py"
 if [[ -n $installed_from ]]; then scp -q "$here/register-release-drift-carried.sh" "$host:$backup/$tag-register-release-drift-carried.sh"; fi
 scp -q "$3" "$host:$coord_root/COORD-$(date -u +%Y%m%d)-hotfix-$tag.md"
