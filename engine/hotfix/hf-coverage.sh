@@ -27,6 +27,11 @@ hf_coverage_route() {
       return
       ;;
   esac
+  if [[ $path =~ (^|/)(tests|test|__tests__|fixtures|lessons|docs|\.github|\.agents)/ ]] || \
+    [[ $name == *.test.* || $name == *.spec.* || $name == test_*.py ]]; then
+    printf 'none\n'
+    return
+  fi
   if [[ $path =~ ^packages/[^/]+/runtime/vecta/variants/.+/topics/[^/]+\.md$ ]]; then
     printf 'topics\n'
   elif [[ $path =~ ^packages/fruit-industry-pack/runtime/hermes/fruit-v4-workbench-hooks/(__init__|direct_review|document_review)\.py$ ]]; then
@@ -60,6 +65,7 @@ hf_coverage_route_label() {
     runtime-dist:employee-runtime) printf 'hf-apply-runtime-dist.sh employee-runtime\n' ;;
     runtime-dist:fleet-gateway,runtime-dist:channel-gateway) printf 'hf-apply-runtime-dist.sh fleet-gateway 或 channel-gateway\n' ;;
     image) printf '需镜像发版\n' ;;
+    none) printf '不需要发\n' ;;
     *) printf '需镜像发版\n' ;;
   esac
 }
@@ -165,6 +171,10 @@ hf_coverage_begin() {
     route=$(hf_coverage_route "$path")
     label=$(hf_coverage_route_label "$route")
     printf 'CANDIDATE: %s -> %s\n' "$path" "$label" | hf_coverage_emit
+    if [[ $route == none ]]; then
+      printf 'NOT-NEEDED: %s -> %s\n' "$path" "$label" | hf_coverage_emit
+      continue
+    fi
     if ! hf_coverage_path_was_selected "$path" "$selected" "${selected_paths[@]}"; then
       printf 'NOT-SHIPPED: %s -> %s\n' "$path" "$label" | hf_coverage_emit
       HF_COVERAGE_UNSHIPPED=$((HF_COVERAGE_UNSHIPPED + 1))
@@ -182,6 +192,11 @@ hf_coverage_mark_not_shipped() {
   done
   route=$(hf_coverage_route "$path")
   label=$(hf_coverage_route_label "$route")
+  if [[ $route == none ]]; then
+    for candidate in "${HF_COVERAGE_PATHS[@]}"; do [[ $candidate == "$path" ]] && return 0; done
+    printf 'NOT-NEEDED: %s -> %s\n' "$path" "$label" | hf_coverage_emit
+    return 0
+  fi
   printf 'NOT-SHIPPED: %s -> %s\n' "$path" "$label" | hf_coverage_emit
   HF_COVERAGE_UNSHIPPED=$((HF_COVERAGE_UNSHIPPED + 1))
 }

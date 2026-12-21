@@ -98,7 +98,10 @@ case "$*" in
     printf 'local worktree pointer\n' > "$previous/.git" ;;
   *'worktree remove'*) exit 0 ;;
   *'merge-base --is-ancestor'*) exit 0 ;;
-  *'diff --no-renames --name-only'*) [[ -z $FAKE_DIFF_PATHS ]] || printf '%s\0' "$FAKE_DIFF_PATHS" ;;
+  *'diff --no-renames --name-only'*)
+    while IFS= read -r path; do
+      [[ -n $path ]] && printf '%s\0' "$path"
+    done <<< "$FAKE_DIFF_PATHS" ;;
   *'fetch -q origin main'*) exit 0 ;;
   *) exit 0 ;;
 esac
@@ -497,6 +500,33 @@ for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml m
     exit 1
   fi
 done
+nonruntime_paths=$'packages/employee-runtime/tests/unit/runtime.test.ts\npackages/employee-runtime/test/unit/route.spec.ts\npackages/employee-runtime/src/__tests__/route.ts\npackages/employee-runtime/fixtures/runtime.json\npackages/employee-runtime/src/route.test.ts\npackages/employee-runtime/src/route.spec.ts\npackages/employee-runtime/src/test_route.py\nlessons/hf-coverage.md\ndocs/hotfix.md\n.github/workflows/coverage.yml\n.agents/skills/coverage/SKILL.md'
+nonruntime_coord="$t/nonruntime.md"
+printf 'nonruntime candidate case\n' > "$nonruntime_coord"
+status=0
+FAKE_DIFF_PATHS=$nonruntime_paths run fleet-gateway "$TEST_SHA" nonruntime "$nonruntime_coord" > "$t/out" 2>&1 || status=$?
+[[ $status == 0 ]] || {
+  echo "tests and lessons diff returned $status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+while IFS= read -r nonruntime_path; do
+  grep -Fxq "NOT-NEEDED: $nonruntime_path -> 不需要发" "$nonruntime_coord" || {
+    echo "non-runtime path was not reported as not needed: $nonruntime_path" >&2
+    cat "$nonruntime_coord" >&2
+    exit 1
+  }
+done <<< "$nonruntime_paths"
+grep -Fxq 'OK' "$nonruntime_coord" || {
+  echo 'non-runtime-only candidate did not finish coverage cleanly' >&2
+  cat "$nonruntime_coord" >&2
+  exit 1
+}
+! grep -Fq 'PARTIAL:' "$nonruntime_coord" || {
+  echo 'non-runtime paths were counted as undelivered' >&2
+  cat "$nonruntime_coord" >&2
+  exit 1
+}
 : > "$CALLS"
 status=0
 RELEASE_RC=0 run fleet-gateway "$TEST_SHA" release-active > "$t/out" 2>&1 || status=$?
