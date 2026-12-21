@@ -59,20 +59,17 @@ cat > "$t/bin/restart" <<'STUB'
 printf 'restart:%s\n' "$*" >> "$CALLS"
 STUB
 chmod +x "$t/bin/"* "$t/engine/hotfix/"*.sh
-export PATH="$t/bin:$PATH" ZF_CONFIG_ROOT=$t/config ZF_PACK_DIR=$t/pack ZF_REPO_DIR=$t/repo CALLS=$t/calls REMOTE=$t/remote
-printf c > "$t/coord"
-cat > "$t/config/hotfix.json" <<'JSON'
-{"apply_hook":{"host":"override","host_env":"TEST_HOST","release_unit":"release.service","backup_root":"/backups","coord_root":"/coord","container":"gateway","container_path":"/app/hook.py","profiles_root":"/profiles","profile_path":"plugins/hook.py","registry":"/registry","restart":["restart","target"]}}
-JSON
-sed 's/override/packhost/' "$t/config/hotfix.json" > "$t/pack/hotfix.json"
-printf '#!/usr/bin/env bash\nprintf legacy > "$CALLS"\n' > "$t/pack/hotfix/hf-apply-hook.sh"
+CALLS="$t/calls"
 test_home="$t/home"
 mkdir -p "$test_home"
+printf '#!/usr/bin/env bash\nprintf legacy > "$CALLS"\n' > "$t/pack/hotfix/hf-apply-hook.sh"
+printf c > "$t/coord"
 for config_root in "$t/repo" "$test_home"; do
   mkdir -p "$config_root/.zenoforge"
   printf '{}\n' > "$config_root/.zenoforge/hotfix.json"
   : > "$CALLS"
-  if ! (cd "$config_root" && env -u ZF_CONFIG_ROOT HOME="$test_home" ZF_REPO_DIR="$config_root" \
+  if ! (cd "$config_root" && env PATH="$t/bin:$PATH" HOME="$test_home" ZF_CONFIG_ROOT="$config_root/.zenoforge" \
+    ZF_PACK_DIR="$t/pack" ZF_REPO_DIR="$config_root" CALLS="$CALLS" REMOTE="$t/remote" \
     "$t/engine/hotfix/hf-apply-hook.sh" "$t/repo/$hook_path" tag "$t/coord"); then
     echo "hook did not use legacy pack from cwd $config_root" >&2
     exit 1
@@ -83,6 +80,12 @@ for config_root in "$t/repo" "$test_home"; do
   }
 done
 : > "$CALLS"
+export PATH="$t/bin:$PATH" ZF_CONFIG_ROOT=$t/config ZF_PACK_DIR=$t/pack ZF_REPO_DIR=$t/repo CALLS=$t/calls REMOTE=$t/remote
+printf c > "$t/coord"
+cat > "$t/config/hotfix.json" <<'JSON'
+{"apply_hook":{"host":"override","host_env":"TEST_HOST","release_unit":"release.service","backup_root":"/backups","coord_root":"/coord","container":"gateway","container_path":"/app/hook.py","profiles_root":"/profiles","profile_path":"plugins/hook.py","registry":"/registry","restart":["restart","target"]}}
+JSON
+sed 's/override/packhost/' "$t/config/hotfix.json" > "$t/pack/hotfix.json"
 SOURCE_RC=1 "$t/engine/hotfix/hf-apply-hook.sh" "$t/repo/$hook_path" tag "$t/coord" >/dev/null 2>&1 && exit 1
 [[ ! -s $CALLS ]]
 RELEASE_RC=0 "$t/engine/hotfix/hf-apply-hook.sh" "$t/repo/$hook_path" tag "$t/coord" >/dev/null 2>&1 && exit 1
