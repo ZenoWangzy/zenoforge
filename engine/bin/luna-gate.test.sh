@@ -106,15 +106,17 @@ for f in "$bin/luna" "$bin/zc"; do
   [[ ! -e "$d/wait" && ! -e "$d/out/gate-wait" && ! -e "$d/out/test-gate-heartbeat" ]] || fail "$(basename "$f") did not clear gate markers on exit"
   #            file avail full prio   age  cpu want
   expect "$f"  4700   2   hotfix   999999 0   admitted # hotfix tier: 3 GB floor, full < 10
-  expect "$f"  4700  12   hotfix   999999 0   refused  # full 12: refused for every tier
-  expect "$f"  2500   2   hotfix   999999 0   refused  # hotfix below 3 GB
+  expect "$f"  4700  12   hotfix   999999 0   admitted
+  expect "$f"  4700  12   hotfix   999999 90  refused
+  expect "$f"  2500   2   hotfix   999999 0   admitted
+  expect "$f"  2500   2   hotfix   999999 90  refused
   expect "$f"  4864   0   normal   999999 0   admitted # normal tier: measured floor, full < 10
-  expect "$f"  3000   0   normal   999999 0   refused 0 "runs 0/10 avail 3000MB reserve 1536MB effective 1464MB full 0" # normal below measured floor
-  expect "$f"  6000   0   normal        0 0   refused 10 "runs 10/10 avail 6000MB reserve 1536MB effective 4464MB full 0" # normal at run cap
-  expect "$f"  3400  12   normal   999999 0   refused  # normal, full 12
+  expect "$f"  3000   0   normal   999999 90  refused 0 "runs 0/10 avail 3000MB reserve 1536MB effective 1464MB full 0" # normal below measured floor
+  expect "$f"  6000   0   normal        0 0   refused 10 "runs 10/10 at host CPU 0%" # normal at run cap
+  expect "$f"  3400  12   normal   999999 0   admitted
   expect "$f"  6000   2   normal   999999 0   admitted # normal tier: cpu under target, full < 10, 5 GB free
   expect "$f"  6000   2   normal   999999 100 refused  # CPU-full with runs below cap
-  expect "$f"  6000  12   normal   999999 0   refused  # normal, full 12
+  expect "$f"  6000  12   normal   999999 0   admitted
   expect "$f"  4864   0   normal        0 100  admitted # aging tier alone: cpu busy, aged, measured floor
   expect "$f"  6000  12   normal        0 100  refused  # aging, full 12
   wait_file_case "$f"
@@ -125,10 +127,10 @@ cache_reason_case() (
   local mem="$root/cache-meminfo" psi="$root/cache-psi" expected="runs 0/10 avail 3000MB reserve 2048MB effective 952MB full 0"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
-  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101 AGENT_WORKER_MEM_HIGH=2G
+  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95 AGENT_WORKER_MEM_HIGH=2G
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
-  cpu_busy() { echo 0; }
+  cpu_busy() { echo 95; }
   declare -A TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_DISPATCH_PENDING_ACTIVE=true
   if priority_admission_has_room normal 0; then fail 'low-memory admission unexpectedly opened'; fi
@@ -172,7 +174,7 @@ slice_budget_case() (
   export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_MIN=2 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101 LUNA_WORKER_SLICE_DIR="$sl"
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
-  cpu_busy() { echo 0; }
+  cpu_busy() { echo 95; }
   echo $(( 2400 * 1048576 )) > "$sl/memory.current"
   if LUNA_PRIORITY=hotfix box_has_room 0; then fail 'a start with 672 MB left under the slice high was admitted'; fi
   [[ "$BOX_ROOM_WHY" == 'worker slice 672MB left under memory.high < 800MB worker peak backend=- source=interim' ]] || fail "slice reason: $BOX_ROOM_WHY"
@@ -201,7 +203,7 @@ slice_shmem_refusal_reason_case() (
   export LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
-  cpu_busy() { echo 0; }
+  cpu_busy() { echo 95; }
   if box_has_room 0; then fail 'a 472MB worker-slice remainder with 513MB shmem was admitted'; fi
   [[ "$BOX_ROOM_WHY" == *'slice shmem 513MB'* ]] || fail "slice-room refusal omitted shmem: $BOX_ROOM_WHY"
 )
@@ -219,7 +221,7 @@ growth_gap_case() (
   export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z LUNA_CPU_TARGET=101
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
-  cpu_busy() { echo 0; }
+  cpu_busy() { echo 95; }
   if box_has_room 0 luna; then fail 'page cache reduced the growth gap and admitted a worker'; fi
   [[ "$BOX_ROOM_WHY" == 'runs 0/10 avail 5000MB reserve 512MB effective 4039MB full 0' ]] || fail "growth gap admission reason: $BOX_ROOM_WHY"
 )
@@ -430,14 +432,14 @@ env_file_reload_case() {
   printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
   printf 'MemAvailable: 6144000 kB\n' > "$case_root/meminfo"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
-  printf '%s 0\n' "$(date +%s)" > "$case_root/agent/locks/luna-host-cpu.sample"
+  printf '%s 90\n' "$(date +%s)" > "$case_root/agent/locks/luna-host-cpu.sample"
   cat > "$case_root/waiter.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 unset LUNA_ENV_FILE NOT_LUNA
 source "$LUNA_CAPACITY_FILE"
 codex_runs() { echo 0; }
-cpu_busy() { echo 0; }
+cpu_busy() { echo 90; }
 for _ in {1..300}; do
   luna_reload_live_gate
   if declare -F luna_reload_gate_env >/dev/null 2>&1; then luna_reload_gate_env; fi

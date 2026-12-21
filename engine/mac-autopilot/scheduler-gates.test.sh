@@ -155,7 +155,9 @@ priority_admission_case() {
   PRIORITY_GATE_RUNS=$(( $(luna_run_cap) - 1 )) # the host gate now also admits a normal start, so the hotfix case needs headroom
   room_for issue-9 implement "" true false || fail 'normal dispatch held while hotfix admission was open'
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=12 avg60=12 avg300=12 total=12\n' > "$psi"
-  room_for issue-9 implement "" true false && fail 'memory-full hotfix waiter released normal dispatch'
+  room_for issue-9 implement "" true false || fail 'memory PSI held normal dispatch below 90% CPU'
+  PRIORITY_GATE_CPU_BUSY=90; unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
+  room_for issue-9 implement "" true false && fail 'memory PSI admitted normal dispatch at 90% CPU'
   rm -f "$LUNA_SLOTS/wait-hotfix-$$"; : > "$LUNA_SLOTS/wait-opt-$$"
   AUTOPI_PRIORITY_HOLD_MAX_SECONDS=1800; PRIORITY_GATE_RUNS=0; PRIORITY_GATE_CPU_BUSY=100
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
@@ -175,7 +177,7 @@ priority_admission_pacing_case() {
   local gate="$fixture/priority-admission-gate" mem="$fixture/priority-admission-meminfo" psi="$fixture/priority-admission-psi"
   local stamp="$gate/state/luna-admission.timestamp" runs_fn cpu_fn
   local LUNA_GATE_HOME="$gate" LUNA_ADMIT_PACE_S=90 LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=512
-  local LUNA_MIN=0 LUNA_MAX=10 LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0 LUNA_CPU_SAMPLE_TTL=999
+  local LUNA_MIN=0 LUNA_MAX=10 LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=90 LUNA_CPU_SAMPLE_TTL=999
   local LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_WORKER_SLICE_DIR="$fixture/no-slice"
   local PRIORITY_GATE_RUNS=0
   runs_fn="$(declare -f codex_runs)"; cpu_fn="$(declare -f cpu_busy)"
@@ -195,15 +197,16 @@ priority_admission_pacing_case() {
 
 priority_memory_case() {
   local mem="$fixture/priority-memory-meminfo" psi="$fixture/priority-memory-psi"
-  local LUNA_MIN=0 LUNA_MAX=10 LUNA_AGE_ADMIT_SECONDS=1200 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
+  local LUNA_MIN=0 LUNA_MAX=10 LUNA_AGE_ADMIT_SECONDS=1200 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101
   local LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" AUTOPI_PRIORITY_HOLD_MAX_SECONDS=1200
-  local PRIORITY_GATE_RUNS=0 PRIORITY_GATE_CPU_BUSY=0 PRIORITY_GATE_WAITER=wait-opt-test PRIORITY_GATE_AGE=0 runs_fn cpu_fn box_fn higher_priority_fn dispatch_fn size_start_fn prompt_fn footprint_brief_fn dispatch_attempt_fn set_unit_fn box_calls=0 dispatch_calls=0
+  local PRIORITY_GATE_RUNS=0 PRIORITY_GATE_CPU_BUSY=90 PRIORITY_GATE_WAITER=wait-opt-test PRIORITY_GATE_AGE=0 runs_fn cpu_fn box_fn higher_priority_fn dispatch_fn size_start_fn prompt_fn footprint_brief_fn dispatch_attempt_fn set_unit_fn box_calls=0 dispatch_calls=0
   local TICK_DISPATCH_PENDING_ACTIVE=true
   local -A TICK_PRIORITY_ADMISSION_CACHE=()
   runs_fn="$(declare -f codex_runs)"; cpu_fn="$(declare -f cpu_busy)"; box_fn="$(declare -f box_has_room)"
   eval "$(sed '1s/^box_has_room ()/box_has_room_uncached ()/' <<<"$box_fn")"
   codex_runs() { printf '%s\n' "$PRIORITY_GATE_RUNS"; }
   cpu_busy() { printf '%s\n' "$PRIORITY_GATE_CPU_BUSY"; }
+  unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
   box_has_room() { box_calls=$((box_calls + 1)); box_has_room_uncached "$@"; }
   higher_priority_fn="$(declare -f higher_priority_waiting)"
   higher_priority_waiting() { PRIORITY_WAITING_WAITER="$PRIORITY_GATE_WAITER"; PRIORITY_WAITING_AGE_SECONDS="$PRIORITY_GATE_AGE"; return 0; }
@@ -3987,9 +3990,10 @@ priority_gate_meminfo="$fixture/priority-gate-meminfo"; priority_gate_psi="$fixt
 printf 'MemAvailable: 6291456 kB\n' > "$priority_gate_meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$priority_gate_psi"
 LUNA_PROC_MEMINFO="$priority_gate_meminfo"; LUNA_PROC_PSI_MEMORY="$priority_gate_psi"
-LUNA_ADMIT_AVAIL_MB=3328; LUNA_CPU_TARGET=85; LUNA_MIN=0; LUNA_MAX=10; LUNA_AGE_ADMIT_SECONDS=1200
+LUNA_ADMIT_AVAIL_MB=3328; LUNA_CPU_TARGET=101; LUNA_MIN=0; LUNA_MAX=10; LUNA_AGE_ADMIT_SECONDS=1200
 AUTOPI_PRIORITY_HOLD_MAX_SECONDS=1200
-cpu_busy() { echo 0; }
+cpu_busy() { echo 90; }
+unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
 priority_gate_codex_runs_real="$(declare -f codex_runs)"; priority_gate_total_cap="$(luna_run_cap)"
 PRIORITY_GATE_RUNS="$priority_gate_total_cap"; codex_runs() { printf '%s\n' "$PRIORITY_GATE_RUNS"; }
 : > "$LUNA_SLOTS/wait-opt-$$"   # 本测试 shell 的 pid，即存活等待者
@@ -4043,21 +4047,22 @@ eval "$priority_gate_cpu_busy_real"; eval "$priority_gate_codex_runs_real"
 # A normal start with no waiter passes the same host gate as bin/luna: low memory defers it with a dispatch why line, ample memory admits it.
 host_meminfo="$fixture/host-gate-meminfo"; host_psi="$fixture/host-gate-psi"
 host_runs_fn="$(declare -f codex_runs)"; host_cpu_fn="$(declare -f cpu_busy)"
-codex_runs() { echo 0; }; cpu_busy() { echo 0; }
+codex_runs() { echo 0; }; cpu_busy() { echo 90; }; unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$host_psi"
 units '{"units":[{"id":"issue-9","stage":"implement-pending","history":[]}]}'
 rm -f "$LUNA_SLOTS"/wait-*; dispatch_why_clear issue-9; : > "$A/scheduler.log"
-LUNA_PROC_PSI_MEMORY="$host_psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85 LUNA_PROC_MEMINFO="$host_meminfo"
+LUNA_PROC_PSI_MEMORY="$host_psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101 LUNA_PROC_MEMINFO="$host_meminfo"
 printf 'MemAvailable: 3072000 kB\n' > "$host_meminfo"
 room_for issue-9 implement "" true false && fail 'a normal start with no waiter was admitted under low memory'
 grep -q 'dispatch why unit=issue-9 gate=host-capacity' "$A/scheduler.log" || fail 'host-capacity deferral left no dispatch why line'
 printf 'MemAvailable: 6291456 kB\n' > "$host_meminfo"
+cpu_busy() { echo 0; }; unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
 room_for issue-9 implement "" true false || fail 'a normal start was refused with ample memory'
 # 11-13: CPU busy alone never defers a start (workers yield through CPUWeight=10); the dispatch CPU target stays settable.
-cpu_busy() { echo 100; }
+cpu_busy() { echo 100; }; unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
 room_for issue-9 implement "" true false || fail 'a normal start was refused for CPU busy alone with ample memory'
 AUTOPI_DISPATCH_CPU_TARGET=85 room_for issue-9 implement "" true false && fail 'AUTOPI_DISPATCH_CPU_TARGET=85 did not defer a start at CPU 100'
-cpu_busy() { echo 0; }
+cpu_busy() { echo 90; }; unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
 rm -f "$host_meminfo"; : > "$A/scheduler.log"
 room_for issue-9 implement "" true false && fail 'a normal start was admitted without a readable host memory sample'
 grep -q 'host capacity:' "$A/scheduler.log" || fail 'missing host memory data left no host-capacity refusal'
@@ -4078,7 +4083,8 @@ mkdir -p "$AGENT_HOME/locks"
 printf '%s\n' '{"backend":"zc","memory_peak_mb":400}' > "$AGENT_HOME/locks/execution-memory-peaks-backend.jsonl"
 units '{"units":[{"id":"issue-zc","stage":"implement-pending","history":[],"implement_provider":"zcode"},{"id":"issue-cl","stage":"implement-pending","history":[],"implement_provider":"claude"},{"id":"issue-9","stage":"implement-pending","history":[]}]}'
 LUNA_PROC_MEMINFO="$zc_gate_meminfo"; LUNA_PROC_PSI_MEMORY="$zc_gate_psi"; LUNA_WORKER_SLICE_DIR="$zc_gate_slice"
-LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
+LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101
+cpu_busy() { echo 90; }; unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
 rm -f "$LUNA_SLOTS"/wait-*; : > "$A/scheduler.log"
 room_for issue-zc implement "" true false || fail 'a sticky-zcode implement was held by the interim 800MB ask at 700MB left'
 room_for issue-zc repair "" true false || fail 'a sticky-zcode repair was held by the interim 800MB ask at 700MB left'
