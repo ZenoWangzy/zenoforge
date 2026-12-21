@@ -709,12 +709,12 @@ priority_admission_has_room() {
     LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe
     return $?
   fi
-  cache_key="$priority:$age:$backend:${LUNA_CPU_TARGET:-85}" # the host-capacity start and the priority-wait check use different CPU targets
+  cache_key="$priority:$age:$backend:${LUNA_CPU_TARGET:-90}" # the host-capacity start and the priority-wait check use different CPU targets
   result="${TICK_PRIORITY_ADMISSION_CACHE[$cache_key]:-}"
   # An admit at a stricter CPU target implies an admit at a looser one: one host sample per start (#1129); the backend is part of the match (row 905): each backend's ask is its own peak.
   local k
   for k in "${!TICK_PRIORITY_ADMISSION_CACHE[@]}"; do
-    [[ -z "$result" && "$k" == "$priority:$age:$backend:"* && "${TICK_PRIORITY_ADMISSION_CACHE[$k]%%|*}" == admit && "${k##*:}" -le "${LUNA_CPU_TARGET:-85}" ]] && result=admit
+    [[ -z "$result" && "$k" == "$priority:$age:$backend:"* && "${TICK_PRIORITY_ADMISSION_CACHE[$k]%%|*}" == admit && "${k##*:}" -le "${LUNA_CPU_TARGET:-90}" ]] && result=admit
   done
   if [[ -z "$result" ]]; then
     if LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe; then result=admit; else result="hold|$BOX_ROOM_WHY"; fi

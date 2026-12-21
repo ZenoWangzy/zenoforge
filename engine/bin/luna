@@ -58,8 +58,8 @@ LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-$(source "$engine_dir/config.sh" >/dev/null 2>&1
 LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-1536M}"
 # The local host gate keeps WSL responsive (maintainer, 2026-10-24: scale worker count with CPU load). A local run starts only while the box has room:
 #   - always, if fewer than LUNA_MIN (2) runs are going and at least 2 GB is available;
-#   - otherwise only below LUNA_MAX (10) runs, with sampled CPU busy under LUNA_CPU_TARGET (85%), memory pressure
-#     under 5% and at least 3 GB available (maintainer 2026-10-24: keep the box near 85% busy).
+#   - otherwise only below LUNA_MAX (10) runs, with sampled CPU busy under LUNA_CPU_TARGET (90%), memory pressure
+#     under 5% and at least 3 GB available (maintainer 2026-10-24: keep the box near 90% busy).
 # Runs count every luna/zc scope under zf-workers.slice, including session-launched workers.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/luna-capacity.sh"
 slots="${LUNA_SLOTS:-$root/tmp/luna-slots}"; mkdir -p "$slots"

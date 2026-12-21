@@ -123,6 +123,180 @@ for f in "$bin/luna" "$bin/zc"; do
 done
 capacity_heartbeat_case "$bin/luna"
 capacity_heartbeat_case "$bin/zc"
+cpu_sample_waiter_case() (
+  local priority="$1" state="$2" case_root="$root/sampler-$1-$2" slots="$root/sampler-$1-$2/slots" sample="$root/sampler-$1-$2/agent/locks/luna-host-cpu.sample" wait_f admitted=0 sampled_at sampled_cpu
+  mkdir -p "$slots" "${sample%/*}"
+  printf 'MemAvailable: 4194304 kB\n' > "$case_root/meminfo"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
+  if [[ "$state" == stale ]]; then printf '%s 92\n' "$(( $(date +%s) - 300 ))" > "$sample"; fi
+  export AGENT_HOME="$case_root/agent" LUNA_SLOTS="$slots" LUNA_PROC_MEMINFO="$case_root/meminfo" LUNA_PROC_PSI_MEMORY="$case_root/psi"
+  export LUNA_PRIORITY="$priority" LUNA_MIN=2 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_SAMPLE_INTERVAL=0.02
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo 30; }
+  wait_f="$slots/wait-$priority-$$"
+  cleanup_cpu_sample_waiter() {
+    [[ ! -e "$wait_f" ]] || rm -- "$wait_f"
+    if [[ "${LUNA_CPU_SAMPLER_PID:-}" =~ ^[1-9][0-9]*$ ]]; then
+      kill "$LUNA_CPU_SAMPLER_PID" 2>/dev/null || :
+      wait "$LUNA_CPU_SAMPLER_PID" 2>/dev/null || :
+    fi
+  }
+  trap cleanup_cpu_sample_waiter EXIT
+  for _ in {1..150}; do
+    if luna_waiter_has_room "$slots" "$wait_f" "$priority" 0 luna; then admitted=1; break; fi
+    sleep 0.02
+  done
+  [[ -s "$sample" ]] || fail "$priority waiter did not create a fresh CPU sample from a $state sample"
+  read -r sampled_at sampled_cpu < "$sample"
+  [[ "$sampled_cpu" == 30 ]] || fail "$priority waiter sample was $sampled_cpu%, want 30%"
+  [[ "$admitted" == 1 ]] || fail "$priority waiter did not admit from the fresh 30% CPU sample"
+  printf 'PASS %s waiter starts/reuses sampler for a %s sample and admits on CPU 30%% with MemAvailable 4096 MB\n' "$priority" "$state"
+  rm -- "$wait_f"
+  if [[ "${LUNA_CPU_SAMPLER_PID:-}" =~ ^[1-9][0-9]*$ ]]; then
+    wait "$LUNA_CPU_SAMPLER_PID" || fail "$priority CPU sampler exited unsuccessfully"
+    LUNA_CPU_SAMPLER_PID=""
+  fi
+)
+cpu_sample_waiter_case normal missing
+cpu_sample_waiter_case hotfix missing
+cpu_sample_waiter_case opt missing
+cpu_sample_waiter_case normal stale
+cpu_sample_fail_closed_case() (
+  local case_root="$root/sampler-fail-closed" slots="$root/sampler-fail-closed/slots" sample="$root/sampler-fail-closed/agent/locks/luna-host-cpu.sample" wait_f
+  mkdir -p "$slots" "${sample%/*}"
+  printf 'MemAvailable: 6291456 kB\n' > "$case_root/meminfo"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
+  printf '%s 92\n' "$(( $(date +%s) - 300 ))" > "$sample"
+  export AGENT_HOME="$case_root/agent" LUNA_SLOTS="$slots" LUNA_PROC_MEMINFO="$case_root/meminfo" LUNA_PROC_PSI_MEMORY="$case_root/psi"
+  export LUNA_PRIORITY=normal LUNA_MIN=2 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_SAMPLE_START_WAIT_SECONDS=0
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo 30; }
+  luna_cpu_sampler_start() { return 0; }
+  wait_f="$slots/wait-normal-$$"
+  if luna_waiter_has_room "$slots" "$wait_f" normal 0 luna; then fail 'stale CPU sample fell back to memory admission'; fi
+  [[ "$BOX_ROOM_WHY" == 'host CPU sample unavailable or stale' ]] || fail "stale sample refusal reason: $BOX_ROOM_WHY"
+  rm -- "$wait_f"
+  printf 'PASS stale shared CPU sample refuses even when memory admission has room\n'
+)
+cpu_sample_fail_closed_case
+non_shared_cpu_sampler_case() (
+  local case_root="$root/non-shared-sampler" slots="$root/non-shared-sampler/slots" sample="$root/non-shared-sampler/agent/locks/luna-host-cpu.sample" wait_f
+  mkdir -p "$slots" "${sample%/*}"
+  printf 'MemAvailable: 4194304 kB\n' > "$case_root/meminfo"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
+  export AGENT_HOME="$case_root/agent" LUNA_SLOTS="$slots" LUNA_PROC_MEMINFO="$case_root/meminfo" LUNA_PROC_PSI_MEMORY="$case_root/psi"
+  export LUNA_PRIORITY=normal LUNA_MIN=2 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_SAMPLE_INTERVAL=0.02
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo 30; }
+  wait_f="$slots/wait-normal-$$"
+  printf '%s\n' "$(date +%s)" > "$wait_f"
+  cleanup_non_shared_cpu_sampler() {
+    [[ ! -e "$wait_f" ]] || rm -- "$wait_f"
+    if [[ "${LUNA_CPU_SAMPLER_PID:-}" =~ ^[1-9][0-9]*$ ]]; then
+      kill "$LUNA_CPU_SAMPLER_PID" 2>/dev/null || :
+      wait "$LUNA_CPU_SAMPLER_PID" 2>/dev/null || :
+    fi
+  }
+  trap cleanup_non_shared_cpu_sampler EXIT
+  box_has_room 0 luna || fail "non-shared waiter failed its direct CPU check: $BOX_ROOM_WHY"
+  for _ in {1..150}; do [[ -s "$sample" ]] && break; sleep 0.02; done
+  [[ -s "$sample" ]] || fail 'non-shared waiter did not start the host CPU sampler'
+  printf 'PASS non-shared waiter starts a sampler while using its direct CPU reading\n'
+  rm -- "$wait_f"
+  if [[ "${LUNA_CPU_SAMPLER_PID:-}" =~ ^[1-9][0-9]*$ ]]; then
+    wait "$LUNA_CPU_SAMPLER_PID" || fail 'non-shared CPU sampler exited unsuccessfully'
+    LUNA_CPU_SAMPLER_PID=""
+  fi
+)
+non_shared_cpu_sampler_case
+cpu_sampler_singleton_case() (
+  local case_root="$root/sampler-singleton" slots="$root/sampler-singleton/slots" normal_pid="" opt_pid="" sampler_lock_fd sampler_released=0
+  mkdir -p "$case_root/agent/locks" "$slots" "$case_root/ready" "$case_root/admitted"
+  printf 'MemAvailable: 4194304 kB\n' > "$case_root/meminfo"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
+  cat > "$case_root/waiter.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+source "$LUNA_CAPACITY_FILE"
+codex_runs() { echo 0; }
+cpu_busy() { echo 30; }
+wait_f="$LUNA_SLOTS/wait-$LUNA_PRIORITY-$$"
+trap '[[ ! -e "$wait_f" ]] || rm -- "$wait_f"' EXIT
+luna_wait_ticket_publish "$wait_f"
+: > "$LUNA_READY_DIR/$LUNA_PRIORITY"
+while [[ ! -e "$LUNA_GO_FILE" ]]; do sleep 0.01; done
+for _ in {1..150}; do
+  admitted=0
+  if luna_waiter_has_room "$LUNA_SLOTS" "$wait_f" "$LUNA_PRIORITY" 0 luna; then admitted=1; fi
+  if [[ "${LUNA_CPU_SAMPLER_PID:-}" =~ ^[1-9][0-9]*$ && ! -e "$LUNA_PID_RECORDED" ]]; then
+    printf '%s\n' "$LUNA_CPU_SAMPLER_PID" >> "$LUNA_SAMPLER_PIDS"
+    : > "$LUNA_PID_RECORDED"
+  fi
+  if (( admitted )); then : > "$LUNA_ADMITTED_DIR/$LUNA_PRIORITY"; break; fi
+  sleep 0.01
+done
+[[ -e "$LUNA_ADMITTED_DIR/$LUNA_PRIORITY" ]]
+sleep 0.15
+EOF
+  chmod +x "$case_root/waiter.sh"
+  env AGENT_HOME="$case_root/agent" LUNA_SLOTS="$slots" LUNA_CAPACITY_FILE="$bin/luna-capacity.sh" \
+    LUNA_PROC_MEMINFO="$case_root/meminfo" LUNA_PROC_PSI_MEMORY="$case_root/psi" \
+    LUNA_PRIORITY=normal LUNA_MIN=2 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_SAMPLE_INTERVAL=0.2 \
+    LUNA_READY_DIR="$case_root/ready" LUNA_GO_FILE="$case_root/go" LUNA_ADMITTED_DIR="$case_root/admitted" \
+    LUNA_PID_RECORDED="$case_root/normal-pid-recorded" LUNA_SAMPLER_PIDS="$case_root/sampler-pids" \
+    "$case_root/waiter.sh" > "$case_root/normal.log" 2>&1 &
+  normal_pid=$!
+  env AGENT_HOME="$case_root/agent" LUNA_SLOTS="$slots" LUNA_CAPACITY_FILE="$bin/luna-capacity.sh" \
+    LUNA_PROC_MEMINFO="$case_root/meminfo" LUNA_PROC_PSI_MEMORY="$case_root/psi" \
+    LUNA_PRIORITY=opt LUNA_MIN=2 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_SAMPLE_INTERVAL=0.2 \
+    LUNA_READY_DIR="$case_root/ready" LUNA_GO_FILE="$case_root/go" LUNA_ADMITTED_DIR="$case_root/admitted" \
+    LUNA_PID_RECORDED="$case_root/opt-pid-recorded" LUNA_SAMPLER_PIDS="$case_root/sampler-pids" \
+    "$case_root/waiter.sh" > "$case_root/opt.log" 2>&1 &
+  opt_pid=$!
+  for _ in {1..150}; do
+    [[ -e "$case_root/ready/normal" && -e "$case_root/ready/opt" ]] && break
+    sleep 0.01
+  done
+  [[ -e "$case_root/ready/normal" && -e "$case_root/ready/opt" ]] || fail 'concurrent waiters did not publish both tickets'
+  : > "$case_root/go"
+  wait "$normal_pid" || fail "normal concurrent waiter failed: $(cat "$case_root/normal.log")"
+  normal_pid=""
+  wait "$opt_pid" || fail "opt concurrent waiter failed: $(cat "$case_root/opt.log")"
+  opt_pid=""
+  [[ -s "$case_root/agent/locks/luna-host-cpu.sample" ]] || fail 'concurrent waiters did not create the CPU sample'
+  [[ "$(wc -l < "$case_root/sampler-pids")" == 1 ]] || fail "concurrent waiters started $(wc -l < "$case_root/sampler-pids") samplers"
+  exec {sampler_lock_fd}>"$case_root/agent/locks/luna-host-cpu.lock"
+  for _ in {1..150}; do
+    if flock -n "$sampler_lock_fd"; then sampler_released=1; break; fi
+    sleep 0.02
+  done
+  exec {sampler_lock_fd}>&-
+  [[ "$sampler_released" == 1 ]] || fail 'single sampler did not exit after both waiters finished'
+  printf 'PASS simultaneous normal and opt waiters share one CPU sampler\n'
+)
+cpu_sampler_singleton_case
+cpu_default_target_case() (
+  local mem="$root/cpu-target-meminfo" psi="$root/cpu-target-psi"
+  printf 'MemAvailable: 6291456 kB\n' > "$mem"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_PRIORITY=normal LUNA_MIN=0 LUNA_MAX=10
+  export LUNA_ADMIT_AVAIL_MB=3328 LUNA_AGE_ADMIT_SECONDS=1200
+  unset LUNA_CPU_TARGET
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo "$CPU_BUSY"; }
+  CPU_BUSY=87
+  box_has_room 0 luna || fail "CPU 87% did not pass the default 90% target: $BOX_ROOM_WHY"
+  CPU_BUSY=92
+  unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
+  if box_has_room 0 luna; then fail 'CPU 92% passed the default 90% target'; fi
+  [[ "$BOX_ROOM_WHY" == *'cpu 92/90%'* ]] || fail "CPU 92% refusal omitted CPU and target: $BOX_ROOM_WHY"
+  printf 'PASS normal CPU 87%% admits and CPU 92%% refuses with a CPU 92/90%% reason\n'
+)
+cpu_default_target_case
 cache_reason_case() (
   local mem="$root/cache-meminfo" psi="$root/cache-psi" expected="runs 0/10 avail 3000MB reserve 2048MB effective 952MB full 0"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
@@ -145,7 +319,7 @@ cpu_sample_reuse_case() (
   local mem="$root/reuse-meminfo" psi="$root/reuse-psi" samples="$root/reuse-samples"
   printf 'MemAvailable: 6144000 kB\n' > "$mem"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
-  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_PRIORITY=normal LUNA_AGE_ADMIT_SECONDS=1200 LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85 LUNA_CPU_SAMPLE_TTL=10
+  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_PRIORITY=normal LUNA_AGE_ADMIT_SECONDS=1200 LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=90 LUNA_CPU_SAMPLE_TTL=10
   unset LUNA_CPU_BUSY_AT LUNA_CPU_BUSY_VALUE
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
@@ -498,6 +672,7 @@ printf 'MemAvailable: 4194304 kB\n' > "$remote_root/proc/meminfo"
 printf 'some avg10=20 avg60=61 avg300=61 total=1\n' > "$remote_root/proc/pressure/cpu"
 printf 'MemAvailable: 6144000 kB\n' > "$local_root/meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$local_root/psi"
+printf 'cpu 100 0 0 900 0 0 0 0\n' > "$local_root/stat"
 cat > "$local_root/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -568,7 +743,7 @@ env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_roo
   PIDFILE_TEST_RELEASE="$local_root/luna.release" PIDFILE_TEST_BACKEND_STARTED="$local_root/luna.started" \
   WORKER_SCRATCH_ROOT="$local_root/scratch" ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$remote_root/root" \
   ZF_TEST_REMOTE_ROOT="$remote_root" ZF_WORKER_SSH_CONNECT_TIMEOUT=1 LUNA_MIN=2 \
-  LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
+  LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" LUNA_PROC_STAT="$local_root/stat" \
   LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/luna" fallback "$local_root/worktree" "$local_root/prompt" \
   > "$local_root/stdout" 2> "$local_root/stderr" &
 pidfile_launcher_pid=$!
@@ -596,7 +771,7 @@ grep -Fq 'local.event' "$local_root/scratch/luna/fallback/events.jsonl" || fail 
 scope_timeout_case luna 15 "$local_root/luna-systemd-run.args"
 env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_root/bin:/usr/bin:/bin" \
   SYSTEMD_RUN_ARGS="$local_root/luna-override-systemd-run.args" ZF_WORKER_SCOPE_STOP_SEC=40 \
-  WORKER_SCRATCH_ROOT="$local_root/scratch" LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
+  WORKER_SCRATCH_ROOT="$local_root/scratch" LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" LUNA_PROC_STAT="$local_root/stat" \
   LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/luna" fallback-override "$local_root/worktree" "$local_root/prompt" \
   > "$local_root/override-stdout" 2> "$local_root/override-stderr" \
   || fail "luna override failed: $(cat "$local_root/override-stderr")"
@@ -609,7 +784,7 @@ env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_roo
   PIDFILE_TEST_RELEASE="$local_root/zc.release" \
   PIDFILE_TEST_BACKEND_STARTED="$local_root/zc.started" \
   WORKER_SCRATCH_ROOT="$local_root/scratch" ZC_OUT_ROOT="$local_root/scratch/luna" ZF_ZCODE_BIN="$local_root/bin/zcode" \
-  LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
+  LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" LUNA_PROC_STAT="$local_root/stat" \
   LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/zc" fallback-zc "$local_root/worktree" "$local_root/prompt" \
   > "$local_root/zc-stdout" 2> "$local_root/zc-stderr" &
 pidfile_launcher_pid=$!
