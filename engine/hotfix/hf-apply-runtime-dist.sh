@@ -275,8 +275,8 @@ while IFS= read -r container; do
   while IFS=$'\t' read -r source target; do
     [[ -n "$source" && -n "$target" && "$source" != /* && "$source" != *../* && "$target" == /* && "$target" != *../* ]] || exit 1
     [[ -d "$B/files/$container/$source" ]] || exit 1
-    docker exec "$container" rm -rf -- "$target"
-    docker exec "$container" mkdir -p -- "$target"
+    docker exec --user 0 "$container" rm -rf -- "$target"
+    docker exec --user 0 "$container" mkdir -p -- "$target"
     docker cp "$B/files/$container/$source/." "$container:$target/"
   done <<< "$path_map"
 done < "$B/container-list"
@@ -367,8 +367,8 @@ if [[ $service == employee-runtime ]]; then
   done <<< "$containers"
 fi
 
-mkdir -p "$ZF_REPO_DIR/tmp"
-work=$(mktemp -d -p "$ZF_REPO_DIR/tmp" hf-runtime-dist.XXXXXX)
+mkdir -p -- "$HOME/.zenoforge/scratch"
+work=$(mktemp -d -p "$HOME/.zenoforge/scratch" hf-runtime-dist.XXXXXX)
 git -C "$repo" worktree add -q --detach "$work/tree" "$candidate_sha"
 worktree_added=1
 image_tag=zf-runtime-hot-install-$service-$BASHPID
@@ -457,8 +457,8 @@ done < "$B/container-list"
 while IFS= read -r container; do
   verified_files=0
   while IFS=$'\t' read -r source target; do
-    docker exec "$container" rm -rf -- "$target"
-    docker exec "$container" mkdir -p -- "$target"
+    docker exec --user 0 "$container" rm -rf -- "$target"
+    docker exec --user 0 "$container" mkdir -p -- "$target"
     docker cp "$B/stage/$source/." "$container:$target/"
     while IFS= read -r -d '' file; do
       relative=$(realpath --relative-to="$B/stage/$source" "$file")
