@@ -153,7 +153,7 @@ profile_rows=()
 declare -A seen_profiles=()
 while IFS='|' read -r employee container home extra; do
   [[ -n $employee ]] || continue
-  [[ $employee =~ ^[A-Za-z0-9_.@-]+$ && $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && \
+  [[ -n $employee && $employee != *[[:cntrl:]]* && $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && \
     ( $home == /data/openclaw/hermes || $home =~ ^/data/vecta/hermes/profiles/[a-z0-9][a-z0-9_-]{0,63}$ ) && -z $extra ]] || {
     echo 'hf-apply-topics: invalid Fruit profile mapping' >&2
     exit 1
@@ -161,7 +161,7 @@ while IFS='|' read -r employee container home extra; do
   profile_key=$container'|'$home
   [[ -z ${seen_profiles[$profile_key]:-} ]] || continue
   seen_profiles[$profile_key]=1
-  profile_rows+=("$employee|$container|$home")
+  profile_rows+=("$container|$home")
 done <<< "$target_rows"
 if ((${#profile_rows[@]} == 0)); then
   echo "hf-apply-topics: no active Fruit profiles for tenant $tenant" >&2
@@ -179,9 +179,9 @@ for path in "${topic_paths[@]}"; do
   template_path=$template_root/$variant/runtime/vecta/variants/$variant_path
   printf 'WILL-SEND: %s -> template %s:%s; profiles=%s\n' "$path" "$template_container" "$template_path" "${#profile_rows[@]}"
   for row in "${profile_rows[@]}"; do
-    IFS='|' read -r employee container home <<< "$row"
-    printf 'WILL-SEND: %s -> %s %s:%s/skills/managed/%s/topics/%s and %s:%s/runtime-skills/%s/topics/%s\n' \
-      "$path" "$employee" "$container" "$home" "$skill" "$filename" "$container" "$home" "$skill" "$filename"
+    IFS='|' read -r container home <<< "$row"
+    printf 'WILL-SEND: %s -> profile %s:%s/skills/managed/%s/topics/%s and %s:%s/runtime-skills/%s/topics/%s\n' \
+      "$path" "$container" "$home" "$skill" "$filename" "$container" "$home" "$skill" "$filename"
   done
 done
 if [[ $mode == dry-run ]]; then
@@ -267,9 +267,9 @@ while IFS=$'\t' read -r action key skill filename source_path template_path extr
     exit 1
   }
   printf '%s\t%s\t%s\t%s\n' "$action" "$key" "$template_container" "$template_path" >> "$destinations"
-  while IFS='|' read -r employee container home extra; do
-    [[ -n $employee ]] || continue
-    [[ $employee =~ ^[A-Za-z0-9_.@-]+$ && $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && \
+  while IFS='|' read -r container home extra; do
+    [[ -n $container ]] || continue
+    [[ $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && \
       ( $home == /data/openclaw/hermes || $home =~ ^/data/vecta/hermes/profiles/[a-z0-9][a-z0-9_-]{0,63}$ ) && -z $extra ]] || {
       echo 'hf-apply-topics: invalid staged profile mapping' >&2
       exit 1

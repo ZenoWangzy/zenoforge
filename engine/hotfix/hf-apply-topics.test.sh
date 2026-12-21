@@ -31,8 +31,8 @@ candidate=$(git -C "$t/product" rev-parse HEAD)
 cat > "$t/product/scripts-setup.tmp" <<'TARGETS'
 employee_runtime_targets() {
   [[ "$1" == --fruit-tenant && "$2" == fixture-tenant ]] || return 2
-  printf '%s\n' 'fruit-1|vecta-shard-one|/data/vecta/hermes/profiles/profile-one' \
-    'fruit-2|vecta-shard-one|/data/vecta/hermes/profiles/profile-two'
+  printf '%s\n' 'tenant:fixture+one@example.invalid|vecta-shard-one|/data/vecta/hermes/profiles/profile-one' \
+    'tenant:fixture+two@example.invalid|vecta-shard-one|/data/vecta/hermes/profiles/profile-two'
 }
 TARGETS
 mkdir -p "$t/product/scripts/ops"
@@ -123,6 +123,7 @@ dry_output=$("$t/engine/hotfix/hf-apply-topics.sh" --dry-run "$candidate" fixtur
 [[ "$dry_output" == *"WILL-SEND: $topic_path"* ]]
 [[ "$dry_output" == *"profile-one"* && "$dry_output" == *"profile-two"* ]]
 [[ "$dry_output" == *"WILL-SEND: $topic_path -> template $template_container:$template_path"* ]]
+[[ "$dry_output" != *"fixture+one@example.invalid"* && "$dry_output" != *"fixture+two@example.invalid"* ]]
 [[ "$dry_output" == *"CANDIDATE: $hook_path -> hf-apply-hook.sh"* ]]
 [[ "$dry_output" == *"CANDIDATE: $topic_path -> hf-apply-topics.sh"* ]]
 [[ "$dry_output" == *"CANDIDATE: $migration_path -> 需镜像发版"* ]]
@@ -134,6 +135,7 @@ dry_output=$("$t/engine/hotfix/hf-apply-topics.sh" --dry-run "$candidate" fixtur
 [[ ! -s "$t/registry" ]]
 install_output=$("$t/engine/hotfix/hf-apply-topics.sh" "$candidate" fixture-tenant topics-test "$coord")
 [[ "${install_output##*$'\n'}" == 'PARTIAL: 2 个文件没送' ]]
+[[ "$install_output" != *"fixture+one@example.invalid"* && "$install_output" != *"fixture+two@example.invalid"* ]]
 for target in "$template_container${template_path}" "$profile_one/skills/managed/fruit-v4-workbench/topics/queries.md" \
   "$profile_one/runtime-skills/fruit-v4-workbench/topics/queries.md" \
   "$profile_two/skills/managed/fruit-v4-workbench/topics/queries.md" \
