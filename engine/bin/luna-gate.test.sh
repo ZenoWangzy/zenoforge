@@ -224,7 +224,6 @@ source "$LUNA_CAPACITY_FILE"
 codex_runs() { echo 0; }
 cpu_busy() { echo 30; }
 wait_f="$LUNA_SLOTS/wait-$LUNA_PRIORITY-$$"
-trap '[[ ! -e "$wait_f" ]] || rm -- "$wait_f"' EXIT
 luna_wait_ticket_publish "$wait_f"
 : > "$LUNA_READY_DIR/$LUNA_PRIORITY"
 while [[ ! -e "$LUNA_GO_FILE" ]]; do sleep 0.01; done
@@ -240,6 +239,7 @@ for _ in {1..150}; do
 done
 [[ -e "$LUNA_ADMITTED_DIR/$LUNA_PRIORITY" ]]
 sleep 0.15
+rm -- "$wait_f"
 EOF
   chmod +x "$case_root/waiter.sh"
   env AGENT_HOME="$case_root/agent" LUNA_SLOTS="$slots" LUNA_CAPACITY_FILE="$bin/luna-capacity.sh" \
