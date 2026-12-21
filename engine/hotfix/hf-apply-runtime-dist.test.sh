@@ -5,7 +5,7 @@ source "$(dirname -- "$0")/../test-env.sh"
 p=$(cd -- "$(dirname -- "$0")" && pwd -P)
 t=$test_env_root/hf-runtime-dist-test
 trap 'rm -rf -- "$test_env_root"' EXIT
-mkdir -p "$t" "$t/engine/hotfix" "$t/engine/lib.d" "$t/engine/repo" "$t/config" "$t/bin" "$t/product/scripts/ops" "$t/product/packages/employee-runtime" "$t/remote" "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist" "$t/agent"
+mkdir -p "$t" "$t/engine/hotfix" "$t/engine/lib.d" "$t/engine/repo" "$t/config" "$t/bin" "$t/remote-bin" "$t/remote/tmp" "$t/product/scripts/ops" "$t/product/packages/employee-runtime" "$t/remote" "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist" "$t/agent"
 cp "$p/hf-apply-runtime-dist.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
 cp "$p/../config.sh" "$t/engine/"
 cp -a "$p/../lib.d/." "$t/engine/lib.d/"
@@ -13,7 +13,7 @@ export PATH="$t/bin:$PATH"
 export AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$t/config" ZF_REPO_DIR="$t/engine/repo" VECTA_REPO_DIR="$t/product"
 export TEST_SHA=0123456789012345678901234567890123456789 BASE_SHA=0123456789012345678901234567890123456789
 export TEST_BUILD_CONTAINER=build-container TEST_CONTAINER_ROOT="$t/containers"
-export CALLS="$t/calls" REMOTE="$t/remote-script" GH_LOG="$t/gh-log" RESTART_BUSY_FLAG="$t/restart-busy"
+export CALLS="$t/calls" REMOTE="$t/remote-script" REMOTE_BIN="$t/remote-bin" REMOTE_TMP="$t/remote/tmp" GH_LOG="$t/gh-log" RESTART_BUSY_FLAG="$t/restart-busy"
 export RELEASE_RC=1 FAKE_DIFF_PATHS='' HF_RUNTIME_IDLE_WAIT_SECONDS=10 HF_RUNTIME_IDLE_POLL_SECONDS=0 RESTART_BUSY_ONCE=0
 : > "$CALLS"
 
@@ -43,6 +43,7 @@ for path in app/packages/shared/dist app/packages/auth-tokens/dist app/packages/
 done
 printf 'openclaw-fleet-gateway\t/app/packages/fleet-gateway/dist/removed.js\tinstalled_from=%s\t%s\n' \
   "$BASE_SHA" "$t/remote/stale-copy" > "$t/remote/registry"
+cp "$t/remote/registry" "$t/remote/registry.before-build-only"
 for path in app/employee-runtime app/scripts/office opt/fixture-python-runner opt/hermes; do
   mkdir -p "$t/containers/openclaw-employee-one/$path"
   printf 'old employee artifact\n' > "$t/containers/openclaw-employee-one/$path/server.js"
@@ -62,7 +63,8 @@ case "$*" in
     previous=
     current=
     for arg in "$@"; do previous=$current; current=$arg; done
-    mkdir -p "$previous" ;;
+    mkdir -p "$previous"
+    printf 'local worktree pointer\n' > "$previous/.git" ;;
   *'worktree remove'*) exit 0 ;;
   *'merge-base --is-ancestor'*) exit 0 ;;
   *'diff --no-renames --name-only'*) printf '%s' "$FAKE_DIFF_PATHS" ;;
@@ -107,26 +109,61 @@ STUB
 cat > "$t/bin/ssh" << 'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-remote_command=
-for arg in "$@"; do remote_command=$arg; done
-if [[ "$remote_command" == 'bash -s -- '* ]]; then
-  remote_args=$(sed 's/^bash -s -- //' <<< "$remote_command")
-  cat > "$REMOTE"
-  bash "$REMOTE" $remote_args
-elif [[ "$remote_command" == mkdir* ]]; then
-  mkdir -p -- "$(sed 's/^mkdir -p -- //' <<< "$remote_command")"
+no_stdin=0
+while (($#)); do
+  case $1 in
+    -n) no_stdin=1; shift ;;
+    -o) shift 2 ;;
+    *) break ;;
+  esac
+done
+[[ $# == 2 && $1 == fixture ]] || exit 97
+shift
+remote_command=$1
+if ((no_stdin)); then
+  exec </dev/null
+  prefix=ssh-n
 else
-  exit 98
+  prefix=ssh
 fi
+printf '%s:%s\n' "$prefix" "$remote_command" >> "$CALLS"
+remote_prefix=/tmp/hf-runtime-dist.fixture
+local_prefix=$REMOTE_TMP/hf-runtime-dist.fixture
+case "$remote_command" in
+  'mktemp -d /tmp/hf-runtime-dist.XXXXXXXXXX')
+    mkdir -p -- "$local_prefix"
+    printf '%s\n' "$remote_prefix" ;;
+  'bash -s -- '*)
+    remote_command=${remote_command//"$remote_prefix"/"$local_prefix"}
+    cat > "$REMOTE"
+    REMOTE_DOCKER=1 PATH="$REMOTE_BIN:$PATH" bash -c "$remote_command" < "$REMOTE" ;;
+  'tar -xzf - -C '*)
+    remote_command=${remote_command//"$remote_prefix"/"$local_prefix"}
+    REMOTE_DOCKER=1 PATH="$REMOTE_BIN:$PATH" bash -c "$remote_command" ;;
+  'cat -- '*)
+    remote_command=${remote_command//"$remote_prefix"/"$local_prefix"}
+    REMOTE_DOCKER=1 PATH="$REMOTE_BIN:$PATH" bash -c "$remote_command" ;;
+  'rm -rf -- '*)
+    remote_command=${remote_command//"$remote_prefix"/"$local_prefix"}
+    REMOTE_DOCKER=1 PATH="$REMOTE_BIN:$PATH" bash -c "$remote_command" ;;
+  *) exit 98 ;;
+esac
 STUB
 cat > "$t/bin/docker" << 'STUB'
 #!/usr/bin/env bash
+printf 'local-docker:%s\n' "$*" >> "$CALLS"
+exit 127
+STUB
+cat > "$t/remote-bin/docker" << 'STUB'
+#!/usr/bin/env bash
 set -euo pipefail
+if [[ ${REMOTE_DOCKER:-0} == 1 ]]; then prefix=remote-docker; else prefix=local-docker; fi
 case "$1" in
-  build) printf 'docker-build:%s\n' "$*" >> "$CALLS" ;;
+  build) printf '%s-build:%s\n' "$prefix" "$*" >> "$CALLS" ;;
   create) printf '%s\n' "$TEST_BUILD_CONTAINER" ;;
-  rm|image) exit 0 ;;
+  rm|image) printf '%s:%s\n' "$prefix" "$*" >> "$CALLS" ;;
   cp)
+    printf '%s:%s\n' "$prefix" "$*" >> "$CALLS"
     [[ $# == 3 ]] || exit 97
     source=$2
     destination=$3
@@ -154,6 +191,7 @@ case "$1" in
       fi
     fi ;;
   exec)
+    printf '%s:%s\n' "$prefix" "$*" >> "$CALLS"
     [[ $2 == --user && $3 == 0 ]] || {
       echo 'container release files require a root exec user' >&2
       exit 94
@@ -170,9 +208,71 @@ case "$1" in
   *) exit 95 ;;
 esac
 STUB
-chmod +x "$t/bin/"* "$t/engine/hotfix/"*.sh
+chmod +x "$t/bin/"* "$t/remote-bin/"* "$t/engine/hotfix/"*.sh
 
 run() { bash "$t/engine/hotfix/hf-apply-runtime-dist.sh" "$@"; }
+build_only_output=$(run fleet-gateway "$TEST_SHA" gateway-build-only --build-only)
+[[ $(grep -Fc 'artifact_ready=' <<< "$build_only_output") == 9 ]] || {
+  echo 'build-only did not retrieve all nine fleet gateway artifacts' >&2
+  printf '%s\n' "$build_only_output" >&2
+  exit 1
+}
+for path in \
+  app/packages/shared/dist \
+  app/packages/auth-tokens/dist \
+  app/packages/agent-runtime/dist \
+  app/packages/doc-tools/dist \
+  app/packages/workflow-engine/dist \
+  app/packages/fruit-industry-pack/dist \
+  app/packages/sports-rights-industry-pack/dist \
+  app/packages/fleet-gateway/dist \
+  app/packages/fleet-gateway/assets; do
+  grep -Fxq "artifact_ready=$path" <<< "$build_only_output" || {
+    echo "build-only did not retrieve the mapped artifact: $path" >&2
+    printf '%s\n' "$build_only_output" >&2
+    exit 1
+  }
+done
+grep -Fq 'remote-docker-build:' "$CALLS" || {
+  echo 'build-only did not run Docker on the configured SSH host' >&2
+  cat "$CALLS" >&2
+  exit 1
+}
+grep -Fq "ssh-n:cat -- '/tmp/hf-runtime-dist.fixture/artifact.tar.gz'" "$CALLS" || {
+  echo 'build-only did not retrieve the artifacts through an ssh -n tar stream' >&2
+  cat "$CALLS" >&2
+  exit 1
+}
+grep -Fq "ssh-n:rm -rf -- '/tmp/hf-runtime-dist.fixture'" "$CALLS" || {
+  echo 'build-only did not clean its remote build context' >&2
+  cat "$CALLS" >&2
+  exit 1
+}
+[[ -z $(find "$REMOTE_TMP" -mindepth 1 -maxdepth 1 -print -quit) ]] || {
+  echo 'build-only left its remote build context behind' >&2
+  find "$REMOTE_TMP" -mindepth 1 -maxdepth 1 -print >&2
+  exit 1
+}
+if [[ -e "$t/remote/backups/gateway-build-only" ]] || ! cmp -s "$t/remote/registry.before-build-only" "$t/remote/registry"; then
+  echo 'build-only changed remote backup or registry state' >&2
+  exit 1
+fi
+[[ ! -s "$GH_LOG" ]] || {
+  echo 'build-only created a deployment record' >&2
+  cat "$GH_LOG" >&2
+  exit 1
+}
+if grep -Fq 'scp:' "$CALLS" || grep -Fq 'restart:' "$CALLS" || grep -Fq 'remote-docker:exec' "$CALLS"; then
+  echo 'build-only reached install, backup transfer, or restart work' >&2
+  cat "$CALLS" >&2
+  exit 1
+fi
+! grep -Fq 'local-docker:' "$CALLS" || {
+  echo 'runtime artifacts were built by the local Docker CLI' >&2
+  cat "$CALLS" >&2
+  exit 1
+}
+: > "$CALLS"
 install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test)
 [[ ! -e "$ZF_REPO_DIR/tmp" ]] || {
   echo 'install created runtime work inside the target checkout' >&2
