@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "$0")/../test-env.sh"
+
+p=$(cd -- "$(dirname -- "$0")" && pwd -P)
+t=$test_env_root/hf-runtime-dist-test
+trap 'rm -rf -- "$test_env_root"' EXIT
+mkdir -p "$t" "$t/engine/hotfix" "$t/engine/lib.d" "$t/engine/repo" "$t/config" "$t/bin" "$t/product/scripts/ops" "$t/product/packages/employee-runtime" "$t/remote" "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist" "$t/agent"
+cp "$p/hf-apply-runtime-dist.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
+cp "$p/../config.sh" "$t/engine/"
+cp -a "$p/../lib.d/." "$t/engine/lib.d/"
+export PATH="$t/bin:$PATH"
+export AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$t/config" ZF_REPO_DIR="$t/engine/repo" VECTA_REPO_DIR="$t/product"
+export TEST_SHA=0123456789012345678901234567890123456789 BASE_SHA=0123456789012345678901234567890123456789
+export TEST_BUILD_CONTAINER=build-container TEST_CONTAINER_ROOT="$t/containers"
+export CALLS="$t/calls" REMOTE="$t/remote-script" GH_LOG="$t/gh-log" RESTART_BUSY_FLAG="$t/restart-busy"
+export RELEASE_RC=1 FAKE_DIFF_PATHS='' HF_RUNTIME_IDLE_WAIT_SECONDS=10 HF_RUNTIME_IDLE_POLL_SECONDS=0 RESTART_BUSY_ONCE=0
+: > "$CALLS"
+
+cat > "$t/config/hotfix.json" << JSON
+{"apply_dist":{"host":"fixture","host_env":"TEST_HOST","repo_env":"VECTA_REPO_DIR","release_unit":"release.service","backup_root":"$t/remote/backups","registry":"$t/remote/registry","repo_home_relative":"checkout"}}
+JSON
+cat > "$t/product/scripts/ops/restart-when-idle.sh" << 'RESTART'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'restart:%s\n' "$*" >> "$CALLS"
+if [[ $RESTART_BUSY_ONCE == 1 && ! -e "$RESTART_BUSY_FLAG" ]]; then
+  : > "$RESTART_BUSY_FLAG"
+  exit 3
+fi
+RESTART
+chmod +x "$t/product/scripts/ops/restart-when-idle.sh"
+cat > "$t/product/scripts/ops/employee-runtime-target.sh" << 'TARGETS'
+#!/usr/bin/env bash
+printf 'employee-1|openclaw-employee-one|/data/openclaw/hermes\n'
+TARGETS
+chmod +x "$t/product/scripts/ops/employee-runtime-target.sh"
+printf 'RUN python3 -m venv /opt/fixture-python-runner\n' > "$t/product/packages/employee-runtime/Dockerfile"
+printf 'old gateway dist\n' > "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist/server.js"
+for path in app/packages/shared/dist app/packages/auth-tokens/dist app/packages/agent-runtime/dist app/packages/doc-tools/dist app/packages/workflow-engine/dist app/packages/fruit-industry-pack/dist app/packages/sports-rights-industry-pack/dist app/packages/fleet-gateway/assets; do
+  mkdir -p "$t/containers/openclaw-fleet-gateway/$path"
+  printf 'old release artifact\n' > "$t/containers/openclaw-fleet-gateway/$path/old.js"
+done
+printf 'openclaw-fleet-gateway\t/app/packages/fleet-gateway/dist/removed.js\tinstalled_from=%s\t%s\n' \
+  "$BASE_SHA" "$t/remote/stale-copy" > "$t/remote/registry"
+for path in app/employee-runtime app/scripts/office opt/fixture-python-runner opt/hermes; do
+  mkdir -p "$t/containers/openclaw-employee-one/$path"
+  printf 'old employee artifact\n' > "$t/containers/openclaw-employee-one/$path/server.js"
+done
+
+cat > "$t/bin/systemctl" << 'STUB'
+#!/usr/bin/env bash
+exit "$RELEASE_RC"
+STUB
+cat > "$t/bin/git" << 'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *'rev-parse --show-toplevel'*) printf '%s\n' "$VECTA_REPO_DIR" ;;
+  *'rev-parse --verify'*) printf '%s\n' "$TEST_SHA" ;;
+  *'show '*) cat "$VECTA_REPO_DIR/packages/employee-runtime/Dockerfile" ;;
+  *'worktree add'*)
+    previous=
+    current=
+    for arg in "$@"; do previous=$current; current=$arg; done
+    mkdir -p "$previous" ;;
+  *'worktree remove'*) exit 0 ;;
+  *'merge-base --is-ancestor'*) exit 0 ;;
+  *'diff --no-renames --name-only'*) printf '%s' "$FAKE_DIFF_PATHS" ;;
+  *'fetch -q origin main'*) exit 0 ;;
+  *) exit 0 ;;
+esac
+STUB
+cat > "$t/bin/gh" << 'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $1 == repo && $2 == view ]]; then
+  printf 'ZenoWangzy/vecta\n'
+  exit 0
+fi
+if [[ $1 == pr && $2 == list ]]; then exit 0; fi
+[[ $1 == api ]] || exit 1
+case "$2" in
+  repos/ZenoWangzy/vecta/deployments\?environment=production\&per_page=100)
+    jq -n --arg sha "$BASE_SHA" '[{id:1,sha:$sha,payload:{sha:$sha}}]' ;;
+  repos/ZenoWangzy/vecta/deployments/1/statuses?per_page=100)
+    printf '[{"state":"success","created_at":"2026-12-20T00:00:00Z"}]\n' ;;
+  repos/ZenoWangzy/vecta/deployments)
+    cat >> "$GH_LOG"
+    printf '{"id":2}\n' ;;
+  repos/ZenoWangzy/vecta/deployments/2/statuses*)
+    printf 'status %s\n' "$*" >> "$GH_LOG" ;;
+  *) exit 1 ;;
+esac
+STUB
+cat > "$t/bin/scp" << 'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'scp:%s\n' "$*" >> "$CALLS"
+[[ $1 != -q ]] || shift
+source_file=$1
+destination=
+for arg in "$@"; do destination=$arg; done
+destination=$(sed 's/^[^:]*://' <<< "$destination")
+mkdir -p -- "$(dirname -- "$destination")"
+cp -- "$source_file" "$destination"
+STUB
+cat > "$t/bin/ssh" << 'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+remote_command=
+for arg in "$@"; do remote_command=$arg; done
+if [[ "$remote_command" == 'bash -s -- '* ]]; then
+  remote_args=$(sed 's/^bash -s -- //' <<< "$remote_command")
+  cat > "$REMOTE"
+  bash "$REMOTE" $remote_args
+elif [[ "$remote_command" == mkdir* ]]; then
+  mkdir -p -- "$(sed 's/^mkdir -p -- //' <<< "$remote_command")"
+else
+  exit 98
+fi
+STUB
+cat > "$t/bin/docker" << 'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  build) printf 'docker-build:%s\n' "$*" >> "$CALLS" ;;
+  create) printf '%s\n' "$TEST_BUILD_CONTAINER" ;;
+  rm|image) exit 0 ;;
+  cp)
+    [[ $# == 3 ]] || exit 97
+    source=$2
+    destination=$3
+    if [[ "$source" == "$TEST_BUILD_CONTAINER":* ]]; then
+      mkdir -p -- "$destination"
+      printf 'built runtime artifact\n' > "$destination/server.js"
+    elif [[ "$source" == */. ]]; then
+      container=$(cut -d: -f1 <<< "$destination")
+      target=$(sed 's/^[^:]*://' <<< "$destination")
+      target=$(sed 's:/$::' <<< "$target")
+      source_path=$(sed 's/^[^:]*://' <<< "$source")
+      source_path=$(sed 's:/\.$::' <<< "$source_path")
+      mkdir -p -- "$TEST_CONTAINER_ROOT/$container$target"
+      cp -a -- "$source_path/." "$TEST_CONTAINER_ROOT/$container$target/"
+    else
+      container=$(cut -d: -f1 <<< "$source")
+      source_path=$(sed 's/^[^:]*://' <<< "$source")
+      source_on_host="$TEST_CONTAINER_ROOT/$container$source_path"
+      if [[ -d "$source_on_host" ]]; then
+        mkdir -p -- "$destination"
+        cp -a -- "$source_on_host/." "$destination/"
+      else
+        mkdir -p -- "$(dirname -- "$destination")"
+        cp -a -- "$source_on_host" "$destination"
+      fi
+    fi ;;
+  exec)
+    container=$2
+    shift 2
+    target=
+    for arg in "$@"; do target=$arg; done
+    case "$1" in
+      rm) rm -rf -- "$TEST_CONTAINER_ROOT/$container$target" ;;
+      mkdir) mkdir -p -- "$TEST_CONTAINER_ROOT/$container$target" ;;
+      *) exit 96 ;;
+    esac ;;
+  *) exit 95 ;;
+esac
+STUB
+chmod +x "$t/bin/"* "$t/engine/hotfix/"*.sh
+
+run() { bash "$t/engine/hotfix/hf-apply-runtime-dist.sh" "$@"; }
+install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test)
+grep -Fq 'restart:container openclaw-fleet-gateway --reason hf-apply-runtime-dist-fleet-gateway-gateway-test' "$CALLS" || {
+  echo 'install did not use the idle restart helper' >&2
+  grep '^restart:' "$CALLS" >&2
+  exit 1
+}
+[[ $(grep -Fc 'restart:container openclaw-fleet-gateway --reason hf-apply-runtime-dist-fleet-gateway-gateway-test' "$CALLS") == 2 ]] || {
+  echo 'install did not retry the idle restart after the busy result' >&2
+  grep '^restart:' "$CALLS" >&2
+  exit 1
+}
+grep -Fq 'container=openclaw-fleet-gateway cmp=passed files=' <<< "$install_output" || {
+  echo 'install did not compare the installed files against the build artifacts' >&2
+  printf '%s\n' "$install_output" >&2
+  exit 1
+}
+[[ -f "$t/remote/backups/gateway-test/files/openclaw-fleet-gateway/app/packages/fleet-gateway/dist/server.js" ]] || {
+  echo 'install did not preserve the gateway dist backup' >&2
+  exit 1
+}
+[[ $(cat "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist/server.js") == 'built runtime artifact' ]] || {
+  echo 'install did not replace the gateway dist' >&2
+  exit 1
+}
+! grep -Fq '/app/packages/fleet-gateway/dist/removed.js' "$t/remote/registry" || {
+  echo 'install retained stale carried files under the replaced dist path' >&2
+  cat "$t/remote/registry" >&2
+  exit 1
+}
+
+run --restore gateway-test
+[[ $(cat "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist/server.js") == 'old gateway dist' ]] || {
+  echo 'restore did not restore the gateway dist' >&2
+  exit 1
+}
+grep -Fq $'openclaw-fleet-gateway\t/app/packages/fleet-gateway/dist/removed.js\tinstalled_from=' "$t/remote/registry" || {
+  echo 'restore did not restore the drift registry' >&2
+  cat "$t/remote/registry" >&2
+  exit 1
+}
+grep -Fq 'restart:container openclaw-fleet-gateway --reason hf-apply-runtime-dist-restore-gateway-test' "$CALLS" || {
+  echo 'restore did not use the idle restart helper' >&2
+  grep '^restart:' "$CALLS" >&2
+  exit 1
+}
+employee_output=$(run employee-runtime "$TEST_SHA" employee-test)
+grep -Fq 'restart:container openclaw-employee-one --reason hf-apply-runtime-dist-employee-runtime-employee-test' "$CALLS" || {
+  echo 'employee install did not use the idle restart helper' >&2
+  grep '^restart:' "$CALLS" >&2
+  exit 1
+}
+grep -Fq 'container=openclaw-employee-one cmp=passed files=' <<< "$employee_output" || {
+  echo 'employee install did not compare installed files against build artifacts' >&2
+  printf '%s\n' "$employee_output" >&2
+  exit 1
+}
+run --restore employee-test
+[[ $(cat "$t/containers/openclaw-employee-one/app/employee-runtime/server.js") == 'old employee artifact' ]] || {
+  echo 'employee restore did not restore runtime files' >&2
+  exit 1
+}
+: > "$CALLS"
+status=0
+FAKE_DIFF_PATHS=pnpm-lock.yaml run fleet-gateway "$TEST_SHA" denied > "$t/out" 2>&1 || status=$?
+[[ $status == 3 ]] || {
+  echo "lockfile diff returned $status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+grep -Fq '需镜像发版' "$t/out" || {
+  cat "$t/out" >&2
+  exit 1
+}
+! grep -Fq 'docker-build:' "$CALLS" || {
+  echo 'release-only diff reached the image build' >&2
+  exit 1
+}
+! grep -Fq 'scp:' "$CALLS" || {
+  echo 'release-only diff reached remote copy' >&2
+  exit 1
+}
+for release_path in package.json packages/fleet-gateway/Dockerfile compose.yml migrations/001/up.sql; do
+  status=0
+  FAKE_DIFF_PATHS=$release_path run fleet-gateway "$TEST_SHA" denied > "$t/out" 2>&1 || status=$?
+  if [[ $status != 3 ]] || ! grep -Fq '需镜像发版' "$t/out"; then
+    echo "release-only path was not refused: $release_path" >&2
+    cat "$t/out" >&2
+    exit 1
+  fi
+done
+: > "$CALLS"
+status=0
+RELEASE_RC=0 run fleet-gateway "$TEST_SHA" release-active > "$t/out" 2>&1 || status=$?
+[[ $status == 1 ]] || {
+  echo "active release returned $status" >&2
+  cat "$t/out" >&2
+  exit 1
+}
+! grep -Fq 'docker-build:' "$CALLS" || {
+  echo 'active release reached the image build' >&2
+  exit 1
+}
+! grep -Fq 'scp:' "$CALLS" || {
+  echo 'active release reached remote copy' >&2
+  exit 1
+}
+printf 'hf-apply-runtime-dist.test.sh: ok\n'
