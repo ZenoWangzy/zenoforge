@@ -5,29 +5,43 @@ if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-top
 source "$transport_path"
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 source "$here/../config.sh"
+source "$here/hf-coverage.sh"
 started=$SECONDS
 mode=install
 service=
 requested_sha=
 tag=
+coord=
 build_only=0
 if (($# == 2)) && [[ $1 == --restore && $2 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
   mode=restore
   tag=$2
-elif (($# == 3 || $# == 4)) && [[ $1 =~ ^[a-z][a-z0-9-]*$ && $2 =~ ^[0-9a-f]{7,64}$ && $3 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+elif (($# >= 3 && $# <= 5)) && [[ $1 =~ ^[a-z][a-z0-9-]*$ && $2 =~ ^[0-9a-f]{7,64}$ && $3 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
   service=$1
   requested_sha=$2
   tag=$3
-  if (($# == 4)); then
-    [[ $4 == --build-only ]] || {
-      echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> [--build-only] | --restore <tag>' >&2
+  for argument in "${@:4}"; do
+    if [[ $argument == --build-only ]]; then
+      ((build_only == 0)) || { echo 'hf-apply-runtime-dist: duplicate --build-only' >&2; exit 2; }
+      build_only=1
+    elif [[ -z $coord && -f $argument ]]; then
+      coord=$argument
+    else
+      echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> [coord.md] [--build-only] | --restore <tag>' >&2
       exit 2
-    }
-    build_only=1
-  fi
+    fi
+  done
 else
-  echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> [--build-only] | --restore <tag>' >&2
+  echo 'usage: hf-apply-runtime-dist.sh <fleet-gateway|channel-gateway|employee-runtime> <sha> <tag> [coord.md] [--build-only] | --restore <tag>' >&2
   exit 2
+fi
+
+if [[ $mode == install && -z $coord ]]; then
+  repo_root=${ZF_REPO_DIR:-$(git rev-parse --show-toplevel)}
+  mkdir -p "$repo_root/tmp"
+  coord="$repo_root/tmp/hf-apply-runtime-dist-$tag.md"
+  [[ ! -e $coord ]] || { echo 'hf-apply-runtime-dist: default coord record already exists' >&2; exit 1; }
+  printf 'Runtime dist hotfix %s\n' "$tag" > "$coord"
 fi
 
 config=$(zf_config_file hotfix.json) || config=
@@ -104,26 +118,6 @@ set_service_paths() {
       return 2
       ;;
   esac
-}
-
-release_only_path() {
-  local name
-  name=$(basename -- "$1")
-  case "$name" in
-    package.json | pnpm-lock.yaml | package-lock.json | npm-shrinkwrap.json | yarn.lock | bun.lock | bun.lockb | \
-      Cargo.lock | Gemfile.lock | Pipfile.lock | poetry.lock | uv.lock | composer.lock | *.lock | *.lockb | *lock.yaml | *lock.yml | \
-      .npmrc | pnpm-workspace.yaml | requirements*.txt | *constraints*.txt | \
-      Dockerfile* | *.Dockerfile | *.dockerfile)
-      return 0
-      ;;
-  esac
-  case "$1" in
-    *compose*.yml | *compose*.yaml | migrations | migrations/* | */migrations | */migrations/* | \
-      migration | migration/* | */migration | */migration/*)
-      return 0
-      ;;
-  esac
-  return 1
 }
 
 latest_successful_production_sha() {
@@ -313,12 +307,13 @@ git -C "$repo" fetch -q origin main
 hotfix_prs=
 pr_number=
 pr_head_sha=
+source_resolution_error=
 list_open_hotfix_prs() {
   local source_repo=$1
   (cd "$source_repo" && gh pr list --label hotfix --state open --json number,headRefOid)
 }
 source_unavailable() {
-  if [[ -n ${source_resolution_error:-} ]]; then printf '%s\n' "$source_resolution_error" >&2; fi
+  if [[ -n "$source_resolution_error" ]]; then printf '%s\n' "$source_resolution_error" >&2; fi
   echo 'hf-apply-runtime-dist: source SHA is unavailable' >&2
   exit 1
 }
@@ -366,6 +361,17 @@ else
   [[ -n $pr_head_sha ]] || git -C "$repo" fetch -q origin "pull/$pr_number/head"
   carrier=$pr_number
 fi
+HF_COVERAGE_SHA=$candidate_sha
+HF_COVERAGE_CARRIER=$carrier
+coverage_route="runtime-dist:$service"
+if ((build_only)); then coverage_route=none; fi
+hf_coverage_begin "$repo" "$candidate_sha" "$coverage_route" "$coord"
+for path in "\${HF_COVERAGE_PATHS[@]}"; do
+  [[ $(hf_coverage_route "$path") == image ]] || continue
+  printf 'hf-apply-runtime-dist: %s -> %s\n' "$path" "$(hf_coverage_route_label image)" >&2
+  hf_coverage_finish
+  exit 3
+done
 deployment_repo=$(cd "$repo" && gh repo view --json nameWithOwner -q .nameWithOwner) || {
   echo 'hf-apply-runtime-dist: cannot resolve source repository' >&2
   exit 1
@@ -379,17 +385,17 @@ baseline=$(latest_successful_production_sha) || exit 1
   echo 'hf-apply-runtime-dist: invalid production baseline' >&2
   exit 1
 }
-changed_paths=$(git -C "$repo" diff --no-renames --name-only "$baseline" "$candidate_sha") || exit 1
+mapfile -d '' -t baseline_paths < <(git -C "$repo" diff --no-renames --name-only -z "$baseline" "$candidate_sha")
 refused=0
-while IFS= read -r path; do
-  [[ -n $path ]] || continue
-  if release_only_path "$path"; then
-    printf '需镜像发版：%s\n' "$path" >&2
-    refused=1
-  fi
-done <<< "$changed_paths"
-((refused == 0)) || exit 3
-
+for path in "${baseline_paths[@]}"; do
+  [[ $(hf_coverage_route "$path") == image ]] || continue
+  hf_coverage_mark_not_shipped "$path"
+  refused=1
+done
+if ((refused)); then
+  hf_coverage_finish
+  exit 3
+fi
 if [[ $service == employee-runtime ]]; then
   [[ -f "$repo/scripts/ops/employee-runtime-target.sh" ]] || {
     echo 'hf-apply-runtime-dist: employee runtime resolver is missing' >&2
@@ -487,6 +493,7 @@ ssh -n -o ConnectTimeout=8 "$host" "rm -rf -- '$remote_work'"
 remote_work=
 if ((build_only)); then
   echo "service=$service operation=build-only tag=$tag artifacts=$artifact_count duration_seconds=$((SECONDS - started))"
+  hf_coverage_finish
   exit 0
 fi
 artifact=$work/artifact.tar.gz
@@ -578,3 +585,4 @@ while IFS= read -r container; do restart_container "$container" "hf-apply-runtim
 set_deployment_status success
 deployment_id=
 echo "service=$service operation=install tag=$tag duration_seconds=$((SECONDS - started))"
+hf_coverage_finish

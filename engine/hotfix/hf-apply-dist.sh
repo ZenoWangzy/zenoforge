@@ -17,6 +17,7 @@ if [[ -z $config ]]; then
   legacy=$(pack_file hotfix/hf-apply-dist.sh) && exec bash "$legacy" "$@"
   echo 'hf-apply-dist: configure distribution installation in hotfix.json' >&2; exit 1
 fi
+source "$here/hf-coverage.sh"
 (($# == 3)) && [[ $1 =~ ^[0-9a-f]{7,40}$ && $2 =~ ^[a-z0-9-]+$ && -f $3 ]] || { echo 'usage: hf-apply-dist.sh <main-sha> <tag> <coord.md>' >&2; exit 2; }
 if ! jq -e '.apply_dist | type == "object" and ([.host,.host_env,.repo_env,.release_unit,.backup_root,.coord_root,.registry,.package_dir,.container_path,.repo_home_relative] | all(.[]; type == "string" and test("^[A-Za-z0-9_./@-]+$"))) and ([.host_env,.repo_env] | all(.[]; test("^[A-Za-z_][A-Za-z0-9_]*$"))) and ([.backup_root,.coord_root,.registry,.container_path] | all(.[]; startswith("/"))) and ([.package_dir,.repo_home_relative] | all(.[]; startswith("/") | not)) and (.containers | type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))) and ([.install,.build,.restart] | all(.[]; type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))))' "$config" >/dev/null; then
   echo 'hf-apply-dist: invalid distribution installation configuration' >&2; exit 1
@@ -40,6 +41,8 @@ else
   git -C "$repo" fetch -q origin "pull/$main_sha/head"
 fi
 [[ $main_sha =~ ^[0-9a-f]{40,64}$ || $main_sha =~ ^[0-9]+$ ]] || { echo 'hf-apply-dist: invalid source revision' >&2; exit 1; }
+candidate_sha=$(git -C "$repo" rev-parse --verify "$sha^{commit}")
+hf_coverage_begin "$repo" "$candidate_sha" dist "$coord"
 mkdir -p "${PREPUSH_TMP:=$HOME/.cache/zf-prepush}"
 work=$(mktemp -d -p "$PREPUSH_TMP")
 trap 'git -C "$repo" worktree remove --force "$work/tree" >/dev/null 2>&1 || true; [[ ! -f $work/dist.tgz ]] || unlink "$work/dist.tgz"; rmdir "$work" 2>/dev/null || true' EXIT
@@ -72,3 +75,4 @@ echo "backup=$B"
 REMOTE
 for c in "${containers[@]}"; do (cd "$repo" && "${restart[@]}" "$c"); done
 HF_SHA=$sha bash "$here/hf-accept.sh"
+hf_coverage_finish

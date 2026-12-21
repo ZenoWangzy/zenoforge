@@ -6,7 +6,7 @@ p=$(cd -- "$(dirname -- "$0")" && pwd -P)
 t=$test_env_root/hf-runtime-dist-test
 trap 'rm -rf -- "$test_env_root"' EXIT
 mkdir -p "$t" "$t/engine/hotfix" "$t/engine/lib.d" "$t/engine/repo" "$t/config" "$t/bin" "$t/remote-bin" "$t/remote/tmp" "$t/product/scripts/ops" "$t/product/packages/employee-runtime" "$t/remote" "$t/containers/openclaw-fleet-gateway/app/packages/fleet-gateway/dist" "$t/agent"
-cp "$p/hf-apply-runtime-dist.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
+cp "$p/hf-apply-runtime-dist.sh" "$p/hf-coverage.sh" "$p/register-release-drift-carried.sh" "$t/engine/hotfix/"
 cp "$p/../config.sh" "$t/engine/"
 cp -a "$p/../lib.d/." "$t/engine/lib.d/"
 REAL_GIT=$(command -v git)
@@ -83,6 +83,7 @@ cat > "$t/bin/git" << 'STUB'
 if [[ ${SOURCE_LOOKUP_MODE:-} == real ]]; then exec "$REAL_GIT" "$@"; fi
 case "$*" in
   *'rev-parse --show-toplevel'*) printf '%s\n' "$VECTA_REPO_DIR" ;;
+  *'rev-parse --verify '*^1*) printf '%s\n' "$TEST_SHA" ;;
   *'rev-parse --verify'*) printf '%s\n' "$TEST_SHA" ;;
   *'show '*) cat "$VECTA_REPO_DIR/packages/employee-runtime/Dockerfile" ;;
   *'archive --format=tar '*)
@@ -97,7 +98,7 @@ case "$*" in
     printf 'local worktree pointer\n' > "$previous/.git" ;;
   *'worktree remove'*) exit 0 ;;
   *'merge-base --is-ancestor'*) exit 0 ;;
-  *'diff --no-renames --name-only'*) printf '%s' "$FAKE_DIFF_PATHS" ;;
+  *'diff --no-renames --name-only'*) [[ -z $FAKE_DIFF_PATHS ]] || printf '%s\0' "$FAKE_DIFF_PATHS" ;;
   *'fetch -q origin main'*) exit 0 ;;
   *) exit 0 ;;
 esac
@@ -337,8 +338,12 @@ install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test 
   cat "$CALLS" >&2
   exit 1
 }
-[[ ! -e "$ZF_REPO_DIR/tmp" ]] || {
-  echo 'install created runtime work inside the target checkout' >&2
+[[ -s "$ZF_REPO_DIR/tmp/hf-apply-runtime-dist-gateway-test.md" ]] || {
+  echo 'install did not record candidate coverage' >&2
+  exit 1
+}
+grep -Fq 'OK' "$ZF_REPO_DIR/tmp/hf-apply-runtime-dist-gateway-test.md" || {
+  echo 'install did not record its coverage result' >&2
   exit 1
 }
 [[ -d "$HOME/.zenoforge/scratch" ]] || {

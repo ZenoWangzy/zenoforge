@@ -13,6 +13,7 @@ if [[ -z $config ]]; then
   legacy=$(pack_file hotfix/hf-apply-hook.sh) && exec bash "$legacy" "$@"
   echo 'hf-apply-hook: configure hook installation in hotfix.json' >&2; exit 1
 fi
+source "$here/hf-coverage.sh"
 (($# == 3)) && [[ -f $1 && -f $3 && $2 =~ ^[a-z0-9-]+$ ]] || { echo 'usage: hf-apply-hook.sh <hook> <tag> <coord.md>' >&2; exit 2; }
 if ! jq -e '.apply_hook | type == "object" and ([.host,.host_env,.release_unit,.backup_root,.coord_root,.container,.container_path,.profiles_root,.profile_path,.registry] | all(.[]; type == "string" and test("^[A-Za-z0-9_./@-]+$"))) and (.host_env | test("^[A-Za-z_][A-Za-z0-9_]*$")) and ([.backup_root,.coord_root,.container_path,.profiles_root,.registry] | all(.[]; startswith("/"))) and (.profile_path | startswith("/") | not) and (.restart | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not)))' "$config" >/dev/null; then
   echo 'hf-apply-hook: invalid hook installation configuration' >&2; exit 1
@@ -24,22 +25,20 @@ host=${!host_env:-$host}
 mapfile -t restart < <(jq -r '.apply_hook.restart[]' "$config")
 "$here/hf-source-check.sh" "$1"
 source_repo=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel 2>/dev/null || true)
-installed_from=""
-if [[ -n $source_repo ]]; then
-  source_sha=$(git -C "$source_repo" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)
-  main_sha=$(git -C "$source_repo" rev-parse --verify 'origin/main^{commit}' 2>/dev/null || true)
-  if [[ $source_sha =~ ^[0-9a-f]{40,64}$ && $main_sha =~ ^[0-9a-f]{40,64}$ ]] && git -C "$source_repo" merge-base --is-ancestor "$source_sha" "$main_sha" 2>/dev/null; then
-    source_path=$(realpath --relative-to="$source_repo" "$1" 2>/dev/null || true)
-    case "$source_path" in ../*|..) source_path="" ;; esac
-    if [[ -n $source_path ]]; then
-      source_blob=$(git -C "$source_repo" hash-object "$1")
-      commit_blob=$(git -C "$source_repo" rev-parse "$source_sha:$source_path" 2>/dev/null || true)
-      [[ -z $commit_blob || $source_blob == "$commit_blob" ]] && installed_from=$source_sha
-    fi
-  fi
-fi
-! systemctl --user is-active --quiet "$unit" || { echo 'hf-apply-hook: release is active; hold' >&2; exit 1; }
+[[ -n $source_repo ]] || { echo 'hf-apply-hook: source file is outside a Git worktree' >&2; exit 1; }
+source_sha=$(git -C "$source_repo" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)
+hf_coverage_commit_allowed "$source_repo" "$source_sha" || exit 1
+source_sha=$HF_COVERAGE_SHA
+installed_from=$HF_COVERAGE_CARRIER
+source_path=$(realpath --relative-to="$source_repo" "$1" 2>/dev/null || true)
+case "$source_path" in ../*|..) source_path="" ;; esac
+[[ -n $source_path && $(hf_coverage_route "$source_path") == hook ]] || { echo 'hf-apply-hook: source path is outside hook coverage' >&2; exit 3; }
+source_blob=$(git -C "$source_repo" hash-object "$1")
+commit_blob=$(git -C "$source_repo" rev-parse "$source_sha:$source_path" 2>/dev/null || true)
+[[ -n $commit_blob && $source_blob == "$commit_blob" ]] || { echo 'hf-apply-hook: source file differs from the candidate SHA' >&2; exit 1; }
 tag=$2
+hf_coverage_begin "$source_repo" "$source_sha" hook "$3" "$source_path"
+! systemctl --user is-active --quiet "$unit" || { echo 'hf-apply-hook: release is active; hold' >&2; exit 1; }
 scp -q "$1" "$host:$backup/$tag-patched.py"
 if [[ -n $installed_from ]]; then scp -q "$here/register-release-drift-carried.sh" "$host:$backup/$tag-register-release-drift-carried.sh"; fi
 scp -q "$3" "$host:$coord_root/COORD-$(date -u +%Y%m%d)-hotfix-$tag.md"
@@ -65,4 +64,5 @@ docker exec "$container" md5sum "$target" | cut -c1-32
 md5sum "$profiles"/*/"$profile_path" | cut -c1-32 | sort | uniq -c
 REMOTE
 (cd "$ZF_REPO_DIR" && "${restart[@]}")
-HF_SHA=$installed_from bash "$here/hf-accept.sh"
+HF_SHA=$source_sha bash "$here/hf-accept.sh"
+hf_coverage_finish
