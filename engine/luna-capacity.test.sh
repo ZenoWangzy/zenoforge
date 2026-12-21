@@ -44,6 +44,60 @@ prime_cpu_sample() {
 }
 
 make_n_scopes 0
+LUNA_MIN=0 LUNA_WORKER_PEAK_MB=1200
+LUNA_CPU_TARGET=90 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=60
+printf '10737418240\n' > "$worker_slice/memory.high"
+printf '%s\n' "$(( (10240 - 300) * 1048576 ))" > "$worker_slice/memory.current"
+printf 'MemAvailable: 3145728 kB\n' > "$root/proc/meminfo"
+mkdir -p "${LUNA_MEMORY_SHED_FILE%/*}"
+printf '%s\n' "$(date +%s)" > "$LUNA_MEMORY_SHED_FILE"
+LUNA_MEMORY_SHED_COOLDOWN_SECONDS=600
+printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=12.00 avg60=0.00 avg300=0.00 total=0\n' > "$root/proc/pressure/memory"
+if box_has_room 0 luna; then
+  printf 'PASS CPU 60%%, 3 GiB available, and insufficient slice room admits a run\n'
+else
+  printf 'FAIL CPU 60%%, 3 GiB available, and insufficient slice room refused: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+printf 'MemAvailable: 819200 kB\n' > "$root/proc/meminfo"
+if LUNA_CPU_TARGET=90 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=60 box_has_room 0 luna; then
+  printf 'FAIL CPU 60%% and MemAvailable 800 MB passed the OOM floor\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'CPU 60%'* && "$BOX_ROOM_WHY" == *'MemAvailable 800MB'* ]]; then
+  LUNA_WAIT_LOG_OWNER=""
+  if luna_waiter_log_room_reason "$LUNA_SLOTS/wait-oom-floor" "$BOX_ROOM_WHY" "" 2>"$root/oom-floor.log" \
+    && grep -Fq 'CPU 60%' "$root/oom-floor.log" \
+    && grep -Fq 'MemAvailable 800MB' "$root/oom-floor.log"; then
+    printf 'PASS CPU 60%% and MemAvailable 800 MB are logged at the OOM floor\n'
+  else
+    printf 'FAIL OOM floor waiter log omitted CPU or MemAvailable: %s\n' "$(cat "$root/oom-floor.log")"
+    failures=$((failures + 1))
+  fi
+else
+  printf 'FAIL OOM floor refusal omitted CPU or MemAvailable: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+printf 'MemAvailable: 3145728 kB\n' > "$root/proc/meminfo"
+if LUNA_CPU_TARGET=90 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95 box_has_room 0 luna; then
+  printf 'FAIL CPU 95%% and insufficient slice room passed the memory gate\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'worker slice 300MB left under memory.high < 1200MB'* ]]; then
+  printf 'PASS CPU 95%% and insufficient slice room keep the existing memory gate\n'
+else
+  printf 'FAIL CPU 95%% refusal did not name the slice gate: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95
+printf '10737418240\n' > "$worker_slice/memory.high"
+printf '0\n' > "$worker_slice/memory.current"
+printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
+rm -- "$LUNA_MEMORY_SHED_FILE"
+printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' > "$root/proc/pressure/memory"
+
+make_n_scopes 0
 printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
 LUNA_MIN=0 LUNA_WORKER_PEAK_MB=1500
 printf 'MemAvailable: 3424256 kB\n' > "$root/proc/meminfo"
@@ -494,7 +548,7 @@ make_n_scopes 0
 unset LUNA_PRIORITY
 LUNA_WORKER_PEAK_MB=1200 LUNA_ADMIT_AVAIL_MB=4000 LUNA_MIN=1 LUNA_MAX=10 LUNA_RUNS_HARD_CAP=10
 LUNA_ADMIT_AVAIL_UNTIL="$(date -u -d '1 hour' +%Y-%m-%dT%H:%M:%SZ)"
-LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
+LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95
 printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
 printf '10737418240\n' > "$worker_slice/memory.high"
 printf '0\n' > "$worker_slice/memory.current"
@@ -576,7 +630,7 @@ make_n_scopes 0
 export LUNA_GATE_HOME="$root/admission-gate"
 mkdir -p "$LUNA_GATE_HOME"
 LUNA_MIN=0 LUNA_MAX=10 LUNA_RUNS_HARD_CAP=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=512
-LUNA_CPU_TARGET=101 LUNA_CPU_SAMPLE_TTL=999 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
+LUNA_CPU_TARGET=101 LUNA_CPU_SAMPLE_TTL=999 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=95
 LUNA_ADMIT_PACE_S=3
 printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"

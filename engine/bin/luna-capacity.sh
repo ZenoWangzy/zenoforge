@@ -460,18 +460,67 @@ luna_admission_finish() {
 }
 
 BOX_ROOM_WHY=""
+luna_cpu_slice_has_room() {
+  local scope_runs="$1" quota_line="$2" quota period cpu_cap
+  local floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
+  read -r quota period <<< "$quota_line"
+  cpu_cap=$(slice_cpu_run_cap "$quota_line")
+  [[ -n "$cpu_cap" ]] || return 0
+  floor_cap=$(slice_cpu_floor_run_cap "$quota_line")
+  fallback_cap=$cpu_cap
+  if [[ -n "$floor_cap" ]] && (( floor_cap < fallback_cap )); then fallback_cap=$floor_cap; fi
+  if cpu_used=$(slice_cpu_used); then
+    cpu_est="${WORKER_CPU_PER_RUN_EST:-0.25}"
+    [[ "$cpu_est" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] || cpu_est=0.25
+    quota_cpus=$(awk -v q="$quota" -v p="$period" 'BEGIN { printf "%.6g", q / p }')
+    if (( scope_runs >= floor_cap )) || ! awk -v used="$cpu_used" -v est="$cpu_est" -v quota="$quota" -v period="$period" 'BEGIN { exit !(used + est <= quota / period) }'; then
+      used_display=$(awk -v used="$cpu_used" 'BEGIN { printf "%.2f", used }')
+      BOX_ROOM_WHY="zf-workers.slice cpu used $used_display/$quota_cpus CPUs, est +$cpu_est per run"
+      return 1
+    fi
+  elif (( scope_runs >= fallback_cap )); then
+    BOX_ROOM_WHY="worker scopes $scope_runs/$fallback_cap at zf.slice CPU quota $quota/$period (${WORKER_CPU_PER_RUN:-0.5} CPUs per run)"
+    return 1
+  fi
+}
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display admission_floor slice_shmem_bytes slice_shmem_mb
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line admission_floor slice_shmem_bytes slice_shmem_mb cpu_sample_available=1
   BOX_ROOM_WHY=""
   luna_reload_gate_env
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
   scope_runs=$(worker_scope_runs)
   quota_line=$(slice_cpu_max)
-  cpu_cap=$(slice_cpu_run_cap "$quota_line")
-  read -r quota period <<< "$quota_line"
   cap=$(luna_run_cap)
   avail="$(host_mem_avail_mb "${LUNA_PROC_MEMINFO:-}")"
+  if [[ "$shared_cpu" == shared ]]; then
+    if luna_cpu_sample_read; then
+      cpu="$LUNA_CPU_BUSY_VALUE"
+    else
+      cpu_sample_available=0
+    fi
+  else
+    if [[ -z "${LUNA_CPU_BUSY_AT:-}" ]] || (( SECONDS - LUNA_CPU_BUSY_AT >= ${LUNA_CPU_SAMPLE_TTL:-10} )); then
+      LUNA_CPU_BUSY_VALUE=$(cpu_busy); LUNA_CPU_BUSY_AT=$SECONDS
+    fi
+    cpu=$LUNA_CPU_BUSY_VALUE
+  fi
+  if (( cpu_sample_available == 1 && cpu < 90 )); then
+    if [[ "$avail" =~ ^[0-9]+$ ]] && (( avail < 1024 )); then
+      BOX_ROOM_WHY="host CPU ${cpu}% MemAvailable ${avail}MB below OOM floor 1024MB"
+      return 1
+    fi
+    if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && (( runs >= cap )); then
+      BOX_ROOM_WHY="runs $runs/$cap at host CPU ${cpu}%"
+      return 1
+    fi
+    if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && ! luna_cpu_slice_has_room "$scope_runs" "$quota_line"; then
+      return 1
+    fi
+    if [[ "${LUNA_PRIORITY:-}" == hotfix ]] || (( cpu < ${LUNA_CPU_TARGET:-85} )); then return 0; fi
+    BOX_ROOM_WHY="host CPU busy ${cpu}/${LUNA_CPU_TARGET:-85}%"
+    return 1
+  fi
   full="$(host_mem_pressure_pct "${LUNA_PROC_PSI_MEMORY:-}")"
   slice=$(slice_room_mb)
   read -r peak peak_source <<< "$(worker_peak_mb "$backend")"
@@ -503,23 +552,8 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && luna_memory_shed_cooldown_active; then return 1; fi
   luna_admission_floor_mb
   admission_floor=$LUNA_ADMISSION_FLOOR_MB
-  floor_cap=$(slice_cpu_floor_run_cap "$quota_line")
-  if [[ -n "$cpu_cap" ]]; then
-    fallback_cap=$cpu_cap
-    if [[ -n "$floor_cap" ]] && (( floor_cap < fallback_cap )); then fallback_cap=$floor_cap; fi
-    if cpu_used=$(slice_cpu_used); then
-      cpu_est="${WORKER_CPU_PER_RUN_EST:-0.25}"
-      [[ "$cpu_est" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] || cpu_est=0.25
-      quota_cpus=$(awk -v q="$quota" -v p="$period" 'BEGIN { printf "%.6g", q / p }')
-      if (( scope_runs >= floor_cap )) || ! awk -v used="$cpu_used" -v est="$cpu_est" -v quota="$quota" -v period="$period" 'BEGIN { exit !(used + est <= quota / period) }'; then
-        used_display=$(awk -v used="$cpu_used" 'BEGIN { printf "%.2f", used }')
-        BOX_ROOM_WHY="zf-workers.slice cpu used $used_display/$quota_cpus CPUs, est +$cpu_est per run"
-        return 1
-      fi
-    elif (( scope_runs >= fallback_cap )); then
-      BOX_ROOM_WHY="worker scopes $scope_runs/$fallback_cap at zf.slice CPU quota $quota/$period (${WORKER_CPU_PER_RUN:-0.5} CPUs per run)"
-      return 1
-    fi
+  if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && ! luna_cpu_slice_has_room "$scope_runs" "$quota_line"; then
+    return 1
   fi
   if (( runs < ${LUNA_MIN:-2} && reserved_avail >= admission_floor )); then
     luna_admission_finish "$admission_floor" "$reserve_peak" "$growth_gap" "$admission_mode"
@@ -538,18 +572,9 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     fi
     return 1
   fi
-  # The CPU sample takes 2 s: reuse one from the last LUNA_CPU_SAMPLE_TTL seconds. Assigned here, not inside $(...), so the cache outlives the call.
-  if [[ "$shared_cpu" == shared ]]; then
-    if ! luna_cpu_sample_read; then
-      BOX_ROOM_WHY="host CPU sample unavailable or stale"
-      return 1
-    fi
-    cpu="$LUNA_CPU_BUSY_VALUE"
-  else
-    if [[ -z "${LUNA_CPU_BUSY_AT:-}" ]] || (( SECONDS - LUNA_CPU_BUSY_AT >= ${LUNA_CPU_SAMPLE_TTL:-10} )); then
-      LUNA_CPU_BUSY_VALUE=$(cpu_busy); LUNA_CPU_BUSY_AT=$SECONDS
-    fi
-    cpu=$LUNA_CPU_BUSY_VALUE
+  if (( cpu_sample_available == 0 )); then
+    BOX_ROOM_WHY="host CPU sample unavailable or stale"
+    return 1
   fi
   if (( cpu < ${LUNA_CPU_TARGET:-85} )); then
     luna_admission_finish "$admission_floor" "$reserve_peak" "$growth_gap" "$admission_mode"
@@ -669,8 +694,13 @@ luna_waiter_log_reason() {
   LUNA_WAIT_LAST_REASON="$why"
 }
 luna_waiter_log_room_reason() {
-  local wait_f="$1" why="$2" ahead="$3"
-  luna_waiter_log_reason "$wait_f" wait "$(luna_room_why_class "$why" "$ahead")"
+  local wait_f="$1" why="$2" ahead="$3" logged_why
+  if [[ "$why" == 'host CPU '* && "$why" == *' MemAvailable '* && "$why" == *'below OOM floor 1024MB' ]]; then
+    logged_why=$why
+  else
+    logged_why="$(luna_room_why_class "$why" "$ahead")"
+  fi
+  luna_waiter_log_reason "$wait_f" wait "$logged_why"
 }
 LUNA_WAIT_AHEAD=""
 luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/FIFO, then check capacity
