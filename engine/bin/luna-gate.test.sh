@@ -37,7 +37,7 @@ cleanup() {
   [[ -z "${pidfile_launcher_pid:-}" ]] || { kill "$pidfile_launcher_pid" 2>/dev/null || :; wait "$pidfile_launcher_pid" 2>/dev/null || :; }
   rm -rf -- "$root" "$test_env_root"
 }
-trap cleanup EXIT
+trap 'cleanup "$test_env_root"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 assert_host_pid() {
   local pid="$1" label="$2" nspid
