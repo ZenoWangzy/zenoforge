@@ -144,5 +144,66 @@ run_converge() {
   return 1
 }
 
+run_source_closure_cases() {
+  local root="$tmp/source-closure" repo="$tmp/source-closure/repo" snapshot="$tmp/source-closure/snapshot"
+  local versions="$tmp/source-closure/versions" sibling="$tmp/source-closure/sibling" engine_sha output built
+  mkdir -p "$repo/engine/hotfix" "$repo/.agents/skills/code-review" \
+    "$repo/.agents/skills/web-advisor-provider" "$repo/scripts" \
+    "$snapshot/build/pack/scripts/agent/hotfix" "$snapshot/skills/code-review" \
+    "$snapshot/skills/web-advisor-provider" "$sibling/scripts"
+  cp "$here/pin-build.sh" "$repo/engine/pin-build.sh"
+  printf '#!/usr/bin/env bash\nprintf base\\n\n' > "$repo/engine/hotfix/hf-apply-dist.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/engine/engine-sync.sh"
+  printf 'review\n' > "$repo/.agents/skills/code-review/SKILL.md"
+  printf 'advisor\n' > "$repo/.agents/skills/web-advisor-provider/SKILL.md"
+  printf '#!/usr/bin/env bash\n. "$here/hf-coverage.sh"\n' \
+    > "$snapshot/build/pack/scripts/agent/hotfix/hf-apply-dist.sh"
+  printf 'skill\\n' > "$snapshot/skills/code-review/SKILL.md"
+  printf 'skill\\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
+  chmod +x "$repo/engine/pin-build.sh" "$repo/engine/engine-sync.sh"
+  git -C "$repo" init -q --initial-branch=main
+  git -C "$repo" config user.name 'pin build source closure fixture'
+  git -C "$repo" config user.email 'pin-build-source-closure@example.invalid'
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm 'candidate with engine hotfix script'
+  engine_sha=$(git -C "$repo" rev-parse HEAD)
+  if output=$(ZF_LOCAL_CLONE="$repo" ZF_PIN_SNAPSHOT="$snapshot" ZF_REVIEW_SKILL=code-review \
+    ZF_SIBLING_REPO="$sibling" bash "$repo/engine/pin-build.sh" --build "$engine_sha" "$engine_sha" \
+    --out "$versions" 2>&1); then
+    printf '%s\n' "$output" >&2
+    echo 'FAIL: pin build accepted a pack source missing from the built engine' >&2
+    return 1
+  fi
+  [[ "$output" == *'engine/hotfix/hf-apply-dist.sh sources engine/hotfix/hf-coverage.sh, missing from built engine; land the engine change first or ship the file in the pack'* ]] \
+    || { printf '%s\n' "$output" >&2; echo 'FAIL: source refusal omitted the script and missing target' >&2; return 1; }
+
+  printf '#!/usr/bin/env bash\nprintf coverage\\n\n' \
+    > "$snapshot/build/pack/scripts/agent/hotfix/hf-coverage.sh"
+  if output=$(ZF_LOCAL_CLONE="$repo" ZF_PIN_SNAPSHOT="$snapshot" ZF_REVIEW_SKILL=code-review \
+    ZF_SIBLING_REPO="$sibling" bash "$repo/engine/pin-build.sh" --build "$engine_sha" "$engine_sha" \
+    --out "$versions" 2>&1); then
+    built=${output#*pin-build: built }
+  else
+    printf '%s\n' "$output" >&2
+    echo 'FAIL: pin build rejected a source file included in the pack' >&2
+    return 1
+  fi
+  [[ -f "$built/engine/hotfix/hf-coverage.sh" ]] \
+    || { echo 'FAIL: accepted pin omitted the source file included in the pack' >&2; return 1; }
+
+  chmod -R u+w -- "$built/engine/hotfix"
+  rm -- "$built/engine/hotfix/hf-coverage.sh"
+  if output=$(ZF_LOCAL_CLONE="$repo" ZF_PIN_SNAPSHOT="$snapshot" ZF_REVIEW_SKILL=code-review \
+    ZF_SIBLING_REPO="$sibling" bash "$repo/engine/pin-build.sh" --build "$engine_sha" "$engine_sha" \
+    --out "$versions" 2>&1); then
+    printf '%s\n' "$output" >&2
+    echo 'FAIL: pin build reused a version with a missing source file' >&2
+    return 1
+  fi
+  [[ "$output" == *'engine/hotfix/hf-apply-dist.sh sources engine/hotfix/hf-coverage.sh, missing from built engine; land the engine change first or ship the file in the pack'* ]] \
+    || { printf '%s\n' "$output" >&2; echo 'FAIL: reused pin refusal omitted the missing source' >&2; return 1; }
+}
+
 run_converge_cases
-printf 'pin-build-hotfix.test.sh: reapplied, conflict, landed, later upstream edit, and missing-ledger candidates PASS\n'
+run_source_closure_cases
+printf 'pin-build-hotfix.test.sh: converge and source closure cases PASS\n'

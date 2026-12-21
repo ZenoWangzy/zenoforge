@@ -322,6 +322,58 @@ copy_pack() {
   done < <(find "$pack_root/scripts/agent" \( -type f -o -type l \) -print0 | sort -z)
 }
 
+check_built_engine_sources() {
+  python3 -I - "$1" <<'PY'
+import os, re, sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+source_command = re.compile(r'''(?:^\s*|[;&|]\s*(?:then\s+)?)(?:source|\.)\s+["']\$here/([^"']+)["']''')
+here_assignment = re.compile(r'^\s*here\s*=')
+
+def here_base(script, lines, line_index):
+    assignment = next((line for line in reversed(lines[:line_index])
+                       if not line.lstrip().startswith('#') and here_assignment.match(line)), '')
+    if not assignment:
+        return script.parent
+    if re.search(r'\$(?:ZF_)?ENGINE_DIR\b', assignment):
+        return root
+    if 'dirname' not in assignment or not ('BASH_SOURCE' in assignment or '$0' in assignment):
+        return script.parent
+    levels = assignment.split('dirname', 1)[1].split('&&', 1)[0].count('/..')
+    base = script.parent
+    for _ in range(levels):
+        base = base.parent
+    return base
+
+for script in sorted(root.rglob('*')):
+    if '.test.' in script.name or not script.is_file():
+        continue
+    if script.suffix != '.sh':
+        with script.open(encoding='utf-8', errors='replace') as source_file:
+            shebang = source_file.readline()
+        if not shebang.startswith('#!') or not re.search(r'\b(?:bash|sh|dash|zsh)\b', shebang):
+            continue
+    lines = script.read_text(encoding='utf-8', errors='replace').splitlines()
+    for line_index, line in enumerate(lines):
+        if line.lstrip().startswith('#'):
+            continue
+        for match in source_command.finditer(line):
+            target = (here_base(script, lines, line_index) / match.group(1)).resolve()
+            try:
+                target.relative_to(root)
+                target_name = Path('engine') / target.relative_to(root)
+                exists = target.is_file()
+            except ValueError:
+                target_name = Path('engine') / os.path.relpath(target, root)
+                exists = False
+            if not exists:
+                script_name = Path('engine') / script.relative_to(root)
+                print(f'pin-build: {script_name} sources {target_name}, missing from built engine; land the engine change first or ship the file in the pack', file=sys.stderr)
+                raise SystemExit(1)
+PY
+}
+
 sibling_links() {
   local stage=$1 repo n
   repo=${ZF_SIBLING_REPO:-$(dirname -- "$2")/checkout}
@@ -366,6 +418,7 @@ build() {
   if [[ -e "$version" ]]; then
     [[ -x "$engine_root/engine-sync.sh" && ( ! -f "$snapshot/build/engine.env.flip" || -f "$engine_root/deploy.env" ) ]] \
       || die "existing version is incomplete: $version"
+    check_built_engine_sources "$engine_root" || return 1
     printf 'pin-build: %s exists\n' "$version"
     return 0
   fi
@@ -374,6 +427,11 @@ build() {
   [[ -d "$stage/engine" ]] || die "engine tree is missing at $engine_sha"
   copy_pack "$pack_root" "$stage"
   [[ ! -f "$snapshot/build/engine.env.flip" ]] || deploy_env "$stage/engine" "$snapshot/build"
+  if ! check_built_engine_sources "$stage/engine"; then
+    chmod -R u+w -- "$stage" 2>/dev/null || :
+    rm -rf -- "$stage" || :
+    return 1
+  fi
   git -C "$engine_repo" archive "$engine_sha" .agents/skills 2>/dev/null | tar -x -C "$stage" || :
   mkdir -p "$stage/.agents/skills"
   cp -a "$skills_root/$review_skill" "$stage/.agents/skills/"
@@ -400,6 +458,7 @@ check() {
   local engine_root="$version/engine"
   [[ -d "$version/engine" && -f "$version/BUILD-INFO" && -f "$version/PACK-FILES" ]] \
     || die "not an engine version directory: $version"
+  check_built_engine_sources "$engine_root" || return 1
   id=$(sed -n 's/^id=//p' "$version/BUILD-INFO")
   [[ "$(basename "$version")" == "$id" ]] || die 'version id does not match BUILD-INFO'
   [[ -z "$(find "$version" ! -type l -perm /222 -print -quit)" ]] || die "version is writable: $version"
