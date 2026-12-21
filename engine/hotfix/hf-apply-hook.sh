@@ -22,7 +22,7 @@ read -r host host_env unit backup coord_root container target profiles profile_p
 host=${!host_env:-$host}
 [[ $host =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ && $unit =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ && $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && /$profile_path/ != */../* ]] || { echo 'hf-apply-hook: invalid host' >&2; exit 1; }
 mapfile -t restart < <(jq -r '.apply_hook.restart[]' "$config")
-"$here/hf-source-check.sh" "$1"
+"${ZF_ENGINE_LIVE:-$ZF_ENGINE_DIR}/hotfix/hf-source-check.sh" "$1"
 source_repo=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel 2>/dev/null || true)
 installed_from=""
 if [[ -n $source_repo ]]; then

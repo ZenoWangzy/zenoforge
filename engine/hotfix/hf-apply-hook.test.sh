@@ -36,6 +36,20 @@ cat > "$t/config/hotfix.json" <<'JSON'
 {"apply_hook":{"host":"override","host_env":"TEST_HOST","release_unit":"release.service","backup_root":"/backups","coord_root":"/coord","container":"gateway","container_path":"/app/hook.py","profiles_root":"/profiles","profile_path":"plugins/hook.py","registry":"/registry","restart":["restart","target"]}}
 JSON
 sed 's/override/packhost/' "$t/config/hotfix.json" > "$t/pack/hotfix.json"
+mkdir -p "$t/engine-live/hotfix" "$t/pack-copy/hotfix"
+cp "$p/../config.sh" "$t/pack-copy/config.sh"
+cp "$p/hf-apply-hook.sh" "$t/pack-copy/hotfix/hf-apply-hook.sh"
+cp "$t/engine/hotfix/hf-accept.sh" "$t/pack-copy/hotfix/hf-accept.sh"
+cat > "$t/engine-live/hotfix/hf-source-check.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'pack-source-check:%s\n' "$1" >> "$CALLS"
+exit "${SOURCE_RC:-0}"
+STUB
+chmod +x "$t/engine-live/hotfix/hf-source-check.sh" "$t/pack-copy/hotfix/hf-apply-hook.sh"
+ZF_ENGINE_DIR="$t/engine-live" ZF_ENGINE_LIVE="$t/engine-live" \
+  "$t/pack-copy/hotfix/hf-apply-hook.sh" "$t/hook" tag "$t/coord"
+grep -Fq "pack-source-check:$t/hook" "$CALLS"
+: >"$CALLS"
 SOURCE_RC=1 "$t/engine/hotfix/hf-apply-hook.sh" "$t/hook" tag "$t/coord" >/dev/null 2>&1 && exit 1
 [[ ! -s $CALLS ]]
 RELEASE_RC=0 "$t/engine/hotfix/hf-apply-hook.sh" "$t/hook" tag "$t/coord" >/dev/null 2>&1 && exit 1
