@@ -154,8 +154,12 @@ case "$1" in
       fi
     fi ;;
   exec)
-    container=$2
-    shift 2
+    [[ $2 == --user && $3 == 0 ]] || {
+      echo 'container release files require a root exec user' >&2
+      exit 94
+    }
+    container=$4
+    shift 4
     target=
     for arg in "$@"; do target=$arg; done
     case "$1" in
@@ -170,6 +174,18 @@ chmod +x "$t/bin/"* "$t/engine/hotfix/"*.sh
 
 run() { bash "$t/engine/hotfix/hf-apply-runtime-dist.sh" "$@"; }
 install_output=$(RESTART_BUSY_ONCE=1 run fleet-gateway "$TEST_SHA" gateway-test)
+[[ ! -e "$ZF_REPO_DIR/tmp" ]] || {
+  echo 'install created runtime work inside the target checkout' >&2
+  exit 1
+}
+[[ -d "$HOME/.zenoforge/scratch" ]] || {
+  echo 'install did not use the external runtime scratch directory' >&2
+  exit 1
+}
+[[ -z $(find "$HOME/.zenoforge/scratch" -mindepth 1 -maxdepth 1 -name 'hf-runtime-dist.*' -print -quit) ]] || {
+  echo 'install left a runtime work directory after EXIT cleanup' >&2
+  exit 1
+}
 grep -Fq 'restart:container openclaw-fleet-gateway --reason hf-apply-runtime-dist-fleet-gateway-gateway-test' "$CALLS" || {
   echo 'install did not use the idle restart helper' >&2
   grep '^restart:' "$CALLS" >&2
