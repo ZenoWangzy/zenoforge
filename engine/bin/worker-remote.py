@@ -654,7 +654,7 @@ def sync_remote(host, sync_script, remote_out, local_out, offsets):
                     sizes[index] = int(data.decode())
                 elif member.name in {"events.reset", "stderr.reset"}:
                     target = local_out / ("events.jsonl" if member.name.startswith("events") else "stderr.log")
-                    target.write_bytes(b"")
+                    atomic_write(target, b"")
                 elif member.name == "events.delta":
                     with (local_out / "events.jsonl").open("ab") as stream:
                         stream.write(data)

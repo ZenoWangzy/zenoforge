@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$engine_dir/config.sh"
+zf_factory_resolve || exit $?
+source "$engine_dir/lib.d/head-notes.sh"
+if (($# < 2)); then
+  printf 'usage: zf-head-note <key> <text>\n' >&2
+  exit 64
+fi
+key=$1
+shift
+text=$*
+if [[ ! $key =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || -z $text || $text == *$'\n'* || $text == *$'\r'* ]]; then
+  printf 'zf-head-note: key or text is invalid\n' >&2
+  exit 64
+fi
+luna_root=$(head_notes_luna_root)
+worker_dir="$luna_root/$key"
+report_dir=$(head_notes_report_dir)
+if ! head_notes_worker_running "$worker_dir" "$key"; then
+  printf 'zf-head-note: 工人未运行；请用新任务书重派后再发指令\n' >&2
+  exit 1
+fi
+exec 9>>"$worker_dir/head-notes.lock"
+flock -x 9
+if ! head_notes_worker_running "$worker_dir" "$key"; then
+  printf 'zf-head-note: 工人未运行；请用新任务书重派后再发指令\n' >&2
+  exit 1
+fi
+read -r clock sent_at_epoch <<< "$(date -u '+%H:%MZ %s')"
+events_line_count=0
+events_byte_count=0
+events_identity=missing
+if [[ -f $worker_dir/events.jsonl ]]; then
+  events_line_count=$(wc -l < "$worker_dir/events.jsonl")
+  events_byte_count=$(wc -c < "$worker_dir/events.jsonl")
+  events_identity=$(head_notes_events_identity "$worker_dir/events.jsonl")
+fi
+marker="> head $clock"
+line="$marker：$text"
+record=$(jq -cn --arg marker "$marker" --arg line "$line" --arg body "$text" \
+  --arg events_identity "$events_identity" --argjson sent_at_epoch "$sent_at_epoch" \
+  --argjson events_line_count "$events_line_count" --argjson events_byte_count "$events_byte_count" \
+  '{marker:$marker,line:$line,body:$body,sent_at_epoch:$sent_at_epoch,events_identity:$events_identity,events_line_count:$events_line_count,events_byte_count:$events_byte_count,status:"pending"}')
+mkdir -p "$report_dir"
+head_notes_append_ledger "$worker_dir" "$record"
+head_notes_append_if_missing "$report_dir/$key.md" "$line"
+printf '%s\n' "$line"
