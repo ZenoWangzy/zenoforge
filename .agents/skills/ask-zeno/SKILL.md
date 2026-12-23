@@ -65,7 +65,7 @@ Skills in order. A skill in brackets is used only when its condition holds.
 | `architect` or `codebase-design` | Sketch this change: `architect`. The vocabulary for module depth: `codebase-design`. |
 | `research` or `solve` | A topic to read up on: `research`. A problem to end: `solve`. |
 | `no-comments` or `delete-comment` | `delete-comment`. `no-comments` starts an agent. |
-| `swarm`, `arena`, `chief-of-staff` | They start agents. Use them only when the host's rules allow it. |
+| `swarm`, `arena`, `ea` | They start agents. Use them only when the host's rules allow it. |
 | `poteto-mode` or `ask-matt` | Detail maps of one family. Read `ask-matt` for Matt phases, and `poteto-mode` for its playbooks and principles. `poteto-help` explains pstack. |
 
 `poteto-mode` playbooks fill the gaps: Hillclimb (move a metric), Runtime forensics and Trace forensics (read a live process or a trace), Visual parity, Eval, Session pickup, Pause safely, Worktree cleanup. Read `playbooks/<title>.md` beside its `SKILL.md`. Principles are `principle-<name>`; read the leaf before you cite it.
@@ -78,7 +78,7 @@ Skills in order. A skill in brackets is used only when its condition holds.
 
 ## Setup and special tools
 
-Use only when the task is exactly this: `setup-matt-pocock-skills`, `setup-home-repo`, `setup-pstack`, `setup-pre-commit`, `setup-ts-deep-modules`, `git-guardrails-claude-code`, `migrate-to-shoehorn`, `scaffold-exercises`, `wizard` (steps only a person can do), `make-bot-ui`.
+Use only when the task is exactly this: `setup-matt-pocock-skills`, `setup-home-repo`, `setup-pstack`, `setup-ts-deep-modules`, `git-guardrails-claude-code`, `migrate-to-shoehorn`, `scaffold-exercises`, `wizard` (steps only a person can do), `make-bot-ui`.
 
 Skills outside this repo (browser, charts, documents, an assistant's own commands) stay available. Choose them by their description, at the step that needs them.
 
