@@ -139,6 +139,37 @@ if [[ $mode == db_locked* ]]; then
   fi
   mode=success
 fi
+if [[ $mode == workspace_routing_timeout_then_model_failure ]]; then
+  timeout_count=$(($(cat "$scratch/tmp/workspace-routing-timeout-$key.count" 2>/dev/null || echo 0) + 1))
+  printf '%s\n' "$timeout_count" > "$scratch/tmp/workspace-routing-timeout-$key.count"
+  if [[ $timeout_count == 1 ]]; then
+    printf '%s\n' \
+      '{"type":"error","message":"Reconnecting... 5/5 (workspace routing discovery timed out)"}' \
+      '{"type":"error","message":"workspace routing discovery timed out"}' \
+      '{"type":"turn.failed","error":{"message":"workspace routing discovery timed out"}}' > "$d/events.jsonl"
+  else
+    printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"
+    printf '1\n' > "$d/rc"
+  fi
+  exit 1
+fi
+if [[ $mode == workspace_routing_timeout_once || $mode == workspace_routing_timeout || $mode == workspace_routing_timeout_completed ]]; then
+  timeout_count=$(($(cat "$scratch/tmp/workspace-routing-timeout-$key.count" 2>/dev/null || echo 0) + 1))
+  printf '%s\n' "$timeout_count" > "$scratch/tmp/workspace-routing-timeout-$key.count"
+  printf '%s\n' \
+    '{"type":"error","message":"Reconnecting... 5/5 (workspace routing discovery timed out)"}' \
+    '{"type":"error","message":"workspace routing discovery timed out"}' \
+    '{"type":"turn.failed","error":{"message":"workspace routing discovery timed out"}}' > "$d/events.jsonl"
+  if [[ $mode == workspace_routing_timeout_completed ]]; then
+    printf '%s\n' '{"type":"item.completed","item":{"type":"reasoning"}}' >> "$d/events.jsonl"
+  fi
+  if [[ $mode != workspace_routing_timeout_once || $timeout_count == 1 ]]; then exit 1; fi
+  mode=success
+fi
+if [[ $mode == other_turn_failed ]]; then
+  printf '%s\n' '{"type":"turn.failed","error":{"message":"another backend error"}}' > "$d/events.jsonl"
+  exit 1
+fi
 if [[ $mode == auth_turn_failed ]]; then
   printf 'codex_models_manager: failed to refresh available models: unexpected status 401\n' >> "$d/stderr.log"
   printf '%s\n' '{"type":"turn.failed","error":{"code":"authentication_error","message":"Authentication failed: token expired (401)"}}' > "$d/events.jsonl"
@@ -719,6 +750,93 @@ nonzero_retry_dir=$CASE_DIR
 [[ $(cat "$nonzero_retry_dir/backend") == luna && $(wc -l < "$nonzero_retry_dir/models") == 1 && $(cat "$nonzero_retry_dir/rc") == 37 ]] || fail 'an unclassified Luna exit did not keep its rc without relaunching'
 [[ ! -e "$nonzero_retry_dir/failover" ]] || fail 'an unclassified Luna exit opened the retry path'
 printf 'PASS an unclassified Luna exit keeps its rc without relaunching\n'
+
+export WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS=0
+run_case backend-unreachable-retry 0 success workspace_routing_timeout_once 8 30 luna
+unreachable_retry_dir=$CASE_DIR
+[[ $(cat "$unreachable_retry_dir/backend") == luna && $(wc -l < "$unreachable_retry_dir/models") == 2 ]] || fail 'workspace routing timeout did not retry the same Luna backend once'
+assert_file_contains "$unreachable_retry_dir"/events.luna.*.jsonl 'workspace routing discovery timed out'
+printf 'PASS workspace routing timeout retries Luna and then succeeds\n'
+
+run_case backend-unreachable-exhausted 75 success workspace_routing_timeout 8 30 luna
+unreachable_exhausted_dir=$CASE_DIR
+[[ $(cat "$unreachable_exhausted_dir/backend") == luna && $(wc -l < "$unreachable_exhausted_dir/models") == 6 ]] || fail 'workspace routing timeout did not stop after five retries on Luna'
+[[ $(cat "$unreachable_exhausted_dir/rc") == 75 && $(wc -l < "$unreachable_exhausted_dir/rc") == 1 ]] || fail 'workspace routing timeout rc file did not contain only 75'
+assert_file_contains "$unreachable_exhausted_dir/worker-end.log" 'BACKEND-UNREACHABLE key=test-backend-unreachable-exhausted rc=75'
+assert_file_contains "$unreachable_exhausted_dir/worker-end.log" 'reason=workspace routing discovery timed out after five retries'
+assert_file_contains "$unreachable_exhausted_dir/failover" 'rc=75 reason=BACKEND-UNREACHABLE:'
+printf 'PASS exhausted workspace routing retries end as BACKEND-UNREACHABLE\n'
+
+term_backoff_root="$test_root/backend-unreachable-term"
+term_backoff_scratch="$term_backoff_root/.scratch"
+term_backoff_worktree="$term_backoff_root/worktree"
+term_backoff_prompt="$term_backoff_root/brief.md"
+term_backoff_key=backend-unreachable-term
+term_backoff_bin="$term_backoff_root/bin"
+term_backoff_sleep_pid_file="$term_backoff_root/backoff-sleep.pid"
+mkdir -p "$term_backoff_scratch/luna/$term_backoff_key" "$term_backoff_scratch/tmp" "$term_backoff_worktree" "$term_backoff_bin"
+init_worker_repo "$term_backoff_worktree"
+git -C "$term_backoff_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
+printf 'stop during backend outage backoff\n' > "$term_backoff_prompt"
+cat > "$term_backoff_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+if [[ ${1:-} =~ ^[0-9]+$ ]]; then printf '%s\n' "$$" > "$ZF_TEST_BACKOFF_SLEEP_PID"; fi
+exec /usr/bin/sleep "$@"
+EOF
+chmod +x "$term_backoff_bin/sleep"
+setsid env -u ZF_ZCODE_BIN -u ZCODE_BIN \
+  HOME="$test_root/home" AGENT_HOME="$test_root/agent-home" \
+  ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
+  PATH="$term_backoff_bin:$test_root/bin:/usr/bin:/bin" \
+  WORKER_SCRATCH_ROOT="$term_backoff_scratch" WORKER_BACKEND=luna \
+  WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
+  WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS=60 ZF_TEST_BACKOFF_SLEEP_PID="$term_backoff_sleep_pid_file" \
+  FAKE_LUNA_MODE=workspace_routing_timeout FAKE_ZC_MODE=success \
+  bash "$worker_script" "$term_backoff_key" "$term_backoff_worktree" "$term_backoff_prompt" \
+  > "$term_backoff_root.stdout" 2> "$term_backoff_root.stderr" &
+term_backoff_worker_pid=$!
+term_backoff_deadline=$((SECONDS + 15))
+until [[ -s $term_backoff_sleep_pid_file ]] || (( SECONDS >= term_backoff_deadline )) || ! kill -0 "$term_backoff_worker_pid" 2>/dev/null; do
+  sleep 0.02
+done
+[[ -s $term_backoff_sleep_pid_file ]] || fail 'workspace routing retry did not enter a positive backoff sleep'
+term_backoff_sleep_pid=$(cat "$term_backoff_sleep_pid_file")
+[[ -f "$term_backoff_scratch/luna/$term_backoff_key/test-gate-heartbeat" ]] || fail 'backend outage backoff did not publish its heartbeat'
+term_backoff_started_ns=$(/usr/bin/date +%s%N)
+kill -TERM "$term_backoff_worker_pid"
+term_backoff_rc=0
+wait "$term_backoff_worker_pid" || term_backoff_rc=$?
+term_backoff_finished_ns=$(/usr/bin/date +%s%N)
+term_backoff_elapsed_ms=$(((term_backoff_finished_ns - term_backoff_started_ns) / 1000000))
+[[ $term_backoff_rc == 143 ]] || fail "TERM during backend outage backoff returned $term_backoff_rc instead of 143"
+(( term_backoff_elapsed_ms < 2000 )) || fail "TERM during backend outage backoff took ${term_backoff_elapsed_ms} ms"
+if ps -o pid=,etime=,comm= -p "$term_backoff_sleep_pid" | grep -q .; then fail 'TERM during backend outage backoff left its sleep process running'; fi
+printf 'PASS TERM interrupts backend outage backoff within 2 seconds (%s ms)\n' "$term_backoff_elapsed_ms"
+
+export WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS=61
+run_case backend-unreachable-invalid-backoff-61 2 success success 8 30 luna
+[[ $(cat "$CASE_DIR/rc") == 2 ]] || fail 'backoff value 61 did not leave rc=2'
+export WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS=abc
+run_case backend-unreachable-invalid-backoff-text 2 success success 8 30 luna
+[[ $(cat "$CASE_DIR/rc") == 2 ]] || fail 'nonnumeric backoff value did not leave rc=2'
+export WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS=0
+printf 'PASS invalid backend outage backoff values return rc=2\n'
+
+run_case backend-unreachable-changes-to-model-failure 75 success workspace_routing_timeout_then_model_failure 8 30 luna
+changed_failure_dir=$CASE_DIR
+[[ $(wc -l < "$changed_failure_dir/models") == 3 ]] || fail 'a changed failure after workspace routing retry did not start a fresh Luna session'
+assert_file_contains "$changed_failure_dir/failover" 'backend=luna failed; next=luna; reason=model unsupported'
+assert_file_contains "$changed_failure_dir/failover" 'luna failed twice: first attempt: model unsupported; fresh luna session'
+printf 'PASS a changed failure after backend retry keeps its reason and starts the fresh Luna session\n'
+
+run_case backend-unreachable-with-completed-item 1 success workspace_routing_timeout_completed 8 30 luna
+[[ $(wc -l < "$CASE_DIR/models") == 1 ]] || fail 'workspace routing timeout retried after item.completed'
+printf 'PASS workspace routing timeout with item.completed is not retried\n'
+
+run_case backend-other-turn-failed 1 success other_turn_failed 8 30 luna
+[[ $(wc -l < "$CASE_DIR/models") == 1 ]] || fail 'an unrelated turn.failed message was retried'
+printf 'PASS unrelated turn.failed message keeps rc=1 without retrying\n'
+unset WORKER_BACKEND_UNREACHABLE_BACKOFF_SECONDS
 
 gate_wait_polls=80
 export FAKE_GATE_WAIT_POLLS=$gate_wait_polls
