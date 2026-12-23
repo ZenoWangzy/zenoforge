@@ -19,6 +19,7 @@ jq -e '.properties.advisor_reason.type == "string" and (.properties.advisor_reas
   "$(dirname "${BASH_SOURCE[0]}")/prompts/triage.schema.json" >/dev/null
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib.d/issue-close-policy.sh"
 source "$SCRIPT_DIR/lib.d/repo-state-scope.sh"
 TRIAGE_SRC="$SCRIPT_DIR/run-triage.sh"
 N="$((90044000 + $$))"
@@ -133,6 +134,11 @@ set -u
 sub="$1 ${2:-}"
 case "$sub" in
   "issue view")
+    if [ -n "${FAKE_TRIAGE_FOLLOWUP_NUMBER:-}" ] && [ "${3:-}" = "$FAKE_TRIAGE_FOLLOWUP_NUMBER" ]; then
+      echo "gh $*" >> "$FAKE_GH_LOG"
+      printf '%s\n' "${FAKE_TRIAGE_FOLLOWUP_STATE:-CLOSED}"
+      exit 0
+    fi
     if [ -n "${FAKE_GH_PARENT_ISSUE_NUMBER:-}" ] && [ "${3:-}" = "$FAKE_GH_PARENT_ISSUE_NUMBER" ]; then
       echo "gh $*" >> "$FAKE_GH_LOG"
       jq -n --arg body "${FAKE_GH_PARENT_ISSUE_BODY:-}" '{body:$body}'
@@ -428,6 +434,7 @@ export INTAKE_PRIORITY_TEST_STATE="$test_env_root/intake-priority-state.json"
 rm -f "$INTAKE_PRIORITY_TEST_CALLS"
 jq -n '{intake_priority:{enabled:false}}' > "$ZF_CONFIG_ROOT/night.json"
 unset TYPESAFE_API_KEY TYPESAFE_ENV_FILE
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-agent P1 L1)"
 run_once "$RAW_BODY"
 assert_eq "disabled intake priority does not invoke the TypeSafe judge" "" "$(cat "$INTAKE_PRIORITY_TEST_CALLS" 2>/dev/null || true)"
