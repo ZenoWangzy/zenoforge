@@ -282,6 +282,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     run_fields="$(jqf -cn --argjson input_ref "$input_ref" --arg profile "$arbiter_profile" '{input_ref:$input_ref,profile:$profile,verdict:"pending"}')"
     set_unit "$id" "$(hist supervisor-arbiter "dispatched to profile $arbiter_profile") | .history[-1] += $run_fields | .supervise_report=$(js "$report")"
     say "supervisor arbitration dispatched pid=$pid unit=$id profile=$arbiter_profile"
+    say "supervisor arbitration dispatch-report unit=$id report=${report##*/}"
     [[ "$over_stop" == true ]] || codex_credits_log arbiter "$id"
     in_flight=$((in_flight + 1))
     [[ "$cap_triage" == true ]] && cap_triaged=$((cap_triaged + 1))
@@ -860,7 +861,7 @@ supervisor_arbiter_log_newer_ruling() {
   say "supervisor arbitration unit=$id: skipped $decision; newer ruling=$stage at=$at: $detail"
 }
 harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or final cap-triage report
-  local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider started claim_rc=0 newer_ruling
+  local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider started claim_rc=0 newer_ruling apply_rc=0
   unit="$(jqf -r .unit <<<"$w")"; pid="$(jqf -r .pid <<<"$w")"; report="$(jqf -r .report <<<"$w")"; log="$SUP/$(jqf -r .log <<<"$w")"; provider="$(jqf -r '.provider // empty' <<<"$w")"; started="$(jqf -r '.started // empty' <<<"$w")"
   supervisor_arbiter_claim_worker "$pid" "$unit" "$report" || claim_rc=$?
   case "$claim_rc" in
@@ -893,7 +894,10 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
         supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
         say "supervisor cap triage unit=$unit verdict=$action"
         set_unit "$unit" "del(.supervisor_cap_reask, .supervisor_cap_invalid_answers)"
-        if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then decided=true; fi # not applied: the next tick may ask again
+        if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then
+          say "supervisor cap triage unit=$unit verdict=$action report=${report##*/} applied=true"
+          decided=true
+        fi
       fi
     else
       supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
@@ -916,7 +920,13 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
       else
         supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
         say "supervisor arbitration unit=$unit action=$action"
-        supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report"
+        supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report" || apply_rc=$?
+        if (( apply_rc == 0 )) && [[ "$decided" == true ]]; then
+          say "supervisor arbitration applied unit=$unit action=$action report=${report##*/} applied=true"
+        else
+          say "supervisor arbitration applied unit=$unit action=$action report=${report##*/} applied=false"
+        fi
+        (( apply_rc == 0 )) || return "$apply_rc"
       fi
     else
       supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
