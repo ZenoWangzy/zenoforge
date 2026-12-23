@@ -71,26 +71,35 @@ printf '%s\n' live-age >> "$HF_LIVE_AGE_CALL_LOG"
 case "$HF_LIVE_AGE_EXIT" in
   0) printf '%s\n' 'hf-live-age: all within limit' ;;
   1)
-    printf '%s\n' \
-      'hf-live-age: warning=30 min' \
-      'hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1' \
-      'hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1'
+    printf '%s\n' 'hf-live-age: warning=30 min' \
+      "hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=$HF_LIVE_AGE_START"
+    if [[ ${HF_LIVE_AGE_INCLUDE_SUGGEST:-1} == 1 ]]; then
+      printf '%s\n' "hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=$HF_LIVE_AGE_START"
+    fi
     ;;
   2) printf '%s\n' 'hf-live-age: cannot read PR #17' >&2 ;;
 esac
+if [[ ${HF_LIVE_AGE_FUTURE_LINE:-0} == 1 ]]; then
+  printf '%s\n' 'hf-live-age: PR #18 has a future live timestamp; skipping'
+fi
 exit "$HF_LIVE_AGE_EXIT"
 SH
 chmod +x "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix/hf-live-age.sh"
 
 run_hotfix_live_age_case() {
-  local status="$1" expected="$2" calls="$HOTFIX_LIVE_AGE_FIXTURE/calls-$1" findings
+  local status="$1" expected="$2" prior="${3-}" start="${4:-2026-01-01T00:00:00Z}" include_suggest="${5:-1}" journal_fail="${6:-0}" future_line="${7:-0}" calls="$HOTFIX_LIVE_AGE_FIXTURE/calls-$1" findings
+  local log="${calls}.stderr"
   : > "$calls"
   findings="$(
-    HF_LIVE_AGE_EXIT="$status" HF_LIVE_AGE_CALL_LOG="$calls" FAKE_MODE=observe \
+    HF_LIVE_AGE_EXIT="$status" HF_LIVE_AGE_START="$start" HF_LIVE_AGE_PRIOR_FINDINGS="$prior" HF_LIVE_AGE_INCLUDE_SUGGEST="$include_suggest" HF_LIVE_AGE_JOURNAL_FAIL="$journal_fail" HF_LIVE_AGE_FUTURE_LINE="$future_line" HF_LIVE_AGE_CALL_LOG="$calls" FAKE_MODE=observe \
       bash -c '
         source "$1/supervise-pipeline.sh"
         MODE=observe DRY_RUN=1 FOUND=0
         finding() { printf "[%s] %s\n" "$1" "$2"; }
+        journalctl() {
+          [[ $HF_LIVE_AGE_JOURNAL_FAIL != 1 ]] || return 1
+          printf "%s\n" "$HF_LIVE_AGE_PRIOR_FINDINGS"
+        }
         check_hotfix_stale() { printf "%s\n" stale >> "$HF_LIVE_AGE_CALL_LOG"; }
         check_shared_browser_tabs() { :; }
         check_advisor_ruled_at_regression() { :; }
@@ -107,7 +116,7 @@ run_hotfix_live_age_case() {
         reconcile_stale_web_advisor_provider_jobs() { :; }
         check_release_reconciliation() { :; }
         main
-      ' _ "$SUPERVISOR_LIBRARY_DIR" 2>/dev/null
+      ' _ "$SUPERVISOR_LIBRARY_DIR" 2>"$log"
   )"
   assert_eq "hotfix live-age exit $status finding" "$expected" "$findings"
   assert_eq "hotfix stale then live-age runs in main for exit $status" $'stale\nlive-age' "$(cat "$calls")"
@@ -1226,8 +1235,17 @@ sed '/^[[:space:]]*main "\$@"/d' "$SUPERVISOR_SRC" > "$SUPERVISOR_LIBRARY_DIR/su
 mkdir -p "$SUPERVISOR_LIBRARY_DIR/hotfix"
 cp "$HOTFIX_LIVE_AGE_FIXTURE/engine/hotfix/hf-live-age.sh" "$SUPERVISOR_LIBRARY_DIR/hotfix/hf-live-age.sh"
 run_hotfix_live_age_case 0 ''
-run_hotfix_live_age_case 1 '[hotfix-live-age] hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1 hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1'
+run_hotfix_live_age_case 1 $'[hotfix-live-age] hotfix-live-age level=ALERT pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z\n[hotfix-live-age] hotfix-live-age level=SUGGEST pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z'
+run_hotfix_live_age_case 1 '[hotfix-live-age] hotfix-live-age level=ALERT pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z' '' 2026-01-01T00:00:00Z 0
+run_hotfix_live_age_case 1 '[hotfix-live-age] hotfix-live-age level=SUGGEST pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z' \
+  'hotfix-live-age level=ALERT pr=#17 started_at=2026-01-01T00:00:00Z'
 run_hotfix_live_age_case 2 '[hotfix-live-age-error] hf-live-age: cannot read PR #17'
+run_hotfix_live_age_case 1 '[hotfix-live-age] hotfix-live-age level=SUGGEST pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: SUGGEST queue-first PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z' \
+  'hotfix-live-age pr=#17 started_at=2026-01-01T00:00:00Z'
+run_hotfix_live_age_case 1 '' $'hotfix-live-age level=ALERT pr=#17 started_at=2026-01-01T00:00:00Z\nhotfix-live-age level=SUGGEST pr=#17 started_at=2026-01-01T00:00:00Z'
+run_hotfix_live_age_case 1 '[hotfix-live-age] hotfix-live-age level=ALERT pr=#17 started_at=2026-01-01T00:00:00Z; hf-live-age: ALERT PR #17 age=45 min (45m); ledger_rows=1; started_at=2026-01-01T00:00:00Z' '' 2026-01-01T00:00:00Z 0 1
+run_hotfix_live_age_case 1 '' 'hotfix-live-age level=ALERT pr=#17 started_at=2026-01-01T00:00:00Z' 2026-01-01T00:00:00Z 0 0 1
+assert_contains 'supervisor relays the future timestamp line' "$(cat "$HOTFIX_LIVE_AGE_FIXTURE/calls-1.stderr")" 'supervise-pipeline: hf-live-age: PR #18 has a future live timestamp; skipping'
 
 # The hand-dispatch stop path must end the leader's whole session while sparing
 # same-name work in another session. A non-leader PID must only stop itself.
