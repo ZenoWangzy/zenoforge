@@ -296,8 +296,6 @@ if [[ "$(luna_room_why_class 'runs 6/6 avail 2929MB reserve 512MB effective 2417
   fail 'capacity gate reasons did not map to run-cap, memory, cpu, pace and fifo'
 fi
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$reason_psi"
-printf '50\n' > "$root/cpu"
-printf '%s 50\n' "$EPOCHSECONDS" > "$LUNA_CPU_BUSY_FILE"
 LUNA_WAIT_ROOM_CHECK_AT=""
 luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2>> "$root/reason.log" \
   || fail 'the queued waiter did not pass after capacity became available'
