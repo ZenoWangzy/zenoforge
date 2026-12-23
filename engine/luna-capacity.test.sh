@@ -927,4 +927,37 @@ else
   failures=$((failures + 1))
 fi
 
+make_n_scopes 0
+rm -f -- "$root/cgroup/zf.slice/cpu.max"
+lock_file="$LUNA_GATE_HOME/state/luna-admission.lock" stamp="$LUNA_GATE_HOME/state/luna-admission.timestamp"
+for priority in normal hotfix; do
+  if (
+    export LUNA_PRIORITY=$priority LUNA_ENV_FILE="$root/no.env" LUNA_CPU_TARGET=90 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=60
+    : > "$root/reads"
+    host_mem_avail_mb() {
+      if [[ ! -s "$root/reads" ]]; then echo 8192; else
+        flock -n "$lock_file" true && echo unlocked >> "$root/reads"
+        echo 500
+      fi
+      echo read >> "$root/reads"
+    }
+    ! box_has_room 0 luna && [[ "$BOX_ROOM_WHY" == 'host CPU 60% MemAvailable 500MB below OOM floor 1024MB' ]] && ! grep -q unlocked "$root/reads"
+  ); then
+    printf 'PASS %s start below 90%% CPU re-reads the OOM floor inside the admission lock\n' "$priority"
+  else
+    printf 'FAIL %s start below 90%% CPU admitted on the pre-lock memory reading\n' "$priority"
+    failures=$((failures + 1))
+  fi
+done
+printf 'MemAvailable: 3145728 kB\n' > "$root/proc/meminfo"
+printf 'some avg10=20 avg60=0 avg300=0 total=0\nfull avg10=20 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+date +%s > "$stamp"
+before=$(<"$stamp")
+if LUNA_ENV_FILE="$root/no.env" LUNA_ADMIT_PACE_S=90 LUNA_CPU_TARGET=90 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=60 box_has_room 0 luna && [[ $(<"$stamp") == "$before" ]]; then
+  printf 'PASS the OOM re-check adds no PSI or pace hold and writes no pace stamp\n'
+else
+  printf 'FAIL the OOM re-check held or paced a start below 90%% CPU: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
 (( failures == 0 )) || exit 1

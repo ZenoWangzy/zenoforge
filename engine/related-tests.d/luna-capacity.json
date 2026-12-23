@@ -1,0 +1,9 @@
+{
+  "engine/bin/luna-capacity.sh": [
+    "engine/luna-capacity.test.sh",
+    "engine/luna-capacity-waiters.test.sh",
+    "engine/bin/luna-gate.test.sh",
+    "engine/mac-autopilot/self-check-portable-capacity.test.sh",
+    "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh"
+  ]
+}

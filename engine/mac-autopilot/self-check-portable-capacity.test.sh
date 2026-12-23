@@ -48,7 +48,7 @@ host_mem_avail_mb() {
 implement_unit='{"id":"portable-implement","stage":"implement-pending"}'
 : > "$MEMORY_SAMPLE_READS"
 : > "$LOG"
-PORTABLE_MEMORY_MB=1024
+PORTABLE_MEMORY_MB=1023
 TICK_PRIORITY_ADMISSION_CACHE=()
 if room_for portable-implement implement "$implement_unit" false false; then
   fail 'low portable memory admitted an implement dispatch without proc meminfo'
