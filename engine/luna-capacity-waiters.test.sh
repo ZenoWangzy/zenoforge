@@ -143,6 +143,7 @@ source "$LUNA_CAPACITY_FILE"
 printf '%s 50\n' "$EPOCHSECONDS" > "$LUNA_CPU_BUSY_FILE"
 export LUNA_FORKS="$root/room-forks" LUNA_PROC_PSI_MEMORY="$root/psi-blocked"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=20 avg60=20 avg300=20 total=0\n' > "$LUNA_PROC_PSI_MEMORY"
+printf 'MemAvailable: 512000 kB\n' > "$root/meminfo"
 mkdir -p "$root/fork-bin"
 cat > "$root/fork-bin/awk" <<'EOF'
 #!/usr/bin/env bash
@@ -165,16 +166,17 @@ for _ in {1..60}; do
   luna_waiter_has_room "$root/high-cpu-slots" "$high_head" normal 0 luna || :
 done
 mapfile -t fork_calls < "$LUNA_FORKS"
-(( ${#fork_calls[@]} == 9 )) || fail "60 blocked head polls spawned ${#fork_calls[@]} measured gate processes; want 9"
+(( ${#fork_calls[@]} == 5 )) || fail "60 blocked head polls spawned ${#fork_calls[@]} measured gate processes; want 5"
 last_room_check=$LUNA_WAIT_ROOM_CHECK_AT
 SECONDS=$((last_room_check + 30))
 luna_waiter_has_room "$root/high-cpu-slots" "$high_head" normal 0 luna || :
 mapfile -t fork_calls < "$LUNA_FORKS"
-(( ${#fork_calls[@]} == 9 )) || fail 'blocked-check throttle expired before the 30-second backoff ceiling'
+(( ${#fork_calls[@]} == 5 )) || fail 'blocked-check throttle expired before the 30-second backoff ceiling'
 SECONDS=$((last_room_check + 31))
 luna_waiter_has_room "$root/high-cpu-slots" "$high_head" normal 0 luna || :
 mapfile -t fork_calls < "$LUNA_FORKS"
-(( ${#fork_calls[@]} == 18 )) || fail "full capacity check did not refresh at 31 seconds: ${#fork_calls[@]} measured gate processes"
+(( ${#fork_calls[@]} == 10 )) || fail "full capacity check did not refresh at 31 seconds: ${#fork_calls[@]} measured gate processes"
+printf 'MemAvailable: 8192000 kB\n' > "$root/meminfo"
 source "$LUNA_CAPACITY_FILE"
 mkdir -p "$root/scan-bin" "$root/scan-slots" "$root/scan-ready" "$root/scan-done"
 mkfifo "$root/scan-slots/capacity-wake.fifo"
@@ -240,7 +242,7 @@ first_delay=$LUNA_WAIT_DELAY
 luna_wait_backoff 1
 second_delay=$LUNA_WAIT_DELAY
 (( first_delay >= 15 && second_delay >= first_delay )) || fail "waiter delays did not back off from at least 15 seconds: $first_delay then $second_delay"
-printf 'PASS 30 waiters shared %s CPU samples and %s sampler utility forks in one simulated minute; blocked head checks used 9 measured gate processes once per 31 seconds, ticket scans stayed in-shell, and the head was admitted below target\n' "$samples" "${#sampler_forks[@]}"
+printf 'PASS 30 waiters shared %s CPU samples and %s sampler utility forks in one simulated minute; blocked head checks used 5 measured gate processes once per 31 seconds, ticket scans stayed in-shell, and the head was admitted below target\n' "$samples" "${#sampler_forks[@]}"
 
 source "$LUNA_CAPACITY_FILE"
 mkdir -p "$root/origin-slots" "$root/factory-only-slots"
@@ -280,6 +282,8 @@ luna_wait_ticket_publish "$reason_wait"
 reason_psi="$root/reason-psi"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=20 avg60=20 avg300=20 total=0\n' > "$reason_psi"
 export LUNA_PROC_PSI_MEMORY="$reason_psi" LUNA_ADMIT_PACE_S=0 LUNA_WAIT_ROOM_CHECK_AT=""
+printf '95\n' > "$root/cpu"
+printf '%s 95\n' "$EPOCHSECONDS" > "$LUNA_CPU_BUSY_FILE"
 : > "$root/reason.log"
 if luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2> "$root/reason.log"; then
   fail 'a queued waiter passed while the capacity fixture was full'
@@ -292,6 +296,8 @@ if [[ "$(luna_room_why_class 'runs 6/6 avail 2929MB reserve 512MB effective 2417
   fail 'capacity gate reasons did not map to run-cap, memory, cpu, pace and fifo'
 fi
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$reason_psi"
+printf '50\n' > "$root/cpu"
+printf '%s 50\n' "$EPOCHSECONDS" > "$LUNA_CPU_BUSY_FILE"
 LUNA_WAIT_ROOM_CHECK_AT=""
 luna_waiter_has_room "$reason_slots" "$reason_wait" normal 0 luna 2>> "$root/reason.log" \
   || fail 'the queued waiter did not pass after capacity became available'

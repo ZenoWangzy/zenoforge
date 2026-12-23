@@ -401,11 +401,16 @@ luna_memory_psi_rising() {
     END { if (!found) exit 1 }
   ' "$pressure_file"
 }
+luna_oom_floor_ok() { # <cpu pct> <MemAvailable MB>: an unreadable value does not hold a start
+  [[ "$2" =~ ^[0-9]+$ ]] && (( $2 < 1024 )) || return 0
+  BOX_ROOM_WHY="host CPU $1% MemAvailable $2MB below OOM floor 1024MB"
+  return 1
+}
 luna_admission_finish() {
   local floor="$1" reserve_peak="$2" growth_gap="$3" admission_mode="${4:-admit}" floor_policy="${5:-configured}"
   local pace="${LUNA_ADMIT_PACE_S:-90}" state_dir="${LUNA_GATE_HOME:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}}/state"
   local stamp="$state_dir/luna-admission.timestamp" lock_file="$state_dir/luna-admission.lock"
-  local fd now last_at avg10 avail effective tmp status=0 pace_active=0
+  local fd now last_at avg10 avail effective tmp status=0 pace_active=0 cpu_pct="${6:-}"
   [[ "$pace" =~ ^[0-9]+$ ]] || pace=90
   [[ "$floor" =~ ^[0-9]+$ ]] || floor=3328
   if ! mkdir -p -- "$state_dir"; then
@@ -420,6 +425,14 @@ luna_admission_finish() {
     BOX_ROOM_WHY="host admission pace lock unavailable"
     exec {fd}>&-
     return 1
+  fi
+  # Below 90% CPU (#3964) only the OOM floor holds a start: no PSI, reserve, or pace check, and no pace stamp.
+  if [[ "$floor_policy" == oom ]]; then
+    avail="$(host_mem_avail_mb "${LUNA_PROC_MEMINFO:-}")" || avail=""
+    luna_oom_floor_ok "$cpu_pct" "$avail" || status=1
+    flock -u "$fd" || :
+    exec {fd}>&-
+    return "$status"
   fi
   if [[ "$floor_policy" == configured ]]; then
     luna_admission_floor_mb
@@ -530,10 +543,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     return 1
   fi
   if (( cpu_sample_available == 1 && cpu < 90 )); then
-    if [[ "$avail" =~ ^[0-9]+$ ]] && (( avail < 1024 )); then
-      BOX_ROOM_WHY="host CPU ${cpu}% MemAvailable ${avail}MB below OOM floor 1024MB"
-      return 1
-    fi
+    luna_oom_floor_ok "$cpu" "$avail" || return 1
     if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && (( runs >= cap )); then
       BOX_ROOM_WHY="runs $runs/$cap at host CPU ${cpu}%"
       return 1
@@ -541,7 +551,10 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && ! luna_cpu_slice_has_room "$scope_runs" "$quota_line"; then
       return 1
     fi
-    if [[ "${LUNA_PRIORITY:-}" == hotfix ]] || (( cpu < ${LUNA_CPU_TARGET:-90} )); then return 0; fi
+    if [[ "${LUNA_PRIORITY:-}" == hotfix ]] || (( cpu < ${LUNA_CPU_TARGET:-90} )); then
+      luna_admission_finish 1024 0 0 "$admission_mode" oom "$cpu"
+      return $?
+    fi
     BOX_ROOM_WHY="host CPU busy ${cpu}/${LUNA_CPU_TARGET:-90}%"
     return 1
   fi
