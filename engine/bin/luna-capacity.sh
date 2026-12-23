@@ -426,7 +426,6 @@ luna_admission_finish() {
     exec {fd}>&-
     return 1
   fi
-  # Below 90% CPU (#3964) only the OOM floor holds a start: no PSI, reserve, or pace check, and no pace stamp.
   if [[ "$floor_policy" == oom ]]; then
     avail="$(host_mem_avail_mb "${LUNA_PROC_MEMINFO:-}")" || avail=""
     luna_oom_floor_ok "$cpu_pct" "$avail" || status=1
