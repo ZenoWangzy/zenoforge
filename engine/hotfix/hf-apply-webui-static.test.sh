@@ -99,8 +99,8 @@ case "$endpoint" in
   repos/*/deployments\?environment=production\&per_page=100)
     jq -n --arg sha "$GH_BASE_SHA" '[{id:1,sha:$sha,payload:{open_webui_image:"registry.invalid/open-webui:base",images:{"open-webui":"sha256:base"}}}]'
     ;;
-  repos/*/deployments/1/statuses\?per_page=1)
-    printf '[{"state":"success"}]\n'
+  repos/*/deployments/1/statuses\?per_page=100)
+    printf '[{"state":"inactive"},{"state":"success"},{"state":"in_progress"}]\n'
     ;;
   user)
     printf '{"login":"tester"}\n'

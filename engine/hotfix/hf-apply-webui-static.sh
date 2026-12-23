@@ -218,7 +218,7 @@ successful_deployment_count=0
 last_deployment_status=none
 while IFS= read -r deployment; do
   id=$(jq -r '.id' <<< "$deployment")
-  status=$(gh api "repos/$source_repository/deployments/$id/statuses?per_page=1" | jq -r '.[0].state // empty')
+  status=$(gh api "repos/$source_repository/deployments/$id/statuses?per_page=100" | jq -r 'if .[0].state == "inactive" and any(.[]; .state == "success") then "success" else (.[0].state // empty) end')
   last_deployment_status=${status:-empty}
   [[ $status == success ]] || continue
   successful_deployment_count=$((successful_deployment_count + 1))
