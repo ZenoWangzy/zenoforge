@@ -3,6 +3,7 @@
 Factory terms, definitions only. Why a term works the way it does lives in the ADRs (`docs/adr/`); how it is built lives in `docs/architecture.md`.
 
 - **ADR**: a short record of one hard-to-reverse decision in `docs/adr/`, with a Decision, Do-not and Terms header. Used in: `docs/adr/`.
+- **Capacity candidate**: a ready issue held outside intake until the shared upstream WIP limit has room. Used in: `engine/roadmap.sh`, `engine/mac-autopilot/scheduler.d/intake.sh`.
 - **Dispatch pass lease**: a reservation that allows only one unit-dispatch pass to run at a time. Used in: `docs/architecture.md`, `docs/adr/0061-issue-2163-dispatch-pending-step-lock-window.md`.
 - **Factory identity**: a validated stable name that selects one factory configuration binding its target repository, issue tracker, engine selector, host-state root and control record. Used in: `engine/config.sh`, `engine/factory/launch.sh`, `engine/factory/feeder.sh`, `engine/mac-autopilot/runtime-env.sh`.
 - **Flow efficiency (流动效率)**: the portion of an issue's creation-to-closure time covered by evidenced active Worker intervals, with overlapping intervals counted once. Used in: `engine/mac-autopilot/issue_flow.py`.
