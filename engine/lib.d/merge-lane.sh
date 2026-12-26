@@ -1,7 +1,7 @@
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/merge-result-check.sh"
 
 manual_delivery_binding() {
-  local n="$1" pr="$2" head="$3" merged="${4:-}" state main at="" sha
+  local n="$1" pr="$2" head="$3" merged="${4:-}" state main at="" sha snapshot
   [[ -n "$n" ]] || return 0
   state="$(state_read "$n")" || return 1
   jq -e '(.run.evidence // {}) | has("manual_delivery") | not' <<<"$state" >/dev/null && return 0
@@ -12,16 +12,20 @@ manual_delivery_binding() {
     if ! jq -e '.head.sha' <<<"$merged" >/dev/null; then
       merged="$(gh api "repos/$REPO/pulls/$pr")" || return 1
     fi
-    head="$(jq -er --arg sha "$sha" --arg pr "$pr" '
-      select(.merged and .base.ref == "main" and .merge_commit_sha == $sha and (.number|tostring) == $pr)
+    head="$(jq -er --arg sha "$sha" --arg pr "$pr" --arg repo "$REPO" '
+      select(.merged and .base.ref == "main" and .base.repo.full_name == $repo
+        and .merge_commit_sha == $sha and (.number|tostring) == $pr)
       | .head.sha' <<<"$merged")" || return 1
     at="$(jq -er '.merged_at | fromdateiso8601' <<<"$merged")" || return 1
     main="$(gh api "repos/$REPO/commits/$sha" --jq '.parents[0].sha')" || return 1
   else
+    snapshot="$(gh api "repos/$REPO/pulls/$pr" | jq -er --arg repo "$REPO" --arg head "$head" --arg pr "$pr" '
+      select(.state == "open" and (.number|tostring) == $pr and .head.sha == $head
+        and .base.ref == "main" and .base.repo.full_name == $repo) | .base.sha')" || return 1
     main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
-    gh api "repos/$REPO/pulls/$pr" | jq -e --arg main "$main" --arg head "$head" --arg pr "$pr" '
-      .state == "open" and (.number|tostring) == $pr and .head.sha == $head
-      and .base.ref == "main" and .base.sha == $main' >/dev/null || return 1
+    [[ "$snapshot" =~ ^[0-9a-f]{40}$ && "$main" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ $# -lt 5 || "${5:-}" == "$main" ]] || return 1
+    git --no-replace-objects -C "$REPO_DIR" merge-base --is-ancestor "$snapshot" "$main" || return 1
   fi
   [[ "$main" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
   python3 -I - "$REPO_DIR" "$REPO" "$n" "$pr" "$head" "$main" "$at" 3<<<"$state" <<'PY'
@@ -142,7 +146,7 @@ guarded_pr_merge() {
     rm -f "$body_file"
     return 1
   fi
-  if merge_pr_and_reconcile "$pr" "$subject" "$body_file" "$match_head_commit" "${5:-}"; then
+  if merge_pr_and_reconcile "$pr" "$subject" "$body_file" "$match_head_commit" "${5:-}" "${6:-}"; then
     rc=0
   else
     rc=$?
@@ -224,7 +228,7 @@ merge_pr_and_reconcile() {
     echo "guarded_pr_merge: could not acquire the merge lock within $((MERGE_LOCK_WAIT_SECONDS / 60)) minutes" >&2
     return 1
   fi
-  if ! manual_delivery_binding "${5:-}" "$pr" "$match_head_commit"; then
+  if ! manual_delivery_binding "${5:-}" "$pr" "$match_head_commit" "" "${6:-}"; then
     release_merge_lock || :
     return 1
   fi
@@ -506,6 +510,7 @@ rebase_agent_pr_onto_main() {
 # issue or changes its labels.
 merge_agent_pr() {
   local n="$1" pr_number="$2" match_head_commit="$3" unattended="${4:-0}"
+  local MERGE_RESULT_FOCUSED_MAIN=""
   local grace_seconds="${5:-0}" merge_wait_log="${6:-$LOG_DIR/merge-wait-$n.log}"
   local merge_subject merge_body merge_status
   local fix_forward=0 fix_forward_reason="" fix_forward_expected_head=""
@@ -871,7 +876,7 @@ merge_agent_pr() {
     MERGE_GATE_FAILURE_REASON="$MERGE_RESULT_FOCUSED_FAILURE"
     return 1
   fi
-  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit" "$n"; then
+  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit" "$n" "$MERGE_RESULT_FOCUSED_MAIN"; then
     :
   else
     merge_status=$?

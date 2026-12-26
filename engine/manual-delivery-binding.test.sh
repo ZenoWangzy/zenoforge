@@ -36,7 +36,9 @@ gh() {
     repos/*/git/ref/heads/main) git rev-parse HEAD ;;
     repos/*/commits/*) printf '%s\n' "$fixture_parent" ;;
     repos/*/pulls/*) jq -n --argjson id "${2##*/}" --arg head "$observed" --arg main "$(git rev-parse HEAD)" \
-      --arg branch "${target:-main}" --arg state "${pull_state:-open}" '{number:$id,$state,merged:($state=="closed"),base:{ref:$branch,sha:$main},head:{sha:$head},merge_commit_sha:$main,merged_at:"2025-02-01T00:00:00Z"}' ;;
+      --arg branch "${target:-main}" --arg state "${pull_state:-open}" --arg repo "${target_repo:-$REPO}" \
+      --arg snapshot "${fixture_snapshot:-$(git rev-parse HEAD)}" \
+      '{number:$id,$state,merged:($state=="closed"),base:{ref:$branch,sha:$snapshot,repo:{full_name:$repo}},head:{sha:$head},merge_commit_sha:$main,merged_at:"2025-02-01T00:00:00Z"}' ;;
     *) return 1 ;;
   esac
 }
@@ -59,6 +61,13 @@ state_merge 41 '.expected_packages = ["packages/demo"]'
 echo safe >unrelated
 git add . && git commit -qm unrelated
 manual_delivery_binding 41 42 "$head"
+tested_main="$(git rev-parse HEAD)"
+fixture_snapshot="$base" manual_delivery_binding 41 42 "$head" "" "$tested_main"
+fixture_snapshot="$head" deny manual_delivery_binding 41 42 "$head"
+fixture_snapshot="$base" target_repo=fixture/other deny manual_delivery_binding 41 42 "$head"
+fixture_snapshot="$base" target=elsewhere deny manual_delivery_binding 41 42 "$head"
+fixture_snapshot="$base" deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+fixture_snapshot="$base" deny manual_delivery_binding 41 42 "$head" "" ""
 git rm -q "$index" && git commit -qm withdraw
 deny manual_delivery_binding 41 42 "$head"
 write_approval '2025-03-01T00:00:00Z'
@@ -69,5 +78,6 @@ write_approval '2099-01-01T00:00:00Z'
 echo other >packages/demo/file
 git commit -qam overlap
 deny manual_delivery_binding 41 42 "$head"
+fixture_snapshot="$base" deny manual_delivery_binding 41 42 "$head" "" "$(git rev-parse HEAD)"
 manual_delivery_binding 40 18 "$base"
 echo 'ok - manual approvals bind the exact delivery, main and merge-time evidence'

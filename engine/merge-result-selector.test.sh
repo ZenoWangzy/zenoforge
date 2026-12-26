@@ -22,6 +22,7 @@ git commit -qam update
 check() {
   git update-ref refs/pull/42/head HEAD
   merge_result_focused_tests "$repo" 42 "$(git rev-parse HEAD)"
+  [[ "$MERGE_RESULT_FOCUSED_MAIN" == "$(git rev-parse refs/heads/main)" ]]
 }
 check
 grep -qx mapped "$PROBE"

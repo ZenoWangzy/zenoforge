@@ -66,6 +66,7 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
   local -A vitest_packages=()
 
   MERGE_RESULT_FOCUSED_FAILURE=''
+  MERGE_RESULT_FOCUSED_MAIN=''
   if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ || ! "$expected_head" =~ ^[0-9a-f]{40,64}$ ]]; then
     MERGE_RESULT_FOCUSED_FAILURE='PR number or pinned head is invalid'
     return 1
@@ -218,6 +219,7 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
   git -C "$repo_dir" update-ref -d "$refs_head" >/dev/null 2>&1 || :
   git -C "$repo_dir" update-ref -d "$refs_base" >/dev/null 2>&1 || :
   if ((result == 0)); then
+    MERGE_RESULT_FOCUSED_MAIN="$base_sha"
     printf 'merge-result: passed %s focused suite(s) base=%s\n' "$index" "${base_sha:0:12}" >&2
     return 0
   fi
