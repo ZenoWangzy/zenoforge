@@ -33,6 +33,27 @@ merge_result_node_check() { # repo-dir base-rev head-rev
   return "$failed"
 }
 
+merge_result_workspace() (
+  local base="$1" head="$2" changed path package
+  local -A packages=()
+  local -a filters=()
+  shift 2
+  [[ -f pnpm-lock.yaml && -f pnpm-workspace.yaml ]] || return 1
+  for path in node_modules packages/*/node_modules; do
+    [[ ! -L "$path" && ! -e "$path" ]] || return 1
+  done
+  changed="$(git diff --name-only --no-renames "$base" "$head" -- packages)" || return 1
+  while IFS= read -r path; do
+    if [[ "$path" =~ ^(packages/[a-zA-Z0-9._-]+)/ && -f "${BASH_REMATCH[1]}/package.json" ]]; then
+      packages[${BASH_REMATCH[1]}]=1
+    fi
+  done <<<"$changed"
+  for package in "$@"; do packages[$package]=1; done
+  for package in "${!packages[@]}"; do filters+=(--filter-prod "{./$package}^..."); done
+  timeout -k 10 600 pnpm install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile || return 1
+  timeout -k 10 1800 pnpm "${filters[@]}" --workspace-concurrency=1 -r --if-present run build
+)
+
 # Run the merge result's focused suites before the caller merges the PR. The
 # synthetic commit lets the existing selector and tests see the exact tree.
 merge_result_focused_tests() { # repo-dir pr-number expected-head
@@ -41,8 +62,11 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
   local temp_dir worktree selected suite suite_log latest_main failure='' rc index=0
   local result=1 selector
   local -a suites=() suite_command=()
+  local suite_root package entry child
+  local -A vitest_packages=()
 
   MERGE_RESULT_FOCUSED_FAILURE=''
+  MERGE_RESULT_FOCUSED_MAIN=''
   if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ || ! "$expected_head" =~ ^[0-9a-f]{40,64}$ ]]; then
     MERGE_RESULT_FOCUSED_FAILURE='PR number or pinned head is invalid'
     return 1
@@ -97,11 +121,6 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
       failure="could not check out the merge result for PR #$pr_number"
       break
     fi
-    if [[ -d "$repo_dir/node_modules" && ! -e "$worktree/node_modules" ]] \
-      && ! ln -s "$repo_dir/node_modules" "$worktree/node_modules"; then
-      failure="could not link the existing dependencies into the merge result for PR #$pr_number"
-      break
-    fi
     if [[ "${REPO:-${ZF_REPO:-}}" == "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" ]]; then
       selector="engine/focused-test-paths.mjs"
     else
@@ -114,15 +133,41 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
     fi
     if [[ -n "$selected" ]]; then mapfile -t suites <<< "$selected"; fi
     for suite in "${suites[@]}"; do
+      if [[ "$suite" =~ ^(packages/[a-zA-Z0-9._-]+)/.+\.test\.mjs$ ]] \
+        && grep -Eq "from ['\"]vitest['\"]" "$worktree/$suite"; then
+        vitest_packages[$suite]="${BASH_REMATCH[1]}"
+      fi
+    done
+    if (( ${#vitest_packages[@]} )); then
+      local -x COREPACK_ENABLE_NETWORK=0 npm_config_offline=true npm_config_ignore_pnpmfile=true
+      local -x npm_config_ignore_scripts=true npm_config_enable_pre_post_scripts=false
+      if ! (cd -- "$worktree" && merge_result_workspace "$base_sha" "$merge_sha" "${vitest_packages[@]}"); then
+        failure="workspace dependency install or build failed for PR #$pr_number"
+        break
+      fi
+    elif [[ -d "$repo_dir/node_modules" && ! -e "$worktree/node_modules" ]] \
+      && ! ln -s "$repo_dir/node_modules" "$worktree/node_modules"; then
+      failure="could not link the existing dependencies into the merge result for PR #$pr_number"
+      break
+    fi
+    for suite in "${suites[@]}"; do
+      suite_root="$worktree"
       case "$suite" in
         *.test.sh|test-*.sh) suite_command=(bash "$suite") ;;
-        *.test.mjs) suite_command=(node --test --test-concurrency=1 "$suite") ;;
+        *.test.mjs)
+          package="${vitest_packages[$suite]:-}"
+          if [[ -n "$package" ]]; then
+            suite_root="$worktree/$package"
+            suite_command=(./node_modules/.bin/vitest run --maxWorkers=1 --testTimeout=30000 "${suite#"$package"/}")
+          else
+            suite_command=(node --test --test-concurrency=1 "$suite")
+          fi ;;
         *.test.py) suite_command=(python3 "$suite") ;;
         *) failure="unsupported focused suite on merge result: $suite"; break ;;
       esac
       suite_log="$temp_dir/suite-$index.log"
       printf 'merge-result: running focused suite %s\n' "$suite" >&2
-      if (cd -- "$worktree" && LC_ALL=C TMPDIR="$temp_dir/tmp" \
+      if (cd -- "$suite_root" && LC_ALL=C TMPDIR="$temp_dir/tmp" \
         timeout -k 10 3600 "${suite_command[@]}") > "$suite_log" 2>&1; then
         index=$((index + 1))
         continue
@@ -151,6 +196,21 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
     break
   done
 
+  if (( ${#vitest_packages[@]} )) && [[ -d "$worktree" ]]; then
+    if ! git -C "$repo_dir" worktree list --porcelain -z >"$temp_dir/worktrees"; then
+      result=1
+      failure+="; could not inspect child worktrees"
+    fi
+    while IFS= read -r -d '' entry; do
+      [[ "$entry" == "worktree $worktree/"* ]] || continue
+      child="${entry#worktree }"
+      if [[ "$(realpath -m -- "$child")" != "$worktree/"* ]] \
+        || ! git -C "$repo_dir" worktree remove --force -- "$child"; then
+        result=1
+        failure+="; child worktree cleanup failed"
+      fi
+    done <"$temp_dir/worktrees"
+  fi
   if [[ -d "$worktree" ]] && ! git -C "$repo_dir" worktree remove --force "$worktree" >/dev/null 2>&1; then
     [[ "$result" != 0 ]] || failure="could not remove the merge-result worktree for PR #$pr_number"
     result=1
@@ -159,6 +219,7 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
   git -C "$repo_dir" update-ref -d "$refs_head" >/dev/null 2>&1 || :
   git -C "$repo_dir" update-ref -d "$refs_base" >/dev/null 2>&1 || :
   if ((result == 0)); then
+    MERGE_RESULT_FOCUSED_MAIN="$base_sha"
     printf 'merge-result: passed %s focused suite(s) base=%s\n' "$index" "${base_sha:0:12}" >&2
     return 0
   fi
