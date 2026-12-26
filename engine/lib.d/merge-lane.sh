@@ -1,5 +1,92 @@
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/merge-result-check.sh"
 
+manual_delivery_binding() {
+  local n="$1" pr="$2" head="$3" merged="${4:-}" state main at="" sha
+  [[ -n "$n" ]] || return 0
+  state="$(state_read "$n")" || return 1
+  jq -e '(.run.evidence // {}) | has("manual_delivery") | not' <<<"$state" >/dev/null && return 0
+  [[ "$pr" =~ ^[1-9][0-9]*$ && "$n" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ -n "$merged" ]]; then
+    sha="$(jq -er '.merge_commit_sha' <<<"$merged")" || return 1
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    if ! jq -e '.head.sha' <<<"$merged" >/dev/null; then
+      merged="$(gh api "repos/$REPO/pulls/$pr")" || return 1
+    fi
+    head="$(jq -er --arg sha "$sha" --arg pr "$pr" '
+      select(.merged and .base.ref == "main" and .merge_commit_sha == $sha and (.number|tostring) == $pr)
+      | .head.sha' <<<"$merged")" || return 1
+    at="$(jq -er '.merged_at | fromdateiso8601' <<<"$merged")" || return 1
+    main="$(gh api "repos/$REPO/commits/$sha" --jq '.parents[0].sha')" || return 1
+  else
+    main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
+    gh api "repos/$REPO/pulls/$pr" | jq -e --arg main "$main" --arg head "$head" --arg pr "$pr" '
+      .state == "open" and (.number|tostring) == $pr and .head.sha == $head
+      and .base.ref == "main" and .base.sha == $main' >/dev/null || return 1
+  fi
+  [[ "$main" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+  python3 -I - "$REPO_DIR" "$REPO" "$n" "$pr" "$head" "$main" "$at" 3<<<"$state" <<'PY'
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+root, repo, issue, pr, head, main, merged_at = sys.argv[1:]
+
+
+def git(*args):
+    return subprocess.check_output(["git", "--no-replace-objects", "-C", root, *args])
+
+
+def epoch(value):
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def changed(start, end):
+    return set(git("diff", "--no-renames", "--no-ext-diff", "--no-textconv",
+                   "--name-only", "-z", start, end).split(b"\0")) - {b""}
+
+
+def valid():
+    with open(3) as stream:
+        state = json.load(stream)
+    evidence = state["run"]["evidence"]
+    receipt = evidence["manual_delivery"]
+    approval = receipt["approval"]
+    base = approval["base"]
+    admitted = receipt["main"]
+    if not (re.fullmatch("[a-f0-9]{40}", base) and re.fullmatch("[a-f0-9]{40}", admitted)
+            and approval["version"] == 1 and approval["repo"] == repo
+            and str(approval["issue"]) == issue and str(approval["pr"]) == pr
+            and evidence["pr_number"] == pr and evidence["review_verdict"] == "READY"
+            and approval["head"] == evidence["reviewed_head_sha"] == evidence["pr_head_sha"] == head
+            and approval["expected_packages"] == state["expected_packages"]
+            and approval["required_test_paths"] == state["required_test_paths"]):
+        return False
+    path = f".zenoforge/evidence/manual-delivery/{issue}/{pr}/{head}.json"
+    if not git("ls-tree", main, "--", path).startswith(b"100644 blob "):
+        return False
+    raw = git("show", f"{main}:{path}")
+    git("merge-base", "--is-ancestor", admitted, main)
+    return (hashlib.sha256(raw).hexdigest() == receipt["index_sha256"]
+            and json.loads(raw) == approval
+            and git("merge-base", "--all", main, head).decode().splitlines() == [base]
+            and changed(base, head).isdisjoint(changed(base, main))
+            and epoch(receipt["admitted_at"]) <= (int(merged_at) if merged_at else time.time())
+            < epoch(approval["expires_at"]))
+
+
+try:
+    if valid():
+        sys.exit(0)
+except (KeyError, TypeError, OSError, ValueError, subprocess.CalledProcessError):
+    pass
+sys.exit("manual delivery: missing, stale or mismatched approval")
+PY
+}
+
 main_pr_merge_failure_reason() {
   local status="$1" expected_head="$2" observed_head="${3:-}"
   case "$status" in
@@ -55,7 +142,7 @@ guarded_pr_merge() {
     rm -f "$body_file"
     return 1
   fi
-  if merge_pr_and_reconcile "$pr" "$subject" "$body_file" "$match_head_commit"; then
+  if merge_pr_and_reconcile "$pr" "$subject" "$body_file" "$match_head_commit" "${5:-}"; then
     rc=0
   else
     rc=$?
@@ -137,6 +224,10 @@ merge_pr_and_reconcile() {
     echo "guarded_pr_merge: could not acquire the merge lock within $((MERGE_LOCK_WAIT_SECONDS / 60)) minutes" >&2
     return 1
   fi
+  if ! manual_delivery_binding "${5:-}" "$pr" "$match_head_commit"; then
+    release_merge_lock || :
+    return 1
+  fi
   effect_key="merge:pr-$pr"
   effect_claim="$(effect_claim_for "$effect_key")" || { release_merge_lock >/dev/null 2>&1 || :; return 2; }
   if ZF_COORD_LANE=merge ZF_COORD_LANE_OWNER="$MERGE_LANE_OWNER" \
@@ -167,8 +258,8 @@ merge_pr_and_reconcile() {
 # Only a merged PR targeting main can enter release state. A PR merged into
 # another feature branch is not proof its code reached production.
 declare -gA RELEASE_PR_CACHE=()  # filled by release_walk_begin (release-walk.sh); empty elsewhere
-merged_pr_main_row() {
-  local pr_number="$1" n="${2:-}" pr_json row merge_evidence
+merged_pr_main_row() (
+  local binding_fd pr_number="$1" n="${2:-}" pr_json row merge_evidence
   [[ "$pr_number" =~ ^[0-9]+$ ]] || return 1
   pr_json="${RELEASE_PR_CACHE[$pr_number]:-}"
   [ -n "$pr_json" ] || pr_json="$(gh api "repos/$REPO/pulls/$pr_number")" || return 1
@@ -177,6 +268,8 @@ merged_pr_main_row() {
     | "\(.number)\t\(.merge_commit_sha)"
   ' <<< "$pr_json")" || return 1
   if [ -n "$n" ]; then
+    state_lock_take "$n" binding_fd || return 1
+    manual_delivery_binding "$n" "$pr_number" "" "$pr_json" || return 1
     merge_evidence="$(jq -c --arg repo "$REPO" '{number,repo:$repo,merge_sha:.merge_commit_sha,merged_at:.merged_at}' <<< "$pr_json")" || return 1
     # Already recorded for this PR: no state write and no lifecycle sync (a failed state read counts as new).
     if ! jq -e --argjson ev "$merge_evidence" '.run.evidence.merged_pr == $ev' <<< "$(state_read "$n")" >/dev/null; then
@@ -185,7 +278,7 @@ merged_pr_main_row() {
     fi
   fi
   printf '%s\n' "$row"
-}
+)
 
 
 # triage_include_run_evidence_pr <issue> <live-pr-json> <query-ok>
@@ -678,6 +771,12 @@ merge_agent_pr() {
     fi
   fi
 
+  if ! manual_delivery_binding "$n" "$pr_number" "$MERGE_GATE_FAILURE_HEAD"; then
+    MERGE_GATE_FAILURE_KIND="review"
+    MERGE_GATE_FAILURE_REASON="manual delivery approval missing, expired or inconsistent with the PR and main"
+    return 1
+  fi
+
   # Defect (2026-09-15, live): `gh pr ready` used to exist in exactly ONE
   # place in the whole pipeline -- run-implement.sh's own happy path (its
   # early "checks just went green" comment block) -- so this function,
@@ -772,7 +871,7 @@ merge_agent_pr() {
     MERGE_GATE_FAILURE_REASON="$MERGE_RESULT_FOCUSED_FAILURE"
     return 1
   fi
-  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit"; then
+  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit" "$n"; then
     :
   else
     merge_status=$?

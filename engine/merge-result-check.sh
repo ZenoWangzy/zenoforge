@@ -39,7 +39,7 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
   local repo_dir="$1" pr_number="$2" expected_head="$3"
   local suffix refs_base refs_head base_sha head_sha merge_output result_tree merge_sha
   local temp_dir worktree selected suite suite_log latest_main failure='' rc index=0
-  local result=1
+  local result=1 selector
   local -a suites=() suite_command=()
 
   MERGE_RESULT_FOCUSED_FAILURE=''
@@ -102,7 +102,12 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
       failure="could not link the existing dependencies into the merge result for PR #$pr_number"
       break
     fi
-    if ! selected="$(cd -- "$worktree" && node engine/focused-test-paths.mjs \
+    if [[ "${REPO:-${ZF_REPO:-}}" == "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" ]]; then
+      selector="engine/focused-test-paths.mjs"
+    else
+      selector="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/focused-test-paths.mjs"
+    fi
+    if ! selected="$(cd -- "$worktree" && ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree/.zenoforge" node "$selector" \
       --range "$base_sha" "$merge_sha" 2>&1)"; then
       failure="focused-test-paths failed on the merge result for PR #$pr_number: ${selected:0:240}"
       break
