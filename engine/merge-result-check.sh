@@ -103,7 +103,7 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
       break
     fi
     if [[ "${REPO:-${ZF_REPO:-}}" == "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" ]]; then
-      selector="$worktree/engine/focused-test-paths.mjs"
+      selector="engine/focused-test-paths.mjs"
     else
       selector="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/focused-test-paths.mjs"
     fi
