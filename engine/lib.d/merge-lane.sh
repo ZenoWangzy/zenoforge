@@ -53,6 +53,33 @@ def changed(start, end):
                    "--name-only", "-z", start, end).split(b"\0")) - {b""}
 
 
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate field")
+    return obj
+
+
+def assigned(approval, admitted, files):
+    paths = approval["expected_packages"]
+    if not isinstance(paths, list) or not paths or not files or len(paths) != len(set(paths)):
+        return False
+    if all(re.fullmatch(r"packages/[a-z0-9][a-z0-9_-]*", path) for path in paths):
+        roots = tuple(p.encode() + b"/" for p in paths)
+        return all(name.startswith(roots) for name in files)
+    if files != {name.encode() for name in paths}:
+        return False
+    scope = f".zenoforge/evidence/manual-delivery/{issue}/scope.json"
+    entry = git("ls-tree", main, "--", scope)
+    if not entry.startswith(b"100644 blob ") or any(
+            git("ls-tree", rev, "--", scope) != entry for rev in (approval["base"], admitted)):
+        return False
+    expected = {k: approval[k] for k in ("version", "repo", "issue", "author_sha256",
+                "approver_sha256", "scope_sha256", "expected_packages", "required_test_paths")}
+    record = json.loads(git("show", f"{main}:{scope}"), object_pairs_hook=unique)
+    return json.dumps(record, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
 def valid():
     with open(3) as stream:
         state = json.load(stream)
@@ -74,10 +101,11 @@ def valid():
         return False
     raw = git("show", f"{main}:{path}")
     git("merge-base", "--is-ancestor", admitted, main)
+    files = changed(base, head)
     return (hashlib.sha256(raw).hexdigest() == receipt["index_sha256"]
-            and json.loads(raw) == approval
+            and json.loads(raw, object_pairs_hook=unique) == approval
             and git("merge-base", "--all", main, head).decode().splitlines() == [base]
-            and changed(base, head).isdisjoint(changed(base, main))
+            and assigned(approval, admitted, files) and files.isdisjoint(changed(base, main))
             and epoch(receipt["admitted_at"]) <= (int(merged_at) if merged_at else time.time())
             < epoch(approval["expires_at"]))
 
