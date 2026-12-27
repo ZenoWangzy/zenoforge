@@ -28,7 +28,18 @@ manual_delivery_binding() {
     git --no-replace-objects -C "$REPO_DIR" merge-base --is-ancestor "$snapshot" "$main" || return 1
   fi
   [[ "$main" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
-  python3 -I - "$REPO_DIR" "$REPO" "$n" "$pr" "$head" "$main" "$at" 3<<<"$state" <<'PY'
+  local checker="" fresh
+  if [[ -z "$merged" && -n "${5:-}" ]]; then
+    case "$(jq -r '.run.evidence.manual_delivery.approval | has("predecessor")' <<<"$state")" in
+      true)
+        [[ "${BASH_SOURCE[0]}" == /*/lib.d/merge-lane.sh ]] || return 1
+        checker="${BASH_SOURCE[0]%/*/*}/manual-delivery-admission.sh"
+        ;;
+      false) ;;
+      *) return 1 ;;
+    esac
+  fi
+  python3 -I - "$REPO_DIR" "$REPO" "$n" "$pr" "$head" "$main" "$at" "$checker" 3<<<"$state" <<'PY' || return 1
 import hashlib
 import json
 import re
@@ -37,7 +48,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-root, repo, issue, pr, head, main, merged_at = sys.argv[1:]
+root, repo, issue, pr, head, main, merged_at, checker = sys.argv[1:]
 
 
 def git(*args):
@@ -80,6 +91,19 @@ def assigned(approval, admitted, files):
     return json.dumps(record, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
+def rechecked(receipt):
+    if not checker:
+        return True
+    raw = subprocess.check_output(
+        ["timeout", "-k", "2", "30", "bash", checker, "check", issue, pr, head],
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    reply = json.loads(raw, object_pairs_hook=unique)
+    return (reply["status"] == "unchanged" and type(reply["issue"]) is int and reply["issue"] == int(issue)
+            and type(reply["pr"]) is int and reply["pr"] == int(pr) and reply["head"] == head
+            and reply["main"] == main and reply["index_sha256"] == receipt["index_sha256"]
+            and time.time() < epoch(receipt["approval"]["expires_at"]))
+
+
 def valid():
     with open(3) as stream:
         state = json.load(stream)
@@ -107,7 +131,7 @@ def valid():
             and git("merge-base", "--all", main, head).decode().splitlines() == [base]
             and assigned(approval, admitted, files) and files.isdisjoint(changed(base, main))
             and epoch(receipt["admitted_at"]) <= (int(merged_at) if merged_at else time.time())
-            < epoch(approval["expires_at"]))
+            < epoch(approval["expires_at"]) and rechecked(receipt))
 
 
 try:
@@ -117,6 +141,10 @@ except (KeyError, TypeError, OSError, ValueError, subprocess.CalledProcessError)
     pass
 sys.exit("manual delivery: missing, stale or mismatched approval")
 PY
+  if [[ -n "$checker" ]]; then
+    fresh="$(state_read "$n")" || return 1
+    [[ "$fresh" == "$state" ]] || return 1
+  fi
 }
 
 guarded_review_check() {

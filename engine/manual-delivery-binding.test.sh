@@ -148,3 +148,51 @@ propose
 write_approval '2099-01-01T00:00:00Z'
 deny manual_delivery_binding 41 42 "$head"
 echo 'ok - file assignments must agree at review, admission and the tested or merged parent'
+
+installed="$test_env_root/installed"
+mkdir -p "$installed/lib.d"
+cp "$engine/lib.d/merge-lane.sh" "$installed/lib.d/"
+cp "$engine/merge-result-check.sh" "$installed/"
+source "$installed/lib.d/merge-lane.sh"
+chmod -x "$scope"
+register "$assignment"
+propose
+assignment="$(jq -c '.predecessor = {state_sha256:("d"*64),deployment_id:17}' <<<"$assignment")"
+write_approval '2099-01-01T00:00:00Z'
+manual_delivery_binding 41 42 "$head"
+deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+export check_called="$test_env_root/called" check_reply="$test_env_root/reply" delivery_file
+delivery_file="$(state_file 41)"
+cat >"$installed/manual-delivery-admission.sh" <<'SH'
+set -euo pipefail
+printf '%s\n' "$*" >>"$check_called"
+cat "$check_reply"
+case "${check_mode:-}" in
+  busy) exit 75 ;;
+  slow) sleep 45 ;;
+  changed) jq '.hold = "review"' "$delivery_file" >"$delivery_file.new" && mv "$delivery_file.new" "$delivery_file" ;;
+esac
+SH
+response="$(jq -n --arg main "$fixture_parent" --arg head "$head" --arg index_sha256 "$(sha256sum <"$index" | cut -d" " -f1)" \
+  '{status:"unchanged",issue:41,pr:42,$head,$main,$index_sha256}')"
+printf '%s\n' "$response" >"$check_reply"
+manual_delivery_binding 41 42 "$head"
+[[ ! -e "$check_called" ]]
+manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+[[ "$(cat "$check_called")" == "check 41 42 $head" ]]
+for edit in '.status = "eligible"' '.status = "admitted"' '.issue = 7' '.pr = 7' '.head = .main' '.main = .head' \
+            '.index_sha256 = ("f"*64)' 'del(.status)' '.,.'; do
+  jq "$edit" <<<"$response" >"$check_reply"
+  deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+done
+printf '{"issue":99,%s\n' "${response#\{}" >"$check_reply"
+deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+printf '%s\n' "$response" >"$check_reply"
+check_mode=busy deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+check_mode=changed deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+state_merge 41 'del(.hold)'
+check_mode=slow deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+rm "$check_called"
+pull_state=closed merged_pr_main_row 42 41 >/dev/null
+[[ ! -e "$check_called" ]]
+echo 'ok - follow-up approvals require an unchanged receipt only on the tested merge parent'
