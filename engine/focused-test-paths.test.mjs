@@ -1628,6 +1628,7 @@ test('two parallel row appends to docs/enforced-rules.md and two fragments merge
 });
 const fixtureSource = 'packages/widgets/src/render.ts';
 const fixtureSuite = 'scripts/bundle/build.test.sh';
+const fixtureOwner = 'scripts/bundle/build.sh';
 const fixtureMap = '.zenoforge/state/focused-test-map.json';
 
 function withBundleFixture(run, extra = {}) {
@@ -1646,11 +1647,16 @@ function withBundleFixture(run, extra = {}) {
     write(fixtureSource, 'export const text = "before";\n');
     write(fixtureSuite, 'printf "mock" > "$tmp/render.ts"\n');
     write('scripts/output/check.test.sh', 'node render.ts\n');
-    write(fixtureMap, JSON.stringify({ fixture_references: { [fixtureSuite]: [fixtureSource] }, ...extra }));
+    write(fixtureOwner, 'printf "fixture" > "$tmp/render.ts"\n');
+    const rule = {
+      blob: git('hash-object', fixtureSuite),
+      sources: { [fixtureSource]: { [fixtureOwner]: git('hash-object', fixtureOwner) } },
+    };
+    write(fixtureMap, JSON.stringify({ fixture_references: { [fixtureSuite]: rule }, ...extra }));
     commit('declare the bundle fixture');
     write(fixtureSource, 'export const text = "after";\n');
     const base = commit('modify the renderer');
-    run({ root, git, write, commit, select, base });
+    run({ root, git, write, commit, select, base, rule });
   });
 }
 
@@ -1660,15 +1666,28 @@ test('a stable fixture declaration filters only its own filename hint', () => {
   });
 });
 
-test('a caller outside the fixture directory still selects its registered suite', () => {
-  const owner = 'scripts/watch.mjs';
-  withBundleFixture(({ select, write, commit }) => {
-    write(owner, "import '../packages/widgets/src/render.ts';\n");
-    commit('register the consumer');
-    write(fixtureSource, 'export const text = "last";\n');
-    const previous = commit('change the renderer again');
-    assert.ok(select(previous).includes(fixtureSuite));
-  }, { related_tests: { [owner]: [fixtureSuite] } });
+test('undeclared consumers still select their registered suite even in the fixture directory', () => {
+  for (const owner of ['scripts/watch.mjs', 'scripts/bundle/watch.mjs']) {
+    withBundleFixture(({ select, write, commit }) => {
+      write(owner, "readFileSync('packages/widgets/src/render.ts');\n");
+      commit('register the consumer');
+      write(fixtureSource, 'export const text = "last";\n');
+      const previous = commit('change the renderer again');
+      assert.ok(select(previous).includes(fixtureSuite));
+    }, { related_tests: { [owner]: [fixtureSuite] } });
+  }
+});
+
+test('an earlier change to the fixture or its owner invalidates the declaration', () => {
+  for (const path of [fixtureOwner, fixtureSuite]) {
+    withBundleFixture(({ select, write, commit }) => {
+      write(path, 'cat packages/widgets/src/render.ts\n');
+      commit('read the real renderer');
+      write(fixtureSource, 'export const text = "last";\n');
+      const previous = commit('change the renderer again');
+      assert.ok(select(previous).includes(fixtureSuite));
+    });
+  }
 });
 
 test('registered dependencies still select a suite that mentions a fixture', () => {
@@ -1715,8 +1734,8 @@ test('a rename or a different source with the same basename keeps the suite', ()
 });
 
 test('a candidate cannot activate a fixture declaration for its own change', () => {
-  withBundleFixture(({ write, commit, select }) => {
-    write(fixtureMap, JSON.stringify({ fixture_references: { [fixtureSuite]: [fixtureSource] } }));
+  withBundleFixture(({ write, commit, select, rule }) => {
+    write(fixtureMap, JSON.stringify({ fixture_references: { [fixtureSuite]: rule } }));
     write(fixtureSource, 'export const text = "candidate";\n');
     const before = commit('request a new fixture rule');
     assert.ok(select(before).includes(fixtureSuite));

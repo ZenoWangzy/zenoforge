@@ -696,12 +696,12 @@ function filenameReferencedTests(changedPaths, tracked, refs) {
     const filename = changedPath.split('/').at(-1);
     const references = referencingPaths(filename, tracked, { suiteRef, cwd, suiteRoots });
     const tests = new Set(references.filter((path) => isSelectableTestPath(path, suiteRoots)));
-    const fixtures = new Set([...tests].filter(suite => hints.get(suite)?.has(changedPath)));
+    const fixtures = new Set([...tests].filter(suite => hints.has(suite) && Object.hasOwn(hints.get(suite), changedPath)));
     for (const suite of fixtures) tests.delete(suite);
     for (const reference of references) {
       if (isSelectableTestPath(reference, suiteRoots)) continue;
       for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) {
-        if (fixtures.has(owner) && reference.startsWith(owner.slice(0, owner.lastIndexOf('/') + 1))) continue;
+        if (fixtures.has(owner) && Object.hasOwn(hints.get(owner)[changedPath], reference)) continue;
         tests.add(owner);
       }
     }
@@ -829,28 +829,36 @@ function fixtureHints(changedPaths, { baseRef, headRef, mappingRef, cwd }) {
   const sha = /^[0-9a-f]{40}$/;
   if (!rules || !sha.test(baseRef) || !sha.test(headRef) || mappingRef !== 'HEAD') return hints;
   const path = /^(?:[\w.-]+\/)+[\w.-]+$/;
-  const valid = value => typeof value === 'string' && path.test(value) && !value.split('/').some(p => p === '.' || p === '..');
+  const valid = value => path.test(value) && !value.split('/').some(p => p === '.' || p === '..');
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const config = '.zenoforge/state/focused-test-map.json';
   try {
-    const pairs = Object.entries(rules).filter(([suite, sources]) =>
-      valid(suite) && isSelectableTestPath(suite) && Array.isArray(sources) && sources.every(valid)
-      && sources.some(source => changedPaths.includes(source)));
+    const pairs = Object.entries(rules).filter(([suite, rule]) =>
+      valid(suite) && isSelectableTestPath(suite) && record(rule?.sources)
+      && Object.keys(rule.sources).some(source => changedPaths.includes(source)));
     if (!pairs.length || gitText(['rev-parse', 'HEAD'], cwd).trim() !== headRef) return hints;
     gitText(['merge-base', '--is-ancestor', baseRef, headRef], cwd);
     gitText(['diff', '--quiet', '--no-ext-diff', baseRef, headRef, '--', '.zenoforge'], cwd);
     if (!gitText(['ls-tree', baseRef, '--', config], cwd).startsWith('100644 blob ')) return hints;
     const trusted = JSON.parse(gitText(['show', `${baseRef}:${config}`], cwd));
     if (JSON.stringify(trusted) !== JSON.stringify(packTestMap)) return hints;
-    for (const [suite, sources] of pairs) {
-      const directory = suite.slice(0, suite.lastIndexOf('/'));
+    for (const [suite, rule] of pairs) {
+      const directory = suite.slice(0, suite.lastIndexOf('/') + 1);
+      const sources = Object.keys(rule.sources);
+      if (!sources.every(valid) || !Object.values(rule.sources).every(record)) continue;
+      const pins = [[suite, rule.blob], ...Object.values(rule.sources).flatMap(owners => Object.entries(owners))];
+      if (!pins.every(([file, blob]) => valid(file) && file.startsWith(directory) && sha.test(blob))) continue;
       gitText(['diff', '--quiet', '--no-ext-diff', baseRef, headRef, '--', directory], cwd);
-      if (!/^100(644|755) blob /.test(gitText(['ls-tree', baseRef, '--', suite], cwd))) continue;
-      const modes = ref => gitText(['ls-tree', ref, '--', ...sources], cwd).trim().split('\n')
-        .map(line => line.replace(/ [0-9a-f]{40}\t/, '\t'));
-      const before = modes(baseRef);
-      if (before.length !== sources.length || !before.every(line => /^100(644|755) blob\t/.test(line))
-        || before.join('\n') !== modes(headRef).join('\n')) continue;
-      hints.set(suite, new Set(sources));
+      const files = [...new Set([...sources, ...pins.map(([file]) => file)])];
+      const read = ref => new Map(gitText(['ls-tree', '-z', ref, '--', ...files], cwd)
+        .split('\0').flatMap(line => {
+          const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(line);
+          return match ? [[match[3], { mode: match[1], blob: match[2] }]] : [];
+        }));
+      const before = read(baseRef), after = read(headRef);
+      if (!files.every(file => before.has(file) && before.get(file).mode === after.get(file)?.mode)) continue;
+      if (!pins.every(([file, blob]) => before.get(file).blob === blob && after.get(file).blob === blob)) continue;
+      hints.set(suite, rule.sources);
     }
     return hints;
   } catch {
