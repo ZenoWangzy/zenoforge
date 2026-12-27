@@ -49,7 +49,7 @@ mkdir -p packages/checks/node_modules/.bin
 cat >packages/checks/node_modules/.bin/vitest <<'VITEST'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == run && "${!#}" == test/behavior.test.mjs && -f "${!#}" ]]
+[[ "$1" == run && "${!#}" == "${EXPECTED_SUITE:-test/behavior.test.mjs}" && -f "${!#}" ]]
 [[ "$(cat ../source/input.ts)" == reviewed ]]
 echo vitest >>"$PROBE"
 git worktree add -q --detach .wt/child HEAD
@@ -72,6 +72,22 @@ if FAIL_BUILD=1 merge_result_focused_tests "$repo" 42 "$head"; then exit 1; fi
 if FAIL_SUITE=1 merge_result_focused_tests "$repo" 42 "$head"; then exit 1; fi
 [[ "$MERGE_RESULT_FOCUSED_FAILURE" == *behavior.test.mjs* ]]
 grep -q '/.wt/child$' "$PROBE.nested"
+git mv packages/checks/test/behavior.test.mjs packages/checks/test/behavior.test.ts
+echo '{"related_tests":{"packages/source/input.ts":["packages/checks/test/behavior.test.ts"]}}' >.zenoforge/state/focused-test-map.json
+git commit -qam typescript
+git update-ref refs/pull/42/head HEAD
+head="$(git rev-parse HEAD)"
+: >"$PROBE"
+export EXPECTED_SUITE=test/behavior.test.ts
+merge_result_focused_tests "$repo" 42 "$head"
+[[ "$(cat "$PROBE")" == $'install\nbuild\nvitest' ]]
+if FAIL_SUITE=1 merge_result_focused_tests "$repo" 42 "$head"; then exit 1; fi
+[[ "$MERGE_RESULT_FOCUSED_FAILURE" == *"behavior.test.ts failed (status=1)"* ]]
+echo 'export const unsupported = true;' >packages/checks/test/behavior.test.ts
+git commit -qam unsupported
+git update-ref refs/pull/42/head HEAD
+if merge_result_focused_tests "$repo" 42 "$(git rev-parse HEAD)"; then exit 1; fi
+[[ "$MERGE_RESULT_FOCUSED_FAILURE" == "unsupported focused suite on merge result: packages/checks/test/behavior.test.ts" ]]
 [[ -f "$test_env_root/unrelated/packages/source/input.ts" ]]
 if git worktree list --porcelain | grep -q '/.wt/child$'; then echo "stale child worktree" >&2; exit 1; fi
 [[ -L node_modules && -z "$(ls -A "$test_env_root/original")" ]]

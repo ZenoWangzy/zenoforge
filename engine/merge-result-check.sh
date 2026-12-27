@@ -133,7 +133,7 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
     fi
     if [[ -n "$selected" ]]; then mapfile -t suites <<< "$selected"; fi
     for suite in "${suites[@]}"; do
-      if [[ "$suite" =~ ^(packages/[a-zA-Z0-9._-]+)/.+\.test\.mjs$ ]] \
+      if [[ "$suite" =~ ^(packages/[a-zA-Z0-9._-]+)/.+\.test\.(mjs|ts)$ ]] \
         && grep -Eq "from ['\"]vitest['\"]" "$worktree/$suite"; then
         vitest_packages[$suite]="${BASH_REMATCH[1]}"
       fi
@@ -152,19 +152,18 @@ merge_result_focused_tests() { # repo-dir pr-number expected-head
     fi
     for suite in "${suites[@]}"; do
       suite_root="$worktree"
-      case "$suite" in
-        *.test.sh|test-*.sh) suite_command=(bash "$suite") ;;
-        *.test.mjs)
-          package="${vitest_packages[$suite]:-}"
-          if [[ -n "$package" ]]; then
-            suite_root="$worktree/$package"
-            suite_command=(./node_modules/.bin/vitest run --maxWorkers=1 --testTimeout=30000 "${suite#"$package"/}")
-          else
-            suite_command=(node --test --test-concurrency=1 "$suite")
-          fi ;;
-        *.test.py) suite_command=(python3 "$suite") ;;
-        *) failure="unsupported focused suite on merge result: $suite"; break ;;
-      esac
+      package="${vitest_packages[$suite]:-}"
+      if [[ -n "$package" ]]; then
+        suite_root="$worktree/$package"
+        suite_command=(./node_modules/.bin/vitest run --maxWorkers=1 --testTimeout=30000 "${suite#"$package"/}")
+      else
+        case "$suite" in
+          *.test.sh|test-*.sh) suite_command=(bash "$suite") ;;
+          *.test.mjs) suite_command=(node --test --test-concurrency=1 "$suite") ;;
+          *.test.py) suite_command=(python3 "$suite") ;;
+          *) failure="unsupported focused suite on merge result: $suite"; break ;;
+        esac
+      fi
       suite_log="$temp_dir/suite-$index.log"
       printf 'merge-result: running focused suite %s\n' "$suite" >&2
       if (cd -- "$suite_root" && LC_ALL=C TMPDIR="$temp_dir/tmp" \
