@@ -681,7 +681,9 @@ function referencingPaths(filename, tracked, { suiteRef, cwd, suiteRoots }) {
   ));
 }
 
-function filenameReferencedTests(changedPaths, tracked, { headRef, mappingRef, cwd }) {
+function filenameReferencedTests(changedPaths, tracked, refs) {
+  const { headRef, mappingRef, cwd } = refs;
+  const hints = fixtureHints(changedPaths, refs);
   const suiteRef = mappingRef ?? headRef, suiteRoots = configuredSuiteRoots(cwd);
   const testsByScript = new Map();
 
@@ -694,9 +696,14 @@ function filenameReferencedTests(changedPaths, tracked, { headRef, mappingRef, c
     const filename = changedPath.split('/').at(-1);
     const references = referencingPaths(filename, tracked, { suiteRef, cwd, suiteRoots });
     const tests = new Set(references.filter((path) => isSelectableTestPath(path, suiteRoots)));
+    const fixtures = new Set([...tests].filter(suite => hints.get(suite)?.has(changedPath)));
+    for (const suite of fixtures) tests.delete(suite);
     for (const reference of references) {
       if (isSelectableTestPath(reference, suiteRoots)) continue;
-      for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) tests.add(owner);
+      for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) {
+        if (fixtures.has(owner) && reference.startsWith(owner.slice(0, owner.lastIndexOf('/') + 1))) continue;
+        tests.add(owner);
+      }
     }
 
     testsByScript.set(changedPath, resolveTrackedSuitePaths([...tests], tracked, cwd));
@@ -813,6 +820,41 @@ function isPackageVitestFile(path, cwd) {
     return /from ['"]vitest['"]/.test(readFileSync(join(cwd, path), 'utf8'));
   } catch {
     return false;
+  }
+}
+
+function fixtureHints(changedPaths, { baseRef, headRef, mappingRef, cwd }) {
+  const hints = new Map();
+  const rules = packTestMap.fixture_references;
+  const sha = /^[0-9a-f]{40}$/;
+  if (!rules || !sha.test(baseRef) || !sha.test(headRef) || mappingRef !== 'HEAD') return hints;
+  const path = /^(?:[\w.-]+\/)+[\w.-]+$/;
+  const valid = value => typeof value === 'string' && path.test(value) && !value.split('/').some(p => p === '.' || p === '..');
+  const config = '.zenoforge/state/focused-test-map.json';
+  try {
+    const pairs = Object.entries(rules).filter(([suite, sources]) =>
+      valid(suite) && isSelectableTestPath(suite) && Array.isArray(sources) && sources.every(valid)
+      && sources.some(source => changedPaths.includes(source)));
+    if (!pairs.length || gitText(['rev-parse', 'HEAD'], cwd).trim() !== headRef) return hints;
+    gitText(['merge-base', '--is-ancestor', baseRef, headRef], cwd);
+    gitText(['diff', '--quiet', '--no-ext-diff', baseRef, headRef, '--', '.zenoforge'], cwd);
+    if (!gitText(['ls-tree', baseRef, '--', config], cwd).startsWith('100644 blob ')) return hints;
+    const trusted = JSON.parse(gitText(['show', `${baseRef}:${config}`], cwd));
+    if (JSON.stringify(trusted) !== JSON.stringify(packTestMap)) return hints;
+    for (const [suite, sources] of pairs) {
+      const directory = suite.slice(0, suite.lastIndexOf('/'));
+      gitText(['diff', '--quiet', '--no-ext-diff', baseRef, headRef, '--', directory], cwd);
+      if (!/^100(644|755) blob /.test(gitText(['ls-tree', baseRef, '--', suite], cwd))) continue;
+      const modes = ref => gitText(['ls-tree', ref, '--', ...sources], cwd).trim().split('\n')
+        .map(line => line.replace(/ [0-9a-f]{40}\t/, '\t'));
+      const before = modes(baseRef);
+      if (before.length !== sources.length || !before.every(line => /^100(644|755) blob\t/.test(line))
+        || before.join('\n') !== modes(headRef).join('\n')) continue;
+      hints.set(suite, new Set(sources));
+    }
+    return hints;
+  } catch {
+    return new Map();
   }
 }
 
