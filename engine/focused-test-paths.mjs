@@ -681,7 +681,9 @@ function referencingPaths(filename, tracked, { suiteRef, cwd, suiteRoots }) {
   ));
 }
 
-function filenameReferencedTests(changedPaths, tracked, { headRef, mappingRef, cwd }) {
+function filenameReferencedTests(changedPaths, tracked, refs) {
+  const { headRef, mappingRef, cwd } = refs;
+  const hints = fixtureHints(changedPaths, refs);
   const suiteRef = mappingRef ?? headRef, suiteRoots = configuredSuiteRoots(cwd);
   const testsByScript = new Map();
 
@@ -694,9 +696,14 @@ function filenameReferencedTests(changedPaths, tracked, { headRef, mappingRef, c
     const filename = changedPath.split('/').at(-1);
     const references = referencingPaths(filename, tracked, { suiteRef, cwd, suiteRoots });
     const tests = new Set(references.filter((path) => isSelectableTestPath(path, suiteRoots)));
+    const fixtures = new Set([...tests].filter(suite => hints.has(suite) && Object.hasOwn(hints.get(suite), changedPath)));
+    for (const suite of fixtures) tests.delete(suite);
     for (const reference of references) {
       if (isSelectableTestPath(reference, suiteRoots)) continue;
-      for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) tests.add(owner);
+      for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) {
+        if (fixtures.has(owner) && Object.hasOwn(hints.get(owner)[changedPath], reference)) continue;
+        tests.add(owner);
+      }
     }
 
     testsByScript.set(changedPath, resolveTrackedSuitePaths([...tests], tracked, cwd));
@@ -813,6 +820,49 @@ function isPackageVitestFile(path, cwd) {
     return /from ['"]vitest['"]/.test(readFileSync(join(cwd, path), 'utf8'));
   } catch {
     return false;
+  }
+}
+
+function fixtureHints(changedPaths, { baseRef, headRef, mappingRef, cwd }) {
+  const hints = new Map();
+  const rules = packTestMap.fixture_references;
+  const sha = /^[0-9a-f]{40}$/;
+  if (!rules || !sha.test(baseRef) || !sha.test(headRef) || mappingRef !== 'HEAD') return hints;
+  const path = /^(?:[\w.-]+\/)+[\w.-]+$/;
+  const valid = value => path.test(value) && !value.split('/').some(p => p === '.' || p === '..');
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const config = '.zenoforge/state/focused-test-map.json';
+  try {
+    const pairs = Object.entries(rules).filter(([suite, rule]) =>
+      valid(suite) && isSelectableTestPath(suite) && record(rule?.sources)
+      && Object.keys(rule.sources).some(source => changedPaths.includes(source)));
+    if (!pairs.length || gitText(['rev-parse', 'HEAD'], cwd).trim() !== headRef) return hints;
+    gitText(['merge-base', '--is-ancestor', baseRef, headRef], cwd);
+    gitText(['diff', '--quiet', '--no-ext-diff', baseRef, headRef, '--', '.zenoforge'], cwd);
+    if (!gitText(['ls-tree', baseRef, '--', config], cwd).startsWith('100644 blob ')) return hints;
+    const trusted = JSON.parse(gitText(['show', `${baseRef}:${config}`], cwd));
+    if (JSON.stringify(trusted) !== JSON.stringify(packTestMap)) return hints;
+    for (const [suite, rule] of pairs) {
+      const directory = suite.slice(0, suite.lastIndexOf('/') + 1);
+      const sources = Object.keys(rule.sources);
+      if (!sources.every(valid) || !Object.values(rule.sources).every(record)) continue;
+      const pins = [[suite, rule.blob], ...Object.values(rule.sources).flatMap(owners => Object.entries(owners))];
+      if (!pins.every(([file, blob]) => valid(file) && file.startsWith(directory) && sha.test(blob))) continue;
+      gitText(['diff', '--quiet', '--no-ext-diff', baseRef, headRef, '--', directory], cwd);
+      const files = [...new Set([...sources, ...pins.map(([file]) => file)])];
+      const read = ref => new Map(gitText(['ls-tree', '-z', ref, '--', ...files], cwd)
+        .split('\0').flatMap(line => {
+          const match = /^(100644|100755) blob ([0-9a-f]{40})\t(.+)$/.exec(line);
+          return match ? [[match[3], { mode: match[1], blob: match[2] }]] : [];
+        }));
+      const before = read(baseRef), after = read(headRef);
+      if (!files.every(file => before.has(file) && before.get(file).mode === after.get(file)?.mode)) continue;
+      if (!pins.every(([file, blob]) => before.get(file).blob === blob && after.get(file).blob === blob)) continue;
+      hints.set(suite, rule.sources);
+    }
+    return hints;
+  } catch {
+    return new Map();
   }
 }
 
