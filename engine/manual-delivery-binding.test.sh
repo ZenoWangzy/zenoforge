@@ -169,7 +169,13 @@ printf '%s\n' "$*" >>"$check_called"
 cat "$check_reply"
 case "${check_mode:-}" in
   busy) exit 75 ;;
-  slow) sleep 45 ;;
+  slow)
+    python3 -c 'import os, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(sys.argv[1], "w") as pid:
+    print(os.getpid(), file=pid)
+time.sleep(45)' "$check_called.pid"
+    exit 0 ;;
   changed) jq '.hold = "review"' "$delivery_file" >"$delivery_file.new" && mv "$delivery_file.new" "$delivery_file" ;;
 esac
 SH
@@ -191,7 +197,11 @@ printf '%s\n' "$response" >"$check_reply"
 check_mode=busy deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
 check_mode=changed deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
 state_merge 41 'del(.hold)'
+started=$SECONDS
 check_mode=slow deny manual_delivery_binding 41 42 "$head" "" "$fixture_parent"
+(( SECONDS - started < 36 ))
+child="$(cat "$check_called.pid")"
+[[ ! -e "/proc/$child/stat" || "$(awk '{print $3}' "/proc/$child/stat")" == Z ]]
 rm "$check_called"
 pull_state=closed merged_pr_main_row 42 41 >/dev/null
 [[ ! -e "$check_called" ]]

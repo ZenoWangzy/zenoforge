@@ -42,7 +42,9 @@ manual_delivery_binding() {
   python3 -I - "$REPO_DIR" "$REPO" "$n" "$pr" "$head" "$main" "$at" "$checker" 3<<<"$state" <<'PY' || return 1
 import hashlib
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -94,9 +96,17 @@ def assigned(approval, admitted, files):
 def rechecked(receipt):
     if not checker:
         return True
-    raw = subprocess.check_output(
-        ["timeout", "-k", "2", "30", "bash", checker, "check", issue, pr, head],
-        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with subprocess.Popen(
+        ["bash", checker, "check", issue, pr, head], start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as process:
+        try:
+            raw, _ = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            return False
+        if process.returncode != 0:
+            return False
     reply = json.loads(raw, object_pairs_hook=unique)
     return (reply["status"] == "unchanged" and type(reply["issue"]) is int and reply["issue"] == int(issue)
             and type(reply["pr"]) is int and reply["pr"] == int(pr) and reply["head"] == head
