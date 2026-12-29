@@ -122,9 +122,17 @@ PY
 guarded_review_check() {
   local state
   state="$(state_read "$1")" || return 1
-  python3 -I "$_AGENT_LIB_DIR/guarded-review.py" "$AGENT_HOME" "$REPO_DIR" "$REPO" "$@" <<<"$state"
+  python3 -I "$_AGENT_LIB_DIR/guarded-review.py" "$AGENT_HOME" "$REPO_DIR" "$REPO" \
+    "$1" "$2" "$3" "$4" "$5" "${6:-}" <<<"$state"
 }
 
+guarded_review_effect() (
+  local issue_fd
+  ZF_STATE_LOCK_WAIT_SECONDS=0 state_lock_take "$1" issue_fd || return 1
+  guarded_review_check "$1" "$2" "$3" "$4" "$5" >/dev/null || return 1
+  shift 5
+  effect_run "$@"
+)
 
 main_pr_merge_failure_reason() {
   local status="$1" expected_head="$2" observed_head="${3:-}"
@@ -239,9 +247,15 @@ pr_merge_delivery_row() {
 
 merge_pr_and_reconcile() {
   local pr="$1" subject="$2" body_file="$3" match_head_commit="$4" row pr_state pr_head merge_sha rc effect_key effect_claim
+  local -a runner=(effect_run)
   row="$(pr_merge_delivery_row "$pr")" || { echo "guarded_pr_merge: could not read current state for PR #$pr" >&2; return 1; }
   IFS=$'\t' read -r pr_state pr_head merge_sha <<< "$row"
   if [[ "$pr_state" == MERGED ]]; then
+    if [[ -n "${7:-}" ]]; then
+      [[ "$pr_head" == "$match_head_commit" && "$merge_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+      (state_lock_take "$5" recovery_fd &&
+        guarded_review_check "$5" "$pr" "$pr_head" "$6" "$7" "$merge_sha" >/dev/null) || return 1
+    fi
     effect_key="merge:pr-$pr"
     effect_claim="$(effect_claim_for "$effect_key")" || return 2
     effect_run "$effect_claim" "$effect_key" merge -- true || return $?
@@ -263,10 +277,12 @@ merge_pr_and_reconcile() {
     echo "guarded_pr_merge: could not acquire the merge lock within $((MERGE_LOCK_WAIT_SECONDS / 60)) minutes" >&2
     return 1
   fi
-  if [[ -n "${7:-}" ]] && { [[ -z "${6:-}" ]] ||
-    ! guarded_review_check "${5:-}" "$pr" "$match_head_commit" "$6" "$7" >/dev/null; }; then
-    release_merge_lock || :
-    return 1
+  if [[ -n "${7:-}" ]]; then
+    if [[ -z "${6:-}" ]] || ! guarded_review_check "$5" "$pr" "$match_head_commit" "$6" "$7" >/dev/null; then
+      release_merge_lock || :
+      return 1
+    fi
+    runner=(guarded_review_effect "$5" "$pr" "$match_head_commit" "$6" "$7")
   fi
   if ! manual_delivery_binding "${5:-}" "$pr" "$match_head_commit" "" "${6:-}"; then
     release_merge_lock || :
@@ -275,7 +291,7 @@ merge_pr_and_reconcile() {
   effect_key="merge:pr-$pr"
   effect_claim="$(effect_claim_for "$effect_key")" || { release_merge_lock >/dev/null 2>&1 || :; return 2; }
   if ZF_COORD_LANE=merge ZF_COORD_LANE_OWNER="$MERGE_LANE_OWNER" \
-      effect_run "$effect_claim" "$effect_key" merge -- guarded_write land_merge_pr "$pr" "$match_head_commit" --repo "$REPO" \
+      "${runner[@]}" "$effect_claim" "$effect_key" merge -- guarded_write land_merge_pr "$pr" "$match_head_commit" --repo "$REPO" \
     --delete-branch --subject "$subject" --body "$(cat -- "$body_file")"; then
     rc=0
   else
@@ -304,6 +320,7 @@ merge_pr_and_reconcile() {
 declare -gA RELEASE_PR_CACHE=()  # filled by release_walk_begin (release-walk.sh); empty elsewhere
 merged_pr_main_row() (
   local binding_fd pr_number="$1" n="${2:-}" pr_json row merge_evidence
+  local binding_state reviewed_head pinned
   [[ "$pr_number" =~ ^[0-9]+$ ]] || return 1
   pr_json="${RELEASE_PR_CACHE[$pr_number]:-}"
   [ -n "$pr_json" ] || pr_json="$(gh api "repos/$REPO/pulls/$pr_number")" || return 1
@@ -314,6 +331,12 @@ merged_pr_main_row() (
   if [ -n "$n" ]; then
     state_lock_take "$n" binding_fd || return 1
     manual_delivery_binding "$n" "$pr_number" "" "$pr_json" || return 1
+    binding_state="$(state_read "$n")" || return 1
+    if jq -e '(.run.evidence // {}) | has("guarded_review") or has("guarded_review_admitted_at")' <<<"$binding_state" >/dev/null; then
+      reviewed_head="$(jq -er '.run.evidence.pr_head_sha' <<<"$binding_state")" || return 1
+      pinned="$(jq -er '.run.evidence.guarded_review | strings | select(test("^[0-9a-f]{64}$"))' <<<"$binding_state")" || return 1
+      pr_json="$(guarded_review_check "$n" "$pr_number" "$reviewed_head" "" "$pinned" "${row#*$'\t'}")" || return 1
+    fi
     merge_evidence="$(jq -c --arg repo "$REPO" '{number,repo:$repo,merge_sha:.merge_commit_sha,merged_at:.merged_at}' <<< "$pr_json")" || return 1
     # Already recorded for this PR: no state write and no lifecycle sync (a failed state read counts as new).
     if ! jq -e --argjson ev "$merge_evidence" '.run.evidence.merged_pr == $ev' <<< "$(state_read "$n")" >/dev/null; then
@@ -816,7 +839,7 @@ merge_agent_pr() {
     fi
   fi
 
-  if [[ "$unattended" == 1 ]] && jq -e '(.run.evidence // {}) | has("guarded_review")' <<<"$review_state" >/dev/null; then
+  if [[ "$unattended" == 1 ]] && jq -e '(.run.evidence // {}) | has("guarded_review") or has("guarded_review_admitted_at")' <<<"$review_state" >/dev/null; then
     if ! guarded_review="$(jq -er '.run.evidence.guarded_review | strings | select(test("^[0-9a-f]{64}$"))' <<<"$review_state")" ||
       ! guarded_review_check "$n" "$pr_number" "$MERGE_GATE_FAILURE_HEAD" "" "$guarded_review" >/dev/null; then
       MERGE_GATE_FAILURE_KIND="review"

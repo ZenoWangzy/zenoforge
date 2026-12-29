@@ -26,7 +26,11 @@ def read(*args):
     return subprocess.check_output(args, timeout=15, stderr=subprocess.DEVNULL)
 
 
-def verify(home, root, repo, issue, pr, head, tested, pinned):
+def timestamp(value):
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def verify(home, root, repo, issue, pr, head, tested, pinned, merged):
     def git(*args):
         return read("git", "--no-replace-objects", "-C", root, *args)
 
@@ -55,11 +59,19 @@ def verify(home, root, repo, issue, pr, head, tested, pinned):
     require(re.fullmatch("[1-9][0-9]*", issue) and re.fullmatch("[1-9][0-9]*", pr)
             and re.fullmatch("[0-9a-f]{40}", head), "invalid target")
     state = json.load(sys.stdin, object_pairs_hook=unique)
-    require(state["state"] == "ready-for-agent" and state["guarded"] is True
+    run = state.get("run", {})
+    evidence = run.get("evidence", {})
+    recorded = bool(merged and evidence.get("merged_pr", {}).get("merge_sha") == merged)
+    require((recorded or state["state"] == "ready-for-agent") and state["guarded"] is True
             and state["risk_class"] == "P2" and state["level"] == "L4" and state.get("hold") is None,
             "guarded admission required")
-    main = current_main()
-    require(re.fullmatch("[0-9a-f]{40}", main) and (not tested or main == tested), "main changed")
+    live = main = current_main()
+    require(re.fullmatch("[0-9a-f]{40}", live), "invalid main")
+    if merged:
+        require(pinned and re.fullmatch("[0-9a-f]{40}", merged), "invalid merge identity")
+        git("merge-base", "--is-ancestor", merged, live)
+        main = git("rev-parse", "--verify", f"{merged}^1").decode().strip()
+    require(not tested or main == tested, "main changed")
     prefix = f".zenoforge/evidence/guarded-review/{issue}"
     raw = blob(main, f"{prefix}/{pr}/{head}.json")
     approval = json.loads(raw, object_pairs_hook=unique)
@@ -74,7 +86,9 @@ def verify(home, root, repo, issue, pr, head, tested, pinned):
     base = approval["base"]
     require(re.fullmatch("[0-9a-f]{40}", base)
             and git("merge-base", "--all", main, head).decode().splitlines() == [base], "invalid review base")
-    for rev in (base, main):
+    history = [line.split() for line in git("rev-list", "--parents", f"{base}..{head}").decode().splitlines()]
+    require(history and all(len(row) > 1 for row in history), "unassigned root in candidate history")
+    for rev in {base, main} | {parent for row in history for parent in row[1:]}:
         require(blob(rev, f"{prefix}/scope.sha256") == (approval["scope_sha256"] + "\n").encode(),
                 "prior assignment missing or withdrawn")
     scope = json.loads(original(approval["scope_sha256"]), object_pairs_hook=unique)
@@ -102,31 +116,43 @@ def verify(home, root, repo, issue, pr, head, tested, pinned):
         values = re.findall(rf"(?im)^[ \t]*-?[ \t]*{name}:[ \t]*(.*)$", report)
         require(len(values) == 1 and values[0].strip() in (expected, f"\x60{expected}\x60"), "review target mismatch")
     require(re.findall(r"(?im)^[ \t]*-?[ \t]*VERDICT:[ \t]*(.*)$", report) == ["READY"], "one READY required")
-    ticket, pull = api(f"issues/{issue}"), api(f"pulls/{pr}")
-    blocked = {"on-hold", "needs-advisor", "needs-recut", "checks-blocked", "needs-owner",
-               "needs-info", "ready-for-human", "pipeline-system", "tracker", "finish-first"}
-    require(ticket["number"] == int(issue) and ticket["state"] == "open" and "pull_request" not in ticket
-            and not any(label["name"].lower() in blocked for label in ticket["labels"]), "blocked issue")
-    snapshot = pull["base"]["sha"]
-    require(re.fullmatch("[0-9a-f]{40}", snapshot), "invalid PR base")
-    git("merge-base", "--is-ancestor", snapshot, main)
-    require(pull["number"] == int(pr) and pull["state"] == "open" and pull["head"]["sha"] == head
+    pull = api(f"pulls/{pr}")
+    if merged:
+        require(pull["state"] == "closed" and pull["merged"] is True and pull["merge_commit_sha"] == merged,
+                "merged PR changed")
+    else:
+        ticket = api(f"issues/{issue}")
+        blocked = {"on-hold", "needs-advisor", "needs-recut", "checks-blocked", "needs-owner",
+                   "needs-info", "ready-for-human", "pipeline-system", "tracker", "finish-first"}
+        require(ticket["number"] == int(issue) and ticket["state"] == "open" and "pull_request" not in ticket
+                and not any(label["name"].lower() in blocked for label in ticket["labels"]), "blocked issue")
+        snapshot = pull["base"]["sha"]
+        require(pull["state"] == "open" and re.fullmatch("[0-9a-f]{40}", snapshot), "invalid open PR")
+        git("merge-base", "--is-ancestor", snapshot, main)
+    require(pull["number"] == int(pr) and pull["head"]["sha"] == head
             and pull["base"]["ref"] == "main"
             and all(pull[k]["repo"]["full_name"] == repo for k in ("head", "base"))
             and digest(pull["user"]["login"].lower().encode()) == approval["pr_author_sha256"]
             and re.search(rf"(?im)^[ \t]*Refs:?[ \t]+#{issue}(?!\d)", pull["body"]), "PR changed")
-    run = state.get("run", {})
-    evidence = run.get("evidence", {})
-    binding = dict(pr_number=pr, pr_head_sha=head, review_verdict="READY",
-                   reviewed_head_sha=head, guarded_review=fingerprint)
-    require(run.get("outcome") is None and "manual_delivery" not in evidence
-            and all(evidence.get(k, v) == v for k, v in binding.items()), "earlier delivery exists")
     accepted = "guarded_review" in evidence
+    require(accepted == ("guarded_review_admitted_at" in evidence), "incomplete guarded receipt")
+    require(current_main() == live, "main changed")
+    now = datetime.now(timezone.utc)
+    at = timestamp(pull["merged_at"]) if merged else now
+    admitted = evidence["guarded_review_admitted_at"] if accepted else now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    require(timestamp(admitted) <= at <= now and at < timestamp(approval["expires_at"]), "approval outside validity")
+    binding = dict(pr_number=pr, pr_head_sha=head, review_verdict="READY",
+                   reviewed_head_sha=head, guarded_review=fingerprint, guarded_review_admitted_at=admitted)
+    require((recorded or run.get("outcome") is None) and "manual_delivery" not in evidence
+            and all(evidence.get(k, v) == v for k, v in binding.items()), "earlier delivery exists")
     require(not pinned or accepted, "receipt withdrawn")
     require(accepted or not ({"review_verdict", "reviewed_head_sha"} & evidence.keys()), "prior review exists")
     require(not accepted or binding.items() <= evidence.items(), "receipt incomplete")
-    expires = datetime.strptime(approval["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    require(current_main() == main and datetime.now(timezone.utc) < expires, "main changed or approval expired")
+    if merged:
+        expected = dict(number=int(pr), repo=repo, merge_sha=merged, merged_at=pull["merged_at"])
+        require(evidence.get("merged_pr", expected) == expected, "different merge already recorded")
+        print(json.dumps(dict(number=int(pr), merge_commit_sha=merged, merged_at=pull["merged_at"])))
+        return
     print(json.dumps(dict(status="unchanged" if accepted else "eligible", binding=binding)))
 
 
