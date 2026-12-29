@@ -23,6 +23,18 @@ def digest(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
 
 
+def authorize(identity, host, target):
+    for source in ([host, target] if target else [host]):
+        with open(source) as stream:
+            policy = json.load(stream, object_pairs_hook=unique)
+        role = policy.get("roles", {}).get("advisor")
+        if source != host and "advisor" not in policy.get("roles", {}):
+            continue
+        require(isinstance(role, dict) and role.get("disabled", False) is False
+                and role.get("provider") == "subagent" and role.get("model") == identity.removeprefix("subagent:"),
+                "missing, disabled or conflicting subagent role")
+
+
 def read_object(home, key):
     require(digest(key), "invalid evidence digest")
     path = Path(home, "delivery-evidence", "objects", key)
@@ -101,6 +113,9 @@ def run(mode, repo, number, main, root, home, model):
 
 if __name__ == "__main__":
     try:
-        run(*sys.argv[1:])
+        if sys.argv[1:2] == ["authorize"]:
+            authorize(*sys.argv[2:])
+        else:
+            run(*sys.argv[1:])
     except (KeyError, ValueError, TypeError, OSError, AttributeError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"advisor: cannot verify submission ({error})") from None

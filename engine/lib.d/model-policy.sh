@@ -289,6 +289,12 @@ model_policy() {
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
       [[ "$identity" == web:* || "$identity" == subagent:* ]] || selected_model="${selected_model%:*}"
+      if [[ "$identity" == subagent:* ]]; then
+        local target_policy="${MODEL_POLICY_DEFAULT_REFUSED:-$MODEL_POLICY_DEFAULT}"
+        [[ -s "$MODEL_POLICY_FILE" && "$MODEL_POLICY_FILE" -ef "$AGENT_HOME/model-policy.json" ]] || return 1
+        [[ ! "$target_policy" -ef "${MODEL_POLICY_ENGINE_DEFAULT:-}" ]] || target_policy=''
+        python3 -I "${BASH_SOURCE[0]%/*}/../advisor-subagent.py" authorize "$identity" "$MODEL_POLICY_FILE" "$target_policy" || return 1
+      fi
       model_policy_sources_allow_role "$selected_model" "$arg" "$effective_policy" || return 1
       printf '%s\n' "$identity"
       ;;

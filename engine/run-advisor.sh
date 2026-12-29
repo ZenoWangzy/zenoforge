@@ -189,6 +189,7 @@ PRIOR_STATE="${PRIOR_STATE:-$(state_read "$N")}"
 subagent_submission() {
   local main
   main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
+  [[ "$(advisor_provider_ready single && printf '%s' "$ADVISOR_SUBAGENT_ID")" == "$ADVISOR_SUBAGENT_ID" ]] || return 1
   python3 -I "$SCRIPT_DIR/advisor-subagent.py" "$1" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" "$ADVISOR_SUBAGENT_ID" 3<<<"$ISSUE_JSON" 4<<<"$PRIOR_STATE"
 }
 if [[ "$PREPARE_SUBAGENT" == 1 ]]; then

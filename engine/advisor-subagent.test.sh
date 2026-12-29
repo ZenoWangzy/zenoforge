@@ -15,6 +15,42 @@ source "$engine/advisor-config.sh"
 [[ "$(model_policy identity advisor)" == subagent:fixture-agent ]]
 if advisor_provider_ready; then exit 1; fi
 printf 'ok - single-ticket subagent identity does not enable web dispatch\n'
+policy_root="$test_env_root/policy-test"
+mkdir -p "$policy_root/.zenoforge" "$policy_root/agent"
+printf '{"advisor":{"provider":"subagent"}}\n' > "$policy_root/.zenoforge/night.json"
+policy_result() {
+  local expected="$1" observed
+  observed="$(AGENT_HOME="$policy_root/agent" ZF_CONFIG_ROOT="$policy_root/.zenoforge" ZF_ENGINE_DIR="$engine" MODEL_POLICY_READ_ONLY=1 \
+    bash -euc 'source "$1/lib.sh"; source "$1/advisor-config.sh"
+      role="$(model_policy identity advisor 2>/dev/null || echo refused)"
+      if advisor_provider_ready single 2>/dev/null; then printf "%s %s" "$role" "$ADVISOR_SUBAGENT_ID"
+      else printf "%s refused" "$role"; fi' _ "$engine")"
+  [[ "$observed" == "$expected $expected" ]] || { echo "expected $expected, got $observed" >&2; return 1; }
+}
+target_policy="$policy_root/.zenoforge/model-policy.default.json"
+host_policy="$policy_root/agent/model-policy.json"
+jq 'del(.switches)' "$AGENT_HOME/model-policy.json" > "$target_policy"
+for edit in '.roles.advisor.disabled=true' '.roles.advisor.model="other"' '.roles.advisor.provider="web-advisor-provider"' 'del(.roles.advisor)' '.roles.advisor.disabled="false"'; do
+  jq ".roles.review=.roles.work | $edit" "$target_policy" > "$host_policy"
+  policy_result refused
+done
+jq '.roles.review=.roles.work | del(.roles.advisor.disabled)' "$target_policy" > "$host_policy"
+policy_result subagent:fixture-agent
+rm "$host_policy"
+policy_result refused
+cp "$AGENT_HOME/model-policy.json" "$target_policy"
+for edit in '.roles.advisor.model="other"' 'del(.roles.advisor.model)' '.roles.advisor.disabled=true'; do
+  jq "$edit" "$target_policy" > "$host_policy"
+  policy_result refused
+done
+cp "$target_policy" "$host_policy"
+policy_result subagent:fixture-agent
+jq '.roles.advisor.disabled=true' "$host_policy" > "$target_policy"
+policy_result refused
+cp "$AGENT_HOME/model-policy.json" "$target_policy"
+printf '{"roles":{"advisor":{"provider":"subagent","model":"fixture-agent","disabled":true,"disabled":false}}}\n' > "$host_policy"
+policy_result refused
+printf 'ok - current and stale policies require a matching, enabled host role\n'
 git commit -qm base --allow-empty
 base="$(git rev-parse HEAD)"
 issue='{"number":41,"state":"OPEN","title":"Export","body":"Verify totals","comments":[],"labels":[{"name":"needs-advisor"}]}'
