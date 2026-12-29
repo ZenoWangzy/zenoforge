@@ -1,6 +1,6 @@
 ---
 name: ask-zeno
-description: "The router over every skill in this repo: Matt skills, pstack, ub-mode and the solve flow. Picks the one skill or the chain that fits, then runs it. Use first for any request that is not a plain question or a one-look edit: a problem, an alert, an idea, a feature, a design, a review, a refactor, research, writing, a handoff; when unsure which skill fits; or when the user types /ask-zeno."
+description: "The router over every skill in this repo: Matt skills, pstack, ub-mode, the solve flow and three decision-layer skills. Picks the one skill or the chain that fits, then runs it. Use first for any request that is not a plain question or a one-look edit: a problem, an alert, an idea, a feature, a design, a review, a refactor, research, writing, a handoff; when unsure which skill fits; or when the user types /ask-zeno."
 ---
 
 # Ask Zeno
@@ -19,7 +19,7 @@ The person states only the intent. You pick the route, say it in one line, and r
 
 ## Step 1: which situation
 
-Stop at the first line that fits.
+Explicit requests for decision principles, measurable goals or evidence-based comparison use the corresponding Meta route below. Otherwise stop at the first line that fits.
 
 | The situation | Chain |
 | --- | --- |
@@ -28,6 +28,9 @@ Stop at the first line that fits.
 | Something is broken, red, slow, costly, or an alert fired | **Fix** |
 | A spec or ticket already exists | **Deliver** |
 | A change is ready to judge | **Judge** |
+| A durable decision rule is missing, or two established rules conflict | **Principles** |
+| Project or subsystem success is undefined or metrics conflict | **Goals** |
+| A consequential hypothesis or choice needs empirical comparison | **Evidence** |
 | Raw issues or requests are piling up | **Intake** |
 | Work too big for one session, and the way is not visible | **Chart** |
 | The code works and should be easier to change | **Reshape** |
@@ -40,6 +43,12 @@ Stop at the first line that fits.
 ## Step 2: the chains
 
 Skills in order. A skill in brackets is used only when its condition holds.
+
+- **Principles:** `design-principles`. [choice depends on facts: **Evidence**]
+- **Goals:** `project-goals`. [baseline or metric is uncertain: **Evidence**]
+- **Evidence:** `empirical-research`. Reuse existing accepted principles and goals; read `design-principles` or `project-goals` only for a missing material criterion. Then continue with the selected normal route if implementation is requested.
+
+For **Build**, **Chart**, **Reshape** and consequential **Judge** decisions, use the decision-layer skills only when a decision rule, success criterion or empirical comparison is materially missing. A clear accepted spec/ticket or a one-look fix does not require all three. `solve` owns recurring defects and finding known solutions; `empirical-research` owns comparing hypotheses against a baseline. Avoid calling the same step twice. See [routing-evals.md](references/routing-evals.md) for the acceptance scenarios.
 
 - **Name:** `solve` steps 1 to 5, which run `reframe` then `sharpen`. Then choose a row in step 1 again, once, with the new words. This is also the way in when a problem has no precedent in this repo.
 - **Fix:** `solve`, with `diagnosing-bugs` for the red command, `principle-fix-root-causes` for the cause, `tdd` for the regression test, `correct` so it cannot return, `retro` when it went badly. [a number is the symptom: `principle-explain-the-number`, `benchmark-checklist`] [crash, retry, race or duplicate work: `principle-make-operations-idempotent`, `statechart`] [risky paths: `blast-radius`].
@@ -86,7 +95,7 @@ Skills outside this repo (browser, charts, documents, an assistant's own command
 
 A prompt that gives paths wins. Otherwise start from the real path of this file, with symlinks resolved:
 
-- Matt skills, `solve` and `delete-comment`: `../<name>/SKILL.md`
+- Matt skills, `solve`, `delete-comment`, `design-principles`, `project-goals` and `empirical-research`: `../<name>/SKILL.md`
 - pstack: `../../../engine/vendor/pstack/skills/<name>/SKILL.md`
 - ub-mode: `../../../engine/vendor/ub-mode/SKILL.md`
 
