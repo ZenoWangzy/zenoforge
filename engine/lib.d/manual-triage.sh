@@ -9,13 +9,15 @@ manual_triage_submission() {
   [[ "$work" == "$TRIAGE_IDENTITY" ]] || return 1
   python3 -I -B "$SCRIPT_DIR/manual-triage.py" "$MANUAL_MODE" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" \
     "$work" "$MANUAL_SCOPE" "$PROMPT_FILE" "$(zf_config_file prompts/triage.schema.json)" "$(state_file "$N")" \
-    tracker on-hold "${ALL_STATE_LABELS[@]}" 3<<<"$snapshot"
+    tracker on-hold "${ALL_STATE_LABELS[@]}" 3<<<"$snapshot" 4<<<"$PRS_JSON"
 }
 
 manual_triage_accept() (
-  local lock_fd latest verified patch skip=0
+  local lock_fd latest verified patch skip=0 ownership=0
   state_lock_take "$N" lock_fd || exit 1
   issue_verdict_snapshot_guard "$N" "$ISSUE_JSON" || exit 1
+  triage_read_live_prs
+  [[ "$PR_QUERY_OK" == 1 ]] || exit 1
   latest="$(gh_issue_view_or_wait triage "$N" "$REPO" number,title,body,author,comments,createdAt,updatedAt,labels,state)" || exit 1
   verified="$(manual_triage_submission "$latest")" || exit 1
   [[ "$verified" == "$MANUAL_SUBMISSION" ]] || exit 1
@@ -29,5 +31,7 @@ manual_triage_accept() (
     skip=1
     patch="$(model_policy_complete_filter triage) | . + $patch"
   fi
+  scheduler_issue_unit_inflight "$N" || ownership=$?
+  [[ "$ownership" == 1 ]] || { echo 'manual triage: scheduler ownership changed or unavailable' >&2; exit 1; }
   issue_transition "$N" needs-advisor triage-verdict "$patch" "$skip" "$latest"
 )

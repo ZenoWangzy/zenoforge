@@ -256,7 +256,8 @@ fi
 PHASE="$(read_agent_phase)"
 PRS_JSON="[]"
 PR_QUERY_OK=0
-if [ -z "$BATCH_RESULT_FILE" ]; then
+triage_read_live_prs() {
+  local ENRICHED pr pr_file exists
 # 2026-09-13 #1098: ISSUE_JSON above carries the comment thread, which can go
 # stale the moment a mentioned PR's own state changes without a new comment
 # ever being posted (closed, branch deleted) -- see render_pr_state_block()
@@ -291,6 +292,10 @@ if [ "$PR_QUERY_OK" = "1" ] && [ "$(echo "$PRS_JSON" | jq 'length')" -gt 0 ]; th
 fi
 
 PRS_JSON="$(triage_include_run_evidence_pr "$N" "$PRS_JSON" "$PR_QUERY_OK")" || exit 1
+}
+
+if [ -z "$BATCH_RESULT_FILE" ]; then
+triage_read_live_prs
 
 # Read the same way AGENT_PIPELINE is: a repo variable, falling back to the
 # conservative default (2, never 3) when unset, unreadable, or garbage. A

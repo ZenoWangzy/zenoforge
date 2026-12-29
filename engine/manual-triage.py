@@ -41,6 +41,14 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
     require(re.fullmatch("[1-9][0-9]*", number) and re.fullmatch("[0-9a-f]{40}", main)
             and re.fullmatch(r"codex:[a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+", model), "invalid request identity")
     issue = load(3)
+    prs = load(4)
+    for pr in prs:
+        require(re.fullmatch("[0-9a-f]{40}", pr["headRefOid"]), "missing pull request head")
+        if pr["state"] == "OPEN":
+            pr["mergeCommit"] = None
+        else:
+            require(pr["state"] == "MERGED" and re.fullmatch("[0-9a-f]{40}", pr["mergeCommit"]["oid"]),
+                    "missing pull request merge")
     require(issue["number"] == int(number) and issue["state"] == "OPEN", "wrong or closed issue")
     labels = {label["name"] for label in issue["labels"]}
     require(not Path(state_path).is_symlink(), "invalid state location")
@@ -58,7 +66,7 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
     require(set(scope["required_test_paths"]) <= set(scope["paths"]), "required tests outside the authorized scope")
     state_hash = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
     request = dict(version=1, repo=repo, issue=int(number), episode=1, model=model, role="work",
-                   prompt=Path(prompt_path).read_text(), schema=load(schema_path), ticket=issue,
+                   prompt=Path(prompt_path).read_text(), schema=load(schema_path), ticket=issue, pull_requests=prs,
                    state_sha256=state_hash, scope=scope)
     if mode == "prepare":
         print(json.dumps(dict(request, base=main), sort_keys=True, ensure_ascii=False))

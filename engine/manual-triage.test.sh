@@ -26,9 +26,20 @@ case "$*" in
   "issue view 41 "*) cat "$ZF_AGENT_TEST_ROOT/ticket" ;;
   *"/issues/41/labels "*) jq '[.labels]' "$ZF_AGENT_TEST_ROOT/ticket" ;;
   *"/issues/41/timeline"*|*sub_issues*) echo '[]' ;;
-  *"pulls?state=open"*) echo '[[]]' ;;
-  *"pulls?state=closed"*) echo '[]' ;;
+  *"pulls?state=open"*)
+    [[ ! -e "$ZF_AGENT_TEST_ROOT/no-census" ]] || exit 1
+    jq -nc --arg sha "$(cat "$ZF_AGENT_TEST_ROOT/pr-head")" --argjson extra "$(test -f "$ZF_AGENT_TEST_ROOT/new-pr" && echo true || echo false)" '
+      [[{number:221,title:"Refs #41",draft:true,head:{ref:"rewrite",sha:$sha},base:{ref:"main"}}
+        | ., (select($extra) | .number=222)]]' ;;
+  *"pulls?state=closed"*)
+    jq -nc '[range(0;75)|{number:.,body:("x"*2000),updated_at:"2026-01-05T07:00:00Z",head:{ref:"branch"},base:{ref:"main"}}]' ;;
   "api repos/"*"/git/ref/heads/main"*)
+    if [[ -e "$ZF_AGENT_TEST_ROOT/change-head" ]]; then printf '%040d\n' 2 > "$ZF_AGENT_TEST_ROOT/pr-head"; fi
+    if [[ -e "$ZF_AGENT_TEST_ROOT/add-pr" ]]; then touch "$ZF_AGENT_TEST_ROOT/new-pr"; fi
+    if [[ -e "$ZF_AGENT_TEST_ROOT/add-owner" ]]; then
+      mkdir -p "$ZF_REPO_DIR/.scratch-supervisor/autopi"
+      echo '{"units":[{"issue":41,"stage":"implement"}]}' > "$ZF_REPO_DIR/.scratch-supervisor/autopi/units.json"
+    fi
     if [[ -e "$ZF_AGENT_TEST_ROOT/drift" ]]; then
       if [[ -e "$ZF_AGENT_TEST_ROOT/seen" ]]; then
         jq '.advisor_episode_seq+=1' "$TEST_STATE" > "$TEST_STATE.next"
@@ -76,6 +87,7 @@ cat > "$test_env_root/result" <<'JSON'
 {"state":"ready-for-agent","category":"bug","risk_class":"P2","level":"L4","brief_md":"Check export isolation","notes_md":"","entry_surface":"CLI","acceptor":"maintainer","advisor_reason":"security","expected_packages":["scripts/export.py","scripts/export.test.py"],"expected_paths":["scripts/export.py","scripts/export.test.py"],"related":[],"suspected_shared_cause":null,"estimated_changed_lines":40,"external_deliverable":{"required":true,"location":"test host","reason":"check deployment"}}
 JSON
 result="$(save "$test_env_root/result")"
+printf '%040d\n' 1 > "$test_env_root/pr-head"
 prepare
 [[ ! -e "$(state_file 41)" && ! -e "$test_env_root/writes" ]]
 reject --apply-manual
@@ -87,6 +99,15 @@ triage --dry-run --apply-manual | grep -Fx 'state: needs-advisor'
 jq '.title="Unrelated"' <<<"$issue" > "$ticket"
 reject --apply-manual
 printf '%s\n' "$issue" > "$ticket"
+for race in change-head add-pr add-owner no-census; do
+  touch "$test_env_root/$race"
+  reject --apply-manual
+  [[ ! -e "$(state_file 41)" && ! -e "$test_env_root/writes" ]]
+  rm -f "$test_env_root/$race" "$test_env_root/new-pr" "$ZF_REPO_DIR/.scratch-supervisor/autopi/units.json"
+  rmdir "$ZF_REPO_DIR/.scratch-supervisor/autopi" 2>/dev/null || true
+  printf '%040d\n' 1 > "$test_env_root/pr-head"
+done
+echo 'ok - large PR pages work and a failed census, changed head, new PR or scheduler owner blocks application'
 touch "$test_env_root/fail-label"
 reject --apply-manual
 [[ ! -e "$(state_file 41)" && ! -e "$test_env_root/writes" ]]
