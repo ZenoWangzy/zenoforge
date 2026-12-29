@@ -1,0 +1,1 @@
+| Manual single-issue triage accepts an independently approved work result for a session-owned ticket or a first episode deferred before output. It preserves the original episode and requires the current ticket, model, scope, tests and main evidence before routing to the advisor. | test: `engine/manual-triage.test.sh` | [register row](../../enforced-rules.md#rule-manual-triage) |

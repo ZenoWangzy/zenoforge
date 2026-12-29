@@ -15,11 +15,22 @@ set -euo pipefail
 ARGS=()
 BATCH_RESULT_FILE=""
 BATCH_SNAPSHOT_FILE=""
+MANUAL_MODE=""
+MANUAL_SCOPE=""
+PROMPT_FILE=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run)
       export AGENT_DRY_RUN=1
       shift
+      ;;
+    --prepare-manual|--apply-manual)
+      [[ "$#" -ge 2 && -z "$MANUAL_MODE" && -f "$2" ]] || exit 64
+      MANUAL_MODE="${1#--}"
+      MANUAL_MODE="${MANUAL_MODE%-manual}"
+      MANUAL_SCOPE="$(realpath "$2")"
+      if [[ "$MANUAL_MODE" == prepare ]]; then export AGENT_DRY_RUN=1; fi
+      shift 2
       ;;
     --batch-result)
       [ "$#" -ge 2 ] || { echo "usage: run-triage.sh [--dry-run] [--batch-result <json-file>] <issue-number>" >&2; exit 2; }
@@ -41,6 +52,10 @@ N="${ARGS[0]:?usage: run-triage.sh [--dry-run] [--batch-result <json-file>] <iss
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
+if [[ -n "$MANUAL_MODE" ]]; then
+  [[ "${#ARGS[@]}" == 1 && -z "$BATCH_RESULT_FILE$BATCH_SNAPSHOT_FILE" && -z "${CODEX_MODEL:-}" ]] || exit 64
+  source "$SCRIPT_DIR/lib.d/manual-triage.sh"
+fi
 coord_enter "$N" triage
 # shellcheck source=./lib.d/triage-default.sh
 source "$SCRIPT_DIR/lib.d/triage-default.sh"
@@ -58,30 +73,39 @@ fi
 # skip below: no attempt charged, labels untouched.
 if scheduler_issue_unit_inflight "$N"; then
   echo "run-triage: #$N has an in-flight scheduler unit; leaving its labels unchanged" >&2
+  [[ -z "$MANUAL_MODE" ]] || exit 1
   exit 0
 else
   inflight_status=$?
   if [ "$inflight_status" -eq 3 ]; then
     echo "run-triage: #$N scheduler unit ledger unreadable; refusing to triage this run, labels untouched" >&2
+    [[ -z "$MANUAL_MODE" ]] || exit 1
     exit 0
   fi
 fi
 MODEL_BACKOFF_REMAINING="$(issue_model_failure_backoff_remaining "$N")"
 if [ "$MODEL_BACKOFF_REMAINING" -gt 0 ]; then
   echo "run-triage: issue #$N is in scoped model-failure backoff for ${MODEL_BACKOFF_REMAINING}s" >&2
+  [[ -z "$MANUAL_MODE" ]] || exit 1
   exit 0
 fi
 # See lib.sh's gh()/_bounded_call_timed_out() comment: a bounded `gh` call
 # that times out here records env:network-timeout against this stage/$N.
 GH_ENV_FAULT_STAGE=triage
-MODEL_POLICY_IDENTITY="$(model_policy dispatch-state-identity "$N" triage)"
+if [[ -n "$MANUAL_MODE" ]]; then
+  MODEL_POLICY_IDENTITY="$(model_policy dispatch-identity work)"
+else
+  MODEL_POLICY_IDENTITY="$(model_policy dispatch-state-identity "$N" triage)"
+fi
 TRIAGE_IDENTITY="$MODEL_POLICY_IDENTITY"; TRIAGE_MODEL_SOURCE=configured; MODEL_CONFIG_FAULT_NAMESPACE=""
 if [[ "$TRIAGE_IDENTITY" == codex:* && -n "${CODEX_MODEL:-}" ]]; then TRIAGE_IDENTITY="codex:$CODEX_MODEL:${TRIAGE_IDENTITY##*:}"; TRIAGE_MODEL_SOURCE=CODEX_MODEL; MODEL_CONFIG_FAULT_NAMESPACE="triage-$CODEX_MODEL"; fi
 MODEL_POLICY_STEP="$(state_read "$N" | jq -r 'if .model_policy.unit == "triage" then .model_policy.step // "work" else "work" end')"
+if [[ -n "$MANUAL_MODE" ]]; then MODEL_POLICY_STEP=work; fi
 case "$MODEL_POLICY_IDENTITY" in codex:*) ;; *) echo "run-triage: policy step is not a work role; advisor dispatch belongs to the batch runner" >&2; exit 78 ;; esac
 # Over the weekly Codex stop this issue is triaged on Claude haiku, with no Codex call and no Codex budget reservation.
 TRIAGE_ON_CLAUDE=0
 if [ -z "$BATCH_RESULT_FILE" ] && codex_week_stopped; then
+  [[ -z "$MANUAL_MODE" ]] || { echo "manual triage: work provider stopped" >&2; exit 1; }
   MODEL_POLICY_IDENTITY="$(triage_claude_identity)" || { echo "run-triage: Codex weekly stop and Claude haiku unavailable; issue #$N deferred" >&2; exit 0; }
   TRIAGE_IDENTITY="$MODEL_POLICY_IDENTITY"; TRIAGE_MODEL_SOURCE=configured; MODEL_CONFIG_FAULT_NAMESPACE=""
   TRIAGE_ON_CLAUDE=1
@@ -89,14 +113,16 @@ fi
 if [ -z "$BATCH_RESULT_FILE" ] && [ "$TRIAGE_ON_CLAUDE" = 0 ] \
   && { MODEL_CONFIG_FAULT_NAMESPACE= model_config_fault_blocked "$(model_policy step-role "$MODEL_POLICY_STEP")" "$TRIAGE_IDENTITY" || model_config_fault_blocked "$(model_policy step-role "$MODEL_POLICY_STEP")" "$TRIAGE_IDENTITY"; }; then
   echo "run-triage: model configuration fault remains for $TRIAGE_IDENTITY" >&2
+  [[ -z "$MANUAL_MODE" ]] || exit 1
   exit 0
 fi
 
 # Before any label edit below: see ensure_state_labels()'s comment in lib.sh
 # for the 2026-09-15 zf-triage-1203 death this prevents.
-ensure_state_labels
+if [[ -z "$MANUAL_MODE" ]]; then ensure_state_labels; fi
 
 WT="${ZF_WORKTREE_ROOT:-$HOME/wt}/triage-$N"
+if [[ -n "$MANUAL_MODE" ]]; then WT="${ZF_WORKTREE_ROOT:-$HOME/wt}/manual-triage-$N-$$"; fi
 TRIAGE_JUDGE_ISSUE_FILE=""
 TRIAGE_JUDGE_RESULT_FILE=""
 TRIAGE_PATH_RESULT=""
@@ -106,12 +132,13 @@ TRIAGE_PATH_REFUSAL=""
 CODEX_BUDGET_RESERVATION_ID=""
 cleanup() {
   worktree_lifecycle_finish "$WT" "$REPO_DIR" || true
+  [[ -z "$MANUAL_MODE" || -z "$PROMPT_FILE" ]] || rm -f -- "$PROMPT_FILE"
   [[ -z "$TRIAGE_JUDGE_ISSUE_FILE" ]] || rm -f -- "$TRIAGE_JUDGE_ISSUE_FILE"
   [[ -z "$TRIAGE_JUDGE_RESULT_FILE" ]] || rm -f -- "$TRIAGE_JUDGE_RESULT_FILE"
 }
 trap 'rc=$?; codex_budget_release "${CODEX_BUDGET_RESERVATION_ID:-}" || true; cleanup; coord_exit "$rc"' EXIT
 
-if [ -z "$BATCH_RESULT_FILE" ] && [ "$TRIAGE_ON_CLAUDE" = 0 ]; then
+if [ -z "$BATCH_RESULT_FILE$MANUAL_MODE" ] && [ "$TRIAGE_ON_CLAUDE" = 0 ]; then
   CODEX_BUDGET_ROLE="$(model_policy step-role "$MODEL_POLICY_STEP")"
   CODEX_BUDGET_RESERVATION_ID="run-triage:$N:$$"
   if ! codex_budget_reserve "$CODEX_BUDGET_ROLE" "$CODEX_BUDGET_RESERVATION_ID" "" 0 "" "$TRIAGE_IDENTITY"; then
@@ -164,6 +191,7 @@ fi
 MAINTAINER_TEST=0
 if [ "$(jq -r '.state // empty' <<< "$ISSUE_JSON")" = OPEN ] \
   && { issue_is_maintainer_test "$ISSUE_JSON" || issue_is_maintainer_test "$VERDICT_SNAPSHOT_JSON"; }; then
+  [[ -z "$MANUAL_MODE" ]] || exit 1
   label_maintainer_test_issue "$ISSUE_JSON" || { gh_backoff_refusal "$?" || record_env_fault env:gh-api triage "$N" "could not persist founder-test priority label"; exit 1; }
   MAINTAINER_TEST=1
   ISSUE_JSON="$(jq -c 'if any(.labels[]?; .name == "founder-test") then . else .labels += [{name:"founder-test"}] end' <<< "$ISSUE_JSON")"
@@ -201,6 +229,7 @@ case "$PIPELINE_SYSTEM_MATCH_STATUS" in
   *) echo "run-triage: cannot classify issue #$N from the non-product lane rule" >&2; exit 1 ;;
 esac
 if [ "$PIPELINE_SYSTEM" = "1" ]; then
+  [[ -z "$MANUAL_MODE" ]] || exit 1
   if ! issue_verdict_snapshot_guard "$N" "$VERDICT_SNAPSHOT_JSON"; then
     echo "run-triage: #$N -- $ISSUE_VERDICT_GUARD_REASON; skipping non-product label write" >&2
     exit 0
@@ -225,7 +254,6 @@ if state_read "$N" | jq -e '.advisor_admission_measure_only == true' >/dev/null 
 fi
 
 PHASE="$(read_agent_phase)"
-PROMPT_FILE=""
 PRS_JSON="[]"
 PR_QUERY_OK=0
 if [ -z "$BATCH_RESULT_FILE" ]; then
@@ -287,7 +315,10 @@ PRS_JSON="$(triage_include_run_evidence_pr "$N" "$PRS_JSON" "$PR_QUERY_OK")" || 
 # freshness of the shared `--repo` index.
 ORIGIN_MAIN_SHA="$(git -C "$REPO_DIR" rev-parse origin/main 2>/dev/null || echo unknown)"
 INDEX_FRESHNESS_NOTE="refreshed by this wrapper immediately before this prompt was built; treat it as up to date"
-if gitnexus_refresh_index_once "$REPO_DIR" "$ORIGIN_MAIN_SHA" gitnexus_index_matches_origin_main; then
+if [[ -n "$MANUAL_MODE" ]]; then
+  [[ "$PR_QUERY_OK" == 1 ]] || { echo 'manual triage: missing PR census' >&2; exit 1; }
+  INDEX_FRESHNESS_NOTE="NOT confirmed fresh for manual inspection; treat unconfirmed impact as unknown"
+elif gitnexus_refresh_index_once "$REPO_DIR" "$ORIGIN_MAIN_SHA" gitnexus_index_matches_origin_main; then
   ORIGIN_MAIN_SHA="$(git -C "$REPO_DIR" rev-parse origin/main 2>/dev/null || echo unknown)"
   : # fresh already or one serialized refresh confirmed origin/main
 else
@@ -371,7 +402,16 @@ fi
 # "$WT" is now redundant with cwd but kept for explicitness. Verified with a
 # probe (see engine/README.md): a write to engine/ fails, a
 # write inside the worktree succeeds.
-if [ -n "$BATCH_RESULT_FILE" ]; then
+if [[ -n "$MANUAL_MODE" ]]; then
+  if [[ "$MANUAL_MODE" == prepare ]]; then
+    manual_triage_submission "$ISSUE_JSON"
+    exit 0
+  fi
+  MANUAL_SUBMISSION="$(manual_triage_submission "$ISSUE_JSON")"
+  triage_result_matches_schema <(jq -c '.result' <<< "$MANUAL_SUBMISSION") "$(zf_config_file prompts/triage.schema.json)" || exit 1
+  OUTPUT="$(jq -c '{is_error:false,structured_output:.result}' <<< "$MANUAL_SUBMISSION")"
+  STATUS=0
+elif [ -n "$BATCH_RESULT_FILE" ]; then
   OUTPUT="$(jq -nc --slurpfile result "$BATCH_RESULT_FILE" \
     '{is_error: false, structured_output: $result[0], tokens_used: ""}')"
   STATUS=0
@@ -392,7 +432,7 @@ else
   set -e
   record_premium_spend triage "$TRIAGE_IDENTITY" "$N" "$(model_cost_usd "$OUTPUT")" "" "$(jq -r '.tokens_used // empty' <<< "$OUTPUT")"
 fi
-[ -z "$PROMPT_FILE" ] || rm -f "$PROMPT_FILE"
+[[ -n "$MANUAL_MODE" || -z "$PROMPT_FILE" ]] || rm -f "$PROMPT_FILE"
 
 if [ $STATUS -ne 0 ] || [ "$(echo "$OUTPUT" | jq -r '.is_error' 2>/dev/null || echo true)" = "true" ]; then
   LOG_FILE="$(log_model_failure "triage-$N" "$OUTPUT" "$STATUS")"
@@ -407,8 +447,10 @@ if [ $STATUS -ne 0 ] || [ "$(echo "$OUTPUT" | jq -r '.is_error' 2>/dev/null || e
   exit 0
 fi
 
-provider_quota_recovered "$(provider_quota_provider_for_model "$TRIAGE_IDENTITY")" || true
-model_policy_complete_unit "$N" triage
+if [[ -z "$MANUAL_MODE" ]]; then
+  provider_quota_recovered "$(provider_quota_provider_for_model "$TRIAGE_IDENTITY")" || true
+  model_policy_complete_unit "$N" triage
+fi
 
 RESULT="$(echo "$OUTPUT" | jq -c '.structured_output')"
 
@@ -704,6 +746,13 @@ if [ "$STATE" = "ready-for-agent" ] && [ "$PRECUT" != "1" ] \
     BRIEF="**范围判断：** Jev 判定这张票的工作量应先拆分，已转入 needs-recut。现有 recut 验证仍会核对每个子票的文件、符号和依赖。
 
 $BRIEF"
+  fi
+fi
+if [[ -n "$MANUAL_MODE" ]]; then
+  [[ "$STATE" == needs-advisor ]] || { echo 'manual triage: expected an advisor route' >&2; exit 1; }
+  if [[ "$DRY_RUN" != 1 ]]; then
+    manual_triage_accept
+    exit 0
   fi
 fi
 if [ "$DRY_RUN" = "1" ]; then

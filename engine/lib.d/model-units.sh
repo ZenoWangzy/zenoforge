@@ -375,7 +375,12 @@ model_policy_mark_started() {
 }
 
 
+model_policy_complete_filter() {
+  local unit="$1"
+  printf '%s\n' "if .model_policy.unit == \"$unit\" then .model_policy.history = ((.model_policy.history // []) + [{unit:.model_policy.unit,step:.model_policy.step,failure:.model_policy.failure,advisor_decision:.model_policy.advisor_decision,retry_note:.model_policy.retry_note,completed_at:(now|todate)}]) | .model_policy |= del(.unit,.step,.active,.failure,.advisor_decision,.resume_stage,.retry_note) else . end"
+}
+
 model_policy_complete_unit() {
   local n="$1" unit="$2"
-  state_merge "$n" "if .model_policy.unit == \"$unit\" then .model_policy.history = ((.model_policy.history // []) + [{unit:.model_policy.unit,step:.model_policy.step,failure:.model_policy.failure,advisor_decision:.model_policy.advisor_decision,retry_note:.model_policy.retry_note,completed_at:(now|todate)}]) | .model_policy |= del(.unit,.step,.active,.failure,.advisor_decision,.resume_stage,.retry_note) else . end"
+  state_merge "$n" "$(model_policy_complete_filter "$unit")"
 }

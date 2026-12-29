@@ -1,0 +1,33 @@
+manual_triage_submission() {
+  local snapshot="$1" main work
+  main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
+  [[ "$main" == "$(git -C "$WT" rev-parse HEAD)" && "$main" == "$(git -C "$REPO_DIR" rev-parse origin/main)" ]] || {
+    echo 'manual triage: refresh origin/main first' >&2
+    return 1
+  }
+  work="$(model_policy dispatch-identity work)" || return 1
+  [[ "$work" == "$TRIAGE_IDENTITY" ]] || return 1
+  python3 -I -B "$SCRIPT_DIR/manual-triage.py" "$MANUAL_MODE" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" \
+    "$work" "$MANUAL_SCOPE" "$PROMPT_FILE" "$(zf_config_file prompts/triage.schema.json)" "$(state_file "$N")" \
+    tracker on-hold "${ALL_STATE_LABELS[@]}" 3<<<"$snapshot"
+}
+
+manual_triage_accept() (
+  local lock_fd latest verified patch skip=0
+  state_lock_take "$N" lock_fd || exit 1
+  issue_verdict_snapshot_guard "$N" "$ISSUE_JSON" || exit 1
+  latest="$(gh_issue_view_or_wait triage "$N" "$REPO" number,title,body,author,comments,createdAt,updatedAt,labels,state)" || exit 1
+  verified="$(manual_triage_submission "$latest")" || exit 1
+  [[ "$verified" == "$MANUAL_SUBMISSION" ]] || exit 1
+  model_policy identity advisor >/dev/null || exit 1
+  patch="$(jq -c --slurpfile triage <(printf '%s\n' "$RESULT") --argjson precut "$PRECUT" '
+    {manual_triage,required_test_paths} + ($triage[0] | .model_state=.state | del(.state) | .precut=($precut==1))
+  ' <<< "$verified")" || exit 1
+  if [[ "$(jq -r '.stage' <<< "$verified")" == ready-for-agent ]]; then
+    patch="$(advisor_new_episode_filter) | . + $patch"
+  else
+    skip=1
+    patch="$(model_policy_complete_filter triage) | . + $patch"
+  fi
+  issue_transition "$N" needs-advisor triage-verdict "$patch" "$skip" "$latest"
+)
