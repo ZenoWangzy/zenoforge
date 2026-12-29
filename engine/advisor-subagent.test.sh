@@ -51,13 +51,25 @@ printf '{"advisor":{"provider":"subagent"}}\n' > .zenoforge/night.json
 printf '{"rulings":[{"id":"nonproduct-lane-routing","membership":{"labels":["tooling"]}}]}\n' > .zenoforge/state/rulings.json
 cat > "$test_env_bin/gh" <<'GH'
 #!/usr/bin/env bash
+advance_episode() {
+  jq '.advisor_episode_seq += 1 | .expected_packages = ["scripts/new.py"] | del(.pending_advisor_verdict)' "$TEST_STATE_PATH" > "$TEST_STATE_PATH.next"
+  mv "$TEST_STATE_PATH.next" "$TEST_STATE_PATH"
+}
 case "$*" in
   "issue comment 41 "*) echo "https://github.com/$ZF_REPO/issues/41#issuecomment-37"; echo comment >> "$ZF_AGENT_TEST_ROOT/writes" ;;
-  "issue edit 41 "*) echo edit >> "$ZF_AGENT_TEST_ROOT/writes" ;;
+  "issue edit 41 "*)
+    if [[ -f "$ZF_AGENT_TEST_ROOT/fail-label" ]]; then echo "network unavailable" >&2; exit 1; fi
+    echo edit >> "$ZF_AGENT_TEST_ROOT/writes" ;;
   *"/issues/41/labels "*) echo '[[{"name":"needs-advisor"}]]' ;;
-  *"/issues/41/timeline"*) echo '[]' ;;
+  *"/issues/41/timeline"*)
+    if [[ -f "$ZF_AGENT_TEST_ROOT/change-before-admit" ]]; then advance_episode; fi
+    echo '[]' ;;
   "issue view 41 "*) cat "$ZF_AGENT_TEST_ROOT/ticket" ;;
-  "api repos/"*"/git/ref/heads/main"*) git -C "$ZF_REPO_DIR" rev-parse HEAD ;;
+  "api repos/"*"/git/ref/heads/main"*)
+    if [[ -f "$ZF_AGENT_TEST_ROOT/change-on-verify" ]]; then
+      if [[ -e "$ZF_AGENT_TEST_ROOT/first-view" ]]; then advance_episode; else touch "$ZF_AGENT_TEST_ROOT/first-view"; fi
+    fi
+    git -C "$ZF_REPO_DIR" rev-parse HEAD ;;
   *sub_issues*) echo '[]' ;;
   "variable get "*) echo 2 ;;
   "label list "*) exit 1 ;;
@@ -73,8 +85,39 @@ printf 'ok - main approval binds the exact issue, episode and decision\n'
 bash "$engine/run-advisor.sh" --dry-run 41 > "$test_env_root/dry" || { cat "$test_env_root/other" 2>/dev/null || true; exit 1; }
 grep -Fx 'verdict (effective): guarded' "$test_env_root/dry"
 [[ ! -e "$test_env_root/other" && ! -e "$test_env_root/writes" ]]
+export TEST_STATE_PATH="$(state_file 41)"
+source "$engine/advisor-core.sh"
+for race in change-on-verify change-before-admit; do
+  printf '%s\n' "$state" > "$TEST_STATE_PATH"
+  advisor_persist_pending 41 3 "$(cat "$test_env_root/decision")" "$issue" subagent:fixture-agent "$state"
+  touch "$test_env_root/$race"
+  if AGENT_DRY_RUN=0 bash "$engine/run-advisor.sh" 41; then echo "accepted stale pending during $race" >&2; exit 1; fi
+  rm -f "$test_env_root/$race"
+  state_read 41 | jq -e '.advisor_episode_seq > 3 and .expected_packages==["scripts/new.py"] and .state=="needs-advisor" and
+    (.pending_advisor_verdict == null and .advisor_plan == null and .advisor_decision == null and .required_test_paths == null)' >/dev/null
+  [[ ! -e "$test_env_root/writes" ]]
+done
+printf 'ok - resumed approval checks live inputs before guarded effects\n'
+for change in '.required_test_paths=["scripts/new.test.py"]' '.merge_conditions_md="Run isolation checks"'; do
+  jq "$change" <<<"$state" > "$TEST_STATE_PATH"
+  if AGENT_DRY_RUN=0 bash "$engine/run-advisor.sh" 41; then echo "accepted changed triage" >&2; exit 1; fi
+  [[ ! -e "$test_env_root/writes" ]]
+done
+printf 'ok - changing a test or condition invalidates prior approval\n'
+printf '%s\n' "$state" > "$TEST_STATE_PATH"
+touch "$test_env_root/fail-label"
+if AGENT_DRY_RUN=0 bash "$engine/run-advisor.sh" 41; then echo 'label failure ignored' >&2; exit 1; fi
+rm "$test_env_root/fail-label"
+state_read 41 | jq -e --argjson triage "$state" '.state=="needs-advisor" and .brief_md==$triage.brief_md and .advisor_plan==null and .advisor_decision==null
+  and .pending_advisor_verdict.effects.advisor_comment.confirmed_id=="37"' >/dev/null
+[[ "$(cat "$test_env_root/writes")" == comment ]]
+state_read 41 | jq -r '.pending_advisor_verdict.effects.advisor_comment.confirmed_body' > "$test_env_root/body"
+jq --rawfile body "$test_env_root/body" '.comments=[{body:($body|rtrimstr("\n")),url:"https://example.invalid/issues/41#issuecomment-37"}]' <<< "$issue" > "$test_env_root/ticket"
 AGENT_DRY_RUN=0 bash "$engine/run-advisor.sh" 41 || { cat "$test_env_root/other" 2>/dev/null || true; exit 1; }
 state_read 41 | jq -e '.guarded and .state=="ready-for-agent" and .required_test_paths==["scripts/export.test.py"] and .advisor_model_used=="subagent:fixture-agent" and .pending_advisor_verdict == null' >/dev/null
+[[ "$(cat "$test_env_root/writes")" == $'comment\nedit\ncomment' ]]
+state_read 41 | jq -e '.advisor_decision != null and .advisor_plan != null and (.brief_md|split("advisor-plan:start")|length)==2' >/dev/null
+printf 'ok - label rollback preserves the original request and retries without a duplicate comment\n'
 cp "$test_env_root/writes" "$test_env_root/after"
 if AGENT_DRY_RUN=0 bash "$engine/run-advisor.sh" 41; then echo 'accepted replay' >&2; exit 1; fi
 cmp "$test_env_root/after" "$test_env_root/writes"
@@ -101,6 +144,14 @@ deny 'wrong approval scope'
 jq '.required_test_paths=["scripts/other.test.py"]' "$test_env_root/decision" > "$test_env_root/expanded"
 commit_index "$(jq -c --arg other "$(save "$test_env_root/expanded")" '.result_sha256=$other' <<<"$receipt")"
 deny 'outside the authorized footprint'
+state="$(jq -c '.expected_packages+=["scripts/original.test.py"] | .required_test_paths=["scripts/original.test.py"]' <<<"$state")"
+check prepare > "$test_env_root/with-tests"
+commit_index "$(jq -c --arg base "$(git rev-parse HEAD)" --arg input "$(save "$test_env_root/with-tests")" '.base=$base | .request_sha256=$input' <<< "$receipt")"
+deny 'missing existing test'
+state="$(jq -c 'del(.required_test_paths) | .merge_conditions_md="Preserve negative cases."' <<<"$state")"
+check prepare > "$test_env_root/with-conditions"
+commit_index "$(jq -c --arg base "$(git rev-parse HEAD)" --arg input "$(save "$test_env_root/with-conditions")" '.base=$base | .request_sha256=$input' <<< "$receipt")"
+deny 'missing existing condition'
 commit_index "$receipt"
 echo drift > changed; git add changed; git commit -qm drift
 deny 'refresh the request'

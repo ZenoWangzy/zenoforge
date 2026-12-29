@@ -48,6 +48,10 @@ def run(mode, repo, number, main, root, home, model):
     episode = state["advisor_episode_seq"]
     require(type(episode) is int and episode >= 0, "invalid episode")
     triage = {key: state[key] for key in ("expected_packages", "risk_class", "level", "brief_md")}
+    required = triage["required_test_paths"] = state.get("required_test_paths", [])
+    conditions = triage["merge_conditions_md"] = state.get("merge_conditions_md", "")
+    require(isinstance(required, list) and all(isinstance(path, str) and path for path in required)
+            and isinstance(conditions, str), "invalid existing obligations")
     scope = triage["expected_packages"]
     require(isinstance(scope, list) and scope and all(isinstance(p, str) and p for p in scope)
             and triage["brief_md"].strip() and triage["risk_class"] == "P2" and triage["level"] == "L4",
@@ -85,6 +89,9 @@ def run(mode, repo, number, main, root, home, model):
             "expected guarded advice")
     tests = result["required_test_paths"]
     require(isinstance(tests, list) and tests and len(set(tests)) == len(tests), "required tests missing")
+    require(set(required).issubset(tests), "missing existing test")
+    require(not conditions.strip() or result["merge_conditions_md"].strip() == conditions.strip()
+            or result["merge_conditions_md"].startswith(conditions.strip() + "\n"), "missing existing condition")
     for path in tests + [change["file"] for change in result["plan"]["changes"]]:
         require(isinstance(path, str) and not re.search(r"(^|/)\.{1,2}(/|$)|[\x00-\x1f\\]|^/|//", path)
                 and not path.endswith(".sql") and any(path == p or path.startswith(p + "/") for p in scope),

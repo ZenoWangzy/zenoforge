@@ -138,7 +138,7 @@ admit_guarded() {
   # run-implement.sh's guarded-merge admission path. Optional so run-recut.sh's
   # own call site (which predates this field) and lib.test.sh's existing
   # 5-arg fixture keep working unchanged.
-  local required_test_paths="${6:-[]}"
+  local required_test_paths="${6:-[]}" staged="${7:-}"
   local old_brief new_brief patch comment_body
   if recut_parent_has_open_child "$n" "${OPEN_ISSUE_BLOCKER_GRAPH_JSON:-[]}" "" 0; then child_status=0; else child_status=$?; fi
   case "$child_status" in
@@ -151,7 +151,13 @@ admit_guarded() {
   # watches there.
   loop_break_check "$n" ready-for-agent needs-advisor
   [ "$LOOP_BREAK_ESCALATED" = 1 ] && return 0
-  old_brief="$(state_read "$n" | jq -r '.brief_md // empty')"
+  if [[ -n "$staged" ]]; then
+    advisor_require_snapshot "$n" "$8" || return 1
+    advisor_apply_comment_with_receipt "$n" advisor_comment "$9" "${10}" || return 1
+    old_brief="$(jq -er '.brief_md' <<< "$staged")" || return 1
+  else
+    old_brief="$(state_read "$n" | jq -r '.brief_md // empty')"
+  fi
   new_brief="$(guarded_brief "$old_brief" "$risk" "$level" "$conditions")"
   # $new_brief/$reason/$conditions are untrusted-size (an accumulating
   # brief_md, a route_note, an advisor's merge_conditions_md) -- jq_arg_file()
@@ -166,7 +172,13 @@ admit_guarded() {
      + (if $r != "" then {risk_class: $r} else {} end)
      + (if $l != "" then {level: $l} else {} end)')"
   rm -f "$brief_file" "$reason_file" "$conditions_file"
-  issue_transition "$n" ready-for-agent guarded-admission ". + $patch" || return 1
+  if [[ -n "$staged" ]]; then
+    advisor_require_snapshot "$n" "$8" commented || return 1
+    patch="del(.advisor_plan_reask_attempted) + $staged + $patch"
+  else
+    patch=". + $patch"
+  fi
+  issue_transition "$n" ready-for-agent guarded-admission "$patch" || return 1
   comment_body="$BOT_DISCLAIMER
 **这张票按「加强看护」（guarded）进入无人值守流水线。** 它没能拆成低风险的小票，也不在常规准入范围内；实现和评审都使用持久化策略的 work role。
 

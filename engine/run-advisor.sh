@@ -96,7 +96,9 @@ cleanup() {
   # acquisition or not.
   [ -n "$ADVISOR_TICKET_LOCK_FD" ] && unlock_fd "$ADVISOR_TICKET_LOCK_FD"
   if [ "$exit_rc" -ne 0 ] && [ "${ADVISOR_APPLY_REACHED:-0}" = "1" ]; then
-    advisor_record_apply_failure "$N" "run-advisor exited $exit_rc during Apply" || true
+    if [[ -z "$ADVISOR_SUBAGENT_ID" ]] || advisor_require_snapshot "$N" "${PENDING_STATE:-null}" commented; then
+      advisor_record_apply_failure "$N" "run-advisor exited $exit_rc during Apply" || true
+    fi
   fi
   [[ -n "$ADVISOR_SUBAGENT_ID" ]] || worktree_lifecycle_finish "$WT" "$REPO_DIR" || true
 }
@@ -956,11 +958,14 @@ fi
 # fresh episode starting while this exact reasoning pass was still in
 # flight must never let its eventual answer land as pending).
 if [[ -n "$ADVISOR_SUBAGENT_ID" ]]; then
+  state_lock_take "$N" SUBAGENT_STATE_LOCK_FD || exit 1
+  advisor_require_snapshot "$N" "$PRIOR_STATE" || exit 1
   ISSUE_JSON="$(gh_issue_view_or_wait advisor "$N" "$REPO" number,title,body,author,comments,createdAt,labels,state)" || exit 1
   if [[ -n "$PENDING_VERDICT_RESULT" ]]; then
     [[ "$(advisor_resume_check "$N" "$ISSUE_JSON" "$PRIOR_STATE")" == "$PENDING_VERDICT_RESULT" ]] || exit 1
   fi
-  [[ "$(subagent_submission verify)" == "$RESULT" ]] || exit 1
+  [[ "$EFFECTIVE_VERDICT" == guarded && "$(subagent_submission verify)" == "$RESULT" ]] || exit 1
+  advisor_require_snapshot "$N" "$PRIOR_STATE" || exit 1
 fi
 if [ -z "$PENDING_VERDICT_RESULT" ]; then
   # Same abort-not-silent-fallthrough idiom as route_to_advisor()/
@@ -1047,20 +1052,31 @@ $DECISION" "$ISSUE_JSON"
     state_merge "$N" ". + $PATCH"
     ;;
   guarded)
-    # Rung 3 (lib.sh admit_guarded): the advisor's reasoning + decision are
-    # posted first so the thread reads in order, then the guarded contract
-    # (state, brief supersession, its own comment, the label).
-    advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER
+    if [[ -n "$ADVISOR_SUBAGENT_ID" ]]; then
+      PENDING_STATE="$(state_read "$N")" || exit 1
+      STAGED_PLAN="$(advisor_store_plan_in_brief "$N" "$PLAN_JSON" stage "$DECISION")" || exit 1
+      admit_guarded "$N" "$STORED_RISK" "$STORED_LEVEL" "$ROUTE_NOTE" "$MERGE_CONDITIONS" "$REQUIRED_TEST_PATHS" \
+        "$STAGED_PLAN" "$PENDING_STATE" "$BOT_DISCLAIMER
+$REASONING
+
+$DECISION" "$ISSUE_JSON" || exit 1
+      state_read "$N" | jq -e '.guarded and .state == "ready-for-agent"' >/dev/null || exit 1
+    else
+      # Rung 3 (lib.sh admit_guarded): the advisor's reasoning + decision are
+      # posted first so the thread reads in order, then the guarded contract
+      # (state, brief supersession, its own comment, the label).
+      advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER
 $REASONING
 
 $DECISION" "$ISSUE_JSON"
-    DECISION_FILE="$(jq_arg_file "$DECISION")"
-    state_merge "$N" ". + $(jq -n --rawfile d "$DECISION_FILE" '{advisor_decision: $d}')"
-    rm -f "$DECISION_FILE"
-    # Persist the plan before admit_guarded() transitions to ready-for-agent;
-    # that transition can dispatch the implement worker immediately.
-    advisor_store_plan_in_brief "$N" "$PLAN_JSON" || exit 1
-    admit_guarded "$N" "$STORED_RISK" "$STORED_LEVEL" "$ROUTE_NOTE" "$MERGE_CONDITIONS" "$REQUIRED_TEST_PATHS"
+      DECISION_FILE="$(jq_arg_file "$DECISION")"
+      state_merge "$N" ". + $(jq -n --rawfile d "$DECISION_FILE" '{advisor_decision: $d}')"
+      rm -f "$DECISION_FILE"
+      # Persist the plan before admit_guarded() transitions to ready-for-agent;
+      # that transition can dispatch the implement worker immediately.
+      advisor_store_plan_in_brief "$N" "$PLAN_JSON" || exit 1
+      admit_guarded "$N" "$STORED_RISK" "$STORED_LEVEL" "$ROUTE_NOTE" "$MERGE_CONDITIONS" "$REQUIRED_TEST_PATHS"
+    fi
     ;;
   recut)
     advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER
