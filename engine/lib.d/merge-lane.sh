@@ -119,6 +119,13 @@ sys.exit("manual delivery: missing, stale or mismatched approval")
 PY
 }
 
+guarded_review_check() {
+  local state
+  state="$(state_read "$1")" || return 1
+  python3 -I "$_AGENT_LIB_DIR/guarded-review.py" "$AGENT_HOME" "$REPO_DIR" "$REPO" "$@" <<<"$state"
+}
+
+
 main_pr_merge_failure_reason() {
   local status="$1" expected_head="$2" observed_head="${3:-}"
   case "$status" in
@@ -174,7 +181,7 @@ guarded_pr_merge() {
     rm -f "$body_file"
     return 1
   fi
-  if merge_pr_and_reconcile "$pr" "$subject" "$body_file" "$match_head_commit" "${5:-}" "${6:-}"; then
+  if merge_pr_and_reconcile "$pr" "$subject" "$body_file" "$match_head_commit" "${5:-}" "${6:-}" "${7:-}"; then
     rc=0
   else
     rc=$?
@@ -254,6 +261,11 @@ merge_pr_and_reconcile() {
   if ! acquire_merge_lock; then
     PR_MERGE_LOCK_FAILED=1
     echo "guarded_pr_merge: could not acquire the merge lock within $((MERGE_LOCK_WAIT_SECONDS / 60)) minutes" >&2
+    return 1
+  fi
+  if [[ -n "${7:-}" ]] && { [[ -z "${6:-}" ]] ||
+    ! guarded_review_check "${5:-}" "$pr" "$match_head_commit" "$6" "$7" >/dev/null; }; then
+    release_merge_lock || :
     return 1
   fi
   if ! manual_delivery_binding "${5:-}" "$pr" "$match_head_commit" "" "${6:-}"; then
@@ -538,7 +550,7 @@ rebase_agent_pr_onto_main() {
 # issue or changes its labels.
 merge_agent_pr() {
   local n="$1" pr_number="$2" match_head_commit="$3" unattended="${4:-0}"
-  local MERGE_RESULT_FOCUSED_MAIN=""
+  local MERGE_RESULT_FOCUSED_MAIN="" guarded_review=""
   local grace_seconds="${5:-0}" merge_wait_log="${6:-$LOG_DIR/merge-wait-$n.log}"
   local merge_subject merge_body merge_status
   local fix_forward=0 fix_forward_reason="" fix_forward_expected_head=""
@@ -804,6 +816,14 @@ merge_agent_pr() {
     fi
   fi
 
+  if [[ "$unattended" == 1 ]] && jq -e '(.run.evidence // {}) | has("guarded_review")' <<<"$review_state" >/dev/null; then
+    if ! guarded_review="$(jq -er '.run.evidence.guarded_review | strings | select(test("^[0-9a-f]{64}$"))' <<<"$review_state")" ||
+      ! guarded_review_check "$n" "$pr_number" "$MERGE_GATE_FAILURE_HEAD" "" "$guarded_review" >/dev/null; then
+      MERGE_GATE_FAILURE_KIND="review"
+      MERGE_GATE_FAILURE_REASON="guarded review missing, expired or inconsistent with the PR and main"
+      return 1
+    fi
+  fi
   if ! manual_delivery_binding "$n" "$pr_number" "$MERGE_GATE_FAILURE_HEAD"; then
     MERGE_GATE_FAILURE_KIND="review"
     MERGE_GATE_FAILURE_REASON="manual delivery approval missing, expired or inconsistent with the PR and main"
@@ -904,7 +924,7 @@ merge_agent_pr() {
     MERGE_GATE_FAILURE_REASON="$MERGE_RESULT_FOCUSED_FAILURE"
     return 1
   fi
-  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit" "$n" "$MERGE_RESULT_FOCUSED_MAIN"; then
+  if guarded_pr_merge "$pr_number" "$merge_subject" "$merge_body" "$match_head_commit" "$n" "$MERGE_RESULT_FOCUSED_MAIN" "$guarded_review"; then
     :
   else
     merge_status=$?
