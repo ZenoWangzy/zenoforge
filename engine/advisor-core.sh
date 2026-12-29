@@ -551,6 +551,13 @@ advisor_persist_pending() {
   rm -f "$result_file" "$input_file"
 
   filter="if (.advisor_episode_seq // 0) != $expected_seq then error(\"run-advisor: #$n -- advisor_episode_seq is now \" + ((.advisor_episode_seq // 0)|tostring) + \", not the $expected_seq this reasoning pass began with -- a new episode started while it was in flight, refusing to persist a stale verdict\") else . + {pending_advisor_verdict: $patch} end"
+  if [[ "$model_used" == subagent:* ]]; then
+    local prior status=0
+    prior="$(jq_arg_file "$6")" || return 1
+    state_merge "$n" 'if . != $state_merge_patch[0] then error("advisor: triage changed during approval") else . end | '"$filter" "" "$prior" || status=$?
+    rm -f "$prior"
+    return "$status"
+  fi
   state_merge "$n" "$filter"
 }
 
