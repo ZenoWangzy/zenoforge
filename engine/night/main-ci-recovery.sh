@@ -871,14 +871,14 @@ main_ci_attribute_red() {
     failed_tests="$(printf '%s\n' "$failed_log" | rg -e 'FAILED suite=|not ok [0-9]+ -|^[[:space:]]*FAIL[[:space:]]+' | tail -n 40 | head -c 8000 || true)"
     judge_input="$(jq -cn --arg event_id "main-red:$red_run:$red_attempt" --arg current "$culprit" \
       --arg failedSuite "$suite" --arg failedTests "$failed_tests" --slurpfile candidates "$candidate_rows_file" \
-      '{event_id:$event_id,currentDecision:$current,failedSuite:$failedSuite,failedTests:$failedTests,candidates:$candidates[0]}')"
+      '{event_id:$event_id,currentDecision:$current,failedSuite:$failedSuite,failedTests:$failedTests,candidates:$candidates}')"
     judge_output="$(printf '%s\n' "$judge_input" | bash "${ZF_ENGINE_DIR:-$REPO_DIR/engine}/ts-judge.sh" main-red 2>/dev/null || true)"
   fi
   judged_culprit="$(jq -r 'select(.status=="answered" and .adopted==true) | .decision // empty' <<<"$judge_output" 2>/dev/null || true)"
   if [[ "$judged_culprit" =~ ^[0-9a-f]{40}$ ]] \
     && [[ -n "$candidate_rows_file" ]] \
     && jq -e --arg sha "$judged_culprit" --slurpfile candidates "$candidate_rows_file" \
-      'any($candidates[0][]; .sha==$sha)' <<< '{}' >/dev/null 2>&1; then
+      'any($candidates[]; .sha==$sha)' <<< '{}' >/dev/null 2>&1; then
     culprit="$judged_culprit"
   fi
   [[ -z "$candidate_rows_file" ]] || rm -f -- "$candidate_rows_file"
