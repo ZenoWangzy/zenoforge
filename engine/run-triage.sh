@@ -471,6 +471,7 @@ fi
 NEEDS_INFO_DOWNGRADE_REASON=""
 LEVEL="$(echo "$RESULT" | jq -r '.level')"
 MODEL_STATE="$STATE"
+TRIAGE_CLOSE_REFUSAL=""
 # 2026-11-06 founder ruling: triage decides by default; the advisor sees a
 # ticket only for an advisor_reason call (lib.d/triage-default.sh).
 ADVISOR_REASON="$(triage_advisor_reason "$RESULT")"
@@ -779,6 +780,21 @@ if ! node "$ZF_REPO_DIR/scripts/release/benny-repro.mjs" \
 fi
 rm -f "$BENNY_ISSUE_FILE" "$BENNY_TRIAGE_FILE"
 
+if [[ "$STATE" == wontfix || "$STATE" == duplicate ]] && issue_close_comment_hands_off_work "$NOTES"; then
+  if issue_close_has_open_followup "$REPO" "" "$NOTES"; then
+    :
+  else
+    close_followup_status=$?
+    STATE=needs-triage
+    if (( close_followup_status == 2 )); then
+      TRIAGE_CLOSE_REFUSAL='分诊保留了这张票：未能确认交接说明引用的后续 issue 仍处于开放状态。请添加 `Follow-up: #<n>` 并确保对应 issue 保持开放。'
+    else
+      TRIAGE_CLOSE_REFUSAL='分诊保留了这张票：关闭说明把剩余工作交给了其他负责人，但没有开放的后续 issue。请添加 `Follow-up: #<n>` 指向承接该工作的开放 issue。'
+    fi
+    echo "run-triage: #$N handoff close refused without an open follow-up" >&2
+  fi
+fi
+
 # Category labels are metadata; stage labels belong to issue_transition.
 CATEGORY_EDIT_ARGS=(--add-label "$CATEGORY")
 for label in "${CATEGORY_LABELS[@]}"; do
@@ -872,6 +888,13 @@ $NOTES"
     # actor is an in-flight PR landing, not a comment from this run.
     ;;
 esac
+
+if [ -n "$TRIAGE_CLOSE_REFUSAL" ]; then
+  guarded_write gh issue comment "$N" --repo "$REPO" --body "$BOT_DISCLAIMER
+$NOTES
+
+$TRIAGE_CLOSE_REFUSAL"
+fi
 
 if [[ -n "$TRIAGE_PATH_REFUSAL" ]]; then
   guarded_write gh issue comment "$N" --repo "$REPO" --body "$BOT_DISCLAIMER

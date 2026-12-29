@@ -1,0 +1,7 @@
+{
+  "engine/lib.d/sweeps.sh": ["engine/sweep-incomplete-closed-issues.test.sh"],
+  "engine/run-triage.sh": ["engine/run-triage-handoff.test.sh"],
+  "engine/run-triage.test.sh": ["engine/run-triage.test.sh", "engine/run-triage-handoff.test.sh"],
+  "engine/run-triage-handoff.test.sh": ["engine/run-triage-handoff.test.sh"],
+  "engine/related-tests.d/incomplete-closure.json": ["engine/focused-test-paths.test.mjs"]
+}
