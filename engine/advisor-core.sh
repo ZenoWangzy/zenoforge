@@ -695,6 +695,21 @@ advisor_confirm_comment_effect() {
   state_merge "$n" "$filter" || echo "run-advisor: #$n -- could not persist the confirmed receipt for $effect_name (comment id $comment_id) -- the comment IS posted on GitHub; a later tick's body-match reconcile still prevents a double-post even without this receipt" >&2
 }
 
+advisor_batch_claim_ticket() {
+  local n="$1" claimed snapshot
+  if ! try_lock_nonblocking "$(advisor_ticket_lock_file "$n")" claimed; then
+    BATCH_SELECTION_GATES["$n"]=ticket-claimed
+    echo "run-advisor-batch: #$n -- another advisor run already holds this ticket's own claim, skipping to avoid a race" >&2
+    return 1
+  fi
+  if ! snapshot="$(state_read "$n")" || ! ordinary_assignment "$n" "$snapshot"; then
+    unlock_fd "$claimed"
+    BATCH_SELECTION_GATES["$n"]=guarded-supplement
+    return 1
+  fi
+  ADVISOR_TICKET_LOCK_FDS["$n"]="$claimed"
+}
+
 advisor_batch_member_state_changed() {
   local n="$1" current="$2" issue_json="${3:-}"
   local state outcome closed_by_pipeline released issue_state expected expected_episode current_episode pipeline_match_status=0

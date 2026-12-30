@@ -253,7 +253,9 @@ pr_merge_delivery_row() {
 ordinary_assignment() {
   local n="$1" state="$2" tested="${3:-}" merged="${4:-}" main history
   jq -e 'type=="object" and ((.manual_triage // {}) | has("supplement_sha256") | not)' <<< "$state" >/dev/null || return 1
-  jq -e '.manual_triage==null and .guarded!=true' <<< "$state" >/dev/null && return 0
+  if [[ "$#" == 2 ]] && jq -e '.manual_triage==null and .guarded!=true' <<< "$state" >/dev/null; then
+    return 0
+  fi
   if [[ -n "$merged" ]]; then
     [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || return 1
     main="$(git --no-replace-objects -C "$REPO_DIR" rev-parse --verify "$merged^1")" || return 1

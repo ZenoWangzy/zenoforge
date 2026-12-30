@@ -13,9 +13,11 @@ def scrub(text):
                                     Path(__file__).parent / "lib.d/guarded-write.sh"], input=text.encode()).decode().rstrip("\n")
 
 
-def applied_measurement(raw, request):
+def applied_measurement(raw, request, precut):
     result = dict(raw, brief_md=scrub(raw["brief_md"]))
     if raw["external_deliverable"]["required"]:
+        require(precut is ("\nProvenance for this run: this ticket was cut by the maintainer's own /to-tickets run" in request["prompt"]),
+                "precut provenance changed")
         phase = re.match(r"AGENT_PHASE for this run: ([0-9]+)\n", request["prompt"])
         require(phase, "missing approved triage phase")
         script = """
@@ -23,12 +25,16 @@ source "$1"
 result="$(cat)"
 location="$(jq -r .external_deliverable.location <<< "$result")"
 reason="$(jq -r .external_deliverable.reason <<< "$result")"
-brief="$(triage_downgraded_brief "$2" P2 L4 "$3" "$(jq -r .brief_md <<< "$result")")"
+if [[ "$4" == True ]]; then
+  brief="$(triage_precut_brief needs-advisor ready-for-agent "$(jq -r .brief_md <<< "$result")")"
+else
+  brief="$(triage_downgraded_brief "$2" P2 L4 "$3" "$(jq -r .brief_md <<< "$result")")"
+fi
 brief="$(triage_release_brief "$location" "$reason" "$brief")"
 triage_release_obligation "$location" "$reason" <<< "$result" | jq --rawfile brief /dev/fd/3 '.brief_md=($brief | rtrimstr("\\n"))' 3<<< "$brief"
 """
         result = json.loads(subprocess.check_output(["bash", "-ec", script, "_", Path(__file__).parent / "lib.d/manual-triage.sh",
-                                                     str(request["issue"]), phase[1]],
+                                                     str(request["issue"]), phase[1], str(precut)],
                                                     input=json.dumps(result).encode()))
     return result
 
@@ -188,7 +194,7 @@ class Supplement:
             self.measurement(request["scope"], receipt, result)
         else:
             self.external = result["external_deliverable"]
-        result = applied_measurement(result, request)
+        result = applied_measurement(result, request, state["precut"])
         require(state["manual_triage"] == metadata and request["role"] == "work"
                 and result.get("ops_acceptance_after_release") == state.get("ops_acceptance_after_release")
                 and all(result[k] == state[k] for k in ("risk_class", "level", "expected_packages", "expected_paths", "external_deliverable"))

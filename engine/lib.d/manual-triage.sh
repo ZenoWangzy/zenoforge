@@ -1,3 +1,10 @@
+triage_precut_brief() {
+  local STATE="$1" MODEL_STATE="$2" BRIEF="$3"
+  printf '%s' "**这张票是切好的执行票（/to-tickets 产出），直接进入无人值守流水线，不重新分诊。** 本条评论只是机器测量——包范围、影响面和风险读数——供实现和评审使用；票的状态由阶梯规则决定（本次：${STATE}），不由这条评论的措辞决定。模型原本给出的分诊意见是 \`$MODEL_STATE\`，已按规则忽略。
+
+$BRIEF"
+}
+
 triage_downgraded_brief() {
   local N="$1" RISK_CLASS="$2" LEVEL="$3" PHASE="$4" BRIEF="$5"
   printf '%s' "**Downgraded from \`ready-for-agent\`, routed to the advisor.** This triage run classified issue #$N as risk_class=$RISK_CLASS, level=$LEVEL under AGENT_PHASE=$PHASE, which is outside this phase's autonomy set — the wrapper did not dispatch it unattended. An advisor pass will look at it next.

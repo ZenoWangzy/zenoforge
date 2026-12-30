@@ -10,6 +10,8 @@ git config user.name fixture
 mkdir -p .zenoforge/state "$AGENT_HOME/state" scripts
 jq '.switches["roadmap-order"]=false | .roles.advisor={provider:"subagent",model:"fixture-agent",disabled:false}' "$engine/model-policy.default.json" > "$AGENT_HOME/model-policy.json"
 source "$engine/lib.sh"
+source "$engine/advisor-core.sh"
+declare -A ADVISOR_TICKET_LOCK_FDS=() BATCH_SELECTION_GATES=()
 printf '{"rulings":[{"id":"nonproduct-lane-routing","membership":{"labels":["tooling"]}}]}\n' > .zenoforge/state/rulings.json
 printf '{"advisor":{"provider":"subagent"}}\n' > .zenoforge/night.json
 for name in export.py export.test.py audit.test.py replacement.py; do echo before > "scripts/$name"; done
@@ -151,6 +153,12 @@ old_scope="$(save "$test_env_root/first")"
 echo "$old_scope" > "$prefix/scope.sha256"
 commit assignment
 old_state="$(save "$state")"
+ordinary_assignment 41 "$(state_read 41)"
+advisor_batch_claim_ticket 41
+unlock_fd "${ADVISOR_TICKET_LOCK_FDS[41]}"
+unset 'ADVISOR_TICKET_LOCK_FDS[41]'
+jq '.body="## What to build\nVerify totals"' "$ticket" > "$test_env_root/precut"
+cp "$test_env_root/precut" "$ticket"
 episode=2
 jq -n --arg repo "$REPO" --arg base "$(git rev-parse HEAD)" --arg old "$old_scope" --arg saved "$old_state" '
   {version:1,$repo,issue:41,episode:2,$base,previous_scope_sha256:$old,previous_state_sha256:$saved,
@@ -221,7 +229,10 @@ jq -e --arg grant "$grant" '.state=="needs-advisor" and .advisor_episode_seq==2 
   and (.brief_md|contains("[object-id-redacted]"))' "$state" >/dev/null
 deny raw
 deny advisor
-source "$engine/advisor-core.sh"
+deny advisor_batch_claim_ticket 41
+[[ "${BATCH_SELECTION_GATES[41]}" == guarded-supplement && -z "${ADVISOR_TICKET_LOCK_FDS[41]:-}" ]]
+flock -n "$(advisor_ticket_lock_file 41)" true
+jq -e '.precut and .ops_acceptance_after_release.status=="pending"' "$state" >/dev/null
 advisor_batch_member_state_changed 41 "$(cat "$state")" "$(cat "$ticket")"
 [[ "$ADVISOR_BATCH_MEMBER_STALE_REASON" == guarded-supplement ]]
 advise 8
@@ -311,6 +322,12 @@ gh api "repos/$REPO/pulls/42" | jq --arg sha "$(git rev-parse main)" --arg now "
   '. + {state:"closed",merged:true,merge_commit_sha:$sha,merged_at:$now}' > "$test_env_root/merged.next"
 mv "$test_env_root/merged.next" "$test_env_root/merged"
 cp "$state" "$test_env_root/admitted"
+mv "$state" "$test_env_root/lost-state"
+deny merged_pr_main_row 42 41
+[[ ! -e "$state" ]]
+deny guarded_review_effect 41 42 "$head" "$(git rev-parse main^)" "" "$(git rev-parse main)" invalid unexpected merge -- false
+grep -F 'missing second episode receipt' "$test_env_root/out"
+mv "$test_env_root/lost-state" "$state"
 jq 'del(.run.evidence.guarded_review)' "$test_env_root/admitted" > "$state"
 deny merged_pr_main_row 42 41
 cp "$test_env_root/admitted" "$state"

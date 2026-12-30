@@ -719,13 +719,7 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
     echo "run-advisor-batch: #$n -- a single-ticket advisor run is active for this issue right now, skipping to avoid a race" >&2
     continue
   fi
-  TICKET_LOCK_FD=""
-  if ! try_lock_nonblocking "$(advisor_ticket_lock_file "$n")" TICKET_LOCK_FD; then
-    BATCH_SELECTION_GATES["$n"]=ticket-claimed
-    echo "run-advisor-batch: #$n -- another advisor run already holds this ticket's own claim, skipping to avoid a race" >&2
-    continue
-  fi
-  ADVISOR_TICKET_LOCK_FDS["$n"]="$TICKET_LOCK_FD"
+  advisor_batch_claim_ticket "$n" || continue
   ISSUE_JSON="${QUEUE_ISSUE_JSON[$n]:-}"
   if [ -z "$ISSUE_JSON" ] && ! ISSUE_JSON="$(gh issue view "$n" --repo "$REPO" \
       --json number,title,body,author,comments,createdAt,labels,state)"; then

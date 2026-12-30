@@ -90,7 +90,7 @@ cat > "$FAKE_BIN/gh" <<'EOF'
 if [ "${1:-}" = api ] && [[ "$*" == *'pulls?state='* ]]; then
   case "$*" in
     *state=open*) jq -c '[[.[]? | select(.state == "OPEN") | {number, state:"open", draft:.isDraft, head:{ref:.headRefName}, base:{ref:.baseRefName}, title:"", body:"", merge_commit_sha:null, merged_at:null, updated_at:"2026-11-04T16:00:00Z"}]]' <<<"${FAKE_PR_LIST_JSON:-[]}" ;;
-    *) jq -c '[.[]? | select(.state == "MERGED") | {number, state:"closed", draft:.isDraft, head:{ref:.headRefName}, base:{ref:.baseRefName}, title:"", body:"", merge_commit_sha:"0123456789abcdef0123456789abcdef01234567", merged_at:"2026-11-04T16:00:00Z", updated_at:"2026-11-04T16:00:00Z"}]' <<<"${FAKE_PR_LIST_JSON:-[]}" ;;
+    *) jq -c --arg merged "$(jq -r '.merge_commit_sha // empty' <<< "${FAKE_PR_REST_JSON:-null}")" '[.[]? | select(.state == "MERGED") | {number, state:"closed", draft:.isDraft, head:{ref:.headRefName}, base:{ref:.baseRefName}, title:"", body:"", merge_commit_sha:$merged, merged_at:"2026-11-04T16:00:00Z", updated_at:"2026-11-04T16:00:00Z"}]' <<<"${FAKE_PR_LIST_JSON:-[]}" ;;
   esac
   exit 0
 fi
@@ -604,11 +604,12 @@ assert_eq "raw + wontfix with an advisor job: clears job id" "null" "$(echo "$ST
 # A triage judgment that the issue is already delivered must use the existing
 # awaiting-release handoff, with a merged PR found from the live issue links.
 DELIVERY_PR=99001
+git -C "$FIXTURE_REPO" commit -qm "delivery $DELIVERY_PR" --allow-empty
 export FAKE_PR_LIST_JSON="$(jq -cn --argjson number "$DELIVERY_PR" --arg head "agent/issue-$N" \
   '[{number:$number,state:"MERGED",isDraft:false,headRefName:$head,baseRefName:"main"},
     {number:($number + 1),state:"MERGED",isDraft:false,headRefName:"agent/related-work",baseRefName:"main"}]')"
-export FAKE_PR_REST_JSON="$(jq -cn --argjson number "$DELIVERY_PR" \
-  '{number:$number,merged:true,base:{ref:"main"},merge_commit_sha:"0123456789abcdef0123456789abcdef01234567",merged_at:"2026-11-04T16:00:00Z"}')"
+export FAKE_PR_REST_JSON="$(jq -cn --argjson number "$DELIVERY_PR" --arg merged "$(git -C "$FIXTURE_REPO" rev-parse HEAD)" \
+  '{number:$number,merged:true,base:{ref:"main"},merge_commit_sha:$merged,merged_at:"2026-11-04T16:00:00Z"}')"
 export FAKE_TRIAGE_STRUCTURED="$(verdict awaiting-release P1 L1 | jq --arg pr "$DELIVERY_PR" \
   '.brief_md = ("Already delivered in PR #" + $pr + ".") | .notes_md = "The requested behavior is already available."')"
 SEED_STATE_JSON='{"state":"needs-triage"}' run_once "$RAW_BODY"
@@ -623,8 +624,9 @@ unset FAKE_PR_LIST_JSON FAKE_PR_REST_JSON
 
 # The persistent run evidence is another source for an issue's known PR link.
 DELIVERY_PR=99002
-export FAKE_PR_REST_JSON="$(jq -cn --argjson number "$DELIVERY_PR" \
-  '{number:$number,merged:true,base:{ref:"main"},merge_commit_sha:"1123456789abcdef0123456789abcdef01234567",merged_at:"2026-11-04T16:00:00Z"}')"
+git -C "$FIXTURE_REPO" commit -qm "delivery $DELIVERY_PR" --allow-empty
+export FAKE_PR_REST_JSON="$(jq -cn --argjson number "$DELIVERY_PR" --arg merged "$(git -C "$FIXTURE_REPO" rev-parse HEAD)" \
+  '{number:$number,merged:true,base:{ref:"main"},merge_commit_sha:$merged,merged_at:"2026-11-04T16:00:00Z"}')"
 export FAKE_TRIAGE_STRUCTURED="$(verdict awaiting-release P1 L1)"
 SEED_STATE_JSON="$(jq -cn --argjson pr "$DELIVERY_PR" \
   '{state:"needs-triage",run:{evidence:{pr_number:($pr|tostring)}}}')" run_once "$RAW_BODY"
