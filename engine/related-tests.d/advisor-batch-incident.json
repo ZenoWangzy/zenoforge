@@ -1,0 +1,6 @@
+{
+  "engine/advisor-core.sh": ["engine/advisor-batch-incident.test.sh"],
+  "engine/lib.d/merge-lane.sh": ["engine/advisor-batch-incident.test.sh"],
+  "engine/related-tests.d/advisor-batch-incident.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/run-advisor-batch.sh": ["engine/run-advisor-batch.test.sh", "engine/advisor-batch-incident.test.sh"]
+}
