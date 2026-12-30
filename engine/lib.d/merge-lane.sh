@@ -251,19 +251,34 @@ pr_merge_delivery_row() {
 
 
 ordinary_assignment() {
-  local n="$1" state="$2" tested="${3:-}" merged="${4:-}" main history
+  local n="$1" state="$2" tested="${3:-}" merged="${4:-}" main history commit shallow
+  local path=".zenoforge/evidence/guarded-review/$n/2/supplement.sha256"
+  local -a graph=(git --no-replace-objects -C "$REPO_DIR")
+  local -x GIT_NO_LAZY_FETCH=1
   jq -e 'type=="object" and ((.manual_triage // {}) | has("supplement_sha256") | not)' <<< "$state" >/dev/null || return 1
   if [[ "$#" == 2 ]] && jq -e '.manual_triage==null and .guarded!=true' <<< "$state" >/dev/null; then
     return 0
   fi
   if [[ -n "$merged" ]]; then
-    [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || return 1
-    main="$(git --no-replace-objects -C "$REPO_DIR" rev-parse --verify "$merged^1")" || return 1
+    [[ "$merged" =~ ^[0-9a-f]{40}$ && "$REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ && "$n" =~ ^[1-9][0-9]*$ ]] || return 1
+    if ! main="$("${graph[@]}" rev-parse --verify "$merged^1" 2>/dev/null)"; then
+      commit="$(gh api "repos/$REPO/commits/$merged")" || return 1
+      main="$(jq -esr --arg sha "$merged" '
+        select(length==1) | .[0] | select(.sha==$sha) | .parents[0].sha | strings
+      ' <<< "$commit")" || return 1
+    fi
   else
     main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
   fi
-  [[ "$main" =~ ^[0-9a-f]{40}$ && ( -z "$tested" || "$main" == "$tested" ) ]] || return 1
-  history="$(git --no-replace-objects -C "$REPO_DIR" log -1 --format=%H "$main" -- ".zenoforge/evidence/guarded-review/$n/2/supplement.sha256")" || return 1
+  [[ "$main" =~ ^[0-9a-f]{40}$ && "$main" != "$merged" && ( -z "$tested" || "$main" == "$tested" ) ]] || return 1
+  shallow="$("${graph[@]}" rev-parse --is-shallow-repository)" || return 1
+  if [[ "$shallow" != false ]] || ! "${graph[@]}" cat-file -e "$main^{commit}" 2>/dev/null; then
+    [[ -n "$merged" ]] || return 1
+    history="$(gh api "repos/$REPO/commits?sha=$main&path=$path&per_page=1")" || return 1
+    jq -es '. == [[]]' <<< "$history" >/dev/null
+    return $?
+  fi
+  history="$("${graph[@]}" log -1 --format=%H "$main" -- "$path")" || return 1
   [[ -z "$history" ]]
 }
 

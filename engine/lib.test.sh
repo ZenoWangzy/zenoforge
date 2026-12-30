@@ -198,7 +198,8 @@ if [ "${LIB_TEST_STALE_HOLD_REQUEUE_ONLY:-0}" = 1 ] || [ "${LIB_TEST_HOLD_REQUEU
 # Release conclusions use the exact PR's actual merge time, not handoff time.
 RELEASE_CLOSE_HOME="$INBOX_HELPER_HOME/release-close"
 mkdir -p "$RELEASE_CLOSE_HOME/state"
-RELEASE_CLOSE_OUT="$(AGENT_HOME="$RELEASE_CLOSE_HOME" DRY_RUN=0 AGENT_DRY_RUN=0 ZF_REPO=test/repo bash -c '
+TEST_MERGE_SHA="$(test_merge_history "$RELEASE_CLOSE_HOME/merged-repo")"
+RELEASE_CLOSE_OUT="$(TEST_MERGE_SHA="$TEST_MERGE_SHA" ZF_REPO_DIR="$RELEASE_CLOSE_HOME/merged-repo" AGENT_HOME="$RELEASE_CLOSE_HOME" DRY_RUN=0 AGENT_DRY_RUN=0 ZF_REPO=test/repo bash -c '
   set -euo pipefail
   source "$1/lib.sh"
   ensure_state_labels() { :; }
@@ -206,7 +207,7 @@ RELEASE_CLOSE_OUT="$(AGENT_HOME="$RELEASE_CLOSE_HOME" DRY_RUN=0 AGENT_DRY_RUN=0 
   guarded_write() { :; }
   gh() {
     [[ "$1" == api && "$2" == repos/test/repo/pulls/795 ]] || return 1
-    printf "%s\n" '\''{"number":795,"merged":true,"base":{"ref":"main"},"merge_commit_sha":"0123456789abcdef0123456789abcdef01234567","merged_at":"2026-10-07T10:00:00Z"}'\''
+    jq -nc --arg sha "$TEST_MERGE_SHA" '\''{"number":795,"merged":true,"base":{"ref":"main"},"merge_commit_sha":$sha,"merged_at":"2026-10-07T10:00:00Z"}'\''
   }
   seed='\''{"state":"awaiting-release","deploy_state":"deployed","requeued_at":"2026-10-07T09:00:00Z","run":{"outcome":"merged","merged_at":"2026-10-07T11:00:00Z","evidence":{"pr_number":795}}}'\''
   for started in null '\''"2026-10-07T08:00:00Z"'\''; do
