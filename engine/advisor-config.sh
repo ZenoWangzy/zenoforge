@@ -63,10 +63,11 @@ advisor_provider_ready() {
     echo 'skip: advisor policy is invalid (night.json advisor settings)' >&2
     return 1
   fi
+  ADVISOR_SUBAGENT_ID=''
   provider=''
   if [[ -n "$config" ]] && jq -e '(.advisor? // {}) | has("provider")' "$config" >/dev/null 2>&1; then
     provider="$(jq -r '.advisor.provider // empty | strings' "$config" 2>/dev/null || true)"
-    if [[ "$provider" != web-advisor-provider ]]; then
+    if [[ "$provider" != web-advisor-provider && !( "$provider" == subagent && "${1:-}" == single ) ]]; then
       echo 'skip: advisor provider is not configured for this engine' >&2
       return 1
     fi
@@ -89,7 +90,11 @@ advisor_provider_ready() {
     esac
     return 1
   }
-  if [[ -z "$provider" && "$identity" == web:* ]]; then provider=web-advisor-provider; fi
+  if [[ "$provider" == subagent ]]; then
+    [[ "$identity" == subagent:* ]] || { echo 'skip: advisor identity mismatch' >&2; return 1; }
+    ADVISOR_SUBAGENT_ID="$identity"
+    return 0
+  fi
   if [[ "$identity" != web:* ]]; then
     echo 'skip: advisor provider does not match the configured advisor role' >&2
     return 1

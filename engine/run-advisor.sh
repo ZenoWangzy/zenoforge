@@ -24,9 +24,14 @@
 # apply (including the P2/L4 footprint gate below), then prints the verdict
 # and exits 0 instead of touching the real issue.
 set -euo pipefail
+PREPARE_SUBAGENT=0
+SUBAGENT_EPISODE=''
 ARGS=()
 for arg in "$@"; do
-  if [ "$arg" = "--dry-run" ]; then
+  if [ "$arg" = "--prepare-subagent" ]; then
+    export AGENT_DRY_RUN=1
+    PREPARE_SUBAGENT=1
+  elif [ "$arg" = "--dry-run" ]; then
     export AGENT_DRY_RUN=1
   else
     ARGS+=("$arg")
@@ -38,7 +43,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"
 coord_enter "$N" advisor
 source "$SCRIPT_DIR/advisor-config.sh"
-advisor_provider_ready || exit 0
+advisor_provider_ready single || exit "$PREPARE_SUBAGENT"
+if [[ "$PREPARE_SUBAGENT" == 1 && -z "$ADVISOR_SUBAGENT_ID" ]]; then
+  echo 'set the single-ticket advisor provider and role to subagent first' >&2
+  exit 1
+fi
 MODEL_BACKOFF_REMAINING="$(issue_model_failure_backoff_remaining "$N")"
 if [ "$MODEL_BACKOFF_REMAINING" -gt 0 ]; then
   echo "run-advisor: issue #$N is in scoped model-failure backoff for ${MODEL_BACKOFF_REMAINING}s" >&2
@@ -55,7 +64,7 @@ source "$SCRIPT_DIR/advisor-core.sh"
 # web-advisor-provider provider owns (web_advisor_provider_per_ticket_topic,
 # providers/web-advisor-provider.sh); its own comment there has the full 2026-09-20
 # reasoning, including why nothing is lost by splitting threads.
-web_advisor_provider_per_ticket_topic "$N"
+[[ -n "$ADVISOR_SUBAGENT_ID" ]] || web_advisor_provider_per_ticket_topic "$N"
 
 # advisor_footprint_risky() and advisor_superseded_brief() moved to lib.sh
 # 2026-09-16 (see their own comments there): the batch advisor sweep
@@ -87,9 +96,11 @@ cleanup() {
   # acquisition or not.
   [ -n "$ADVISOR_TICKET_LOCK_FD" ] && unlock_fd "$ADVISOR_TICKET_LOCK_FD"
   if [ "$exit_rc" -ne 0 ] && [ "${ADVISOR_APPLY_REACHED:-0}" = "1" ]; then
-    advisor_record_apply_failure "$N" "run-advisor exited $exit_rc during Apply" || true
+    if [[ -z "$ADVISOR_SUBAGENT_ID" ]] || advisor_require_snapshot "$N" "${PENDING_STATE:-null}" commented; then
+      advisor_record_apply_failure "$N" "run-advisor exited $exit_rc during Apply" || true
+    fi
   fi
-  worktree_lifecycle_finish "$WT" "$REPO_DIR" || true
+  [[ -n "$ADVISOR_SUBAGENT_ID" ]] || worktree_lifecycle_finish "$WT" "$REPO_DIR" || true
 }
 trap 'rc=$?; cleanup "$rc"; coord_exit "$rc"' EXIT
 
@@ -175,6 +186,16 @@ esac
 # to assume otherwise) case of no prior state at all.
 PRIOR_STATE="${PRIOR_STATE:-$(state_read "$N")}"
 
+subagent_submission() {
+  local main
+  main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
+  [[ "$(advisor_provider_ready single && printf '%s' "$ADVISOR_SUBAGENT_ID")" == "$ADVISOR_SUBAGENT_ID" ]] || return 1
+  python3 -I "$SCRIPT_DIR/advisor-subagent.py" "$1" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" "$ADVISOR_SUBAGENT_ID" 3<<<"$ISSUE_JSON" 4<<<"$PRIOR_STATE"
+}
+if [[ "$PREPARE_SUBAGENT" == 1 ]]; then
+  subagent_submission prepare
+  exit
+fi
 if ! advisor_apply_maintainer_ruling "$N" "$ISSUE_JSON" "$PRIOR_STATE"; then
   echo "run-advisor: #$N -- maintainer ruling could not be safely applied; skipping advisor poll/dispatch this tick" >&2
   exit 0
@@ -282,6 +303,21 @@ fi
 # Only a fresh web session operation needs a lease. Check it before the worktree,
 # GitNexus refresh, and prompt assembly, so normal contention is a cheap bail
 # and never creates an inspection worktree.
+if [[ -n "$ADVISOR_SUBAGENT_ID" ]]; then
+  PHASE="$(read_agent_phase)"
+  ADVISOR_MODEL="$ADVISOR_SUBAGENT_ID"
+  ADVISOR_DEGRADED=0
+  if jq -e '.pending_advisor_verdict != null' <<< "$PRIOR_STATE" >/dev/null; then
+    [[ -n "$PENDING_VERDICT_RESULT" && "$PENDING_VERDICT_MODEL_USED" == "$ADVISOR_MODEL" ]] || exit 1
+  elif [[ "$DRY_RUN" != 1 ]]; then
+    issue_attempt_budget_admission "$N" || exit 1
+  fi
+  SUBAGENT_EPISODE="$(jq -er '.advisor_episode_seq' <<< "$PRIOR_STATE")"
+  RESULT="$(subagent_submission verify)" || exit 1
+  if [[ -n "$PENDING_VERDICT_RESULT" ]]; then
+    [[ "$(jq -cS . <<< "$RESULT")" == "$(jq -cS . <<< "$PENDING_VERDICT_RESULT")" ]] || exit 1
+  fi
+else
 EARLY_WEB_ADVISOR_PROVIDER_JOB_ID="$(echo "$PRIOR_STATE" | jq -r '.web_advisor_provider_job_id // empty')"
 if [ -n "$PENDING_VERDICT_RESULT" ] || [ -n "$EARLY_WEB_ADVISOR_PROVIDER_JOB_ID" ]; then
   record_advisor_lease_decision clear
@@ -627,6 +663,7 @@ else
   ADVISOR_MODEL="unknown"
 fi
 fi # -- end of "$PENDING_VERDICT_RESULT was empty, actually dispatch" --------
+fi
 
 # The web provider can return a parseable verdict outside the requested plan
 # contract. Re-ask once on that same advisor role; never persist or apply the
@@ -634,6 +671,10 @@ fi # -- end of "$PENDING_VERDICT_RESULT was empty, actually dispatch" --------
 # failure through fail_attempt(), matching other malformed advisor results.
 PLAN_REASKED="$(echo "$PRIOR_STATE" | jq -r '.advisor_plan_reask_attempted // false')"
 PLAN_ACTION="$(advisor_plan_action "$PLAN_REASKED" "$RESULT")" || exit 1
+if [[ -n "$ADVISOR_SUBAGENT_ID" && "$PLAN_ACTION" != valid ]]; then
+  echo 'advisor: new approved submission with a complete plan required' >&2
+  exit 1
+fi
 case "$PLAN_ACTION" in
   reask)
     if [ -z "${PROMPT_FILE:-}" ] || [ ! -f "$PROMPT_FILE" ]; then
@@ -917,6 +958,16 @@ fi
 # $WEB_ADVISOR_PROVIDER_JOB_EPISODE_SEQ's comment above for the race this closes: a
 # fresh episode starting while this exact reasoning pass was still in
 # flight must never let its eventual answer land as pending).
+if [[ -n "$ADVISOR_SUBAGENT_ID" ]]; then
+  state_lock_take "$N" SUBAGENT_STATE_LOCK_FD || exit 1
+  advisor_require_snapshot "$N" "$PRIOR_STATE" || exit 1
+  ISSUE_JSON="$(gh_issue_view_or_wait advisor "$N" "$REPO" number,title,body,author,comments,createdAt,labels,state)" || exit 1
+  if [[ -n "$PENDING_VERDICT_RESULT" ]]; then
+    [[ "$(advisor_resume_check "$N" "$ISSUE_JSON" "$PRIOR_STATE")" == "$PENDING_VERDICT_RESULT" ]] || exit 1
+  fi
+  [[ "$EFFECTIVE_VERDICT" == guarded && "$(subagent_submission verify)" == "$RESULT" ]] || exit 1
+  advisor_require_snapshot "$N" "$PRIOR_STATE" || exit 1
+fi
 if [ -z "$PENDING_VERDICT_RESULT" ]; then
   # Same abort-not-silent-fallthrough idiom as route_to_advisor()/
   # route_to_recut()/give_up_on_issue() (lib.sh): a failed persist here must
@@ -927,7 +978,7 @@ if [ -z "$PENDING_VERDICT_RESULT" ]; then
   # behind it to resume from. A stale episode (the guard above) and an
   # ordinary state_merge failure both land here -- either way, nothing was
   # written, so aborting before Apply is the correct response to both.
-  advisor_persist_pending "$N" "$WEB_ADVISOR_PROVIDER_JOB_EPISODE_SEQ" "$RESULT" "$ISSUE_JSON" "$ADVISOR_MODEL" || {
+  advisor_persist_pending "$N" "${SUBAGENT_EPISODE:-$WEB_ADVISOR_PROVIDER_JOB_EPISODE_SEQ}" "$RESULT" "$ISSUE_JSON" "$ADVISOR_MODEL" "$PRIOR_STATE" || {
     echo "run-advisor: #$N -- could not persist the computed verdict (a stale episode, or an ordinary state_merge failure -- see the error above) -- ABORTING before any GitHub side-effect is attempted" >&2
     exit 1
   }
@@ -1002,20 +1053,31 @@ $DECISION" "$ISSUE_JSON"
     state_merge "$N" ". + $PATCH"
     ;;
   guarded)
-    # Rung 3 (lib.sh admit_guarded): the advisor's reasoning + decision are
-    # posted first so the thread reads in order, then the guarded contract
-    # (state, brief supersession, its own comment, the label).
-    advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER
+    if [[ -n "$ADVISOR_SUBAGENT_ID" ]]; then
+      PENDING_STATE="$(state_read "$N")" || exit 1
+      STAGED_PLAN="$(advisor_store_plan_in_brief "$N" "$PLAN_JSON" stage "$DECISION")" || exit 1
+      admit_guarded "$N" "$STORED_RISK" "$STORED_LEVEL" "$ROUTE_NOTE" "$MERGE_CONDITIONS" "$REQUIRED_TEST_PATHS" \
+        "$STAGED_PLAN" "$PENDING_STATE" "$BOT_DISCLAIMER
+$REASONING
+
+$DECISION" "$ISSUE_JSON" || exit 1
+      state_read "$N" | jq -e '.guarded and .state == "ready-for-agent"' >/dev/null || exit 1
+    else
+      # Rung 3 (lib.sh admit_guarded): the advisor's reasoning + decision are
+      # posted first so the thread reads in order, then the guarded contract
+      # (state, brief supersession, its own comment, the label).
+      advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER
 $REASONING
 
 $DECISION" "$ISSUE_JSON"
-    DECISION_FILE="$(jq_arg_file "$DECISION")"
-    state_merge "$N" ". + $(jq -n --rawfile d "$DECISION_FILE" '{advisor_decision: $d}')"
-    rm -f "$DECISION_FILE"
-    # Persist the plan before admit_guarded() transitions to ready-for-agent;
-    # that transition can dispatch the implement worker immediately.
-    advisor_store_plan_in_brief "$N" "$PLAN_JSON" || exit 1
-    admit_guarded "$N" "$STORED_RISK" "$STORED_LEVEL" "$ROUTE_NOTE" "$MERGE_CONDITIONS" "$REQUIRED_TEST_PATHS"
+      DECISION_FILE="$(jq_arg_file "$DECISION")"
+      state_merge "$N" ". + $(jq -n --rawfile d "$DECISION_FILE" '{advisor_decision: $d}')"
+      rm -f "$DECISION_FILE"
+      # Persist the plan before admit_guarded() transitions to ready-for-agent;
+      # that transition can dispatch the implement worker immediately.
+      advisor_store_plan_in_brief "$N" "$PLAN_JSON" || exit 1
+      admit_guarded "$N" "$STORED_RISK" "$STORED_LEVEL" "$ROUTE_NOTE" "$MERGE_CONDITIONS" "$REQUIRED_TEST_PATHS"
+    fi
     ;;
   recut)
     advisor_apply_comment_with_receipt "$N" advisor_comment "$BOT_DISCLAIMER

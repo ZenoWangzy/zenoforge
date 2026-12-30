@@ -97,7 +97,7 @@ model_policy_validate_json() {
     and $fallbacks_valid
     and (.roles.work.provider == "codex")
     and (.roles.production.provider == "codex")
-    and (.roles.advisor.provider == "web-advisor-provider")
+    and (.roles.advisor.provider == "web-advisor-provider" or .roles.advisor.provider == "subagent")
     and ([.roles | to_entries[] | select(.key != "production" and .value.provider == "zcode" and .value.disabled != true)] | length == 0)
     and (.roles.review.provider != .roles.work.provider or .roles.review.model != .roles.work.model)
     and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
@@ -284,10 +284,17 @@ model_policy() {
         elif $r.provider == "zcode" then "zcode:" + $r.model + ":" + $r.effort
         elif $r.provider == "claude" then "claude:" + $r.model + ":" + $r.effort
         elif $r.provider == "web-advisor-provider" then "web:" + $r.model
+        elif $role == "advisor" and $r.provider == "subagent" then "subagent:" + $r.model
         else error("unsupported role provider") end
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
-      [[ "$identity" == web:* ]] || selected_model="${selected_model%:*}"
+      [[ "$identity" == web:* || "$identity" == subagent:* ]] || selected_model="${selected_model%:*}"
+      if [[ "$identity" == subagent:* ]]; then
+        local target_policy="${MODEL_POLICY_DEFAULT_REFUSED:-$MODEL_POLICY_DEFAULT}"
+        [[ -s "$MODEL_POLICY_FILE" && "$MODEL_POLICY_FILE" -ef "$AGENT_HOME/model-policy.json" ]] || return 1
+        [[ ! "$target_policy" -ef "${MODEL_POLICY_ENGINE_DEFAULT:-}" ]] || target_policy=''
+        python3 -I "${BASH_SOURCE[0]%/*}/../advisor-subagent.py" authorize "$identity" "$MODEL_POLICY_FILE" "$target_policy" || return 1
+      fi
       model_policy_sources_allow_role "$selected_model" "$arg" "$effective_policy" || return 1
       printf '%s\n' "$identity"
       ;;

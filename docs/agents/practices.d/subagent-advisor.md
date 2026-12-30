@@ -1,0 +1,1 @@
+| A single-ticket subagent ruling for a guarded issue requires the configured role, current triage and episode, distinct requester, advisor and approver, original input and result, and an unexpired approval on main. A mismatch never falls back to web dispatch. | test: `engine/advisor-subagent.test.sh` | [register row](../../enforced-rules.md#rule-subagent-advisor) |

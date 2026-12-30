@@ -112,11 +112,24 @@ advisor_store_plan_in_brief() {
     return 1
   fi
   rm -f "$plan_file" "$new_file"
-  if ! state_merge "$n" '. + $state_merge_patch[0] | del(.advisor_plan_reask_attempted)' '' "$patch_file"; then
+  if [[ "${3:-}" == stage ]]; then
+    jq --rawfile d /dev/fd/3 '.advisor_decision = ($d | rtrimstr("\n"))' "$patch_file" 3<<<"$4" || { rm -f "$patch_file"; return 1; }
+  elif ! state_merge "$n" '. + $state_merge_patch[0] | del(.advisor_plan_reask_attempted)' '' "$patch_file"; then
     rm -f "$patch_file"
     return 1
   fi
   rm -f "$patch_file"
+}
+
+advisor_require_snapshot() {
+  local n="$1" expected="$2" current phase="${3:-}"
+  current="$(state_read "$n")" || return 1
+  printf '%s\n%s\n' "$expected" "$current" | jq -se --arg phase "$phase" '
+    if $phase == "commented" then map(del(.pending_advisor_verdict.effects.advisor_comment)) else . end
+    | length == 2 and .[0] == .[1]' >/dev/null || {
+    echo "run-advisor: state changed before guarded admission for #$n" >&2
+    return 1
+  }
 }
 
 advisor_clear_plan_reask_marker() {
@@ -551,6 +564,13 @@ advisor_persist_pending() {
   rm -f "$result_file" "$input_file"
 
   filter="if (.advisor_episode_seq // 0) != $expected_seq then error(\"run-advisor: #$n -- advisor_episode_seq is now \" + ((.advisor_episode_seq // 0)|tostring) + \", not the $expected_seq this reasoning pass began with -- a new episode started while it was in flight, refusing to persist a stale verdict\") else . + {pending_advisor_verdict: $patch} end"
+  if [[ "$model_used" == subagent:* ]]; then
+    local prior status=0
+    prior="$(jq_arg_file "$6")" || return 1
+    state_merge "$n" 'if . != $state_merge_patch[0] then error("advisor: triage changed during approval") else . end | '"$filter" "" "$prior" || status=$?
+    rm -f "$prior"
+    return "$status"
+  fi
   state_merge "$n" "$filter"
 }
 
