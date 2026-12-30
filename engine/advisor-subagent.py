@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guarded_supplement import Supplement, check_writers
 from submission_approval import require, unique, verify_submission
 
 
@@ -46,12 +47,30 @@ def run(mode, repo, number, main, root, home, model):
         snapshot = state["pending_advisor_verdict"]["input"]
     request = dict(version=1, repo=repo, issue=int(number), episode=episode, model=model,
                    ticket=snapshot, triage=triage)
+    supplement = None
+    manual = state.get("manual_triage", {})
+    if "supplement_sha256" in manual or (episode == 2 and manual):
+        labels = {label["name"] for label in issue["labels"]}
+        require(episode == 2 and "session-owned" in labels
+                and not labels.intersection({"finish-first", "pipeline-system", "on-hold", "ready-for-agent", "tracker"})
+                and not {"guarded", "advisor_decision", "advisor_plan", "run"}.intersection(state),
+                "expected pending second episode")
+        supplement = Supplement(root, home, repo, int(number), main, manual["supplement_sha256"])
+        _, work, measurement = supplement.work(2, state)
+        require(measurement["brief_md"] == triage["brief_md"] and conditions == supplement.old["merge_conditions_md"],
+                "changed obligations")
+        check_writers(repo, supplement.paths)
+        request["manual_triage"] = manual
     if mode == "prepare":
         require(not state.get("pending_advisor_verdict"), "resolve the outstanding decision first")
         print(json.dumps(dict(request, base=main), sort_keys=True, ensure_ascii=False))
         return
     require(mode == "verify", "expected prepare or verify")
-    _, result = verify_submission("advisor", "advisor", request, main, root, home)
+    receipt, result = verify_submission("advisor", "advisor", request, main, root, home)
+    if supplement:
+        supplement.advice(work, receipt, result)
+        supplement.after(manual["approval"], receipt["base"])
+        require(supplement.anchor(f".zenoforge/evidence/advisor/{number}/2.json") == main, "invalid new approval")
     require(result["verdict"] == "advised" and result["risk_class"] == triage["risk_class"]
             and result["level"] == triage["level"] and result["expected_packages_addendum"] == []
             and all(result[key].strip() for key in ("reasoning_md", "decision_md", "merge_conditions_md")),
@@ -74,5 +93,5 @@ if __name__ == "__main__":
             authorize(*sys.argv[2:])
         else:
             run(*sys.argv[1:])
-    except (KeyError, ValueError, TypeError, OSError, AttributeError, subprocess.CalledProcessError) as error:
+    except (KeyError, ValueError, TypeError, OSError, AttributeError, subprocess.SubprocessError) as error:
         raise SystemExit(f"advisor: cannot verify submission ({error})") from None

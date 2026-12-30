@@ -26,7 +26,12 @@ manual_triage_accept() (
     {manual_triage,required_test_paths} + ($triage[0] | .model_state=.state | del(.state) | .precut=($precut==1))
   ' <<< "$verified")" || exit 1
   if [[ "$(jq -r '.stage' <<< "$verified")" == ready-for-agent ]]; then
-    patch="$(advisor_new_episode_filter) | . + $patch"
+    if jq -e '.manual_triage | has("supplement_sha256")' <<< "$verified" >/dev/null; then
+      patch="del(.guarded,.guarded_at,.guard_reason,.advisor_last_verdict,.advisor_decision,.advisor_degraded,.advisor_model_used,.advisor_plan) | . + $patch"
+    else
+      patch=". + $patch"
+    fi
+    patch="$(advisor_new_episode_filter) | $patch"
   else
     skip=1
     patch="$(model_policy_complete_filter triage) | . + $patch"

@@ -7,6 +7,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guarded_supplement import Supplement, check_writers
+
 
 def require(condition, reason):
     if not condition:
@@ -88,8 +92,16 @@ def verify(home, root, repo, issue, pr, head, tested, pinned, merged):
             and git("merge-base", "--all", main, head).decode().splitlines() == [base], "invalid review base")
     history = [line.split() for line in git("rev-list", "--parents", f"{base}..{head}").decode().splitlines()]
     require(history and all(len(row) > 1 for row in history), "unassigned root in candidate history")
+    scope_path = f"{prefix}/scope.sha256"
+    manual = state.get("manual_triage", {})
+    renewed = "supplement_sha256" in manual or git("log", "-1", "--format=%H", main, "--", f"{prefix}/2/supplement.sha256")
+    if renewed:
+        require(state["advisor_episode_seq"] == 2 and state["advisor_degraded"] is False
+                and state["advisor_last_verdict"]["material"]["effective_verdict"] == "guarded",
+                "second guarded decision required")
+        scope_path = f"{prefix}/2/scope.sha256"
     for rev in {base, main} | {parent for row in history for parent in row[1:]}:
-        require(blob(rev, f"{prefix}/scope.sha256") == (approval["scope_sha256"] + "\n").encode(),
+        require(blob(rev, scope_path) == (approval["scope_sha256"] + "\n").encode(),
                 "prior assignment missing or withdrawn")
     scope = json.loads(original(approval["scope_sha256"]), object_pairs_hook=unique)
     assignment = {k: approval[k] for k in ("version", "repo", "issue", "author_sha256", "approver_sha256")}
@@ -97,6 +109,10 @@ def verify(home, root, repo, issue, pr, head, tested, pinned, merged):
         assignment[key] = state[key]
     if "advisor_episode_seq" in state:
         assignment["advisor_episode_seq"] = state["advisor_episode_seq"]
+    if renewed:
+        assignment["manual_triage"] = manual
+        assignment["advisor_approval"] = git("log", "-1", "--format=%H", main, "--",
+                                           f".zenoforge/evidence/advisor/{issue}/2.json").decode().strip()
     require(json.dumps(scope, sort_keys=True) == json.dumps(assignment, sort_keys=True)
             and all(isinstance(scope[k], str) and scope[k].strip() for k in ("guarded_at", "brief_md", "merge_conditions_md")),
             "guarded assignment changed")
@@ -134,6 +150,19 @@ def verify(home, root, repo, issue, pr, head, tested, pinned, merged):
             and all(pull[k]["repo"]["full_name"] == repo for k in ("head", "base"))
             and digest(pull["user"]["login"].lower().encode()) == approval["pr_author_sha256"]
             and re.search(rf"(?im)^[ \t]*Refs:?[ \t]+#{issue}(?!\d)", pull["body"]), "PR changed")
+    if renewed:
+        supplement = Supplement(root, home, repo, int(issue), main, manual["supplement_sha256"],
+                                timestamp(pull["merged_at"]) if merged else None)
+        approved = supplement.anchor(scope_path)
+        supplement.after(approved, base)
+        work, advice = supplement.chain(2, state, approved)
+        require(approval["author_sha256"] == supplement.author and approval["approver_sha256"] == supplement.approver
+                and approval["reviewer_sha256"] not in {work["worker_sha256"], advice["advisor_sha256"]},
+                "wrong assignment or reviewer")
+        if not merged:
+            require({"session-owned", "ready-for-agent"} <= {label["name"] for label in ticket["labels"]},
+                    "session handoff changed")
+            check_writers(repo, supplement.paths, (int(pr), head))
     accepted = "guarded_review" in evidence
     require(accepted == ("guarded_review_admitted_at" in evidence), "incomplete guarded receipt")
     require(current_main() == live, "main changed")

@@ -190,17 +190,19 @@ subagent_submission() {
   local main
   main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
   [[ "$(advisor_provider_ready single && printf '%s' "$ADVISOR_SUBAGENT_ID")" == "$ADVISOR_SUBAGENT_ID" ]] || return 1
-  python3 -I "$SCRIPT_DIR/advisor-subagent.py" "$1" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" "$ADVISOR_SUBAGENT_ID" 3<<<"$ISSUE_JSON" 4<<<"$PRIOR_STATE"
+  python3 -I -B "$SCRIPT_DIR/advisor-subagent.py" "$1" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" "$ADVISOR_SUBAGENT_ID" 3<<<"$ISSUE_JSON" 4<<<"$PRIOR_STATE"
 }
 if [[ "$PREPARE_SUBAGENT" == 1 ]]; then
   subagent_submission prepare
   exit
 fi
-if ! advisor_apply_maintainer_ruling "$N" "$ISSUE_JSON" "$PRIOR_STATE"; then
+if jq -e '(.manual_triage // {}) | has("supplement_sha256")' <<< "$PRIOR_STATE" >/dev/null; then
+  [[ -n "$ADVISOR_SUBAGENT_ID" ]] || exit 1
+elif ! advisor_apply_maintainer_ruling "$N" "$ISSUE_JSON" "$PRIOR_STATE"; then
   echo "run-advisor: #$N -- maintainer ruling could not be safely applied; skipping advisor poll/dispatch this tick" >&2
   exit 0
 fi
-if [ "$ADVISOR_MAINTAINER_RULING_APPLIED" = "1" ]; then
+if [ "${ADVISOR_MAINTAINER_RULING_APPLIED:-0}" = "1" ]; then
   echo "run-advisor: #$N -- newer maintainer ruling applied; skipping advisor poll/dispatch" >&2
   exit 0
 fi
