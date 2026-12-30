@@ -119,7 +119,9 @@ fi
 
 # Before any label edit below: see ensure_state_labels()'s comment in lib.sh
 # for the 2026-09-15 zf-triage-1203 death this prevents.
-if [[ -z "$MANUAL_MODE" ]]; then ensure_state_labels; fi
+if [[ -z "$MANUAL_MODE" ]]; then
+  ensure_state_labels
+fi
 
 WT="${ZF_WORKTREE_ROOT:-$HOME/wt}/triage-$N"
 if [[ -n "$MANUAL_MODE" ]]; then WT="${ZF_WORKTREE_ROOT:-$HOME/wt}/manual-triage-$N-$$"; fi

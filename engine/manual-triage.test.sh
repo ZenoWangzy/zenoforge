@@ -20,6 +20,7 @@ issue='{"number":41,"state":"OPEN","title":"Export","body":"Verify totals","comm
 printf '%s\n' "$issue" > "$ticket"
 scope="$test_env_root/scope"
 printf '%s\n' '{"paths":["scripts/export.py","scripts/export.test.py"],"required_test_paths":["scripts/export.test.py"]}' > "$scope"
+printf '%s\n' "${ALL_STATE_LABELS[@]}" | grep -vx needs-advisor > "$test_env_root/labels"
 cat > "$test_env_bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$*" in
@@ -48,8 +49,11 @@ case "$*" in
       touch "$ZF_AGENT_TEST_ROOT/seen"
     fi
     git -C "$ZF_REPO_DIR" rev-parse HEAD ;;
+  "label list "*) echo list >> "$ZF_AGENT_TEST_ROOT/label-checks"; cat "$ZF_AGENT_TEST_ROOT/labels" ;;
+  "label create "*) echo "$3" >> "$ZF_AGENT_TEST_ROOT/label-checks"; echo "$3" >> "$ZF_AGENT_TEST_ROOT/labels" ;;
   "issue edit 41 "*)
     [[ ! -f "$ZF_AGENT_TEST_ROOT/fail-label" ]] || exit 1
+    echo edit >> "$ZF_AGENT_TEST_ROOT/label-checks"
     echo "$*" >> "$ZF_AGENT_TEST_ROOT/writes" ;;
   "variable get "*) echo 2 ;;
   *) printf '%s\n' "$*" >> "$ZF_AGENT_TEST_ROOT/other"; exit 1 ;;
@@ -108,11 +112,13 @@ for race in change-head add-pr add-owner no-census; do
   printf '%040d\n' 1 > "$test_env_root/pr-head"
 done
 echo 'ok - large PR pages work and a failed census, changed head, new PR or scheduler owner blocks application'
+[[ ! -e "$test_env_root/label-checks" ]]
 touch "$test_env_root/fail-label"
 reject --apply-manual
 [[ ! -e "$(state_file 41)" && ! -e "$test_env_root/writes" ]]
 rm "$test_env_root/fail-label"
 triage --apply-manual
+[[ "$(cat "$test_env_root/label-checks")" == $'list\nneeds-advisor\nlist\nedit' ]]
 state_read 41 | jq -e --arg result "$result" '.state=="needs-advisor" and .advisor_episode_seq==1 and .manual_triage.result_sha256==$result and .required_test_paths==["scripts/export.test.py"] and .ops_acceptance_after_release.status=="pending"' >/dev/null
 reject --apply-manual
 [[ "$(wc -l < "$test_env_root/writes")" == 1 ]]

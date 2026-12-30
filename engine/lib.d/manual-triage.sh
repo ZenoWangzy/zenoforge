@@ -7,7 +7,7 @@ manual_triage_submission() {
   }
   work="$(model_policy dispatch-identity work)" || return 1
   [[ "$work" == "$TRIAGE_IDENTITY" ]] || return 1
-  python3 -I -B "$SCRIPT_DIR/manual-triage.py" "$MANUAL_MODE" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" \
+  python3 -I -B "$_AGENT_LIB_DIR/manual-triage.py" "$MANUAL_MODE" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" \
     "$work" "$MANUAL_SCOPE" "$PROMPT_FILE" "$(zf_config_file prompts/triage.schema.json)" "$(state_file "$N")" \
     tracker on-hold "${ALL_STATE_LABELS[@]}" 3<<<"$snapshot" 4<<<"$PRS_JSON"
 }
