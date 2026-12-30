@@ -385,6 +385,10 @@ case "$sub" in
     exit 0 ;;
   "api "*)
     case "${2:-}" in
+      repos/test/repo/git/ref/heads/main)
+        if [[ $# == 4 && $1 == api && $3 == --jq && $4 == .object.sha ]]; then
+          exec git -C "${ZF_REPO_DIR:?}" rev-parse --verify 'refs/heads/main^{commit}'
+        fi ;;
       */sub_issues\?per_page=100) printf '%s\n' "${FAKE_NATIVE_SUB_ISSUES_JSON:-[]}" ;;
     esac
     exit 0 ;;
