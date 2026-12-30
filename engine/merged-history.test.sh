@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"
 engine="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-source "$engine/test-env.sh"
 export ZF_REPO=fixture/project ZF_REPO_DIR="$test_env_root/local" AGENT_DRY_RUN=0
 remote="$test_env_root/remote"
 git init -qb main "$remote"

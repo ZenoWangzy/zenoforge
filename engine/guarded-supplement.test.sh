@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"
 engine="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-source "$engine/test-env.sh"
 export ZF_REPO_DIR="$test_env_root/project" ZF_CONFIG_ROOT="$test_env_root/project/.zenoforge"
 git init -q -b main "$ZF_REPO_DIR"
 cd "$ZF_REPO_DIR"
