@@ -1054,6 +1054,16 @@ tick_intake_gh() {
   fi
 }
 tick_git() {
+  if [[ "${1:-}" == --no-replace-objects && "${2:-}" == -C && "${3:-}" == "$TF/repo" && -f "$TF/real-rule-git" ]]; then
+    if [[ $# == 5 && $4 == rev-parse && $5 == --is-shallow-repository ]] ||
+      [[ $# == 6 && $4 == rev-parse && $5 == --verify && $6 =~ ^[0-9a-f]{40}'^1'$ ]] ||
+      [[ $# == 6 && $4 == cat-file && $5 == -e && $6 =~ ^[0-9a-f]{40}'^{commit}'$ ]] ||
+      [[ $# == 9 && $4 == log && $5 == -1 && $6 == --format=%H && $7 =~ ^[0-9a-f]{40}$ && $8 == -- &&
+        $9 =~ ^\.zenoforge/evidence/guarded-review/[1-9][0-9]*/2/supplement\.sha256$ ]]; then
+      command git "$@"
+      return
+    fi
+  fi
   if [[ "${1:-}" == -C && -f "$TF/real-prompt-git" && "${2:-}" == "$TF/repo" ]] \
     && [[ "${3:-}" == ls-files || "${3:-}" == diff ]]; then
     command git "$@"
