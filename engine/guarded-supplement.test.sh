@@ -34,13 +34,21 @@ cat > "$test_env_bin/gh" <<'SH'
 set -eu
 dir="$ZF_AGENT_TEST_ROOT"
 case "$*" in
+  "pr view 42 "*) printf 'OPEN\t%s\t\n' "$head" ;;
   "issue view 41 "*) cat "$dir/ticket" ;;
   *"/issues/41/labels "*) jq '[.labels]' "$dir/ticket" ;;
   *"pulls?state=closed"*) echo '[]' ;;
   *"pulls?state=open"*) echo '[[]]' ;;
   *"/issues/41/timeline"*|*sub_issues*) echo '[]' ;;
-  *"/git/ref/heads/main"*) git -C "$ZF_REPO_DIR" rev-parse HEAD ;;
+  *"/git/ref/heads/main"*)
+    if [[ -f "$dir/moved" ]]; then printf '%040d\n' 1; else git -C "$ZF_REPO_DIR" rev-parse HEAD; fi ;;
   "api graphql "*)
+    if [[ -f "$dir/drift" && -f "$dir/seen" ]]; then touch "$dir/moved"; fi
+    if [[ -f "$dir/take" && -f "$dir/seen" ]]; then
+      mkdir -p "$ZF_REPO_DIR/.scratch-supervisor/autopi"
+      echo '{"units":[{"issue":41,"stage":"implement"}]}' > "$ZF_REPO_DIR/.scratch-supervisor/autopi/units.json"
+    fi
+    if [[ -f "$dir/take" || -f "$dir/drift" ]]; then touch "$dir/seen"; fi
     if [[ -f "$dir/census" ]]; then cat "$dir/census"; else
       echo '[{"data":{"repository":{"pullRequests":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false}}}}}]'
     fi
@@ -85,18 +93,43 @@ approve() {
   commit "$kind"
 }
 measure() {
-  jq '{state:"ready-for-agent",category:"bug",risk_class:"P2",level:"L4",brief_md:"Check export isolation",notes_md:"",
+  jq '{state:"ready-for-agent",category:"bug",risk_class:"P2",level:"L4",brief_md:"Check export isolation at abcdef7",notes_md:"",
     entry_surface:"CLI",acceptor:"maintainer",advisor_reason:"security",expected_packages:.paths,expected_paths:.paths,related:[],
-    suspected_shared_cause:null,estimated_changed_lines:40,external_deliverable:{required:false,location:"",reason:""}}' "$scope" > "$result"
+    suspected_shared_cause:null,estimated_changed_lines:40,external_deliverable:{required:true,location:"test host",reason:"check deployment"}}' "$scope" > "$result"
   approve triage worker "$1"
 }
 advise() {
   advisor --prepare-subagent > "$request"
   jq '{verdict:"advised",recut_md:"",founder_question_md:"",founder_subject:"",risk_class:"P2",level:"L4",
-    reasoning_md:"The export must bind the tenant.",decision_md:"Use the existing export key.",merge_conditions_md:"Check isolation.",
+    reasoning_md:"The export must bind the tenant.",decision_md:"Use the existing export key from abcdef7.",merge_conditions_md:"Check isolation.",
     required_test_paths,expected_packages_addendum:[],plan:{changes:[{file:"scripts/export.py",symbol:"export",change:"Verify tenant"}],
     tests_fail_first:.required_test_paths,non_goals:["Imports"],candidate_problems:[],selected_problem:null}}' "$scope" > "$result"
   approve advisor advisor "$1"
+  if [[ "$episode" == 2 ]]; then
+    cp "$state" "$test_env_root/pending"
+    cp "$ticket" "$test_env_root/normal"
+    jq '.labels+=[{name:"tooling"}]' "$test_env_root/normal" > "$ticket"
+    deny advisor
+    cmp "$state" "$test_env_root/pending"
+    cp "$test_env_root/normal" "$ticket"
+    jq '.[0].data.repository.pullRequests.nodes[0] |= (.title="Refs #41" | .files.nodes[0].path="unrelated.py")' "$test_env_root/cross" > "$test_env_root/census"
+    deny advisor
+    cmp "$state" "$test_env_root/pending"
+    rm "$test_env_root/census"
+    for event in take drift; do
+      touch "$test_env_root/$event"
+      deny advisor
+      cmp "$state" "$test_env_root/pending"
+      if [[ "$event" == take ]]; then
+        test -e "$ZF_REPO_DIR/.scratch-supervisor/autopi/units.json"
+        rm "$ZF_REPO_DIR/.scratch-supervisor/autopi/units.json"
+        rmdir "$ZF_REPO_DIR/.scratch-supervisor/autopi" "$ZF_REPO_DIR/.scratch-supervisor"
+      else
+        test -e "$test_env_root/moved"
+      fi
+      rm -f "$test_env_root/$event" "$test_env_root/moved" "$test_env_root/seen"
+    done
+  fi
   advisor
   jq -e --argjson episode "$episode" '.guarded and .state=="ready-for-agent" and .advisor_episode_seq==$episode' "$state" >/dev/null
 }
@@ -108,8 +141,12 @@ episode=1
 triage --prepare-manual > "$request"
 measure b
 triage --apply-manual
+jq '.advisor_episode_seq=2' "$state" > "$test_env_root/reasked"
+ordinary_assignment 41 "$(cat "$test_env_root/reasked")"
+python3 -I -B "$engine/advisor-subagent.py" prepare "$REPO" 41 "$(git rev-parse HEAD)" "$ZF_REPO_DIR" "$AGENT_HOME" \
+  subagent:fixture-agent 3<"$ticket" 4<"$test_env_root/reasked" | jq -e '.episode==2 and (has("manual_triage") | not)' >/dev/null
 advise d
-assignment e > "$test_env_root/first"
+assignment f > "$test_env_root/first"
 old_scope="$(save "$test_env_root/first")"
 echo "$old_scope" > "$prefix/scope.sha256"
 commit assignment
@@ -117,7 +154,7 @@ old_state="$(save "$state")"
 episode=2
 jq -n --arg repo "$REPO" --arg base "$(git rev-parse HEAD)" --arg old "$old_scope" --arg saved "$old_state" '
   {version:1,$repo,issue:41,episode:2,$base,previous_scope_sha256:$old,previous_state_sha256:$saved,
-    released_by_sha256:("e"*64),author_sha256:("f"*64),
+    released_by_sha256:("f"*64),author_sha256:("f"*64),
     required_tests:{"scripts/audit.test.py":"The same export writes the audit record in one transaction."}}' > "$test_env_root/handoff"
 jq --arg handoff "$(save "$test_env_root/handoff")" '
   {version,repo,issue,episode,base,handoff_sha256:$handoff,approver_sha256:("c"*64),
@@ -128,6 +165,13 @@ cp "$test_env_root/new" "$scope"
 deny triage --prepare-manual
 echo "$grant" > "$prefix/2/supplement.sha256"
 commit release
+deny ordinary_assignment 41 "$(cat "$state")"
+git update-ref refs/remotes/origin/main HEAD^
+deny ordinary_assignment 41 "$(cat "$state")"
+git update-ref refs/remotes/origin/main HEAD
+touch "$test_env_root/moved"
+deny ordinary_assignment 41 "$(cat "$state")"
+rm "$test_env_root/moved"
 triage --prepare-manual > "$request"
 jq -e --arg grant "$grant" '.episode==2 and .scope.supplement_sha256==$grant' "$request" >/dev/null
 raw() {
@@ -145,7 +189,7 @@ for change in '.hold="blocked"' '.run={outcome:"rejected"}' '.advisor_episode_se
   deny raw
 done
 cp "$objects/$old_state" "$state"
-for bad in '.released_by_sha256="8"*64' '.author_sha256=.released_by_sha256' '.required_tests={"scripts/replacement.py":"Coverage"}' '.required_tests={"scripts/audit.test.sql":"Coverage"}'; do
+for bad in '.released_by_sha256="8"*64' '.author_sha256="c"*64' '.required_tests={"scripts/replacement.py":"Coverage"}' '.required_tests={"scripts/audit.test.sql":"Coverage"}'; do
   git switch -q --detach main^
   jq "$bad" "$test_env_root/handoff" > "$test_env_root/invalid"
   jq --arg handoff "$(save "$test_env_root/invalid")" '.handoff_sha256=$handoff' "$test_env_root/grant" > "$test_env_root/invalid-grant"
@@ -159,7 +203,8 @@ for bad in '.released_by_sha256="8"*64' '.author_sha256=.released_by_sha256' '.r
   git switch -q main
 done
 cp "$test_env_root/new" "$scope"
-echo '[{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":45,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","changedFiles":1,"files":{"totalCount":1,"nodes":[{"path":"scripts/audit.test.py","changeType":"MODIFIED"}]}}],"pageInfo":{"hasNextPage":false}}}}}]' > "$test_env_root/race"
+echo '[{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[{"number":45,"title":"Another change","body":"","headRefName":"other","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","changedFiles":1,"files":{"totalCount":1,"nodes":[{"path":"scripts/audit.test.py","changeType":"MODIFIED"}]}}],"pageInfo":{"hasNextPage":false}}}}}]' > "$test_env_root/race"
+cp "$test_env_root/race" "$test_env_root/cross"
 measure 7
 deny triage --apply-manual
 cmp "$objects/$old_state" "$state"
@@ -172,9 +217,13 @@ rm "$test_env_root/fail"
 triage --apply-manual
 jq -e --arg grant "$grant" '.state=="needs-advisor" and .advisor_episode_seq==2 and .manual_triage.supplement_sha256==$grant and
   (has("guarded") or has("advisor_plan") or has("advisor_decision") or has("advisor_last_verdict") or has("advisor_ruled_at")|not)
-  and .merge_conditions_md=="Check isolation."' "$state" >/dev/null
+  and .merge_conditions_md=="Check isolation." and .ops_acceptance_after_release.status=="pending"
+  and (.brief_md|contains("[object-id-redacted]"))' "$state" >/dev/null
 deny raw
 deny advisor
+source "$engine/advisor-core.sh"
+advisor_batch_member_state_changed 41 "$(cat "$state")" "$(cat "$ticket")"
+[[ "$ADVISOR_BATCH_MEMBER_STALE_REASON" == guarded-supplement ]]
 advise 8
 cmp "$prefix/scope.sha256" <(echo "$old_scope")
 jq -e --arg grant "$grant" '.episode==2 and .manual_triage.supplement_sha256==$grant' "$request" >/dev/null
@@ -222,7 +271,7 @@ review
 deny check admit
 candidate fresh
 review
-deny merge_pr_and_reconcile 42 title "$test_env_root/review" "$head" 41 "$(git rev-parse main)" ""
+deny guarded_review_effect 41 42 "$head" "$(git rev-parse main)" "" "" invalid unexpected merge -- false
 grep -F 'missing second episode receipt' "$test_env_root/out"
 RELEASE_PR_CACHE[42]='{"number":42,"merged":true,"base":{"ref":"main"},"merge_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
 deny merged_pr_main_row 42 41
@@ -238,6 +287,17 @@ cp "$test_env_root/fresh" "$state"
 check admit | jq -e '.status=="admitted"' >/dev/null
 check admit | jq -e '.status=="unchanged"' >/dev/null
 git switch -q -c revoked
+cp "$prefix/42/$head.json" "$test_env_root/fixed"
+git rm -q "$prefix/42/$head.json"
+commit withdraw-head
+cp "$test_env_root/fixed" "$prefix/42/$head.json"
+commit restore-head
+deny check admit
+git switch -q -c replaced main
+git rm -q "$prefix/2/supplement.sha256"
+commit revoke-handoff
+deny ordinary_assignment 41 "$(cat "$objects/$old_state")"
+git switch -q -c original main
 echo withdrawn > "$prefix/scope.sha256"
 commit revoke
 deny check admit

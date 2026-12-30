@@ -52,9 +52,9 @@ N="${ARGS[0]:?usage: run-triage.sh [--dry-run] [--batch-result <json-file>] <iss
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
+source "$SCRIPT_DIR/lib.d/manual-triage.sh"
 if [[ -n "$MANUAL_MODE" ]]; then
   [[ "${#ARGS[@]}" == 1 && -z "$BATCH_RESULT_FILE$BATCH_SNAPSHOT_FILE" && -z "${CODEX_MODEL:-}" ]] || exit 64
-  source "$SCRIPT_DIR/lib.d/manual-triage.sh"
 fi
 coord_enter "$N" triage
 # shellcheck source=./lib.d/triage-default.sh
@@ -555,10 +555,7 @@ if [ "$EXTERNAL_DELIVERABLE_REQUIRED" = "1" ] \
   OPS_ACCEPTANCE_AFTER_RELEASE=1
   if [ "$STATE" = on-hold ]; then STATE=ready-for-agent; fi
   EXTERNAL_DELIVERABLE_REQUIRED=0
-  RESULT="$(echo "$RESULT" | jq --arg location "$EXTERNAL_DELIVERABLE_LOCATION" --arg reason "$EXTERNAL_DELIVERABLE_REASON" '
-    .external_deliverable = {required:false,location:"",reason:""}
-    | .ops_acceptance_after_release = {required:true,location:$location,reason:$reason,status:"pending",owner:"release-acceptance"}
-  ')"
+  RESULT="$(triage_release_obligation "$EXTERNAL_DELIVERABLE_LOCATION" "$EXTERNAL_DELIVERABLE_REASON" <<< "$RESULT")"
   echo "run-triage: #$N has product scope; outside acceptance moves to release" >&2
 fi
 if [ "$PRECUT" = "1" ] || [ "$ADVISOR_ADMISSION_MEASURE_ONLY" = "1" ]; then
@@ -667,9 +664,7 @@ elif [ "$ADVISOR_ADMISSION_MEASURE_ONLY" = "1" ]; then
 $BRIEF"
 elif [ "$ENFORCED_STATE" != "$STATE" ]; then
   echo "run-triage: #$N downgraded state=$STATE -> needs-advisor (risk_class=$RISK_CLASS level=$LEVEL phase=$PHASE outside this phase's autonomy set)" >&2
-  BRIEF="**Downgraded from \`ready-for-agent\`, routed to the advisor.** This triage run classified issue #$N as risk_class=$RISK_CLASS, level=$LEVEL under AGENT_PHASE=$PHASE, which is outside this phase's autonomy set — the wrapper did not dispatch it unattended. An advisor pass will look at it next.
-
-$BRIEF"
+  BRIEF="$(triage_downgraded_brief "$N" "$RISK_CLASS" "$LEVEL" "$PHASE" "$BRIEF")"
   STATE="needs-advisor" ADVISOR_ROUTE_REASON=autonomy_gate
 elif [ "$ADVISOR_REASON" != none ] || [ "$STATE" = "ready-for-human" ] || [ "$STATE" = "needs-owner" ]; then
   # 2026-09-15: both are abolished human-decision terminals. 2026-11-06: the
@@ -693,9 +688,7 @@ if [ "$TRIAGE_FRESHNESS_BLOCKED" = "1" ] && [ "$ADVISOR_ADMISSION_MEASURE_ONLY" 
 fi
 
 if [ "$OPS_ACCEPTANCE_AFTER_RELEASE" = "1" ]; then
-  BRIEF="**Ops acceptance after release (owner: release/acceptance stage).** Verify the deployed product at \`$EXTERNAL_DELIVERABLE_LOCATION\`: $EXTERNAL_DELIVERABLE_REASON
-
-$BRIEF"
+  BRIEF="$(triage_release_brief "$EXTERNAL_DELIVERABLE_LOCATION" "$EXTERNAL_DELIVERABLE_REASON" "$BRIEF")"
   EXTERNAL_BRIEF_FILE="$(jq_arg_file "$BRIEF")"
   RESULT="$(echo "$RESULT" | jq --rawfile brief "$EXTERNAL_BRIEF_FILE" '.brief_md = $brief')"
   rm -f "$EXTERNAL_BRIEF_FILE"

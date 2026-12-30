@@ -63,7 +63,7 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
         require(hashlib.sha256(Path(state_path).read_bytes()).hexdigest() == supplement.handoff["previous_state_sha256"]
                 and state == supplement.old, "first episode changed")
         supplement.scope(scope)
-        check_writers(repo, supplement.paths)
+        check_writers(repo, int(number), supplement.paths)
         stage = "ready-for-agent"
     else:
         stage = check_episode(state, labels)

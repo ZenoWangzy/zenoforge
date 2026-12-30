@@ -694,3 +694,57 @@ advisor_confirm_comment_effect() {
   filter=".pending_advisor_verdict.effects.$effect_name.confirmed_id = \"$comment_id\" | .pending_advisor_verdict.effects.$effect_name.confirmed_body = $body_json"
   state_merge "$n" "$filter" || echo "run-advisor: #$n -- could not persist the confirmed receipt for $effect_name (comment id $comment_id) -- the comment IS posted on GitHub; a later tick's body-match reconcile still prevents a double-post even without this receipt" >&2
 }
+
+advisor_batch_member_state_changed() {
+  local n="$1" current="$2" issue_json="${3:-}"
+  local state outcome closed_by_pipeline released issue_state expected expected_episode current_episode pipeline_match_status=0
+  ADVISOR_BATCH_MEMBER_STALE_REASON=""
+  if ! ordinary_assignment "$n" "$current"; then
+    ADVISOR_BATCH_MEMBER_STALE_REASON=guarded-supplement
+    return 0
+  fi
+  state="$(jq -r '.state // empty' <<< "$current" 2>/dev/null)" || return 2
+  outcome="$(jq -r '.run.outcome // empty' <<< "$current" 2>/dev/null)" || return 2
+  closed_by_pipeline="$(jq -r '.closed_by_pipeline // false' <<< "$current" 2>/dev/null)" || return 2
+  released="$(jq -r '.released // false' <<< "$current" 2>/dev/null)" || return 2
+  if [ -n "$issue_json" ]; then
+    issue_state="$(jq -r '.state // empty' <<< "$issue_json" 2>/dev/null)" || return 2
+    pipeline_system_issue_matches "$issue_json" || pipeline_match_status=$?
+    case "$pipeline_match_status" in
+      0)
+        if ! jq -e '.hand_loop_breaker.advisor_pending == true and .model_policy.step == "advisor"' \
+          <<< "$current" >/dev/null 2>&1; then
+          ADVISOR_BATCH_MEMBER_STALE_REASON=pipeline-system
+          return 0
+        fi
+        ;;
+      1) ;;
+      *) return 2 ;;
+    esac
+  elif ! issue_state="$(gh issue view "$n" --repo "$REPO" --json state -q .state 2>/dev/null)"; then
+    return 2
+  fi
+
+  case "$state" in
+    awaiting-release|released|closed|concluded)
+      ADVISOR_BATCH_MEMBER_STALE_REASON=terminal
+      return 0 ;;
+  esac
+  if [ "$outcome" = "merged" ] || [ "$closed_by_pipeline" = "true" ] \
+    || [ "$released" = "true" ] || [[ "$issue_state" =~ ^(CLOSED|closed)$ ]]; then
+    ADVISOR_BATCH_MEMBER_STALE_REASON=terminal
+    return 0
+  fi
+  expected="${TICKET_STATES[$n]:-}"
+  if [ -n "$expected" ] && [ "$state" != "$expected" ]; then
+    ADVISOR_BATCH_MEMBER_STALE_REASON=state
+    return 0
+  fi
+  expected_episode="${TICKET_EPISODES[$n]:-}"
+  current_episode="$(jq -r '.advisor_episode_seq // 0' <<< "$current" 2>/dev/null)" || return 2
+  if [ -n "$expected_episode" ] && [ "$current_episode" != "$expected_episode" ]; then
+    ADVISOR_BATCH_MEMBER_STALE_REASON=episode
+    return 0
+  fi
+  return 1
+}

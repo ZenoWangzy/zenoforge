@@ -127,10 +127,15 @@ guarded_review_check() {
 }
 
 guarded_review_effect() (
-  local issue_fd
+  local issue_fd snapshot
   ZF_STATE_LOCK_WAIT_SECONDS=0 state_lock_take "$1" issue_fd || return 1
-  guarded_review_check "$1" "$2" "$3" "$4" "$5" >/dev/null || return 1
-  shift 5
+  if [[ -n "$5" ]]; then
+    guarded_review_check "$1" "$2" "$3" "$4" "$5" "$6" >/dev/null || return 1
+  else
+    snapshot="$(state_read "$1")" || return 1
+    ordinary_assignment "$1" "$snapshot" "$4" "$6" || { echo "guarded_pr_merge: missing second episode receipt" >&2; return 1; }
+  fi
+  shift 6
   effect_run "$@"
 )
 
@@ -245,34 +250,34 @@ pr_merge_delivery_row() {
 }
 
 
-supplement_assignment_active() {
-  jq -e '((.manual_triage // {}) | has("supplement_sha256")) or
-    (.manual_triage != null and .advisor_episode_seq == 2)' <<< "$2" >/dev/null ||
-    git -C "$REPO_DIR" cat-file -e "origin/main:.zenoforge/evidence/guarded-review/$1/2/supplement.sha256" 2>/dev/null
+ordinary_assignment() {
+  local n="$1" state="$2" tested="${3:-}" merged="${4:-}" main history
+  jq -e 'type=="object" and ((.manual_triage // {}) | has("supplement_sha256") | not)' <<< "$state" >/dev/null || return 1
+  jq -e '.manual_triage==null and .guarded!=true' <<< "$state" >/dev/null && return 0
+  if [[ -n "$merged" ]]; then
+    [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || return 1
+    main="$(git --no-replace-objects -C "$REPO_DIR" rev-parse --verify "$merged^1")" || return 1
+  else
+    main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
+  fi
+  [[ "$main" =~ ^[0-9a-f]{40}$ && ( -z "$tested" || "$main" == "$tested" ) ]] || return 1
+  history="$(git --no-replace-objects -C "$REPO_DIR" log -1 --format=%H "$main" -- ".zenoforge/evidence/guarded-review/$n/2/supplement.sha256")" || return 1
+  [[ -z "$history" ]]
 }
 
 merge_pr_and_reconcile() {
   local pr="$1" subject="$2" body_file="$3" match_head_commit="$4" row pr_state pr_head merge_sha rc effect_key effect_claim
   local -a runner=(effect_run)
-  local binding_state
-  if [[ -n "${5:-}" && -z "${7:-}" ]]; then
-    binding_state="$(state_read "$5")" || return 1
-    if supplement_assignment_active "$5" "$binding_state"; then
-      echo "guarded_pr_merge: missing second episode receipt" >&2
-      return 1
-    fi
-  fi
   row="$(pr_merge_delivery_row "$pr")" || { echo "guarded_pr_merge: could not read current state for PR #$pr" >&2; return 1; }
   IFS=$'\t' read -r pr_state pr_head merge_sha <<< "$row"
   if [[ "$pr_state" == MERGED ]]; then
-    if [[ -n "${7:-}" ]]; then
+    if [[ -n "${5:-}" ]]; then
       [[ "$pr_head" == "$match_head_commit" && "$merge_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-      (state_lock_take "$5" recovery_fd &&
-        guarded_review_check "$5" "$pr" "$pr_head" "$6" "$7" "$merge_sha" >/dev/null) || return 1
+      runner=(guarded_review_effect "$5" "$pr" "$pr_head" "${6:-}" "${7:-}" "$merge_sha")
     fi
     effect_key="merge:pr-$pr"
     effect_claim="$(effect_claim_for "$effect_key")" || return 2
-    effect_run "$effect_claim" "$effect_key" merge -- true || return $?
+    "${runner[@]}" "$effect_claim" "$effect_key" merge -- true || return $?
     PR_MERGE_LANDED=1
     if [[ "$pr_head" != "$match_head_commit" || ! "$merge_sha" =~ ^[0-9a-f]{40,64}$ ]]; then
       echo "guarded_pr_merge: PR #$pr is merged but exact head or merge SHA is unavailable" >&2
@@ -296,7 +301,9 @@ merge_pr_and_reconcile() {
       release_merge_lock || :
       return 1
     fi
-    runner=(guarded_review_effect "$5" "$pr" "$match_head_commit" "$6" "$7")
+  fi
+  if [[ -n "${5:-}" ]]; then
+    runner=(guarded_review_effect "$5" "$pr" "$match_head_commit" "${6:-}" "${7:-}" "")
   fi
   if ! manual_delivery_binding "${5:-}" "$pr" "$match_head_commit" "" "${6:-}"; then
     release_merge_lock || :
@@ -346,7 +353,7 @@ merged_pr_main_row() (
     state_lock_take "$n" binding_fd || return 1
     manual_delivery_binding "$n" "$pr_number" "" "$pr_json" || return 1
     binding_state="$(state_read "$n")" || return 1
-    if supplement_assignment_active "$n" "$binding_state" ||
+    if ! ordinary_assignment "$n" "$binding_state" "" "${row#*$'\t'}" ||
       jq -e '(.run.evidence // {}) | has("guarded_review") or has("guarded_review_admitted_at")' <<<"$binding_state" >/dev/null; then
       reviewed_head="$(jq -er '.run.evidence.pr_head_sha' <<<"$binding_state")" || return 1
       pinned="$(jq -er '.run.evidence.guarded_review | strings | select(test("^[0-9a-f]{64}$"))' <<<"$binding_state")" || return 1
@@ -854,7 +861,7 @@ merge_agent_pr() {
     fi
   fi
 
-  if supplement_assignment_active "$n" "$review_state" ||
+  if ! ordinary_assignment "$n" "$review_state" ||
     { [[ "$unattended" == 1 ]] && jq -e '(.run.evidence // {}) | has("guarded_review") or has("guarded_review_admitted_at")' <<<"$review_state" >/dev/null; }; then
     if ! guarded_review="$(jq -er '.run.evidence.guarded_review | strings | select(test("^[0-9a-f]{64}$"))' <<<"$review_state")" ||
       ! guarded_review_check "$n" "$pr_number" "$MERGE_GATE_FAILURE_HEAD" "" "$guarded_review" >/dev/null; then

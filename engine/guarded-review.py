@@ -154,6 +154,7 @@ def verify(home, root, repo, issue, pr, head, tested, pinned, merged):
         supplement = Supplement(root, home, repo, int(issue), main, manual["supplement_sha256"],
                                 timestamp(pull["merged_at"]) if merged else None)
         approved = supplement.anchor(scope_path)
+        supplement.anchor(f"{prefix}/{pr}/{head}.json")
         supplement.after(approved, base)
         work, advice = supplement.chain(2, state, approved)
         require(approval["author_sha256"] == supplement.author and approval["approver_sha256"] == supplement.approver
@@ -162,7 +163,7 @@ def verify(home, root, repo, issue, pr, head, tested, pinned, merged):
         if not merged:
             require({"session-owned", "ready-for-agent"} <= {label["name"] for label in ticket["labels"]},
                     "session handoff changed")
-            check_writers(repo, supplement.paths, (int(pr), head))
+            check_writers(repo, int(issue), supplement.paths, (int(pr), head))
     accepted = "guarded_review" in evidence
     require(accepted == ("guarded_review_admitted_at" in evidence), "incomplete guarded receipt")
     require(current_main() == live, "main changed")

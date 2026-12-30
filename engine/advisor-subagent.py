@@ -49,7 +49,9 @@ def run(mode, repo, number, main, root, home, model):
                    ticket=snapshot, triage=triage)
     supplement = None
     manual = state.get("manual_triage", {})
-    if "supplement_sha256" in manual or (episode == 2 and manual):
+    path = f".zenoforge/evidence/guarded-review/{number}/2/supplement.sha256"
+    if "supplement_sha256" in manual or (manual and subprocess.check_output(
+            ["git", "--no-replace-objects", "-C", root, "log", "-1", "--format=%H", main, "--", path])):
         labels = {label["name"] for label in issue["labels"]}
         require(episode == 2 and "session-owned" in labels
                 and not labels.intersection({"finish-first", "pipeline-system", "on-hold", "ready-for-agent", "tracker"})
@@ -59,7 +61,7 @@ def run(mode, repo, number, main, root, home, model):
         _, work, measurement = supplement.work(2, state)
         require(measurement["brief_md"] == triage["brief_md"] and conditions == supplement.old["merge_conditions_md"],
                 "changed obligations")
-        check_writers(repo, supplement.paths)
+        check_writers(repo, int(number), supplement.paths)
         request["manual_triage"] = manual
     if mode == "prepare":
         require(not state.get("pending_advisor_verdict"), "resolve the outstanding decision first")

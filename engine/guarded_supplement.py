@@ -3,17 +3,43 @@ import json
 import re
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 from submission_approval import digest, read_object, require, unique, verify_submission
 
 
-def check_writers(repo, paths, candidate=None):
+def scrub(text):
+    return subprocess.check_output(["bash", "-ec", 'source "$1"; scrub_git_object_ids', "_",
+                                    Path(__file__).parent / "lib.d/guarded-write.sh"], input=text.encode()).decode().rstrip("\n")
+
+
+def applied_measurement(raw, request):
+    result = dict(raw, brief_md=scrub(raw["brief_md"]))
+    if raw["external_deliverable"]["required"]:
+        phase = re.match(r"AGENT_PHASE for this run: ([0-9]+)\n", request["prompt"])
+        require(phase, "missing approved triage phase")
+        script = """
+source "$1"
+result="$(cat)"
+location="$(jq -r .external_deliverable.location <<< "$result")"
+reason="$(jq -r .external_deliverable.reason <<< "$result")"
+brief="$(triage_downgraded_brief "$2" P2 L4 "$3" "$(jq -r .brief_md <<< "$result")")"
+brief="$(triage_release_brief "$location" "$reason" "$brief")"
+triage_release_obligation "$location" "$reason" <<< "$result" | jq --rawfile brief /dev/fd/3 '.brief_md=($brief | rtrimstr("\\n"))' 3<<< "$brief"
+"""
+        result = json.loads(subprocess.check_output(["bash", "-ec", script, "_", Path(__file__).parent / "lib.d/manual-triage.sh",
+                                                     str(request["issue"]), phase[1]],
+                                                    input=json.dumps(result).encode()))
+    return result
+
+
+def check_writers(repo, issue, paths, candidate=None):
     owner, name = repo.split("/")
     query = """query($owner:String!, $name:String!, $endCursor:String) {
       repository(owner:$owner,name:$name) {
         pullRequests(states:OPEN,first:25,after:$endCursor) {
           totalCount pageInfo { hasNextPage endCursor }
-          nodes { number headRefOid changedFiles files(first:100) { totalCount nodes { path changeType } } }
+          nodes { number headRefOid headRefName title body changedFiles files(first:100) { totalCount nodes { path changeType } } }
         }
       }
     }"""
@@ -38,6 +64,9 @@ def check_writers(repo, paths, candidate=None):
             heads[number] = head
             if (number, head) == candidate:
                 continue
+            require(pr["headRefName"] != f"agent/issue-{issue}"
+                    and not re.search(rf"(?<![A-Za-z0-9_])#{issue}(?![0-9])", pr["title"] + "\n" + pr["body"]),
+                    "open pull request references this issue")
             if len(files["nodes"]) != pr["changedFiles"] or any(f["changeType"] in ("RENAMED", "COPIED") for f in files["nodes"]):
                 endpoint = f"repos/{repo}/pulls/{number}"
                 entries = [f for part in api("--paginate", "--slurp", endpoint + "/files?per_page=100") for f in part]
@@ -74,7 +103,7 @@ class Supplement:
         handoff = self.handoff = read_object(home, self.grant["handoff_sha256"])
         self.approver, self.author = self.grant["approver_sha256"], handoff["author_sha256"]
         roles = [self.approver, self.author, handoff["released_by_sha256"]]
-        require(all(map(digest, roles)) and len(set(roles)) == 3, "independent handoff required")
+        require(all(map(digest, roles)) and self.approver not in roles[1:], "independent handoff required")
         for obj in (handoff, self.grant):
             require(all(type(obj[k]) is type(v) and obj[k] == v for k, v in dict(self.identity, base=base).items()),
                     "wrong handoff or approval")
@@ -157,7 +186,11 @@ class Supplement:
                     and request["pull_requests"] == [], "wrong original state or existing candidate")
             self.after(self.start, receipt["base"])
             self.measurement(request["scope"], receipt, result)
+        else:
+            self.external = result["external_deliverable"]
+        result = applied_measurement(result, request)
         require(state["manual_triage"] == metadata and request["role"] == "work"
+                and result.get("ops_acceptance_after_release") == state.get("ops_acceptance_after_release")
                 and all(result[k] == state[k] for k in ("risk_class", "level", "expected_packages", "expected_paths", "external_deliverable"))
                 and all(sorted(result[k]) == sorted(request["scope"]["paths"]) for k in ("expected_paths", "expected_packages"))
                 and sorted(request["scope"]["required_test_paths"]) == sorted(state["required_test_paths"]), "triage binding changed")
@@ -168,12 +201,14 @@ class Supplement:
         advice, request, receipt, outcome = self.original(episode, "advisor", "advisor")
         self.after(rev, receipt["base"])
         self.after(advice, assignment)
+        require(scrub(outcome["decision_md"]) == state["advisor_decision"], "advisor decision changed")
+        require(scrub(outcome["merge_conditions_md"]) == state["merge_conditions_md"], "advisor obligations changed")
+        require(request["triage"]["brief_md"] == result["brief_md"], "advisor brief changed")
         require(assignment != advice and request["model"] == state["advisor_model_used"]
-                and outcome["decision_md"].strip() == state["advisor_decision"].strip()
                 and outcome["plan"] == state["advisor_plan"]
                 and outcome["verdict"] == "advised" and outcome["expected_packages_addendum"] == []
-                and all(request["triage"][k] == result[k] for k in ("expected_packages", "risk_class", "level", "brief_md"))
-                and all(outcome[k] == state[k] for k in ("level", "risk_class", "required_test_paths", "merge_conditions_md")),
+                and all(request["triage"][k] == result[k] for k in ("expected_packages", "risk_class", "level"))
+                and all(outcome[k] == state[k] for k in ("level", "risk_class", "required_test_paths")),
                 "advisor binding changed")
         if episode == 2:
             require(request["manual_triage"] == state["manual_triage"]
@@ -189,7 +224,8 @@ class Supplement:
     def measurement(self, scope, receipt, result):
         self.scope(scope)
         require(receipt["approver_sha256"] == self.approver and receipt["worker_sha256"] not in self.previous_roles
-                and result["external_deliverable"] == self.old["external_deliverable"], "new independent triage required")
+                and result["external_deliverable"] == self.external,
+                "new independent triage required")
 
     def advice(self, work, receipt, result):
         require(receipt["approver_sha256"] == self.approver and receipt["advisor_sha256"] not in self.previous_roles

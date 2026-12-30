@@ -123,7 +123,15 @@ if issue_is_tracker_parent "$N"; then
   echo "run-advisor: #$N -- tracker parent; advisor lane skipped" >&2
   exit 0
 fi
-if state_read "$N" | jq -e '.advisor_convergence_pass == true' >/dev/null 2>&1; then
+SUPPLEMENT=0
+ENTRY_STATE="$(state_read "$N")" || exit 1
+if ! ordinary_assignment "$N" "$ENTRY_STATE"; then
+  jq -e '.manual_triage.supplement_sha256 | strings | test("^[0-9a-f]{64}$")' <<< "$ENTRY_STATE" >/dev/null || exit 1
+  [[ -n "$ADVISOR_SUBAGENT_ID" ]] || exit 1
+  SUPPLEMENT=1
+fi
+if jq -e '.advisor_convergence_pass == true' <<< "$ENTRY_STATE" >/dev/null; then
+  [[ "$SUPPLEMENT" == 0 ]] || exit 1
   echo "run-advisor: #$N -- its one repeated-verdict implement pass is already used; routing to needs-recut" >&2
   route_to_recut "$N" || exit 1
   exit 0
@@ -166,6 +174,7 @@ PIPELINE_SYSTEM_MATCH_STATUS=0
 pipeline_system_issue_matches "$ISSUE_JSON" || PIPELINE_SYSTEM_MATCH_STATUS=$?
 case "$PIPELINE_SYSTEM_MATCH_STATUS" in
   0)
+    [[ "$SUPPLEMENT" == 0 ]] || exit 1
     PRIOR_STATE="$(state_read "$N")" || exit 1
     if ! jq -e '.hand_loop_breaker.advisor_pending == true and .model_policy.step == "advisor"' \
       <<< "$PRIOR_STATE" >/dev/null 2>&1; then
@@ -187,18 +196,23 @@ esac
 PRIOR_STATE="${PRIOR_STATE:-$(state_read "$N")}"
 
 subagent_submission() {
-  local main
+  local main response ownership=0 classification=0
   main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
   [[ "$(advisor_provider_ready single && printf '%s' "$ADVISOR_SUBAGENT_ID")" == "$ADVISOR_SUBAGENT_ID" ]] || return 1
-  python3 -I -B "$SCRIPT_DIR/advisor-subagent.py" "$1" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" "$ADVISOR_SUBAGENT_ID" 3<<<"$ISSUE_JSON" 4<<<"$PRIOR_STATE"
+  response="$(python3 -I -B "$SCRIPT_DIR/advisor-subagent.py" "$1" "$REPO" "$N" "$main" "$REPO_DIR" "$AGENT_HOME" "$ADVISOR_SUBAGENT_ID" 3<<<"$ISSUE_JSON" 4<<<"$PRIOR_STATE")" || return 1
+  if [[ "$SUPPLEMENT" == 1 ]]; then
+    pipeline_system_issue_matches "$ISSUE_JSON" || classification=$?
+    [[ "$classification" == 1 && "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" == "$main" ]] || return 1
+    scheduler_issue_unit_inflight "$N" || ownership=$?
+    [[ "$ownership" == 1 ]] || return 1
+  fi
+  printf '%s\n' "$response"
 }
 if [[ "$PREPARE_SUBAGENT" == 1 ]]; then
   subagent_submission prepare
   exit
 fi
-if jq -e '(.manual_triage // {}) | has("supplement_sha256")' <<< "$PRIOR_STATE" >/dev/null; then
-  [[ -n "$ADVISOR_SUBAGENT_ID" ]] || exit 1
-elif ! advisor_apply_maintainer_ruling "$N" "$ISSUE_JSON" "$PRIOR_STATE"; then
+if [[ "$SUPPLEMENT" == 0 ]] && ! advisor_apply_maintainer_ruling "$N" "$ISSUE_JSON" "$PRIOR_STATE"; then
   echo "run-advisor: #$N -- maintainer ruling could not be safely applied; skipping advisor poll/dispatch this tick" >&2
   exit 0
 fi

@@ -1,3 +1,21 @@
+triage_downgraded_brief() {
+  local N="$1" RISK_CLASS="$2" LEVEL="$3" PHASE="$4" BRIEF="$5"
+  printf '%s' "**Downgraded from \`ready-for-agent\`, routed to the advisor.** This triage run classified issue #$N as risk_class=$RISK_CLASS, level=$LEVEL under AGENT_PHASE=$PHASE, which is outside this phase's autonomy set — the wrapper did not dispatch it unattended. An advisor pass will look at it next.
+
+$BRIEF"
+}
+
+triage_release_obligation() {
+  jq --arg location "$1" --arg reason "$2" '
+    .external_deliverable = {required:false,location:"",reason:""}
+    | .ops_acceptance_after_release = {required:true,location:$location,reason:$reason,status:"pending",owner:"release-acceptance"}
+  '
+}
+
+triage_release_brief() {
+  printf '**Ops acceptance after release (owner: release/acceptance stage).** Verify the deployed product at `%s`: %s\n\n%s' "$1" "$2" "$3"
+}
+
 manual_triage_submission() {
   local snapshot="$1" main work
   main="$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" || return 1
@@ -14,6 +32,10 @@ manual_triage_submission() {
 
 manual_triage_accept() (
   local lock_fd latest verified patch skip=0 ownership=0
+  local advisor_fd
+  if jq -e '.manual_triage | has("supplement_sha256")' <<< "$MANUAL_SUBMISSION" >/dev/null; then
+    try_lock_nonblocking "$(advisor_ticket_lock_file "$N")" advisor_fd || exit 1
+  fi
   state_lock_take "$N" lock_fd || exit 1
   issue_verdict_snapshot_guard "$N" "$ISSUE_JSON" || exit 1
   triage_read_live_prs
@@ -38,5 +60,8 @@ manual_triage_accept() (
   fi
   scheduler_issue_unit_inflight "$N" || ownership=$?
   [[ "$ownership" == 1 ]] || { echo 'manual triage: scheduler ownership changed or unavailable' >&2; exit 1; }
+  if jq -e '.manual_triage | has("supplement_sha256")' <<< "$verified" >/dev/null; then
+    [[ "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" == "$(jq -r .manual_triage.approval <<< "$verified")" ]] || exit 1
+  fi
   issue_transition "$N" needs-advisor triage-verdict "$patch" "$skip" "$latest"
 )
