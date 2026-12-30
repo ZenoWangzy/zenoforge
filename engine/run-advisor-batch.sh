@@ -615,55 +615,6 @@ CANDIDATE_ISSUES=()
 INCLUDED=0
 ADVISOR_BATCH_MEMBER_STALE_REASON=""
 
-advisor_batch_member_state_changed() {
-  local n="$1" current="$2" issue_json="${3:-}"
-  local state outcome closed_by_pipeline released issue_state expected expected_episode current_episode pipeline_match_status=0
-  ADVISOR_BATCH_MEMBER_STALE_REASON=""
-  state="$(jq -r '.state // empty' <<< "$current" 2>/dev/null)" || return 2
-  outcome="$(jq -r '.run.outcome // empty' <<< "$current" 2>/dev/null)" || return 2
-  closed_by_pipeline="$(jq -r '.closed_by_pipeline // false' <<< "$current" 2>/dev/null)" || return 2
-  released="$(jq -r '.released // false' <<< "$current" 2>/dev/null)" || return 2
-  if [ -n "$issue_json" ]; then
-    issue_state="$(jq -r '.state // empty' <<< "$issue_json" 2>/dev/null)" || return 2
-    pipeline_system_issue_matches "$issue_json" || pipeline_match_status=$?
-    case "$pipeline_match_status" in
-      0)
-        if ! jq -e '.hand_loop_breaker.advisor_pending == true and .model_policy.step == "advisor"' \
-          <<< "$current" >/dev/null 2>&1; then
-          ADVISOR_BATCH_MEMBER_STALE_REASON=pipeline-system
-          return 0
-        fi
-        ;;
-      1) ;;
-      *) return 2 ;;
-    esac
-  elif ! issue_state="$(gh issue view "$n" --repo "$REPO" --json state -q .state 2>/dev/null)"; then
-    return 2
-  fi
-
-  case "$state" in
-    awaiting-release|released|closed|concluded)
-      ADVISOR_BATCH_MEMBER_STALE_REASON=terminal
-      return 0 ;;
-  esac
-  if [ "$outcome" = "merged" ] || [ "$closed_by_pipeline" = "true" ] \
-    || [ "$released" = "true" ] || [[ "$issue_state" =~ ^(CLOSED|closed)$ ]]; then
-    ADVISOR_BATCH_MEMBER_STALE_REASON=terminal
-    return 0
-  fi
-  expected="${TICKET_STATES[$n]:-}"
-  if [ -n "$expected" ] && [ "$state" != "$expected" ]; then
-    ADVISOR_BATCH_MEMBER_STALE_REASON=state
-    return 0
-  fi
-  expected_episode="${TICKET_EPISODES[$n]:-}"
-  current_episode="$(jq -r '.advisor_episode_seq // 0' <<< "$current" 2>/dev/null)" || return 2
-  if [ -n "$expected_episode" ] && [ "$current_episode" != "$expected_episode" ]; then
-    ADVISOR_BATCH_MEMBER_STALE_REASON=episode
-    return 0
-  fi
-  return 1
-}
 
 if [ -z "$ACTIVE_BATCH_JOB" ]; then
   CANDIDATES=()
@@ -696,6 +647,10 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
     continue
   fi
   BATCH_SELECTION_GATES["$n"]=selection-incomplete
+  if ! ordinary_assignment "$n" "$(state_read "$n")"; then
+    BATCH_SELECTION_GATES["$n"]=guarded-supplement
+    continue
+  fi
   if advisor_batch_hand_agent_issue_is_live_owned "$n"; then
     BATCH_SELECTION_GATES["$n"]=hand-owned
     record_advisor_tick_decision "$n" "$ADVISOR_TICK_ID" skipped hand-owned \
@@ -764,13 +719,7 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
     echo "run-advisor-batch: #$n -- a single-ticket advisor run is active for this issue right now, skipping to avoid a race" >&2
     continue
   fi
-  TICKET_LOCK_FD=""
-  if ! try_lock_nonblocking "$(advisor_ticket_lock_file "$n")" TICKET_LOCK_FD; then
-    BATCH_SELECTION_GATES["$n"]=ticket-claimed
-    echo "run-advisor-batch: #$n -- another advisor run already holds this ticket's own claim, skipping to avoid a race" >&2
-    continue
-  fi
-  ADVISOR_TICKET_LOCK_FDS["$n"]="$TICKET_LOCK_FD"
+  advisor_batch_claim_ticket "$n" || continue
   ISSUE_JSON="${QUEUE_ISSUE_JSON[$n]:-}"
   if [ -z "$ISSUE_JSON" ] && ! ISSUE_JSON="$(gh issue view "$n" --repo "$REPO" \
       --json number,title,body,author,comments,createdAt,labels,state)"; then
@@ -935,6 +884,7 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
   BATCH_JOB_STARTED="$(jq -r '.started_at // 0' <<< "$ACTIVE_BATCH_JOB")"
   while IFS= read -r n; do
     [ -n "$n" ] || continue
+    ordinary_assignment "$n" "$(state_read "$n")" || continue
     if advisor_batch_hand_agent_issue_is_live_owned "$n"; then
       record_advisor_tick_decision "$n" "$ADVISOR_TICK_ID" skipped hand-owned \
         'live hand-agent PID and start identity own this issue' hand-agent

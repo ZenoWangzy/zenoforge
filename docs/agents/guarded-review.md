@@ -11,6 +11,8 @@ An approver independent of the author and reviewer verifies the controller's ori
 
 Land the independently reviewed scope digest plus a newline at `.zenoforge/evidence/guarded-review/<issue>/scope.sha256` on main. Start the change from that main. Every parent of every candidate commit outside main must carry the approved scope. Merging main into a branch that started work before assignment cannot authorize that work.
 
+For an approved [test supplement](manual-triage.md#add-an-inseparable-test-before-implementation), keep the original scope index. The second private scope also includes the exact `manual_triage` record and `advisor_approval` (the commit that added the episode 2 advisor index). Land its digest at `.zenoforge/evidence/guarded-review/<issue>/2/scope.sha256` after fresh guarded admission. Start from this main with a new head and independent reviewer. Review, merge and recovery recheck the same chain.
+
 ## After review
 
 The independent reviewer reads the committed diff from the unique merge base. Preserve the unmodified report as a second private object. Include one line each for `- Fixed point: <base>`, `- Head: <head>` and `VERDICT: READY`. Use full commit IDs.

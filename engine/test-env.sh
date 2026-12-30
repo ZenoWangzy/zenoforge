@@ -19,6 +19,15 @@ unset AUTOPILOT_PAUSE_FILE
 # live .git as bare (10-29 18:01Z and 18:17Z flipped core.bare on ~/.zenoforge/checkout).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
+test_merge_history() {
+  local dir="$1" subject
+  git init -qb main "$dir" || return 1
+  for subject in base delivery; do
+    git -C "$dir" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m "$subject" || return 1
+  done
+  git -C "$dir" rev-parse HEAD
+}
+
 test_host_home="${HOME:-}"
 test_env_parent="$test_host_home/.cache/zenoforge-agent-test"
 case "${TMPDIR:-}" in

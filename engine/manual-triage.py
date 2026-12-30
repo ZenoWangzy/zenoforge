@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guarded_supplement import Supplement, check_writers
 from submission_approval import require, unique, verify_submission
 
 
@@ -53,11 +54,22 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
     labels = {label["name"] for label in issue["labels"]}
     require(not Path(state_path).is_symlink(), "invalid state location")
     state = None if not Path(state_path).exists() else load(state_path)
-    stage = check_episode(state, labels)
-    require(labels.intersection(stages) == {stage}, "conflicting stage labels")
     scope = load(scope_path)
-    require(set(scope) == {"paths", "required_test_paths"}, "expected paths and required tests")
-    for paths in scope.values():
+    supplement = None
+    if "supplement_sha256" in scope:
+        require({"ready-for-agent", "session-owned"} <= labels and not labels.intersection({"finish-first", "pipeline-system"})
+                and not prs, "expected an unclaimed session issue")
+        supplement = Supplement(root, home, repo, int(number), main, scope["supplement_sha256"])
+        require(hashlib.sha256(Path(state_path).read_bytes()).hexdigest() == supplement.handoff["previous_state_sha256"]
+                and state == supplement.old, "first episode changed")
+        supplement.scope(scope)
+        check_writers(repo, int(number), supplement.paths)
+        stage = "ready-for-agent"
+    else:
+        stage = check_episode(state, labels)
+    require(labels.intersection(stages) == {stage}, "conflicting stage labels")
+    require(set(scope) - {"supplement_sha256"} == {"paths", "required_test_paths"}, "expected paths and required tests")
+    for paths in (scope["paths"], scope["required_test_paths"]):
         require(isinstance(paths, list) and paths and len(paths) == len(set(paths)), "missing or repeated paths")
         for path in paths:
             require(isinstance(path, str) and path.strip() == path and path
@@ -65,7 +77,7 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
                     "invalid guarded path")
     require(set(scope["required_test_paths"]) <= set(scope["paths"]), "required tests outside the authorized scope")
     state_hash = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-    request = dict(version=1, repo=repo, issue=int(number), episode=1, model=model, role="work",
+    request = dict(version=1, repo=repo, issue=int(number), episode=2 if supplement else 1, model=model, role="work",
                    prompt=Path(prompt_path).read_text(), schema=load(schema_path), ticket=issue, pull_requests=prs,
                    state_sha256=state_hash, scope=scope)
     if mode == "prepare":
@@ -82,6 +94,11 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
             and all(isinstance(outside[k], str) and bool(outside[k].strip()) == outside["required"]
                     for k in ("location", "reason")), "incomplete operations handoff")
     references = {key: receipt[key] for key in ("request_sha256", "result_sha256", "model", "base")}
+    if supplement:
+        supplement.measurement(scope, receipt, result)
+        supplement.after(supplement.start, receipt["base"])
+        require(supplement.anchor(f".zenoforge/evidence/triage/{number}/2.json") == main, "invalid new approval")
+        references["supplement_sha256"] = supplement.key
     print(json.dumps(dict(result=result, stage=stage, required_test_paths=scope["required_test_paths"],
                           manual_triage=dict(references, approval=main)), ensure_ascii=False))
 
@@ -89,5 +106,5 @@ def run(mode, repo, number, main, root, home, model, scope_path, prompt_path, sc
 if __name__ == "__main__":
     try:
         run(*sys.argv[1:])
-    except (KeyError, ValueError, TypeError, OSError, AttributeError, subprocess.CalledProcessError) as error:
+    except (KeyError, ValueError, TypeError, OSError, AttributeError, subprocess.SubprocessError) as error:
         raise SystemExit(f"triage: cannot verify submission ({error})") from None

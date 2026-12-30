@@ -31,7 +31,7 @@ def read_object(home, key):
     return json.loads(raw, object_pairs_hook=unique)
 
 
-def verify_submission(kind, role, request, main, root, home):
+def verify_submission(kind, role, request, main, root, home, *, merged_at=None):
     def git(*args):
         return subprocess.check_output(["git", "--no-replace-objects", "-C", root, *args])
 
@@ -49,7 +49,7 @@ def verify_submission(kind, role, request, main, root, home):
     identities = [receipt[k + "_sha256"] for k in ("requester", role, "approver")]
     require(all(map(digest, identities)) and len(set(identities)) == 3, "independent approval required")
     expires = datetime.strptime(receipt["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    require(time.time() < expires.timestamp(), "approval expired")
+    require((merged_at.timestamp() if merged_at else time.time()) < expires.timestamp(), "approval expired")
     require(read_object(home, receipt["request_sha256"]) == dict(request, base=base), "request changed")
     result = read_object(home, receipt["result_sha256"])
     return receipt, result
