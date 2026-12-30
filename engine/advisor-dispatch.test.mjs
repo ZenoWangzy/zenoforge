@@ -25,6 +25,7 @@ const dispatchFixture = `
 N=90042
 WT="$HOME/worktree"
 SCRIPT_DIR="$2"
+advisor_provider_ready single
 BOT_DISCLAIMER=fixture-disclaimer
 WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS=2400
 WEB_ADVISOR_PROVIDER_CDP_PORT=9224
