@@ -4006,7 +4006,7 @@ assert_contains "give_up_on_issue reports its invalid-state failure" \
 # one of them).
 for f in run-triage.sh run-advisor.sh issue-pipeline.sh; do
   assert_eq "$f calls ensure_state_labels before any label edit" \
-    "1" "$(grep -cE '^ensure_state_labels$' "$SCRIPT_DIR/$f")"
+    "1" "$(grep -cE '^[[:space:]]*ensure_state_labels$' "$SCRIPT_DIR/$f")"
 done
 
 # --- ready-for-human and needs-owner are abolished human-decision terminals -

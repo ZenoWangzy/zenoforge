@@ -1,26 +1,11 @@
-import hashlib
 import json
 import re
 import subprocess
 import sys
-import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-def unique(pairs):
-    obj = dict(pairs)
-    require(len(obj) == len(pairs), "duplicate field")
-    return obj
-
-
-def digest(value):
-    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from submission_approval import require, unique, verify_submission
 
 
 def authorize(identity, host, target):
@@ -35,19 +20,7 @@ def authorize(identity, host, target):
                 "missing, disabled or conflicting subagent role")
 
 
-def read_object(home, key):
-    require(digest(key), "invalid evidence digest")
-    path = Path(home, "delivery-evidence", "objects", key)
-    require(path.is_file() and not path.is_symlink(), "missing original evidence")
-    raw = path.read_bytes()
-    require(hashlib.sha256(raw).hexdigest() == key, "evidence changed")
-    return json.loads(raw, object_pairs_hook=unique)
-
-
 def run(mode, repo, number, main, root, home, model):
-    def git(*args):
-        return subprocess.check_output(["git", "--no-replace-objects", "-C", root, *args])
-
     with open(3) as ticket, open(4) as record:
         issue = json.load(ticket, object_pairs_hook=unique)
         state = json.load(record, object_pairs_hook=unique)
@@ -78,23 +51,7 @@ def run(mode, repo, number, main, root, home, model):
         print(json.dumps(dict(request, base=main), sort_keys=True, ensure_ascii=False))
         return
     require(mode == "verify", "expected prepare or verify")
-    path = f".zenoforge/evidence/advisor/{number}/{episode}.json"
-    require(git("ls-tree", main, "--", path).startswith(b"100644 blob "), "missing approval on main")
-    receipt = json.loads(git("show", f"{main}:{path}"), object_pairs_hook=unique)
-    base = receipt["base"]
-    require(re.fullmatch("[0-9a-f]{40}", base), "invalid reviewed base")
-    git("merge-base", "--is-ancestor", base, main)
-    require(git("diff", "--no-renames", "--name-only", "-z", base, main) == path.encode() + b"\0",
-            "refresh the request against current main")
-    keys = {"version", "repo", "issue", "episode", "model"}
-    require(all(type(receipt[k]) is type(request[k]) and receipt[k] == request[k] for k in keys),
-            "wrong approval scope")
-    identities = [receipt[k + "_sha256"] for k in ("requester", "advisor", "approver")]
-    require(all(map(digest, identities)) and len(set(identities)) == 3, "independent approval required")
-    expires = datetime.strptime(receipt["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    require(time.time() < expires.timestamp(), "approval expired")
-    require(read_object(home, receipt["request_sha256"]) == dict(request, base=base), "request changed")
-    result = read_object(home, receipt["result_sha256"])
+    _, result = verify_submission("advisor", "advisor", request, main, root, home)
     require(result["verdict"] == "advised" and result["risk_class"] == triage["risk_class"]
             and result["level"] == triage["level"] and result["expected_packages_addendum"] == []
             and all(result[key].strip() for key in ("reasoning_md", "decision_md", "merge_conditions_md")),

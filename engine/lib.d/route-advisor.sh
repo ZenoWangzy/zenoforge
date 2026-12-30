@@ -45,6 +45,10 @@ issue_verdict_snapshot_guard() {
 }
 
 
+advisor_new_episode_filter() {
+  printf '%s\n' 'del(.advisor_ruled_at, .pending_advisor_verdict, .web_advisor_provider_job_id, .web_advisor_provider_job_started_at, .web_advisor_provider_job_episode_seq, .advisor_admission_measure_only) | .advisor_episode_seq = ((.advisor_episode_seq // 0) + 1)'
+}
+
 route_to_advisor() {
   local n="$1" remove_label="${2:-ready-for-agent}" snapshot_json="${4:-}" pipeline_loop_breaker="${5:-}"
   local convergence_attempt current_attempt skip_label_write=0
@@ -182,7 +186,8 @@ route_to_advisor() {
   # call just opened. advisor_episode_seq is a plain incrementing counter,
   # not a hash/fingerprint of anything (the project hash ban) -- it
   # only ever answers "is this the same episode", nothing about content.
-  local transition_filter='del(.advisor_ruled_at, .pending_advisor_verdict, .web_advisor_provider_job_id, .web_advisor_provider_job_started_at, .web_advisor_provider_job_episode_seq, .advisor_admission_measure_only) | .advisor_episode_seq = ((.advisor_episode_seq // 0) + 1)'
+  local transition_filter
+  transition_filter="$(advisor_new_episode_filter)"
   if is_on_hold "$n"; then
     issue_transition "$n" on-hold hold-backfill "$transition_filter"
   else
