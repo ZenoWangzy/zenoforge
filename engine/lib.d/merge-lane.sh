@@ -259,8 +259,9 @@ ordinary_assignment() {
   if [[ "$#" == 2 ]] && jq -e '.manual_triage==null and .guarded!=true' <<< "$state" >/dev/null; then
     return 0
   fi
+  [[ "$REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ && "$n" =~ ^[1-9][0-9]*$ ]] || return 1
   if [[ -n "$merged" ]]; then
-    [[ "$merged" =~ ^[0-9a-f]{40}$ && "$REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ && "$n" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || return 1
     if ! main="$("${graph[@]}" rev-parse --verify "$merged^1" 2>/dev/null)"; then
       commit="$(gh api "repos/$REPO/commits/$merged")" || return 1
       main="$(jq -esr --arg sha "$merged" '
@@ -273,7 +274,7 @@ ordinary_assignment() {
   [[ "$main" =~ ^[0-9a-f]{40}$ && "$main" != "$merged" && ( -z "$tested" || "$main" == "$tested" ) ]] || return 1
   shallow="$("${graph[@]}" rev-parse --is-shallow-repository)" || return 1
   if [[ "$shallow" != false ]] || ! "${graph[@]}" cat-file -e "$main^{commit}" 2>/dev/null; then
-    [[ -n "$merged" ]] || return 1
+    [[ -n "$merged" || "$#" == 2 || -n "$tested" ]] || return 1
     history="$(gh api "repos/$REPO/commits?sha=$main&path=$path&per_page=1")" || return 1
     jq -es '. == [[]]' <<< "$history" >/dev/null
     return $?

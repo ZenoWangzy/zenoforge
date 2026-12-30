@@ -19,12 +19,16 @@ advance() {
   remote_parent="$(git -C "$remote" rev-parse HEAD^1)"
 }
 gh() {
+  local history_tip="${premerge_main:-$remote_parent}"
   if [[ "$*" == 'pr view 42 --repo fixture/project '* ]]; then
     printf 'MERGED\t%s\t%s\n' "$remote_tip" "$remote_tip"
     return
   fi
   [[ "$1" == api ]] || return 1
   case "$2" in
+    repos/fixture/project/git/ref/heads/main)
+      [[ "$3 $4" == '--jq .object.sha' && -n "${premerge_main:-}" ]] || return 1
+      printf '%s\n' "$premerge_main" ;;
     repos/fixture/project/pulls/42)
       jq -nc --arg sha "$remote_tip" '{number:42,merged:true,base:{ref:"main",repo:{full_name:"fixture/project"}},merge_commit_sha:$sha,merged_at:"2026-11-01T00:00:00Z"}' ;;
     "repos/fixture/project/commits/$remote_tip")
@@ -34,12 +38,12 @@ gh() {
         no-parent) jq -nc --arg sha "$remote_tip" '{sha:$sha,parents:[]}' ;;
         *) jq -nc --arg sha "$remote_tip" --arg parent "$remote_parent" '{sha:$sha,parents:[{sha:$parent}]}' ;;
       esac ;;
-    "repos/fixture/project/commits?sha=$remote_parent&path=$grant_path&per_page=1")
+    "repos/fixture/project/commits?sha=$history_tip&path=$grant_path&per_page=1")
       case "$fault" in
         unavailable) echo '[]'; return 1 ;;
         malformed) echo '{}' ;;
         duplicate) echo '[] []' ;;
-        *) git -C "$remote" log -1 --format=%H "$remote_parent" -- "$grant_path" | jq -Rn '[inputs|{sha:.}]' ;;
+        *) git -C "$remote" log -1 --format=%H "$history_tip" -- "$grant_path" | jq -Rn '[inputs|{sha:.}]' ;;
       esac ;;
     *) return 1 ;;
   esac
@@ -84,3 +88,28 @@ git clone -q --depth=2 "file://$remote" "$test_env_root/shallow"
 REPO_DIR="$test_env_root/shallow" reject 44
 if merge_pr_and_reconcile 42 test /dev/null "$remote_tip" 44 "$remote_parent" ""; then exit 1; fi
 echo 'PASS missing state with active or withdrawn authorization refuses recovery'
+
+premerge() {
+  local grant_path=".zenoforge/evidence/guarded-review/$1/2/supplement.sha256"
+  guarded_review_effect "$1" 42 "$remote_parent" "$2" "" "" "$(effect_claim_for merge:pr-42)" merge:pr-42 merge -- true
+}
+reask() {
+  local grant_path=".zenoforge/evidence/guarded-review/$1/2/supplement.sha256"
+  ordinary_assignment "$1" "$reasked"
+}
+premerge_main="$remote_tip"
+reasked="$(jq -nc '{advisor_episode_seq:2,manual_triage:{request_sha256:("a"*64),result_sha256:("b"*64)}}')"
+for checkout in "$remote" "$test_env_root/shallow"; do
+  REPO_DIR="$checkout" premerge 45 "$remote_tip"
+  REPO_DIR="$checkout" reask 45
+  if REPO_DIR="$checkout" premerge 45 "$remote_parent"; then exit 1; fi
+  if REPO_DIR="$checkout" premerge 44 "$remote_tip"; then exit 1; fi
+  if REPO_DIR="$checkout" reask 44; then exit 1; fi
+  echo "PASS ordinary pre-merge and advisor reask with ${checkout##*/} history"
+done
+if REPO_DIR="$test_env_root/shallow" premerge 45 ""; then exit 1; fi
+fault=unavailable
+if REPO_DIR="$test_env_root/shallow" premerge 45 "$remote_tip"; then exit 1; fi
+if REPO_DIR="$test_env_root/shallow" reask 45; then exit 1; fi
+REPO_DIR="$remote" premerge 45 "$remote_tip"
+echo 'PASS unavailable history refuses shallow delivery and leaves full local verification working'
