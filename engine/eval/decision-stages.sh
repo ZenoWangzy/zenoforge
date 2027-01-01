@@ -34,7 +34,10 @@ while IFS= read -r path; do
     engine/prompts/agent-settings.json|.zenoforge/prompts/agent-settings.json)
       affected[triage]=1; affected[implement]=1; affected[end-to-end]=1 ;;
     engine/prompts/byte-budgets.tsv) ;;
-    engine/prompts/implement-contract.md|.zenoforge/prompts/implement-contract.md) affected[implement]=1; affected[end-to-end]=1 ;;
+    docs/agents/outcomes.md)
+      affected[triage]=1; affected[implement]=1; affected[review]=1; affected[end-to-end]=1 ;;
+    engine/prompts/implement-contract.md|.zenoforge/prompts/implement-contract.md|.agents/skills/design-principles/*|.agents/skills/project-goals/*|.agents/skills/empirical-research/*)
+      affected[implement]=1; affected[end-to-end]=1 ;;
     engine/prompts/review-contract.md|.zenoforge/prompts/review-contract.md|".agents/skills/$review_skill"/*|".zenoforge/skills/$review_skill"/*)
       affected[review]=1; affected[end-to-end]=1 ;;
     .agents/skills/triage/*|.agents/skills/ask-matt/*|.zenoforge/skills/triage/*|.zenoforge/skills/ask-matt/*) affected[triage]=1; affected[end-to-end]=1 ;;

@@ -77,3 +77,7 @@ Code and tests enforce the engine's gates. `docs/enforced-rules.md` lists each r
 - Manual quick-land workflow for human-operated changes: `bash tools/quick-land.sh --test "<cmd>" --prior-art "<URL or no external prior art: reason>" "<subject>"` (repeat `--test`). Code needs `--prior-art` and at least one `--test`; a Markdown-only change needs neither. Engine-prompted workers use their assigned delivery lane and do not run tests locally. Gate files, rule files and engine override files still go through a PR.
 - `pnpm`, `npm` and `corepack` installs are refused while a `node_modules` in the work tree is a symlink.
 - No code comments: tools/comment-ratchet.mjs fails a change that adds one; run the delete-comment skill (.agents/skills/delete-comment) to remove them.
+
+## Development and maintenance
+
+For features, fixes, reviews and maintenance, apply [factory outcomes](docs/agents/outcomes.md) in the existing ticket and decision log. Keep the original acceptance check through repair. Use `design-principles` for disputed trade-offs, `project-goals` for undefined success and `empirical-research` for competing claims. Follow an agreed check directly.

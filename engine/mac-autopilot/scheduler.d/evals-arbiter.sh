@@ -21,6 +21,10 @@ review_contract_rule() { # 评审、复审 prompt 的契约句；方法文件只
 matt_method_rule() { # checkout → METHOD 段
   printf 'METHOD（Matt skills）：按 implement 技能（%s）和 tdd 技能（%s）一次一个垂直切片，先写回归测试；不要在本机或测试 runner 运行任何测试文件或套件，也不要记录本地测试收据。只运行 bash -n、node --check、静态 lint/typecheck；交付后由 PR CI 运行测试并提供收据。引擎 worker 的 CI-only 测试规则优先于技能文件或目标仓库文档中的相反跑测要求。修缺陷、红 CI 或评审发现时，按 diagnosing-bugs 技能（%s）读取失败 CI 日志定位，不要本机复现。无人可问：技能里要你询问用户、等确认或派 sub-agent 的步骤一律跳过，自己按证据决定；不要自己跑 code-review，流水线会另派独立评审。flaky 测试不得跳过或弱化；从 CI 证据找根因，修复并交付后由对应 CI 重跑。若找不到根因，则保留测试、记录失败证据并提交诊断工单；仅当已证明测试过时、不验证任何有效行为，或有具名等效测试覆盖时，才可删除。先判断问题大小：一眼能看出原因和改法的直接做；缺陷、红 CI、同一检查第二次不过、或本仓库没有先例的设计，动手前按 solve 流程（%s）走第 1 至 5 步：列出两三个可能的已知问题和区分信号，按证据选一个，先找仓库内外已有的成熟方案，逐个写采用、改用或不用的理由，都不满足才自建，自建要写明哪条要求没人满足。需要的报告已有 ## prior-art 一节的写进该节，其余写进 ## decision-log。不编造来源。' \
     "$(matt_skill_md implement "${1:-.}")" "$(matt_skill_md tdd "${1:-.}")" "$(matt_skill_md diagnosing-bugs "${1:-.}")" "$(matt_engine_skill_md solve)"
+  if [[ -f "${1:-.}/docs/agents/outcomes.md" ]]; then
+    printf '\n按目标仓库 docs/agents/outcomes.md 核对原任务。已有验收条件直接用。仅在取舍不明时读 %s，目标不明时读 %s，需实证比较时读 %s。沿用 ## decision-log 记录原状、选择、验证依据和未测项。修复沿用原例。遵守当前执行权限和测试规则。' \
+      "$(matt_engine_skill_md design-principles)" "$(matt_engine_skill_md project-goals)" "$(matt_engine_skill_md empirical-research)"
+  fi
 }
 
 decision_eval_stages_for_paths() { # newline-delimited paths → affected eval stages

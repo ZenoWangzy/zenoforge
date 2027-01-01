@@ -23,6 +23,14 @@ test('paired eval names target config skills before migration skills and uses ta
     const implement = renderPrompt('implement', candidate, { productRoot });
     assert.ok(implement.includes(`tdd=${join(productRoot, '.zenoforge/skills/tdd/SKILL.md')}`));
     assert.ok(!implement.includes(`tdd=${join(productRoot, '.agents/skills/tdd/SKILL.md')}`));
+    assert.ok(!implement.includes('empirical-research/SKILL.md'));
+    mkdirSync(join(productRoot, 'docs/agents'), { recursive: true });
+    writeFileSync(join(productRoot, 'docs/agents/outcomes.md'), 'Project outcomes');
+    const guided = renderPrompt('implement', candidate, { productRoot });
+    for (const skill of ['design-principles', 'project-goals', 'empirical-research']) {
+      assert.ok(guided.includes(fileURLToPath(new URL(`../../.agents/skills/${skill}/SKILL.md`, import.meta.url))));
+    }
+    assert.ok(!renderPrompt('implement', candidate, { productRoot, worktree: join(productRoot, 'docs') }).includes('empirical-research/SKILL.md'));
     assert.ok(renderPrompt('review', candidate, { productRoot }).startsWith('candidate config review\n'));
 
     rmSync(join(productRoot, '.zenoforge/skills/tdd/SKILL.md'));

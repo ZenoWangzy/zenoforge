@@ -66,7 +66,7 @@ causes. Compare base and candidate for every finding: `introduced_by` is
 `unknown` (explain why). Report all at their severity; pre-existing and unknown
 findings do not block.
 
-For a copied implementation report, read its `## decision-log` and flag weak or risky entries in `decision_log_flags`.
+Check claims against docs/agents/outcomes.md if present. Flag weak or risky `## decision-log` entries in `decision_log_flags`.
 
 If the diff adds a persisted copy of mutable data, the contract must name the
 source of truth, the invalidation trigger, and a drift test. If any is missing,

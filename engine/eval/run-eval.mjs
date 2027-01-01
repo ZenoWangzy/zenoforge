@@ -242,7 +242,9 @@ function renderBasePrompt(stage, c, context = {}) {
   const boundary = scope + '\nWork only in this checkout. Do not call GitHub, push, deploy, access hosts, open credentials, or delegate. Leave all changes in this checkout; the diff is read from it. Output your report to stdout.\n';
   if (stage === 'implement') {
     const decisions = decisionScope(c);
-    return prompt('implement-contract') + boundary + mattNote(productRoot, 'implement', 'tdd', 'diagnosing-bugs') + issueData(c.issue)
+    const guidance = existsSync(join(context.worktree ?? productRoot, 'docs/agents/outcomes.md'))
+      ? mattNote(repo, 'design-principles', 'project-goals', 'empirical-research') : '';
+    return prompt('implement-contract') + boundary + mattNote(productRoot, 'implement', 'tdd', 'diagnosing-bugs') + guidance + issueData(c.issue)
       + (context.brief ? `\n## Agent Brief\n${context.brief}\n` : '')
       + (context.decision ? `\n## Advisor decision and merge conditions\n${context.decision}\n` : '')
       + (decisions ? `\n${decisions}\n` : '')
