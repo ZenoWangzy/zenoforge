@@ -46,6 +46,15 @@ unset ZF_REVIEW_SKILL
 sched_config_file() { printf '%s\n' engine/prompts/review-contract.md; }
 source "$SCRIPT_DIR/mac-autopilot/scheduler.d/evals-arbiter.sh"
 unit_rule="$(matt_method_rule "$target")"
+[[ "$unit_rule" != *docs/agents/outcomes.md* ]] || fail "absent project guidance leaked into the worker method"
+mkdir -p "$target/docs/agents"
+printf '%s\n' 'Project-specific outcome' > "$target/docs/agents/outcomes.md"
+outcome_rule="$(matt_method_rule "$target")"
+[[ "$outcome_rule" == "$unit_rule"*docs/agents/outcomes.md*'## decision-log'* ]] || fail "implementation and repair need the target outcome in the existing decision log"
+for name in design-principles project-goals empirical-research; do
+  path="$(matt_engine_skill_md "$name")"
+  [[ -f "$path" && "$outcome_rule" == *"$path"* ]] || fail "missing decision skill $name in the worker method"
+done
 for skill in implement tdd diagnosing-bugs; do
   expected="$(matt_skill_md "$skill" "$target")"
   [[ "$unit_rule" == *"$skill"*"$expected"* ]] || fail "unit stage must default to Matt $skill"

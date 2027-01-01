@@ -1,0 +1,1 @@
+| Projects with an outcome guide receive conditional decision skills in implementation and repair. | test: `engine/matt-skills.test.sh`; test: `engine/eval/skill-prompt.test.mjs`; test: `engine/land-admit.test.sh` | [Factory outcomes](../outcomes.md); [register row](../../enforced-rules.md#rule-project-outcomes) |

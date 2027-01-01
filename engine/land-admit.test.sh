@@ -11,6 +11,15 @@ seed_eval_map() {
   cp "$repo_root/engine/eval/decision-stages.sh" "$1/engine/eval/decision-stages.sh"
 }
 
+for mode in '' --pin; do
+  stages="$(bash "$repo_root/engine/eval/decision-stages.sh" ${mode:+"$mode"} <<<docs/agents/outcomes.md)"
+  [[ "${stages% }" == 'triage implement review end-to-end' ]] || fail "outcome changes missed a decision stage: $stages"
+  for skill in design-principles project-goals empirical-research; do
+    stages="$(bash "$repo_root/engine/eval/decision-stages.sh" ${mode:+"$mode"} <<<".agents/skills/$skill/SKILL.md")"
+    [[ "${stages% }" == 'implement end-to-end' ]] || fail "$skill changes missed worker evaluation: $stages"
+  done
+done
+
 land_prompt_byte_budget_paths_relevant 'AGENTS.md' \
   || fail 'always-loaded instructions were excluded from prompt-budget admission'
 land_prompt_byte_budget_paths_relevant 'engine/prompts/review.md' \

@@ -417,7 +417,11 @@ Triage runs Matt Pocock's `ask-matt` router, then its `triage` skill. The line
      enhancement must say why in `notes_md`, in plain words; the wrapper is
      responsible for `.out-of-scope/` bookkeeping, not you.
 
-6. **Write `brief_md`.** For `ready-for-agent`, write an
+6. **Write `brief_md`.** If the project has `docs/agents/outcomes.md`, apply
+   it to the current and desired behavior. Keep the original outcome,
+   acceptance check and relevant counterexample together. Name the source
+   of measured claims. If unmeasured, state how to check without inventing
+   targets, approvals or extra requirements. For `ready-for-agent`, write an
    agent brief with these sections: Category, Summary, User outcome, Current
    behavior, Desired behavior, Key interfaces, Acceptance criteria, Out of
    scope — named by symbol/type/contract throughout. Acceptance criteria must

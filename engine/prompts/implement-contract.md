@@ -1,11 +1,10 @@
 # Implement-stage review contract
 
-Use the issue as source of truth. Put the machine-readable contract in the
-report for the scheduler to copy into the PR; create no contract file or edit
-the PR. If optimization numbers fail to reproduce, start the report with
+Follow the issue. Put the machine-readable contract in the report for the
+scheduler to copy into the PR. Create no contract file or PR edit. If optimization numbers fail to reproduce, start with
 `OBSOLETE: <measured numbers, window, data source>` instead of a contract.
 
-**No change on purpose.** If the issue has no independently deliverable slice or a prerequisite is missing, and you change nothing, start the report with `NO-CHANGE: <reason>`. Use only with no worktree edits or commits.
+With no deliverable slice or a missing prerequisite, start with `NO-CHANGE: <reason>` only if no edits or commits.
 
 Do not spawn or message sub-agents: 72 sessions spawned 78 in three days.
 
@@ -115,6 +114,8 @@ hex characters) and linked issues as `#N` where available.
 
 Every implement report must also include a non-empty `## decision-log` section:
 what was tried, what failed and why, the final choice, and how it was verified.
+If present, apply docs/agents/outcomes.md. Use listed decision skills only
+for unresolved choices, goals or comparisons. Mark unmeasured results.
 
 End `## decision-log` with `Next lever: <next change for 10x less lead time or escapes> | evidence: <file:line or number> | proof: <outside check>`, or `Next lever: none`. Do not build it here.
 
