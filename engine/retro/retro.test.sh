@@ -72,7 +72,7 @@ query_root="$test_env_root/query-scratch"
 query_keys="$test_env_root/query-keys.txt"
 query_raw="$test_env_root/query-candidates.json"
 query_out="$test_env_root/query-filtered.json"
-mkdir -p "$query_root/luna/queries" "$query_root/luna/interrupted" "$query_root/luna/missing-id" "$query_root/luna/incomplete-scope" "$query_root/luna/rejections"
+mkdir -p "$query_root/luna/queries" "$query_root/luna/interrupted" "$query_root/luna/missing-id" "$query_root/luna/incomplete-scope" "$query_root/luna/conflicting" "$query_root/luna/rejections"
 for i in $(seq 1 9); do
   printf -v id 'q-%02d' "$i"
   printf -v target 'fixture/location-%02d' "$i"
@@ -83,12 +83,20 @@ jq -cn '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:
 jq -cn '{type:"item.started",item:{id:"i-01",type:"command_execution",command:"find fixture/interrupted -type f -mtime -7"}}' > "$query_root/luna/interrupted/events.jsonl"
 jq -cn '{type:"item.completed",item:{type:"command_execution",command:"find fixture/no-id -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/missing-id/events.jsonl"
 jq -cn '{type:"item.completed",item:{id:"s-01",type:"command_execution",command:"find fixture/incomplete -type f -mtime -7 -o -mtime +30",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/incomplete-scope/events.jsonl"
+for i in $(seq 1 8); do
+  printf -v id 'c-%02d' "$i"
+  printf -v target 'fixture/conflict-%02d' "$i"
+  jq -cn --arg id "$id" --arg target "$target" '{type:"item.started",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7")}}' >> "$query_root/luna/conflicting/events.jsonl"
+  jq -cn --arg id "$id" --arg target "$target" '{type:"item.completed",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7"),exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/conflicting/events.jsonl"
+done
+jq -cn '{type:"item.completed",item:{id:"c-09",type:"command_execution",command:"find fixture/conflict-09 -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/conflicting/events.jsonl"
+jq -cn '{type:"item.completed",item:{id:"c-09",type:"command_execution",command:"find fixture/conflict-09 -type f -mtime -14",exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/conflicting/events.jsonl"
 for spec in 'r-01|grep TOKEN fixture/same' 'r-02|grep TOKEN fixture/same' 'r-03|grep TOKEN fixture/other' 'r-04|grep TOKEN fixture/once'; do
   IFS='|' read -r id command <<< "$spec"
   jq -cn --arg id "$id" --arg command "$command" '{type:"item.completed",item:{id:$id,type:"command_execution",command:$command,exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
 done
 jq -cn '{type:"item.completed",item:{id:"r-01",type:"command_execution",command:"grep TOKEN fixture/same",exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
-printf '%s\n' queries interrupted missing-id incomplete-scope rejections > "$query_keys"
+printf '%s\n' queries interrupted missing-id incomplete-scope conflicting rejections > "$query_keys"
 cat > "$query_raw" <<'JSON'
 {"candidates":[
  {"category":"navigation","severity":"high","session_key":"queries","event_line":2,"evidence":"The narrative count and scope need checking.","proposal":"Keep the report tied to the original executions.","query_claim":{"count":8,"scope":{"kind":"unbounded"},"execution_ids":["q-01","q-02","q-03","q-04","q-05","q-06","q-07","q-08"]}},
@@ -99,12 +107,13 @@ cat > "$query_raw" <<'JSON'
  {"category":"navigation","severity":"medium","session_key":"rejections","event_line":3,"evidence":"A different target was rejected once.","proposal":"Keep separate targets separate.","query_claim":null},
  {"category":"navigation","severity":"low","session_key":"rejections","event_line":4,"evidence":"One rejected attempt was recorded.","proposal":"Do not mark one attempt as a duplicate.","query_claim":null},
  {"category":"navigation","severity":"high","session_key":"queries","event_line":4,"evidence":"A narrative count needs source checking.","proposal":"The report says 8 full scans.","query_claim":null},
- {"category":"navigation","severity":"medium","session_key":"incomplete-scope","event_line":1,"evidence":"The query has no complete scope marker.","proposal":"Keep unsupported scope and count unknown.","query_claim":{"count":1,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":["s-01"]}}
+ {"category":"navigation","severity":"medium","session_key":"incomplete-scope","event_line":1,"evidence":"The query has no complete scope marker.","proposal":"Keep unsupported scope and count unknown.","query_claim":{"count":1,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":["s-01"]}},
+ {"category":"navigation","severity":"medium","session_key":"conflicting","event_line":2,"evidence":"One execution ID has conflicting source commands.","proposal":"Mark totals unknown when source records conflict.","query_claim":{"count":8,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":["c-01","c-02","c-03","c-04","c-05","c-06","c-07","c-08"]}}
 ]}
 JSON
 python3 -B "$retro" filter "$query_root" "$query_keys" "$query_raw" "$query_out"
 jq -e '
-  .candidates | length == 9
+  .candidates | length == 10
   and .[0].verified_evidence.status == "mismatch"
   and .[0].verified_evidence.query_count == 9
   and .[0].verified_evidence.scope == {kind:"file_mtime_days",within_days:7}
@@ -128,6 +137,17 @@ jq -e '
   and (.[8].verified_evidence.unknown_fields | index("count") != null)
   and (.[8].verified_evidence.unknown_fields | index("scope") != null)
   and (.[8].verified_evidence.unknown_fields | index("execution_ids") != null)
+  and .[9].verified_evidence.status == "unknown"
+  and .[9].verified_evidence.query_count == null
+  and .[9].verified_evidence.verified_query_count == 8
+  and .[9].verified_evidence.unknown_conflicting_execution_count == 1
+  and .[9].verified_evidence.unknown_conflicting_scope_count == 1
+  and (.[9].verified_evidence.sources | length == 8)
+  and (.[9].verified_evidence.conflicting_sources | length == 1)
+  and .[9].verified_evidence.conflicting_sources[0].execution_id == "c-09"
+  and .[9].verified_evidence.conflicting_sources[0].event_lines == [17,18]
+  and (.[9].verified_evidence.unknown_fields | index("count") != null)
+  and (.[9].verified_evidence.unknown_fields | index("scope") != null)
   and .[0].model_reasoning == "The narrative count and scope need checking."
 ' "$query_out" >/dev/null \
   || { echo 'retro.test.sh: query evidence was not reconstructed or separated from model reasoning' >&2; cat "$query_out" >&2; exit 1; }
@@ -892,6 +912,25 @@ jq -e 'length == 1
   and (.[0].body | contains("find ") | not)
   and (.[0].body | contains("The searches use one repeated time limit.") | not)' "$query_publish_issues" >/dev/null \
   || { echo 'retro.test.sh: published suggestion did not reuse safe verified evidence' >&2; cat "$query_publish_issues" >&2; exit 1; }
+query_private_candidates="$test_env_root/query-private-candidates.json"
+query_private_issues="$test_env_root/query-private-issues.json"
+query_private_out="$test_env_root/query-private-out"
+jq '{candidates:[
+  (.candidates[1] | .category="navigation" | .proposal="Keep the source session queries private."),
+  (.candidates[1] | .category="tool-economy" | .proposal="Do not publish find fixture/location-01 -type f -mtime -7."),
+  (.candidates[1] | .category="coding-standards" | .proposal="Do not publish fixture/location-02.")
+]}' "$query_out" > "$query_private_candidates"
+printf '[]\n' > "$query_private_issues"
+ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
+  ZF_ISSUE_LOCK_DIR="$test_env_root/locks" RETRO_OUT_DIR="$query_private_out" \
+  PATH="$fake_bin:$PATH" FAKE_ISSUES="$query_private_issues" FAKE_COMMENTS="$query_publish_comments" \
+  FAKE_LABELS="$query_publish_labels" FAKE_NEXT_NUMBER="$query_publish_next" \
+  python3 -B "$retro" publish "$query_root" "$publish_repo" "$query_private_candidates"
+jq -e 'length == 0' "$query_private_issues" >/dev/null \
+  || { echo 'retro.test.sh: source session data reached a public issue' >&2; cat "$query_private_issues" >&2; exit 1; }
+jq -e '.observations | length == 3 and all(.[]; .reason == "proposal contains source data")' \
+  "$query_private_out/retro-verify.json" >/dev/null \
+  || { echo 'retro.test.sh: proposals containing source data were not kept as observations' >&2; cat "$query_private_out/retro-verify.json" >&2; exit 1; }
 query_unverified_candidates="$test_env_root/query-unverified-candidates.json"
 query_unverified_issues="$test_env_root/query-unverified-issues.json"
 query_unverified_out="$test_env_root/query-unverified-out"
