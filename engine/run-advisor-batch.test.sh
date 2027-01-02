@@ -38,7 +38,7 @@ ZF_CONFIG_ROOT="$target" ZF_PACK_DIR="$pack" bash -c '
 ' _ "$script_dir"
 
 eval "$(sed -n '/^advisor_batch_capture_provider_diagnostics() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
-eval "$(sed -n '/^advisor_batch_poll_provider_job() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
+source "$script_dir/lib.d/advisor-batch-provider.sh"
 source "$script_dir/lib.sh"
 source "$script_dir/providers/web-advisor-provider.sh"
 source "$script_dir/lib.d/advisor-plan-contract.sh"
@@ -217,7 +217,6 @@ jq -e --argjson n 930102 '
   web_advisor_provider_dispatch_question_async charge-failure "$tmp/provider-question" 2>"$tmp/provider-charge.log" || status=$?
   [[ "$status" == 0 && -f "$started" ]] && grep -Fq 'canary mark failed after job start' "$tmp/provider-charge.log"
 )
-eval "$(sed -n '/^advisor_batch_web_dispatch() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 (
   quarantine_open advisor env:test-gate:advisor 'batch canary fixture' 2 "$(date +%s)" >/dev/null 2>&1
   canary_file="$(quarantine_file advisor)"; before="$(jq -r '.canaries' "$canary_file")"
@@ -229,7 +228,6 @@ eval "$(sed -n '/^advisor_batch_web_dispatch() {/,/^}/p' "$script_dir/run-adviso
   jq -e '.last_canary_dispatched == true' "$canary_file" >/dev/null
   [[ -f "$started" && "$before:$after" == '0:1' ]]
 )
-eval "$(sed -n '/^advisor_batch_reask_dispatch() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_dispatch_plan_reask() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 mkdir -p "$WEB_ADVISOR_PROVIDER_JOB_DIR/fixture-job"; printf 'saved question\n' > "$WEB_ADVISOR_PROVIDER_JOB_DIR/fixture-job/question.txt"
 BATCH_TOPIC=fixture WEB_ADVISOR_PROVIDER_TOPIC=fixture ACTIVE_BATCH_JOB='{}' ADVISOR_MODEL_USED=fixture INCLUDED=1 ADVISOR_MODEL_FALLBACK= ADVISOR_TICKET_LOCK_FDS=() BATCH_LOCK_FD=9
