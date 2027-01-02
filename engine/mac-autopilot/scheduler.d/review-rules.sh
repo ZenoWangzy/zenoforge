@@ -610,7 +610,6 @@ unit_head() { # id pr lane branch → candidate SHA (compatibility helper)
   printf '%s' "${target#* }"
 }
 
-# Queue row 942: reject same-family READY by default; opt-in needs distinct model identities or return the unit for another-family review.
 review_family_verdict() { # unit JSON, reviewer identity, verdict -> 1 when a same-family READY is discarded, else 0
   local unit="$1" reviewer="$2" verdict="$3" id author author_family reviewer_family allow_same=false reject=false reviewer_model
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
