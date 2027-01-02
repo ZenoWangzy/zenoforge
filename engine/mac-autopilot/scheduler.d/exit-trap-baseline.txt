@@ -1,4 +1,3 @@
-engine/advisor-plan-batch.test.sh
 engine/check-pipeline-lesson-window.test.sh
 engine/check-rulings.test.sh
 engine/entry-symlink.test.sh
