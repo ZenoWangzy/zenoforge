@@ -22,6 +22,7 @@ const structuredOutput = {
     proposal: 'Add a deterministic command failure check.',
     check: { fields: expected.checkFields.map((field) => ({ ...field })) },
     derived_from: [],
+    query_claim: null,
   }],
 };
 
