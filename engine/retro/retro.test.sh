@@ -369,7 +369,7 @@ jq -e 'length == 1 and (.[0].body | contains("Query count and scope are unknown 
   || { echo "retro.test.sh: duplicate candidates did not create exactly one issue:" >&2; cat "$test_env_root/issues.json" >&2; exit 1; }
 [[ "$(wc -l < "$test_env_root/comments.jsonl" | tr -d ' ')" == 1 ]] \
   || { echo 'retro.test.sh: duplicate candidate did not append exactly one comment' >&2; cat "$test_env_root/comments.jsonl" >&2; exit 1; }
-jq -e '.body | contains("Query count and scope are unknown from the cited event.")
+jq -e '(.body | contains("Query count and scope are unknown from the cited event."))
   and (.body | contains("second event evidence") | not)' "$test_env_root/comments.jsonl" >/dev/null \
   || { echo 'retro.test.sh: duplicate candidate comment omitted its evidence' >&2; cat "$test_env_root/comments.jsonl" >&2; exit 1; }
 echo "publish dedupe rc=0"
