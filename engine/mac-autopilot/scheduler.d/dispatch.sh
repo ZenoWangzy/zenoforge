@@ -393,7 +393,7 @@ dispatch_issue_path_admission() {
   fi
   if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
     snapshot="$(jqf -c --arg issue "$issue" '.[$issue] // empty' <<< "$DISPATCH_ISSUE_STATES")" || snapshot=""
-    if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | index("on-hold") == null)' <<< "$snapshot" >/dev/null; then
+    if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | all(. != "on-hold" and . != "session-owned" and . != "awaiting-release"))' <<< "$snapshot" >/dev/null; then
       dispatch_factory_refusal "$unit" issue-not-ready
       say "dispatch held unit=$unit reason=issue-not-ready"
       return 1
@@ -404,7 +404,7 @@ dispatch_issue_path_admission() {
     say "dispatch held unit=$unit reason=issue-path-check-unavailable"
     return 1
   }
-  if ! jqf -e '(.state | ascii_upcase) == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")' <<< "$issue_json" >/dev/null; then
+  if ! jqf -e '(.state | ascii_upcase) == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold" and .name != "session-owned" and .name != "awaiting-release")' <<< "$issue_json" >/dev/null; then
     dispatch_factory_refusal "$unit" issue-not-ready
     say "dispatch held unit=$unit reason=issue-not-ready"
     return 1

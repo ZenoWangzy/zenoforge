@@ -136,4 +136,19 @@ if [[ -n "$("$REAL_GIT" --git-dir="$REMOTE" for-each-ref refs/claims)" ]]; then
   printf 'remote claims were created\n' >&2
   exit 1
 fi
+mkdir -p "$test_env_root/codex-advisor-config"
+printf '%s\n' '{"advisor":{"provider":"codex","batch":{"max_tickets":10}}}' > "$test_env_root/codex-advisor-config/night.json"
+jq '.roles.advisor = {provider:"codex",model:"gpt-6.3-astra",effort:"medium",disabled:false} | .forbidden |= map(select(. != "astra"))' "$AGENT_HOME/model-policy.json" > "$AGENT_HOME/model-policy.next"
+mv "$AGENT_HOME/model-policy.next" "$AGENT_HOME/model-policy.json"
+cp "$AGENT_HOME/model-policy.json" "$test_env_root/codex-advisor-config/model-policy.default.json"
+export ZF_CONFIG_ROOT="$test_env_root/codex-advisor-config"
+unset ZF_WEB_ADVISOR_PROVIDER_SCRIPT
+: > "$DISPATCH_LOG"
+run_stage advisor
+grep -Fq -- "$SCRIPT_DIR/run-advisor-batch.sh --scheduled 991207" "$DISPATCH_LOG" || {
+  cat "$OUTPUT" >&2
+  printf 'Codex one-ticket advisor batch was not dispatched\n' >&2
+  exit 1
+}
+printf 'issue-pipeline Codex one-ticket batch: PASS\n'
 printf 'issue-pipeline-coordination-off.test.sh: PASS\n'

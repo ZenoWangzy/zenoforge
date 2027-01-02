@@ -236,6 +236,15 @@ dispatch_issue_path_admission 777001 fixture-path || rc=$?
 assert_path_refusal issue-not-ready
 echo 'ok - dispatch issue-path admission refuses on-hold without REPO'
 
+for label in session-owned awaiting-release; do
+  path_issue_labels="$(jq -cn --arg label "$label" '[{name:"ready-for-agent"},{name:$label}]')"
+  rc=0
+  dispatch_issue_path_admission 777001 fixture-path || rc=$?
+  [[ "$rc" == 1 ]] || fail "issue with $label returned $rc"
+  assert_path_refusal issue-not-ready
+done
+echo 'ok - queued issues owned elsewhere or awaiting release are not dispatched'
+
 path_issue_labels='[]'
 : > "$path_issue_reads_file"
 rc=0
