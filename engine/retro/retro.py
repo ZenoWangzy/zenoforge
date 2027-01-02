@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,7 @@ def filter_candidates(root, keys, raw):
                 dropped["missing_proposal"] += 1
             else:
                 candidate = dict(c)
+                attach_verified_evidence(root, candidate)
                 candidate["check"] = structured_check_matcher(c.get("check"))
                 kept.append(candidate)
     return {"candidates": kept, "dropped": dict(dropped), "total": len(kept) + sum(dropped.values())}
@@ -130,6 +132,442 @@ def event_at(root, candidate):
             if number == line:
                 return event.rstrip("\r\n")
     raise ValueError(f"candidate event line is missing: {session}:{line}")
+
+
+def command_execution_item(event):
+    item = event.get("item")
+    if isinstance(item, dict) and item.get("type") == "command_execution":
+        return item
+    if event.get("type") == "command_execution":
+        return event
+    return None
+
+
+def file_mtime_scope(command):
+    if not isinstance(command, str):
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if not tokens or os.path.basename(tokens[0]) != "find":
+        return None
+    matches = []
+    for index, token in enumerate(tokens):
+        if token == "-mtime":
+            if index + 1 == len(tokens):
+                return None
+            matches.append(tokens[index + 1])
+        elif token.startswith("-mtime="):
+            matches.append(token.removeprefix("-mtime="))
+    if len(matches) != 1 or len(matches[0]) > 8 or re.fullmatch(r"-[0-9]+", matches[0]) is None:
+        return None
+    if any(token in {"-o", "-or", "-not", "!", "-mmin", "-cmin", "-ctime"}
+           or token.startswith("-newer") for token in tokens):
+        return None
+    within_days = int(matches[0][1:])
+    if within_days < 1:
+        return None
+    return {"kind": "file_mtime_days", "within_days": within_days}
+
+
+def read_command_executions(root, session):
+    path = os.path.join(root, "luna", session, "events.jsonl")
+    records = {}
+    line_records = {}
+    unidentified = []
+    if not os.path.isfile(path):
+        return records, line_records, unidentified
+    try:
+        with open(path, encoding="utf-8", errors="replace") as event_file:
+            for line_number, raw in enumerate(event_file, 1):
+                try:
+                    event = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                item = command_execution_item(event)
+                if item is None:
+                    continue
+                execution_id = item.get("id")
+                if not isinstance(execution_id, str):
+                    execution_id = event.get("execution_id")
+                command = item.get("command")
+                scope = file_mtime_scope(command)
+                if (not isinstance(execution_id, str)
+                        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}", execution_id) is None):
+                    line_records[line_number] = {"execution_id": None, "scope": scope}
+                    if scope is not None:
+                        unidentified.append({"event_line": line_number, "scope": scope})
+                    continue
+                record = records.setdefault(execution_id, {
+                    "execution_id": execution_id,
+                    "commands": set(),
+                    "scopes": {},
+                    "event_lines": [],
+                    "delivery_signatures": Counter(),
+                    "started": False,
+                    "completed": False,
+                    "interrupted": False,
+                    "rejected": False,
+                })
+                record["event_lines"].append(line_number)
+                line_records[line_number] = {"execution_id": execution_id, "scope": scope}
+                if isinstance(command, str):
+                    record["commands"].add(command)
+                if scope is not None:
+                    record["scopes"][json.dumps(scope, sort_keys=True)] = scope
+                event_type = event.get("type")
+                signature = json.dumps(
+                    {"type": event_type, "item": item},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                )
+                record["delivery_signatures"][signature] += 1
+                status = str(item.get("status", "")).lower()
+                if event_type in {"item.started", "command.started", "execution.started"} or status in {"started", "in_progress"}:
+                    record["started"] = True
+                output = " ".join(
+                    value for value in (
+                        item.get("aggregated_output"),
+                        item.get("message"),
+                        event.get("message"),
+                    ) if isinstance(value, str)
+                )
+                rejected = re.search(
+                    r"^\s*(?:exec_command failed:\s*)?(?:rejected:|not permitted\b|policy denied\b)",
+                    output,
+                    re.IGNORECASE,
+                ) is not None
+                interrupted = (
+                    status in {"interrupted", "cancelled", "canceled", "terminated"}
+                    or (
+                        isinstance(item.get("exit_code"), int)
+                        and not isinstance(item.get("exit_code"), bool)
+                        and item["exit_code"] in {124, 130, 143}
+                    )
+                    or re.search(
+                        r"^\s*(?:exec_command failed:\s*)?(?:interrupted|cancelled|canceled|timed out)\b",
+                        output,
+                        re.IGNORECASE,
+                    ) is not None
+                )
+                if event_type in {"item.completed", "item.failed", "command.completed", "command.failed", "execution.completed", "execution.failed"}:
+                    if rejected:
+                        record["rejected"] = True
+                    elif interrupted:
+                        record["interrupted"] = True
+                    else:
+                        record["completed"] = True
+                elif interrupted:
+                    record["interrupted"] = True
+    except OSError:
+        return {}, {}, []
+    for record in records.values():
+        record["command"] = next(iter(record["commands"])) if len(record["commands"]) == 1 else None
+        record["scope"] = next(iter(record["scopes"].values())) if len(record["scopes"]) == 1 else None
+        record["conflict"] = len(record["commands"]) > 1 or len(record["scopes"]) > 1
+        record["status"] = (
+            "rejected" if record["rejected"] else
+            "interrupted" if record["interrupted"] or (record["started"] and not record["completed"]) else
+            "completed" if record["completed"] else
+            "unknown"
+        )
+        record["delivery_duplicate_count"] = sum(
+            count - 1 for count in record["delivery_signatures"].values() if count > 1
+        )
+    return records, line_records, unidentified
+
+
+def normalize_query_scope(scope):
+    if not isinstance(scope, dict):
+        return None
+    if (set(scope) == {"kind", "within_days"} and scope.get("kind") == "file_mtime_days"
+            and isinstance(scope.get("within_days"), int) and not isinstance(scope.get("within_days"), bool)
+            and scope["within_days"] > 0):
+        return {"kind": "file_mtime_days", "within_days": scope["within_days"]}
+    if (set(scope) == {"kind", "within_days"} and scope.get("kind") in {"unbounded", "unknown"}
+            and scope.get("within_days") is None):
+        return {"kind": scope["kind"]}
+    if set(scope) == {"kind"} and scope.get("kind") in {"unbounded", "unknown"}:
+        return {"kind": scope["kind"]}
+    return None
+
+
+def has_query_claim_text(value):
+    if not isinstance(value, str):
+        return False
+    number = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[一二三四五六七八九十百]+)"
+    query = r"(?:queries?|scans?|searches?|executions?|查询|搜索|检索|扫描|执行)"
+    pattern = (
+        rf"\b{number}\b.{{0,40}}{query}\b"
+        rf"|{query}\b.{{0,40}}\b{number}\b"
+        rf"|\b(?:last|past|within|recent)\s+{number}\s+days?\b"
+        rf"|{number}\s*(?:个|次\s*)?(?:全量|完整|有限范围)?\s*{query}"
+        rf"|(?:近|最近)\s*{number}\s*天"
+        rf"|(?:unbounded|full[- ](?:scope|scan|search|query)|(?:bounded|limited)\s+(?:scan|search|query)|all files|entire filesystem|全量|全范围|全盘|不限范围|完整扫描|全扫描)"
+    )
+    return re.search(pattern, value, re.IGNORECASE) is not None
+
+
+def verified_query_evidence(root, candidate):
+    records, line_records, unidentified = read_command_executions(root, candidate["session_key"])
+    anchor_info = line_records.get(candidate.get("event_line"), {})
+    anchor = records.get(anchor_info.get("execution_id"))
+    scope = anchor.get("scope") if anchor and not anchor.get("conflict") else anchor_info.get("scope")
+    matching = [
+        record for record in records.values()
+        if scope is not None and record.get("scope") == scope and not record.get("conflict")
+    ]
+    matching.sort(key=lambda record: (min(record["event_lines"]), record["execution_id"]))
+    unknown_count = sum(1 for row in unidentified if scope is not None and row["scope"] == scope)
+    conflicting = [
+        record for record in records.values()
+        if scope is not None and record.get("conflict")
+        and any(record_scope == scope for record_scope in record["scopes"].values())
+    ]
+    conflicting.sort(key=lambda record: (min(record["event_lines"]), record["execution_id"]))
+    conflicting_scope_count = sum(
+        1 for record in conflicting
+        if any(record_scope != scope for record_scope in record["scopes"].values())
+    )
+    verified_query_count = len(matching) if scope is not None else None
+    query_count = (
+        verified_query_count
+        if verified_query_count and not unknown_count and not conflicting
+        else None
+    )
+    sources = [
+        {
+            "execution_id": record["execution_id"],
+            "event_lines": sorted(record["event_lines"]),
+            "status": record["status"],
+        }
+        for record in matching
+    ]
+    conflicting_sources = [
+        {"execution_id": record["execution_id"], "event_lines": sorted(record["event_lines"])}
+        for record in conflicting
+    ]
+    differences = []
+    unknown_fields = []
+    claim = candidate.get("query_claim")
+    if isinstance(claim, dict):
+        count = claim.get("count")
+        claim_scope = normalize_query_scope(claim.get("scope"))
+        execution_ids = claim.get("execution_ids")
+        ids_valid = isinstance(execution_ids, list) and all(
+            isinstance(value, str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}", value) is not None
+            for value in execution_ids
+        )
+        if (not isinstance(count, int) or isinstance(count, bool)
+                or verified_query_count is None):
+            unknown_fields.append("count")
+        else:
+            if count < verified_query_count or (not unknown_count and not conflicting and count != verified_query_count):
+                differences.append({"field": "count", "claimed": count, "verified": verified_query_count})
+            if unknown_count or conflicting:
+                unknown_fields.append("count")
+        if claim_scope is None or claim_scope.get("kind") == "unknown":
+            unknown_fields.append("scope")
+        elif scope is None or conflicting_scope_count:
+            unknown_fields.append("scope")
+        elif claim_scope != scope:
+            differences.append({"field": "scope", "claimed": claim_scope, "verified": scope})
+        if not ids_valid:
+            unknown_fields.append("execution_ids")
+        elif verified_query_count is None:
+            unknown_fields.append("execution_ids")
+        else:
+            claimed_ids = set(execution_ids)
+            verified_ids = {record["execution_id"] for record in matching}
+            conflicting_ids = {record["execution_id"] for record in conflicting}
+            if (len(execution_ids) != len(claimed_ids) or verified_ids - claimed_ids
+                    or claimed_ids - verified_ids - conflicting_ids):
+                differences.append({
+                    "field": "execution_ids",
+                    "claimed_count": len(claimed_ids),
+                    "verified_count": len(verified_ids),
+                })
+            if unknown_count or conflicting:
+                unknown_fields.append("execution_ids")
+    elif claim is not None:
+        unknown_fields.extend(["count", "scope", "execution_ids"])
+    if unknown_count or conflicting:
+        unknown_fields.append("execution_ids")
+    if has_query_claim_text(candidate.get("proposal")):
+        unknown_fields.append("proposal_count_scope")
+    if differences:
+        status = "mismatch"
+    elif unknown_fields or scope is None or query_count is None:
+        status = "unknown"
+    else:
+        status = "verified"
+    rejected_sources = []
+    rejected_duplicates = 0
+    rejected_delivery_duplicates = 0
+    if anchor and anchor["status"] == "rejected" and anchor["command"] is not None:
+        same_rejected = [
+            record for record in records.values()
+            if record["status"] == "rejected" and record["command"] == anchor["command"]
+        ]
+        same_rejected.sort(key=lambda record: (min(record["event_lines"]), record["execution_id"]))
+        rejected_duplicates = max(0, len(same_rejected) - 1)
+        rejected_delivery_duplicates = sum(record["delivery_duplicate_count"] for record in same_rejected)
+        rejected_sources = [
+            {"execution_id": record["execution_id"], "event_lines": sorted(record["event_lines"])}
+            for record in same_rejected
+        ]
+    return {
+        "status": status,
+        "query_count": query_count,
+        "verified_query_count": verified_query_count,
+        "scope": scope,
+        "completed_count": sum(record["status"] == "completed" for record in matching),
+        "interrupted_count": sum(record["status"] == "interrupted" for record in matching),
+        "rejected_count": sum(record["status"] == "rejected" for record in matching),
+        "unknown_execution_count": unknown_count,
+        "unknown_conflicting_execution_count": len(conflicting),
+        "unknown_conflicting_scope_count": conflicting_scope_count,
+        "delivery_duplicate_count": sum(record["delivery_duplicate_count"] for record in matching),
+        "rejected_command_duplicate_count": rejected_duplicates,
+        "rejected_command_delivery_duplicate_count": rejected_delivery_duplicates,
+        "sources": sources,
+        "conflicting_sources": conflicting_sources,
+        "rejected_command_sources": rejected_sources,
+        "differences": differences,
+        "unknown_fields": sorted(set(unknown_fields)),
+    }
+
+
+def verified_evidence_text(evidence):
+    scope = evidence.get("scope")
+    query_count = evidence.get("query_count")
+    verified_query_count = evidence.get("verified_query_count")
+    if scope and query_count is not None:
+        if scope.get("kind") == "file_mtime_days":
+            scope_text = f"files modified within {scope['within_days']} days"
+        elif scope.get("kind") == "unbounded":
+            scope_text = "unbounded"
+        else:
+            scope_text = "unknown"
+        summary = (
+            f"Verified {query_count} distinct query executions; scope: {scope_text}; "
+            f"completed: {evidence['completed_count']}; interrupted: {evidence['interrupted_count']}; "
+            f"rejected: {evidence['rejected_count']}."
+        )
+    elif scope and scope.get("kind") == "file_mtime_days":
+        if evidence["unknown_conflicting_scope_count"]:
+            summary = (
+                f"Anchor scope: files modified within {scope['within_days']} days; overall query scope is unknown; "
+                f"{verified_query_count} matching execution IDs are verified; total query count is unknown."
+            )
+        else:
+            summary = (
+                f"Scope verified: files modified within {scope['within_days']} days; "
+                f"{verified_query_count} matching execution IDs are verified; total query count is unknown."
+            )
+    else:
+        summary = "Query count and scope are unknown from the cited event."
+    if evidence["unknown_execution_count"]:
+        summary += f" {evidence['unknown_execution_count']} execution record(s) lack a stable ID."
+    if evidence["unknown_conflicting_execution_count"]:
+        summary += (
+            f" {evidence['unknown_conflicting_execution_count']} execution record(s) have conflicting "
+            "source data and remain unresolved."
+        )
+    if evidence["rejected_command_duplicate_count"]:
+        summary += f" Rejected identical-command retries: {evidence['rejected_command_duplicate_count']} duplicate(s)."
+    if evidence["differences"]:
+        fields = ", ".join(sorted({row["field"] for row in evidence["differences"]}))
+        summary += f" Claim differs from source events on: {fields}."
+    if evidence["unknown_fields"]:
+        summary += " Unverified claim fields: " + ", ".join(evidence["unknown_fields"]) + "."
+    return summary
+
+
+def attach_verified_evidence(root, candidate):
+    candidate["model_reasoning"] = candidate.get("evidence", "") if isinstance(candidate.get("evidence"), str) else ""
+    candidate["verified_evidence"] = verified_query_evidence(root, candidate)
+    candidate["evidence"] = verified_evidence_text(candidate["verified_evidence"])
+
+
+def event_source_terms(event):
+    terms = set()
+    path_keys = {"path", "file", "file_path", "filepath", "directory", "cwd", "target", "workdir", "working_directory"}
+    text_keys = {"aggregated_output", "stdout", "stderr", "content", "output", "text"}
+
+    def visit(value, key=""):
+        if isinstance(value, dict):
+            for child_key, child in value.items():
+                visit(child, child_key.casefold() if isinstance(child_key, str) else "")
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, key)
+        elif isinstance(value, str):
+            if key == "command":
+                if value.strip():
+                    terms.add(value.strip())
+                try:
+                    tokens = shlex.split(value)
+                except ValueError:
+                    tokens = value.split()
+                for token in tokens:
+                    if (len(token) >= 3 and ("/" in token or "\\" in token or token.startswith((".", "~"))
+                            or re.search(r"\.[A-Za-z0-9]{1,8}$", token))):
+                        terms.add(token)
+            elif key in path_keys and value.strip():
+                terms.add(value.strip())
+            elif key in text_keys:
+                for line in value.splitlines():
+                    normalized = " ".join(line.split())
+                    if len(normalized) >= 32:
+                        terms.add(normalized)
+                normalized = " ".join(value.split())
+                if len(normalized) >= 32:
+                    terms.add(normalized)
+
+    visit(event)
+    return terms
+
+
+def proposal_contains_source_data(root, candidate):
+    session = candidate.get("session_key")
+    proposal = " ".join(candidate.get("proposal", "").split()).casefold()
+    if not isinstance(session, str) or not proposal:
+        return False
+    if session and session.casefold() in proposal:
+        return True
+    evidence = candidate.get("verified_evidence")
+    lines = {candidate.get("event_line")}
+    if isinstance(evidence, dict):
+        for field in ("sources", "conflicting_sources", "rejected_command_sources"):
+            rows = evidence.get(field)
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if isinstance(row, dict) and isinstance(row.get("event_lines"), list):
+                    lines.update(
+                        line for line in row["event_lines"]
+                        if isinstance(line, int) and not isinstance(line, bool) and line > 0
+                    )
+    for line in lines:
+        if not isinstance(line, int) or isinstance(line, bool) or line < 1:
+            continue
+        try:
+            event = json.loads(event_at(root, {"session_key": session, "event_line": line}))
+        except (OSError, ValueError, json.JSONDecodeError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        for term in event_source_terms(event):
+            normalized = " ".join(term.split()).casefold()
+            if normalized and normalized in proposal:
+                return True
+    return False
 
 
 def source_event(candidate):
@@ -426,6 +864,7 @@ def record_observation(out_dir, candidate, key, parents, reason):
             "source_event": source,
             "derived_from": parents,
             "reason": reason,
+            "verified_evidence": candidate.get("verified_evidence"),
             "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         })
         write_verify_state(out_dir, state)
@@ -575,12 +1014,18 @@ def write_lesson_fragment(repo, candidate, key, admission):
 def file_intake_candidate(repo, engine, candidate, key):
     proposal = " ".join(candidate["proposal"].split())
     title = f"Retro: {proposal}"[:180]
+    verified_sources = candidate.get("verified_evidence", {}).get("sources", [])
+    source_summary = "; ".join(
+        f"{source['execution_id']} events {','.join(str(line) for line in source['event_lines'])}"
+        for source in verified_sources
+    ) or "unknown"
     body = (
         "## Retro candidate\n\n"
         f"- Category: {candidate['category']}\n"
         f"- Severity: {candidate['severity']}\n"
         f"- Fingerprint: {key}\n"
-        f"- Source: {candidate['session_key']} events.jsonl line {candidate['event_line']}\n"
+        f"- Source event line: {candidate['event_line']}\n"
+        f"- Verified execution sources: {source_summary}\n"
         f"- Lineage ID: {key}\n"
         f"- Derived from: {', '.join(candidate['derived_from']) or 'none recorded'}\n"
         "- Activation gate: the existing paired eval must pass before changed instructions become live.\n\n"
@@ -627,6 +1072,8 @@ def publish_candidates(root, repo, candidates_path):
         event = event_at(root, candidate)
         key = candidate_class(engine, candidate["category"], event)
         candidate = dict(candidate)
+        if not isinstance(candidate.get("verified_evidence"), dict):
+            attach_verified_evidence(root, candidate)
         if candidate["category"] == "automated-checks" and key in withdrawn:
             print(f"retro.py: candidate {key} remains withdrawn")
             continue
@@ -635,6 +1082,18 @@ def publish_candidates(root, repo, candidates_path):
         if lineage_error:
             record_observation(out_dir, candidate, key, parents, lineage_error)
             print(f"retro.py: candidate {key} kept as an observation: {lineage_error}")
+            continue
+        if has_query_claim_text(candidate.get("proposal")):
+            record_observation(out_dir, candidate, key, parents, "proposal contains a count or scope claim outside query_claim")
+            print(f"retro.py: candidate {key} kept as an observation: proposal contains a count or scope claim outside query_claim")
+            continue
+        if candidate.get("query_claim") is not None and candidate["verified_evidence"]["status"] != "verified":
+            record_observation(out_dir, candidate, key, parents, "query claim is unverified or differs from source events")
+            print(f"retro.py: candidate {key} kept as an observation: query claim is unverified or differs from source events")
+            continue
+        if proposal_contains_source_data(root, candidate):
+            record_observation(out_dir, candidate, key, parents, "proposal contains source data")
+            print(f"retro.py: candidate {key} kept as an observation: proposal contains source data")
             continue
         if candidate["category"] == "automated-checks":
             candidate["engine_version"] = session_engine_version(root, candidate["session_key"])
