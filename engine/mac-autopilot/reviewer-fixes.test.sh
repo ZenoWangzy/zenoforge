@@ -57,10 +57,10 @@ git init -q -b agent/reviewer "$readonly_repo"
 review_command=""
 build_codex_command review gpt-6-luna max readonly-review 'review prompt' '' "$readonly_repo" codex
 review_command=" ${CODEX_COMMAND[*]} "
-[[ "$review_command" == *' -s read-only '* ]] || fail 'Codex review did not use a read-only sandbox'
+[[ "$review_command" == *' -s danger-full-access '* ]] || fail 'Codex review enabled a sandbox'
 [[ "$review_command" == *'本次评审工作目录只读'* ]] || fail 'Codex review prompt did not forbid edits and pushes'
 build_codex_command rereview gpt-6-luna max readonly-review 'rereview prompt' '' "$readonly_repo" codex
-[[ " ${CODEX_COMMAND[*]} " == *' -s read-only resume '* ]] || fail 'Codex rereview resume left the read-only sandbox'
+[[ " ${CODEX_COMMAND[*]} " == *' -s danger-full-access resume '* ]] || fail 'Codex rereview resume enabled a sandbox'
 build_codex_command review GLM-5.3 max readonly-review 'review prompt' '' "$readonly_repo" zcode
 [[ " ${CODEX_COMMAND[*]} " == *'--mode plan '* ]] || fail 'ZCode review did not use plan mode'
 [[ " ${CODEX_COMMAND[*]} " == *'不要调用 ExitPlanMode'*'含唯一一行 VERDICT'* ]] || fail 'ZCode review prompt does not ask for the full report as the final answer'

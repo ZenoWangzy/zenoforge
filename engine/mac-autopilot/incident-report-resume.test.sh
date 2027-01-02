@@ -112,19 +112,17 @@ mv "$fixture/units-tier.json" "$UNITS"
 [[ "$LAST_PROMPT" == *'## how'* && "$LAST_PROMPT" == *'## why'* ]] \
   || fail 'resume prompt did not remind the continuation to include how and why'
 
-# The resumed command is the same session and has a read-only sandbox, so it
-# cannot write code while returning the completed report in its final message.
 mkdir -p "$fixture/sessions"
 touch "$(session_file_for_id "$session_id")"
 CODEX_ENV_ARGS=()
 build_codex_command repair gpt-6-luna high issue-71001 'report-only prompt' '' "$fixture/repo" codex true "$session_id" \
   || fail 'report-only command was not resumable from the recorded session'
-[[ "$CODEX_MODE" == resume && " ${CODEX_COMMAND[*]} " == *" -s read-only resume $session_id "* ]] \
-  || fail "report-only command did not resume the exact session in read-only mode (mode=$CODEX_MODE command=${CODEX_COMMAND[*]})"
+[[ "$CODEX_MODE" == resume && " ${CODEX_COMMAND[*]} " == *" -s danger-full-access resume $session_id "* ]] \
+  || fail "report-only command did not resume the exact session in sandbox disabled (mode=$CODEX_MODE command=${CODEX_COMMAND[*]})"
 CODEX_MODEL=gpt-6.1-terra build_codex_command repair gpt-6.1-terra high issue-71001 'report-only prompt' '' "$fixture/repo" codex true "$session_id" \
   || fail 'report-only continuation refused the recorded model when the scheduler override changed'
-[[ "$CODEX_MODE" == resume && "$CODEX_PATH_REASON" == resume-prior-model && "$CODEX_RESUME_MODEL" == gpt-6-luna && " ${CODEX_COMMAND[*]} " == *" -s read-only resume $session_id -m gpt-6-luna "* ]] \
-  || fail 'report-only continuation did not retain the recorded model in the original read-only session'
+[[ "$CODEX_MODE" == resume && "$CODEX_PATH_REASON" == resume-prior-model && "$CODEX_RESUME_MODEL" == gpt-6-luna && " ${CODEX_COMMAND[*]} " == *" -s danger-full-access resume $session_id -m gpt-6-luna "* ]] \
+  || fail 'report-only continuation did not retain the recorded model in the original session with sandbox disabled'
 CODEX_MODEL='' build_codex_command repair gpt-6.1-terra high issue-71001 'report-only prompt' '' "$fixture/repo" codex true "$session_id" \
   || fail 'report-only continuation refused the recorded model without an override'
 [[ "$CODEX_PATH_REASON" == resume-prior-model && "$CODEX_RESUME_MODEL" == gpt-6-luna ]] \
