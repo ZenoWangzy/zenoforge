@@ -83,11 +83,11 @@ jq -cn '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:
 jq -cn '{type:"item.started",item:{id:"i-01",type:"command_execution",command:"find fixture/interrupted -type f -mtime -7"}}' > "$query_root/luna/interrupted/events.jsonl"
 jq -cn '{type:"item.completed",item:{type:"command_execution",command:"find fixture/no-id -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/missing-id/events.jsonl"
 jq -cn '{type:"item.completed",item:{id:"s-01",type:"command_execution",command:"find fixture/incomplete -type f -mtime -7 -o -mtime +30",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/incomplete-scope/events.jsonl"
-for spec in 'r-01|rg TOKEN fixture/same' 'r-02|rg TOKEN fixture/same' 'r-03|rg TOKEN fixture/other' 'r-04|rg TOKEN fixture/once'; do
+for spec in 'r-01|grep TOKEN fixture/same' 'r-02|grep TOKEN fixture/same' 'r-03|grep TOKEN fixture/other' 'r-04|grep TOKEN fixture/once'; do
   IFS='|' read -r id command <<< "$spec"
   jq -cn --arg id "$id" --arg command "$command" '{type:"item.completed",item:{id:$id,type:"command_execution",command:$command,exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
 done
-jq -cn '{type:"item.completed",item:{id:"r-01",type:"command_execution",command:"rg TOKEN fixture/same",exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
+jq -cn '{type:"item.completed",item:{id:"r-01",type:"command_execution",command:"grep TOKEN fixture/same",exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
 printf '%s\n' queries interrupted missing-id incomplete-scope rejections > "$query_keys"
 cat > "$query_raw" <<'JSON'
 {"candidates":[
