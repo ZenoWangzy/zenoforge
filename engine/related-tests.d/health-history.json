@@ -4,6 +4,7 @@
   "engine/mac-autopilot/health-live-fixture.py": ["engine/mac-autopilot/node_health.test.sh", "engine/mac-autopilot/station-health.test.sh"],
   "engine/mac-autopilot/ledger_history.py": ["engine/mac-autopilot/health-history.test.sh", "engine/mac-autopilot/ledger_history.test.sh"],
   "engine/mac-autopilot/node_health.py": ["engine/mac-autopilot/health-history.test.sh", "engine/mac-autopilot/node_health.test.sh"],
+  "engine/mac-autopilot/park_health.py": ["engine/mac-autopilot/node_health.test.sh"],
   "engine/mac-autopilot/scheduler.d/cleanup.sh": ["engine/mac-autopilot/health-history.test.sh"],
   "engine/mac-autopilot/station_health.py": ["engine/mac-autopilot/health-history.test.sh", "engine/mac-autopilot/station-health.test.sh"],
   "engine/mac-autopilot/wip_hold.py": ["engine/mac-autopilot/node_health.test.sh"],
