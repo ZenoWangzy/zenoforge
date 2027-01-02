@@ -45,6 +45,7 @@ check_calls="$fixture/check-runs-api-calls"
 workflow_run_calls="$fixture/workflow-run-api-calls"
 engine_repo_identity=example-owner/engine-fixture
 suite_calls="$fixture/check-suites-api-calls"
+commit_message_calls="$fixture/commit-message-api-calls"
 mkdir -p "$repo" "$fixture"
 git init -q -b main "$repo"
 git -C "$repo" config user.name 'Merge Helper Test'
@@ -159,6 +160,7 @@ PR_REST_STATUS='{"statuses":[]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"id":7,"check_suite_id":11,"name":"cli-tests","status":"queued"}]}'
 PR_REST_SUITES='{"check_suites":[]}'
 PR_REPO_API_ERROR=0
+PR_HEAD_MESSAGE=''
 pr_view_head_sha() {
   local digest
   digest="$(printf '%s\0%s\0%s' "${PR_CI_HEAD:-$PR_HEAD}" "$PR_FILES" "${PR_HEAD_DATE:-}" | sha256sum)" || return 1
@@ -307,6 +309,10 @@ gh() {
         'repos/{owner}/{repo}/commits/'*'/check-suites?per_page=100')
           printf '%s\n' "$*" >> "$suite_calls"
           printf '%s\n' "$PR_REST_SUITES"
+          ;;
+        'repos/{owner}/{repo}/commits/'*)
+          printf '%s\n' "$path" >> "$commit_message_calls"
+          jq -cn --arg message "$PR_HEAD_MESSAGE" '{commit:{message:$message}}'
           ;;
         'repos/{owner}/{repo}/actions/workflows/engine-tests.yml/runs?head_sha='*)
           if [[ -n "${PR_ENGINE_RUNS:-}" ]]; then printf '%s\n' "$PR_ENGINE_RUNS"; else jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed",created_at:"2026-11-29T00:00:00Z"}]}'; fi
@@ -480,12 +486,40 @@ if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2
 check_output="$(cat "$fixture/check-output")"
 [[ "$check_output" == *"pending checks: Actions run for $PR_HEAD has not reported check-runs"* \
   && "$check_output" == *'refuse:merge-pr:pending' \
+  && "$check_output" == *'fix: wait for PR CI to report checks on this head, then rerun tools/merge-pr.sh <pr>'* \
+  && "$check_output" != *'skip marker'* \
   && "$check_output" != *'could not read PR checks as JSON'* ]] \
   || fail "a queued Actions run without check-runs did not return pending: $check_output"
 grep -Fq "actions/runs?head_sha=$PR_HEAD&per_page=100" "$workflow_run_calls" \
   || fail "the queued check-run head did not read Actions runs for $PR_HEAD"
 [[ ! -s "$suite_calls" ]] || fail 'a queued Actions run did not short-circuit the check-suite fallback'
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'a queued Actions run without check-runs reached merge'
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES='{"check_suites":[]}'
+for marker in '[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]' 'skip-checks: true'; do
+  if [[ "$marker" == 'skip-checks: true' ]]; then
+    PR_HEAD_MESSAGE=$'chore: fixture\n\nskip-checks: true'
+  else
+    PR_HEAD_MESSAGE="chore: fixture quotes $marker"
+  fi
+  printf '1\n' > "$fixture/no-checks-left"
+  : > "$check_calls"
+  : > "$workflow_run_calls"
+  : > "$suite_calls"
+  : > "$commit_message_calls"
+  if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
+    fail "a head commit with $marker and no check-runs reached merge"
+  fi
+  check_output="$(cat "$fixture/check-output")"
+  [[ "$check_output" == *"head commit $PR_HEAD contains GitHub skip marker $marker"* \
+    && "$check_output" == *'fix: push a new commit whose message has no GitHub skip marker, then rerun tools/merge-pr.sh <pr>'* \
+    && "$check_output" == *'refuse:merge-pr:pending'* ]] \
+    || fail "a head commit with $marker did not name the marker and corrective action: $check_output"
+  grep -Fxq "repos/{owner}/{repo}/commits/$PR_HEAD" "$commit_message_calls" \
+    || fail "the $marker refusal did not read the pinned head commit message"
+  ! grep -q '^merge:' "$fixture/gh-calls" || fail "a head commit with $marker reached merge"
+done
+PR_HEAD_MESSAGE=''
 PR_REST_ACTIONS='{"workflow_runs":[]}'
 PR_REST_SUITES="$(jq -cn --arg sha "$PR_HEAD" '{check_suites:[{head_sha:$sha,status:"in_progress"}]}')"
 printf '1\n' > "$fixture/no-checks-left"
