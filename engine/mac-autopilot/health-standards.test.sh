@@ -62,8 +62,8 @@ assert row[7] == "UNHEALTHY"
 idle = [("CI", "ci.x", "", 9, 1, 5, False, "UNHEALTHY"), ("合并", "merge.y", "", None, 1, 5, False, "NO-DATA"),
         ("发布", "release.z", "", 9, 1, 5, False, "UNHEALTHY"), ("CI", "ci.ok", "", 0, 1, 5, False, "OK"),
         ("CI", "ci.bad", "", 0, 1, 5, False, "STANDARD-INVALID")]
-assert hs.pause_idle(idle, None) == idle, "no PAUSE leaves every status"
-assert [r[7] for r in hs.pause_idle(idle, {"since": "2026-11-19T05:24:26Z"})] == ["PAUSED", "PAUSED", "UNHEALTHY", "OK", "STANDARD-INVALID"]
+assert hs.pause_idle(idle, None, set()) == idle, "no PAUSE leaves every status"
+assert [r[7] for r in hs.pause_idle(idle, {"since": "2026-11-19T05:24:26Z"}, set())] == ["PAUSED", "PAUSED", "UNHEALTHY", "OK", "STANDARD-INVALID"]
 line_pause = os.path.join(os.environ["AGENT_HOME"], "PAUSE")
 factory_pause = os.path.join(os.environ["ZF_CONFIG_ROOT"], "factory-home", "PAUSE")
 os.makedirs(os.path.dirname(factory_pause), exist_ok=True)
@@ -71,7 +71,9 @@ json.dump({"timestamp": "2026-11-19T05:24:26Z", "reason": "fixture pause"}, open
 pause_states = dashboard_factory_live.read_pause_states(line_pause, factory_pause, now.timestamp())
 flow = [("flow", "flow.merge_rate_per_hour", "", 1, 3, 1.5, True, "UNHEALTHY")]
 assert pause_states["target_line"]["paused"] is True and pause_states["zenoforge_factory"]["paused"] is False
-assert hs.pause_idle(flow, pause_states)[0][7] == "UNHEALTHY"
+assert hs.pause_idle(flow, pause_states, set())[0][7] == "UNHEALTHY"
+station = [("scheduler", "scheduler.paused_station_cpu_max", "", 3.2, 0.5, 0.5, False, "UNHEALTHY")]
+assert hs.pause_idle(station, pause_states, {"scheduler.paused_station_cpu_max"})[0][7] == "UNHEALTHY"
 html = open(os.path.join(os.environ["PYTHONPATH"], "dashboard.html")).read()
 assert '"STANDARD-INVALID":"bad"' in html and '"LOW-N":"warn"' in html and 'sample_n:m.sample_n' in html and 'n=${o.sample_n}' in html
 print("health-standards.test.sh: PASS")

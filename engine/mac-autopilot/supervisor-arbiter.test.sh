@@ -1621,7 +1621,12 @@ jq -cn '{units:[{id:"issue-4865",issue:4865,stage:"parked",parked_reason:"repair
   || fail "a repair-breaker park must enter the automatic arbiter queue: $(supervisor_arbiter_candidates | jq -r .id)"
 # ---- 行 172b：仲裁裁决的停车没有无限期的人工等待（每条路径一行可 grep 的日志，单元与原因都在行内）----
 hold_stub="$fixture/hold-stub"; hold_calls="$fixture/hold-calls"; mkdir -p "$hold_stub/prompts"; : > "$hold_calls"
-printf '#!/usr/bin/env bash\nprintf "hold %%s\\n" "$*" >> %q\n' "$hold_calls" > "$hold_stub/hold.sh"
+export HOLD_CALLS="$hold_calls"
+cat > "$hold_stub/hold.sh" <<'HOLD'
+#!/usr/bin/env bash
+printf 'hold %s\n' "$*" >> "$HOLD_CALLS"
+[[ "${HOLD_STUB_FAIL:-false}" != true ]] || { printf 'fixture hold failure\n' >&2; exit 1; }
+HOLD
 cp "$script_dir/../task-state.mjs" "$hold_stub/task-state.mjs"
 cp "$script_dir/../prompts/supervisor-arbiter.md" "$hold_stub/prompts/supervisor-arbiter.md"
 cp "$script_dir/../prompts/supervisor-cap-triage.md" "$hold_stub/prompts/supervisor-cap-triage.md"
@@ -1679,6 +1684,38 @@ MAIN_HEAD=2222222222222222222222222222222222222222 supervisor_parked_unpark_swee
 supervisor_park_verdict issue-6402 "stuck on review" '{"decision":"x"}'
 [[ "$(field issue-6402 .stage)" == closed ]] || fail "a repeated park must close, never park again: $(jq -c '.units[0]' "$UNITS")"
 grep -q '^hold --hold 6402 ' "$hold_calls" || fail "the repeat close must hold issue 6402"
+
+issue=6403
+id="issue-$issue"
+started=2026-12-15T10:55:00Z
+report=supervise-issue-6403-repeat-park.md
+pid=99999996
+units "$(jq -cn --arg id "$id" --arg report "$report" --arg started "$started" --argjson issue "$issue" --arg head "$SHA1" \
+  '{units:[{id:$id,issue:$issue,stage:"supervisor-review",reviewed_pr_head:$head,supervise_report:$report,arbiter_no_answer:true,arbiter_no_answer_since:"2026-12-15T10:40:00Z",history:[
+    {stage:"supervisor-park",result:"earlier park",at:"2026-12-15T10:00:00Z"},
+    {stage:"supervisor-escalated",result:"same state",at:"2026-12-15T10:30:00Z"},
+    {stage:"supervisor-arbiter",result:"dispatched",at:$started}]}]}')"
+printf '%s\n' 'ACTION: park' 'REASON: same state' 'EVIDENCE: prior park in history' > "$sup/$report"
+register_supervisor_worker "$pid" "$id" "$report" "$id.worker.log" "$started" "" false
+worker="$(jq -cn --argjson pid "$pid" --arg id "$id" --arg report "$report" --arg started "$started" \
+  '{pid:$pid,unit:$id,type:"supervise",report:$report,log:"issue-6403.worker.log",started:$started,model:"profile:terra"}')"
+export HOLD_STUB_FAIL=true
+harvest_supervisor_arbiter "$worker" || harvest_status=$?
+unset HOLD_STUB_FAIL
+grep -Fq "hold --hold $issue " "$hold_calls" || fail 'the failed repeated park must reach hold.sh'
+jq -e --arg id "$id" '.units[] | select(.id==$id) | .durable_hold_failure.exit_code==1' "$UNITS" >/dev/null \
+  || fail 'the hold.sh stub must refuse the repeated park'
+grep -Fq "supervisor arbitration applied unit=$id action=park report=$report applied=false" "$LOG" \
+  || fail "a refused repeated park must log applied=false: $(grep -F 'supervisor arbitration applied unit=' "$LOG" | tail -n 3)"
+[[ "$(field "$id" .stage)" == supervisor-review ]] || fail 'a refused repeated park must leave the unit in supervisor-review'
+jq -e --arg id "$id" '.units[] | select(.id==$id) | (.arbiter_left_mark | type)=="string" and (.arbiter_left_mark|length)>0' "$UNITS" >/dev/null \
+  || fail 'a refused repeated park must record its unchanged head and state mark'
+jq -e --arg id "$id" '.units[] | select(.id==$id) | has("arbiter_no_answer")|not' "$UNITS" >/dev/null \
+  || fail 'a valid park answer must clear the no-answer streak after the hold fails'
+echo '{"workers":[]}' > "$WORKERS"
+dispatch_supervisor_arbiters
+! jq -e --arg id "$id" 'any(.workers[]; .unit==$id)' "$WORKERS" >/dev/null \
+  || fail 'an unchanged unit with a refused park must not dispatch a second arbiter'
 
 # 上限：只打一次日志（owner=head），且之后不再派模型。
 : > "$LOG"

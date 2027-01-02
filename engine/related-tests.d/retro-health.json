@@ -1,0 +1,10 @@
+{
+  "engine/related-tests.d/retro-health.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/NODE-HEALTH.md": ["engine/mac-autopilot/retro_health.test.sh"],
+  "engine/mac-autopilot/health_standards.py": ["engine/mac-autopilot/retro_health.test.sh"],
+  "engine/mac-autopilot/node_health.py": ["engine/mac-autopilot/node_health.test.sh", "engine/mac-autopilot/retro_health.test.sh"],
+  "engine/mac-autopilot/retro_health.py": ["engine/mac-autopilot/retro_health.test.sh"],
+  "engine/mac-autopilot/retro_health.test.py": ["engine/mac-autopilot/retro_health.test.sh"],
+  "engine/mac-autopilot/retro_health.test.sh": ["engine/mac-autopilot/retro_health.test.sh"],
+  "engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh": ["engine/mac-autopilot/retro_health.test.sh"]
+}
