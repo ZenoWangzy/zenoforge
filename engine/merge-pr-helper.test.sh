@@ -494,13 +494,14 @@ grep -Fq "actions/runs?head_sha=$PR_HEAD&per_page=100" "$workflow_run_calls" \
   || fail "the queued check-run head did not read Actions runs for $PR_HEAD"
 [[ ! -s "$suite_calls" ]] || fail 'a queued Actions run did not short-circuit the check-suite fallback'
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'a queued Actions run without check-runs reached merge'
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES='{"check_suites":[]}'
 for marker in '[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]' 'skip-checks: true'; do
   if [[ "$marker" == 'skip-checks: true' ]]; then
     PR_HEAD_MESSAGE=$'chore: fixture\n\nskip-checks: true'
   else
     PR_HEAD_MESSAGE="chore: fixture quotes $marker"
   fi
-  PR_REST_ACTIONS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:7,head_sha:$sha,status:"queued"}]}')"
   printf '1\n' > "$fixture/no-checks-left"
   : > "$check_calls"
   : > "$workflow_run_calls"
