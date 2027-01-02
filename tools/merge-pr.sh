@@ -838,6 +838,22 @@ merge_pr_unreported_checks_pending() {
   ' <<<"$suites" >/dev/null 2>&1
 }
 
+merge_pr_head_skip_marker() {
+  local sha="$1" message marker
+  local -a skip_markers=('[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]')
+  message="$(gh api "repos/{owner}/{repo}/commits/$sha" 2>/dev/null | jq -er '.commit.message | select(type == "string")' 2>/dev/null)" || return 1
+  for marker in "${skip_markers[@]}"; do
+    [[ "${message,,}" == *"${marker,,}"* ]] || continue
+    printf '%s\n' "$marker"
+    return 0
+  done
+  if grep -Eqi '^[[:space:]]*skip-checks:[[:space:]]*true[[:space:]]*$' <<<"$message"; then
+    printf 'skip-checks: true\n'
+    return 0
+  fi
+  return 1
+}
+
 merge_pr_checks_and_merge() {
   local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false MERGE_PR_ENGINE_CI_GATE_PASSED_HEAD='' repo_name repo_json repo_lookup_error_file repo_lookup_error
   local repo_lookup_command='gh api "repos/{owner}/{repo}" | jq -er full_name'
@@ -885,7 +901,11 @@ merge_pr_checks_and_merge() {
   merge_pr_checks_valid "$checks_json" || checks_json="$(merge_pr_checks_rest "$pr" 2>/dev/null)" || checks_json=
   if ! merge_pr_checks_valid "$checks_json"; then
     if (( checks_unreported )) && merge_pr_unreported_checks_pending "$gate_sha"; then
-      merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs" 'wait for PR CI to report checks on this head, then rerun tools/merge-pr.sh <pr>'
+      if marker="$(merge_pr_head_skip_marker "$gate_sha")"; then
+        merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs; head commit contains GitHub skip marker $marker" 'push a new commit whose message has no GitHub skip marker, then rerun tools/merge-pr.sh <pr>'
+      else
+        merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs" 'wait for PR CI to report checks on this head, then rerun tools/merge-pr.sh <pr>'
+      fi
       return 1
     fi
     merge_pr_refuse "$pr" 'could not read PR checks as JSON'
