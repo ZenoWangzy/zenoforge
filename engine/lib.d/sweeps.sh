@@ -500,12 +500,17 @@ sweep_incomplete_closure_comment_outbox_path() {
 }
 
 sweep_incomplete_closure_comment_outbox_save() {
-  local number="$1" body="$2" outbox_dir="$AGENT_HOME/state/incomplete-closure-comment-outbox" outbox_file tmp
+  local number="$1" body="$2" outbox_dir="$AGENT_HOME/state/incomplete-closure-comment-outbox" outbox_file tmp body_file
   [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
   mkdir -p "$outbox_dir" || return 1
   outbox_file="$(sweep_incomplete_closure_comment_outbox_path "$number")" || return 1
-  tmp="$(mktemp "$outbox_dir/$number.XXXXXX")" || return 1
-  if ! jq -cn --argjson number "$number" --arg body "$body" '{number:$number,body:$body}' > "$tmp"; then
+  body_file="$(jq_arg_file "$body")" || return 1
+  tmp="$(mktemp "$outbox_dir/$number.XXXXXX")" || { rm -- "$body_file"; return 1; }
+  if ! jq -cn --argjson number "$number" --rawfile body "$body_file" '{number:$number,body:$body}' > "$tmp"; then
+    rm -- "$body_file" "$tmp"
+    return 1
+  fi
+  if ! rm -- "$body_file"; then
     rm -- "$tmp"
     return 1
   fi
