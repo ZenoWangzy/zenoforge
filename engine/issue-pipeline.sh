@@ -2553,11 +2553,12 @@ if ! ADVISOR_QUEUE_SNAPSHOT="$(coord_place_filter_issues_json "$(teammate_claim_
   NEEDS_ADVISOR_IDS=""
   echo "issue-pipeline: needs-advisor queue could not be read; queue is unknown, so only advisor dispatch is skipped this tick and retried next tick" >&2
 fi
-advisor_issue_on_hold() { local held; [ "$ADVISOR_QUEUE_READ_FAILED" = 0 ] || return 0; held="$(jq -r --argjson n "$1" '[.[] | select(.number == $n) | any(.labels[]?; .name == "on-hold")] | if length == 0 then "unknown" else .[0] | tostring end' <<< "$ADVISOR_QUEUE_SNAPSHOT")" || return 0; case "$held" in true) return 0 ;; false) return 1 ;; *) is_on_hold "$1" ;; esac; }
+advisor_issue_on_hold() { local held; zf_issue_parked "$1" && return 0; [ "$ADVISOR_QUEUE_READ_FAILED" = 0 ] || return 0; held="$(jq -r --argjson n "$1" '[.[] | select(.number == $n) | any(.labels[]?; .name == "on-hold")] | if length == 0 then "unknown" else .[0] | tostring end' <<< "$ADVISOR_QUEUE_SNAPSHOT")" || return 0; case "$held" in true) return 0 ;; false) return 1 ;; *) is_on_hold "$1" ;; esac; }
 NEEDS_ADVISOR_IDS="$(prioritize_advisor_blockers "$NEEDS_ADVISOR_IDS")"
 advisor_selected=0
 NEEDS_ADVISOR_IDS="$(while IFS= read -r advisor_id; do
   [ -n "$advisor_id" ] || continue
+  zf_issue_parked "$advisor_id" && continue
   if [ "$advisor_selected" -gt 0 ] && [ "$(triage_slice_seconds_left)" -lt 60 ]; then echo "issue-pipeline: advisor selection stopped at $advisor_selected tickets: dispatch reserve" >&2; break; fi
   if issue_is_tracker_parent "$advisor_id"; then continue; fi
   if hand_agent_issue_is_live_owned "$advisor_id"; then

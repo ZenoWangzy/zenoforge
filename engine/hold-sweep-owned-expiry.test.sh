@@ -58,4 +58,10 @@ grep -Fq 'Current issue state: on-hold. Result: owned; reason: scheduler-requeue
 grep -Fq 'Attempting to resume at stage ready-for-agent' "$fixture"/comment-8076.* || { echo 'FAIL: the expiry notice does not describe the attempted handoff' >&2; exit 1; }
 grep -Fq 'Current issue state: on-hold. Result: owned; reason: scheduler-requeue-owned.' "$fixture"/comment-8076.* || { echo 'FAIL: refusal did not correct the expiry notice' >&2; exit 1; }
 grep -Fq 'Current issue state: on-hold. Result: failed; reason: issue-transition-failed.' "$fixture"/comment-7967.* || { echo 'FAIL: failed non-ready expiry transition did not correct the stale notice' >&2; exit 1; }
+export ZF_CONFIG_ROOT="$fixture/park-config"
+mkdir -p "$ZF_CONFIG_ROOT"
+printf '%s\n' '{"parked_issues":[7968]}' > "$ZF_CONFIG_ROOT/parked-issues.json"
+cp "$AGENT_HOME/state/7968.json" "$fixture/parked-before.json"
+hold_sweep > "$fixture/parked-stdout.txt" 2> "$fixture/parked-stderr.txt" || :
+cmp -s "$fixture/parked-before.json" "$AGENT_HOME/state/7968.json" || { echo 'FAIL: expiry sweep changed configured parked issue' >&2; exit 1; }
 printf '%s\n' 'ok - refused expired-hold releases record the result and correct stale resume notices'

@@ -542,6 +542,13 @@ dispatch_start() {
   local -a launcher=() worker_env=() launch_command=()
   local worker_decided_at="" worker_started_at=""
   local model_source="${16:-configured}"
+  issue="$(unit_field "$unit" '.issue // empty')"
+  if [[ "$issue" =~ ^[1-9][0-9]*$ ]] && zf_issue_parked "$issue"; then
+    dispatch_claim_release
+    dispatch_factory_refusal "$unit" parked-issue
+    say "dispatch held unit=$unit reason=parked-issue"
+    return 1
+  fi
   case "$type" in
     implement|repair)
       worker_prompt="engine/mac-autopilot/scheduler.d/dispatch-queue.sh"

@@ -261,6 +261,7 @@ write_workers '{"workers":[]}'
 before_dispatch="$DISPATCH_COUNT"
 if dispatch_selected_review "$unit_json"; then fail 'the same Luna model reviewed itself at a different effort'; fi
 [[ "$DISPATCH_COUNT" == "$before_dispatch" ]] || fail 'self-review reached dispatch_if_room'
+if dispatch_model_allowed gpt-6-luna review codex false "$unit_json" high; then fail 'Luna fallback reached the review worker for a Luna author'; fi
 if review_family_verdict "$unit_json" 'codex:gpt-6-luna:high' READY; then fail 'the same Luna model READY passed at a different effort'; fi
 [[ "$(jqf -r '.units[0].stage' "$UNITS")" == review-pending ]] || fail 'self-review did not return to review-pending'
 
@@ -496,6 +497,17 @@ set_cooldowns 0 "$((NOW_EPOCH + 1800))"
 missing_cli_reason="$(review_identity_unavailable_reason 'claude:claude-sonnet-5-5:high' review_fallback)"
 PATH="$original_path"
 [[ "$missing_cli_reason" == 'claude cli missing' ]] || fail "a missing Claude CLI must have its own reason, got $missing_cli_reason"
+
+export ZF_CONFIG_ROOT="$fixture/park-config"
+mkdir -p "$ZF_CONFIG_ROOT"
+printf '%s\n' '{"parked_issues":[31]}' > "$ZF_CONFIG_ROOT/parked-issues.json"
+write_units '{"units":[{"id":"parked-fixture","issue":31,"stage":"implement-pending","history":[]}]}'
+write_workers '{"workers":[]}'
+if dispatch_start implement gpt-6-luna max parked-fixture worker.log report.md prompt; then
+  fail 'parked issue was launched'
+fi
+jq -e '.workers | length == 0' "$WORKERS" >/dev/null || fail 'parked issue created a worker'
+grep -Fq 'reason=parked-issue' "$LOG" || fail 'missing parked issue refusal'
 
 echo 'PASS review family dispatch, fallback, wait, alert, and role policy'
 

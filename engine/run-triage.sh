@@ -52,6 +52,7 @@ N="${ARGS[0]:?usage: run-triage.sh [--dry-run] [--batch-result <json-file>] <iss
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
+if zf_issue_parked "$N"; then echo "run-triage: #$N parked by configuration" >&2; exit 75; fi
 source "$SCRIPT_DIR/lib.d/manual-triage.sh"
 if [[ -n "$MANUAL_MODE" ]]; then
   [[ "${#ARGS[@]}" == 1 && -z "$BATCH_RESULT_FILE$BATCH_SNAPSHOT_FILE" && -z "${CODEX_MODEL:-}" ]] || exit 64
@@ -827,6 +828,7 @@ fi
 rm -f "$BENNY_ISSUE_FILE" "$BENNY_TRIAGE_FILE"
 
 # Category labels are metadata; stage labels belong to issue_transition.
+if zf_issue_parked "$N"; then echo "run-triage: #$N parked before result application" >&2; exit 75; fi
 CATEGORY_EDIT_ARGS=(--add-label "$CATEGORY")
 for label in "${CATEGORY_LABELS[@]}"; do
   [ "$label" = "$CATEGORY" ] && continue

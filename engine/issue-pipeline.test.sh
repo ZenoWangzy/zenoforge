@@ -1985,6 +1985,12 @@ assert_contains 'advisor snapshot reads GitHub once and makes no issue views' \
 assert_contains 'advisor snapshot avoids all per-issue gh issue view calls' \
   "$ADVISOR_HOLD_SELECTION" 'gh-issue-view-calls=0'
 
+mkdir -p "$test_env_root/parked-config"
+printf '%s\n' '{"parked_issues":[7102]}' > "$test_env_root/parked-config/parked-issues.json"
+if ADVISOR_PARKED_SELECTION="$(ZF_CONFIG_ROOT="$test_env_root/parked-config" run_advisor_snapshot_selection spare "$ADVISOR_TWELVE_ISSUES" 7102 2>&1)"; then :; else ADVISOR_PARKED_SELECTION+=$'\nrunner-status='$?; fi
+assert_contains 'configured parked advisor stays held' "$ADVISOR_PARKED_SELECTION" 'snapshot-hold-status=0'
+assert_contains 'configured parked advisor is not selected' "$ADVISOR_PARKED_SELECTION" 'batch-dispatch-count=11 ids=7101,7103,7104,7105,7106,7107,7108,7109,7110,7111,7112'
+
 ADVISOR_LEDGER_HOME="$(mktemp -d)"
 run_advisor_selection() (
   local pending="$1" stale="$2" queue_count="$3" active="$4" queue_failed="${5:-0}"

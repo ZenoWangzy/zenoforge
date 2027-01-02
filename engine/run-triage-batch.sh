@@ -42,6 +42,7 @@ for n in "${ARGS[@]}"; do
     echo "run-triage-batch: skipping invalid issue number '$n'" >&2
     continue
   fi
+  zf_issue_parked "$n" && continue
   [ -n "${REQUESTED[$n]:-}" ] && continue
   REQUESTED["$n"]=1
   if [ "${#BATCH_IDS[@]}" -lt "$BATCH_CAP" ]; then
@@ -640,7 +641,9 @@ fi
 
 APPLIED_COUNT=0
 FAILED_RECORD_COUNT=0
+PARKED_COUNT=0
 for n in "${INCLUDED_IDS[@]}"; do
+  if zf_issue_parked "$n"; then PARKED_COUNT=$((PARKED_COUNT + 1)); continue; fi
   if [ -n "${RESULT_FILES[$n]:-}" ] && [ -z "${BAD_ISSUES[$n]:-}" ]; then
     if TRIAGE_BATCH_INDEX_FRESHNESS_NOTE="$INDEX_FRESHNESS_NOTE" TRIAGE_PR_CENSUS_FILE="$TRIAGE_PR_CENSUS_FILE" \
       bash "$SCRIPT_DIR/run-triage.sh" --batch-result "${RESULT_FILES[$n]}" \
@@ -661,8 +664,10 @@ for n in "${INCLUDED_IDS[@]}"; do
 done
 
 # Queue row 920: apply_failed counts valid records whose write-back failed (and kept-pair applies that
-# failed again); applied + apply_failed + failed_or_missing equals the batch's included issues.
-echo "run-triage-batch: applied $APPLIED_COUNT valid result(s); apply_failed=$APPLY_FAILED_COUNT; failed_or_missing=$FAILED_RECORD_COUNT; tokens=${TOKENS_USED:-unavailable}" >&2
+# failed again); applied + apply_failed + failed_or_missing + parked equals the included issues.
+PARKED_LOG=""
+[ "$PARKED_COUNT" -eq 0 ] || PARKED_LOG="; parked=$PARKED_COUNT"
+echo "run-triage-batch: applied $APPLIED_COUNT valid result(s); apply_failed=$APPLY_FAILED_COUNT; failed_or_missing=$FAILED_RECORD_COUNT${PARKED_LOG}; tokens=${TOKENS_USED:-unavailable}" >&2
 
 NEEDS_TRIAGE_SELECTABLE_AFTER="unavailable"
 if ! NEEDS_TRIAGE_SELECTABLE_AFTER="$(triage_needs_queue_selectable_count)"; then

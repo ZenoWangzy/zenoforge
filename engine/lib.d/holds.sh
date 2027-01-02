@@ -1,5 +1,6 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
 source "$(dirname -- "${BASH_SOURCE[0]}")/hold-markers.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/parked-issues.sh"
 
 hold_stage_label_is_valid() {
   [ "$1" != on-hold ] && [ "$1" != concluded ] && ticket_stage_is_label "$1"
@@ -514,6 +515,7 @@ hold_sweep() {
   state_label_json="$(printf '%s\n' "${ALL_STATE_LABELS[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
   while IFS= read -r n; do
     [[ "$n" =~ ^[1-9][0-9]*$ ]] || continue
+    zf_issue_parked "$n" && continue
     [[ -z "${ZF_GH_CALL_DEADLINE_EPOCH_MS:-}" ]] || gh_tick_attempt_timeout_sec >/dev/null || break
     state_json="$(state_read "$n")" || { failure=1; continue; }
     hold_json="$(jq -c '.hold // {}' <<< "$state_json" 2>/dev/null)"
@@ -923,6 +925,7 @@ issue_on_hold_live() {
 
 is_on_hold() {
   local status
+  zf_issue_parked "$1" && return 0
   if cached_issue_has_label "$1" on-hold; then
     return 0
   else
@@ -946,6 +949,7 @@ scheduler_requeue_issue() {
   local hold_kind start_ref="" start_sha="" patch="${7:-.}" matched_pr pr_handoff handoff_data transition_reason="${6:-pipeline-requeue}"
   local old_worktree="${8:-}" expected_hold="${9:-}" old_head old_status hand_name default_tree recorded_tree candidate
   SCHEDULER_REQUEUE_RESULT=failed
+  zf_issue_parked "$n" && return 1
   state="$(state_read "$n")" || return 1
   if [ -n "$expected_hold" ] && ! jq -e --argjson expected "$expected_hold" '.state == "on-hold" and (.hold | del(.aging_window)) == ($expected | del(.aging_window))' <<< "$state" >/dev/null; then
     SCHEDULER_REQUEUE_RESULT=hold-changed
