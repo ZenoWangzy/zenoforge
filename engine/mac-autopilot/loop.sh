@@ -155,11 +155,12 @@ refill_running() {
   return 1
 }
 refill_window() { # seconds [slow-tick-pid]：慢 tick 存活期间，或下一拍前的补派窗口
-  local cadence="${AUTOPI_REFILL_SECONDS:-30}" signature rc started=$SECONDS
+  local cadence="${AUTOPI_REFILL_SECONDS:-30}" signature rc resource_signal started=$SECONDS
   REFILL_SINCE="${REFILL_SINCE:-0}"
   REFILL_LAST_EXIT="${REFILL_LAST_EXIT:-}"
   REFILL_PID="${REFILL_PID:-}"
   REFILL_ACTIVE_SIGNATURE="${REFILL_ACTIVE_SIGNATURE:-}"
+  REFILL_RESOURCE_WINDOW="${REFILL_RESOURCE_WINDOW:-}"
   while :; do
     if [[ -n "${2:-}" ]]; then
       pid_running "$2" || break
@@ -189,7 +190,12 @@ refill_window() { # seconds [slow-tick-pid]：慢 tick 存活期间，或下一�
       fi
       REFILL_ACTIVE_SIGNATURE=""
     fi
-    if [[ -z "$REFILL_PID" ]] && { [[ -n "$signature" && "$signature" != "$REFILL_LAST_EXIT" ]] || (( REFILL_SINCE >= cadence )); }; then
+    resource_signal=""
+    if [[ -z "$REFILL_PID" && -n "${AUTOPI_RESOURCE_SAMPLE_FILE:-}" ]] && (( REFILL_SINCE >= 5 )); then
+      resource_signal="$(python3 "$LIVE/scheduler.d/resource-capacity.py" probe "$AUTOPI_RESOURCE_SAMPLE_FILE" 2>/dev/null || true)"
+    fi
+    if [[ -z "$REFILL_PID" ]] && { [[ -n "$signature" && "$signature" != "$REFILL_LAST_EXIT" ]] || (( REFILL_SINCE >= cadence )) || [[ "$resource_signal" == urgent:* && "$resource_signal" != "$REFILL_RESOURCE_WINDOW" ]]; }; then
+      [[ "$resource_signal" != urgent:* ]] || REFILL_RESOURCE_WINDOW="$resource_signal"
       REFILL_ACTIVE_SIGNATURE="$signature"
       run_refill & REFILL_PID=$!
     fi

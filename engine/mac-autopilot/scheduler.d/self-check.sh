@@ -732,9 +732,14 @@ priority_wait_should_hold() { # normal dispatch yields only while the selected w
   priority_admission_has_room normal "$age" || return 0
   return 1
 }
+resource_capacity() {
+  [[ -n "${AUTOPI_RESOURCE_SAMPLE_FILE:-}" ]] || return 0
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/resource-capacity.py" "$1" "$AUTOPI_RESOURCE_SAMPLE_FILE"
+}
 dispatch_capacity_free() { # worker slot available; the same predicate room_for enforces per unit
   local cur; cur="$(live_workers)"
-  (( cur < MAX ))
+  (( cur < MAX )) || return 1
+  resource_capacity probe >/dev/null
 }
 # Apart from the predicate: the pack's dispatch-queue-footprint test stubs that false and must still reach footprint_room.
 dispatch_walk_full() { ! dispatch_capacity_free; }

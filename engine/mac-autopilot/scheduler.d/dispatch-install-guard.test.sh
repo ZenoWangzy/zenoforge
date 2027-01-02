@@ -100,6 +100,24 @@ dispatch_case rereview codex fixture-pr rereview.log
 [[ "$path_word" == "$guard_first"* ]] || fail "rereview: install-guard not first on the worker PATH: $path_word"
 echo "ok - review and rereview workers share the same PATH"
 
+mkdir -p "$fixture/resource"
+export AUTOPI_RESOURCE_SAMPLE_FILE="$fixture/resource/latest.json"
+python3 - "$AUTOPI_RESOURCE_SAMPLE_FILE" <<'PYTEST'
+import json, pathlib, sys, time
+now = time.time()
+data = {'at':now, 'boot':pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(), 'cpu_pct':20,
+'scheduler':{'sample_seconds':2,'window_seconds':30,'cpu_urgent_below_pct':85,'cpu_min_pct':90,'cpu_ceiling_pct':97},
+'window':{'at':now,'samples':15,'cpu_samples_pct':[80]*15,'mean_cpu_pct':80},
+'memory':{'available_mib':200,'reserve_mib':100,'worker_mib':100,'reclaim_first':False,'oom_events':0}}
+pathlib.Path(sys.argv[1]).write_text(json.dumps(data))
+PYTEST
+dispatch_case review codex fixture-pr resource-first.log
+resource_before="$launch_count"
+if dispatch review codex high fixture-pr resource-second.log report.md prompt "" "$ROOT" "" "" codex; then fail 'same window admitted a second worker beyond memory budget'; fi
+[[ "$launch_count" == "$resource_before" ]] || fail 'refused worker reached launch'
+unset AUTOPI_RESOURCE_SAMPLE_FILE
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+
 printf '%s\n' '{"workers":[]}' > "$WORKERS"
 review_prompt="$fixture/review-contract.md"
 printf 'review prompt v1\n' > "$review_prompt"

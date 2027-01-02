@@ -737,6 +737,13 @@ dispatch_start() {
   WORKER_COST_TAG="type=$type unit=$unit"
   worker_pid_file="$(mktemp "$A/.worker-start.XXXXXX")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; dispatch_factory_refusal "$unit" worker-pidfile-create-failed; say "dispatch held unit=$unit reason=worker-pidfile-create-failed"; return 1; }
   rm -f -- "$worker_pid_file"
+  if [[ -n "${AUTOPI_RESOURCE_SAMPLE_FILE:-}" ]] && ! resource_capacity reserve >/dev/null; then
+    coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
+    [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
+    dispatch_factory_refusal "$unit" resource-window-full
+    say "dispatch held unit=$unit reason=resource-window-full"
+    return 1
+  fi
   local scope_rc=0
   worker_decided_at="$(factory_events_now)" || worker_decided_at=""
   worker_scope_launch "$worker_pid_file" "$workdir" "$SUP/$log" "${launcher[@]}" -- \
