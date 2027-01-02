@@ -697,6 +697,12 @@ dispatch_start() {
     say "dispatch held unit=$unit reason=claim-lost-before-launch"
     return 1
   fi
+  if [[ "$provider" == codex ]] && codex_week_stopped; then
+    dispatch_claim_release "$claim_key" "$claim_owner"
+    dispatch_factory_refusal "$unit" codex-quota-held
+    say "dispatch held unit=$unit reason=codex-quota-held"
+    return 1
+  fi
   dispatch_claim_clear
   if [[ "${WORKER_STDOUT_REPORT:-0}" == 1 ]]; then
     # stdout supplies a missing report, but must not replace a report the worker wrote itself.

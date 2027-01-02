@@ -80,6 +80,19 @@ check_dispatch() {
     || fail "$role dispatch did not log its model source"
 }
 
+export ZF_SHARED_QUOTA_STOP_FILE="$fixture/shared-stop"
+printf 'STOP\n' > "$ZF_SHARED_QUOTA_STOP_FILE"
+for mode in fresh resume; do
+  unit='{"id":"fixture","stage":"repair-pending","pr":123,"history":[],"footprint":[],"labels":[]}'
+  printf '{"units":[%s]}\n' "$unit" > "$UNITS"
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  prior=''; [[ "$mode" != resume ]] || prior=gpt-6-luna
+  if SIMULATE_PRIOR_MODEL="$prior" dispatch_if_room fixture repair repair worker.log report.md gpt-6-luna max prompt '' '' '' '' "$unit" false codex false configured codex; then
+    fail "shared quota stop allowed $mode dispatch"
+  fi
+  jq -e '.workers | length == 0' "$WORKERS" >/dev/null || fail "shared quota stop launched $mode worker"
+done
+rm "$ZF_SHARED_QUOTA_STOP_FILE"
 export CODEX_MODEL=gpt-6.1-terra
 for role in implement review triage repair; do
   configured_role="$role"; [[ "$role" != repair ]] || configured_role=implement

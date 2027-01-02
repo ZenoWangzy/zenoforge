@@ -112,14 +112,13 @@ pick_implementer '{"id":"h","history":[{"stage":"hard-escalation"}]}' || fail 'h
 (
   model_policy_role_fields() { printf 'codex\tgpt-6-luna\tmax\t\n'; }; model_policy_model_allowed_for_role() { return 0; }
   codex_credits_spent() { echo 100; }; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_START_BALANCE=29582
-  CODEX_CREDITS_ROLES="implement"; pick_codex_work_identity '{"id":"credit-impl"}' || fail 'implement on credits was refused past the weekly hold'
-  [[ "$PICK_PROVIDER" == codex ]] || fail "credit implement went to $PICK_PROVIDER"
+  CODEX_CREDITS_ROLES="implement"; if pick_codex_work_identity '{"id":"credit-impl"}'; then fail 'implement credits bypassed the exhausted weekly window'; fi
   CODEX_CREDITS_ROLES="review arbiter"; if pick_codex_work_identity '{"id":"credit-impl"}'; then fail 'implement picked past the weekly hold without implement in the credit roles'; fi
 )
 (
   codex_credits_spent() { echo 100; }; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_START_BALANCE=29582
   model_policy_model_allowed_for_role() { return 0; }
-  CODEX_CREDITS_ROLES="implement"; provider_runtime_ready codex gpt-6-luna production '{}' || fail 'hard codex refused past the weekly hold with implement in the credit roles'
+  CODEX_CREDITS_ROLES="implement"; if provider_runtime_ready codex gpt-6-luna production '{}'; then fail 'production credits bypassed the exhausted weekly window'; fi
   CODEX_CREDITS_ROLES="review arbiter"; if provider_runtime_ready codex gpt-6-luna production '{}'; then fail 'hard codex picked past the weekly hold without implement in the credit roles'; fi
   CODEX_CREDITS_ROLES="implement"; if provider_runtime_ready codex gpt-6-luna work '{}'; then fail 'work role got the implement credit route through provider_runtime_ready'; fi
 )
