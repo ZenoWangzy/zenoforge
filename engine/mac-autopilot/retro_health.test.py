@@ -26,17 +26,17 @@ EMPTY_PRIORITY = {"refreshed_prs": []}
 DOC = Path(__file__).resolve().parent.joinpath("NODE-HEALTH.md").read_text()
 assert all(metric in node_health.CRITERIA and metric in node_health.MEANING
            and metric in node_health.SOURCE and f"`{metric}`" in DOC for metric in retro_health.CRITERIA)
-with patch.object(node_health.gh_caller, "run_gh", return_value=SimpleNamespace(returncode=0, stdout=(
+with patch.object(retro_health.gh_caller, "run_gh", return_value=SimpleNamespace(returncode=0, stdout=(
         '{"number":77,"ref":"agent/issue-77","author":{"login":"teammate-a"},"labels":["agent/ci-gated"]}\n'
         '{"number":88,"ref":"agent/issue-88","author":{"login":"factory"},"labels":[]}'
 ))):
-    gated_share, refreshed_prs = node_health.gated_agent_pr_census("owner/repo")
+    gated_share, refreshed_prs = retro_health.gated_agent_pr_census("owner/repo")
 assert gated_share == 50
 assert refreshed_prs[0]["author"]["login"] == "teammate-a" and refreshed_prs[0]["number"] == 77
 failed_census_reason = StringIO()
-with patch.object(node_health.gh_caller, "run_gh", return_value=SimpleNamespace(returncode=1, stdout="")):
+with patch.object(retro_health.gh_caller, "run_gh", return_value=SimpleNamespace(returncode=1, stdout="")):
     with redirect_stderr(failed_census_reason):
-        failed_gated_share, failed_refreshed_prs = node_health.gated_agent_pr_census("owner/repo")
+        failed_gated_share, failed_refreshed_prs = retro_health.gated_agent_pr_census("owner/repo")
 assert failed_gated_share is None and failed_refreshed_prs is None
 assert "dispatch PR census unavailable" in failed_census_reason.getvalue()
 

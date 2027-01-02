@@ -955,24 +955,6 @@ def load_prod_incidents(agent_home):
         return None
 
 
-def gated_agent_pr_census(repo):
-    try:
-        result = gh_caller.run_gh(
-            ["gh", "api", f"repos/{repo}/pulls?state=open&per_page=100", "--paginate",
-             "--jq", ".[] | {number, ref: .head.ref, author: {login: .user.login}, labels: [.labels[].name]}"],
-            capture_output=True, text=True)
-        prs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()] if result.returncode == 0 else None
-        reason = None if prs is not None else f"gh exited rc={result.returncode}"
-    except (OSError, ValueError, TypeError, AttributeError) as error:
-        prs, reason = None, type(error).__name__
-    if prs is None:
-        print(f"node_health: dispatch PR census unavailable: {reason}", file=sys.stderr)
-        return None, None
-    active = [pr for pr in prs if isinstance(pr, dict) and str(pr.get("ref") or "").startswith("agent/issue-")]
-    gated = sum("agent/ci-gated" in (pr.get("labels") or []) for pr in active)
-    return (100 * gated / len(active) if active else None), prs
-
-
 def _record_delivery_unavailable(name, reason, details):
     with _DELIVERY_UNAVAILABLE_LOCK:
         if name in details:
@@ -1466,7 +1448,7 @@ def main():
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
-    metrics["ci.gated_pr_pct"], refreshed_prs = gated_agent_pr_census(repo)
+    metrics["ci.gated_pr_pct"], refreshed_prs = retro_health.gated_agent_pr_census(repo)
     retro_dispatch_priority = {**dispatch_priority, "refreshed_prs": refreshed_prs}
     ticks, tick_times = retro_health.recent_ticks(log_rows, since)
     metrics["scheduler.tick_gap_p50"] = pct([(b - x).total_seconds() for x, b in zip(ticks, ticks[1:])], .5); sample_counts["scheduler.tick_gap_p50"] = max(0, len(ticks) - 1)

@@ -2,9 +2,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import gh_caller
 
 PAUSED_STATION_CPU = "scheduler.paused_station_cpu_max"
 ENGINE_SYNC = "engine.sync_stalls"
@@ -375,6 +377,24 @@ def recent_ticks(log_rows, since):
                 break
             ticks.append(at)
     return list(reversed(ticks)), list(reversed(times))
+
+
+def gated_agent_pr_census(repo):
+    try:
+        result = gh_caller.run_gh(
+            ["gh", "api", f"repos/{repo}/pulls?state=open&per_page=100", "--paginate",
+             "--jq", ".[] | {number, ref: .head.ref, author: {login: .user.login}, labels: [.labels[].name]}"],
+            capture_output=True, text=True)
+        prs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()] if result.returncode == 0 else None
+        reason = None if prs is not None else f"gh exited rc={result.returncode}"
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        prs, reason = None, type(error).__name__
+    if prs is None:
+        print(f"node_health: dispatch PR census unavailable: {reason}", file=sys.stderr)
+        return None, None
+    active = [pr for pr in prs if isinstance(pr, dict) and str(pr.get("ref") or "").startswith("agent/issue-")]
+    gated = sum("agent/ci-gated" in (pr.get("labels") or []) for pr in active)
+    return (100 * gated / len(active) if active else None), prs
 
 
 def priority_config(scheduler_config, priority_file):
