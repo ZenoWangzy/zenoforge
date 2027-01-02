@@ -150,6 +150,42 @@ printf 'VERDICT: READY\n\n```review-findings\nnot-json\n```\n' > "$tmp/unverifie
 if findings_block_of "$tmp/unverified-malformed.md" >/dev/null 2>&1; then fail 'the malformed findings fixture was accepted'; fi
 [[ "$(verdict_of "$tmp/unverified-malformed.md")" == NOT_READY ]] || fail 'an explicit READY verdict overrode an unparseable findings block'
 
+cat >"$tmp/test-assessment-review.md" <<'EOF'
+VERDICT: NOT_READY
+
+```review-test-assessment
+{"assessments":[{"id":"partial-output","behavior":"A retry returns only complete output.","cases":["transport-retry-stdout.test.sh: complete JSON after retry"],"classification":"sufficient","evidence":"static","command":"","output":"","reason":"The assertion compares exact output."},{"id":"cleanup-only","behavior":"A cleanup helper tolerates a missing temp file.","cases":["transport-retry-stdout.test.sh: cleanup succeeds under errexit"],"classification":"insufficient-evidence","evidence":"static","command":"","output":"","reason":"The old implementation lacks the cleanup helper; this failure does not prove the retry output defect."}]}
+```
+
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/write.sh","line":1,"rule":"Defect","status":"open","summary":"Output is concatenated.","introduced_by":"candidate","base_evidence":"The base streams both attempts.","rerun_command":"git diff origin/main...HEAD -- src/write.sh","rerun_output":"The candidate streams both attempts."}],"dispositions":[]}
+```
+EOF
+assessment="$(review_test_assessment_block_of "$tmp/test-assessment-review.md")" || fail 'valid test assessment was rejected'
+[[ "$(jq -r '.status' <<<"$assessment")" == ok \
+  && "$(jq -r '.assessments[0].classification' <<<"$assessment")" == sufficient ]] \
+  || fail 'test assessment was not preserved'
+assessment_update="$(review_findings_update "$tmp/test-assessment-review.md" assessment-report.md)"
+assessment_unit="$(jq -c ". $assessment_update" <<<'{"history":[{"stage":"review-request-changes"}]}')"
+jq -e '.review_findings[-1].test_assessment.status == "ok" and .review_findings[-1].test_assessment.assessments[0].id == "partial-output" and .review_findings[-1].test_assessment.assessments[1].classification == "insufficient-evidence"' \
+  <<<"$assessment_unit" >/dev/null || fail 'test assessment was not retained with the review result'
+printf '```review-test-assessment\n{bad json}\n```\n' >"$tmp/test-assessment-invalid.md"
+[[ "$(review_test_assessment_block_of "$tmp/test-assessment-invalid.md" | jq -r '.status')" == invalid ]] \
+  || fail 'invalid test assessment did not stay an observation'
+printf '```review-test-assessment\n{"assessments":[]}\n' >"$tmp/test-assessment-unclosed.md"
+[[ "$(review_test_assessment_block_of "$tmp/test-assessment-unclosed.md" | jq -r '.status')" == invalid ]] \
+  || fail 'unclosed test assessment was accepted'
+cat >"$tmp/test-assessment-missing.md" <<'EOF'
+VERDICT: READY
+
+```review-findings
+{"findings":[],"dispositions":[]}
+```
+EOF
+[[ "$(review_test_assessment_block_of "$tmp/test-assessment-missing.md" | jq -r '.status')" == missing \
+  && "$(verdict_of "$tmp/test-assessment-missing.md")" == READY ]] \
+  || fail 'missing assessment changed the review verdict'
+
 findings='[
   {"id":"F1","severity":"P1","file":"src/a.ts","line":4,"rule":"Spec","status":"open","summary":"[contract: in] Required behavior is missing."},
   {"id":"F2","severity":"P1","file":"src/b.ts","line":9,"rule":"Defect","status":"open","summary":"[contract: out] A real data defect remains."},

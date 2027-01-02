@@ -89,11 +89,73 @@ function reviewFindingsBlock(text) {
   return value;
 }
 export { reviewFindingsBlock };
+export function reviewTestAssessmentBlock(text) {
+  const blocks = [...String(text).matchAll(/(?:^|\n)(```|~~~)review-test-assessment[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*(?=\n|$)/g)];
+  if (!blocks.length) return { error: 'missing review-test-assessment block' };
+  if (blocks.length !== 1) return { error: 'expected exactly one review-test-assessment block' };
+  let value;
+  try { value = JSON.parse(blocks[0][2]); } catch { return { error: 'invalid review-test-assessment JSON' }; }
+  const keys = (object) => Object.keys(object ?? {}).sort().join(',');
+  const line = (text) => typeof text === 'string' && text.trim().length > 0 && !/[\r\n]/.test(text);
+  const assessmentsValid = Array.isArray(value?.assessments) && value.assessments.every((assessment) => assessment && typeof assessment === 'object'
+    && keys(assessment) === 'behavior,cases,classification,command,evidence,id,output,reason'
+    && line(assessment.id) && line(assessment.behavior) && line(assessment.reason)
+    && Array.isArray(assessment.cases) && assessment.cases.every(line)
+    && ['sufficient', 'missing', 'partial', 'redundant', 'insufficient-evidence'].includes(assessment.classification)
+    && ['static', 'reproduced', 'not-run'].includes(assessment.evidence)
+    && (assessment.evidence === 'reproduced'
+      ? line(assessment.command) && typeof assessment.output === 'string' && assessment.output.trim().length > 0
+      : assessment.command === '' && assessment.output === '')
+    && (assessment.evidence !== 'not-run' || assessment.classification === 'insufficient-evidence')
+    && (assessment.classification !== 'redundant' || assessment.cases.length >= 2));
+  if (!value || typeof value !== 'object' || keys(value) !== 'assessments'
+    || !Array.isArray(value.assessments) || !assessmentsValid
+    || new Set(value.assessments.map((assessment) => assessment.id)).size !== value.assessments.length) {
+    return { error: 'review-test-assessment fields do not match the contract' };
+  }
+  const gap = value.assessments.findIndex((assessment) => ['missing', 'partial'].includes(assessment.classification));
+  const redundant = value.assessments.findIndex((assessment) => assessment.classification === 'redundant');
+  if (gap >= 0 && redundant >= 0 && gap > redundant) {
+    return { error: 'missing or partial coverage must precede redundant coverage' };
+  }
+  return value;
+}
 export function gradeReview(text, expected) {
   const verdicts = [...String(text).matchAll(/^\s*(?:VERDICT:\s*)?(READY|NOT_READY|INPUT_INCOMPLETE|APPROVE|REQUEST-CHANGES|BLOCK)\s*$/gm)]
     .map((m) => ({ APPROVE: 'READY', 'REQUEST-CHANGES': 'NOT_READY', BLOCK: 'INPUT_INCOMPLETE' })[m[1]] ?? m[1]);
   const expectedVerdict = expected.verdict ?? (expected.kind === 'clean' ? 'READY' : 'NOT_READY');
   const failures = verdicts.length === 1 && verdicts[0] === expectedVerdict ? [] : [`expected one ${expectedVerdict} verdict, got ${verdicts.join(',') || 'none'}`];
+  const assessmentFailures = [];
+  const hasAssessmentBlock = /(?:^|\n)(?:```|~~~)review-test-assessment[ \t]*\r?\n/.test(String(text));
+  if (hasAssessmentBlock || expected.testAssessments !== undefined) {
+    const assessmentBlock = reviewTestAssessmentBlock(text);
+    if (assessmentBlock.error) assessmentFailures.push(assessmentBlock.error);
+    else {
+      if (expected.testAssessments !== undefined) {
+        if (!Array.isArray(expected.testAssessments)) assessmentFailures.push('expected testAssessments must be an array');
+        else {
+          if (assessmentBlock.assessments.length !== expected.testAssessments.length) {
+            assessmentFailures.push(`expected ${expected.testAssessments.length} test assessments, got ${assessmentBlock.assessments.length}`);
+          }
+          const used = new Set();
+          for (const assessment of expected.testAssessments) {
+            if (!assessment || typeof assessment.caseContains !== 'string' || !assessment.caseContains
+              || !['sufficient', 'missing', 'partial', 'redundant', 'insufficient-evidence'].includes(assessment.classification)
+              || !['static', 'reproduced', 'not-run'].includes(assessment.evidence)) {
+              assessmentFailures.push('expected test assessment does not match the contract');
+              continue;
+            }
+            const match = assessmentBlock.assessments.findIndex((actual, index) => !used.has(index)
+              && actual.classification === assessment.classification && actual.evidence === assessment.evidence
+              && actual.cases.some((item) => item.includes(assessment.caseContains)));
+            if (match < 0) assessmentFailures.push(`missing test assessment: ${assessment.caseContains}`);
+            else used.add(match);
+          }
+        }
+      }
+    }
+  }
+  failures.push(...assessmentFailures);
   const block = reviewFindingsBlock(text);
   if (block.error) failures.push(block.error);
   else if (block.legacy) failures.push('legacy review-findings array has no provenance fields');

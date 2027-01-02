@@ -19,6 +19,45 @@ contract_block_of() { # implement-report → compact JSON object
     then {acceptance_criteria,intended_files,behavior_changes,tests_added} else empty end' <<<"$raw" 2>/dev/null
 }
 
+review_test_assessment_block_of() {
+  local report="$1" count raw block
+  count="$(grep -Ec '^(```|~~~)review-test-assessment[[:space:]]*$' "$report" 2>/dev/null || true)"
+  if [[ "$count" == 0 ]]; then
+    printf '{"status":"missing","assessments":[]}\n'
+    return 0
+  fi
+  if [[ "$count" != 1 ]]; then
+    printf '{"status":"invalid","assessments":[]}\n'
+    return 0
+  fi
+  if ! raw="$(awk '/^(```|~~~)review-test-assessment[[:space:]]*$/{on=1;f=substr($0,1,3);buf="";next} on&&$0 ~ ("^" f "[[:space:]]*$"){printf "%s",buf;closed=1;exit} on{buf=buf $0 "\n"} END{if(!closed)exit 1}' "$report" 2>/dev/null)"; then
+    printf '{"status":"invalid","assessments":[]}\n'
+    return 0
+  fi
+  block="$(jq -ce '
+    def line: type=="string" and test("\\S") and test("^[^\\r\\n]+$");
+    def assessment: type=="object" and keys==["behavior","cases","classification","command","evidence","id","output","reason"]
+      and (.id|line) and (.behavior|line) and (.reason|line)
+      and (.cases|type)=="array" and all(.cases[]; line)
+      and (.classification|IN("sufficient","missing","partial","redundant","insufficient-evidence"))
+      and (.evidence|IN("static","reproduced","not-run"))
+      and ((if .evidence=="reproduced" then (.command|line) and (.output|type)=="string" and (.output|test("\\S"))
+            else .command=="" and .output=="" end))
+      and (.evidence!="not-run" or .classification=="insufficient-evidence")
+      and (if .classification=="redundant" then (.cases|length)>=2 else true end);
+    if type=="object" and keys==["assessments"] and (.assessments|type)=="array"
+      and all(.assessments[]; assessment)
+      and (([.assessments[].id]|length)==([.assessments[].id]|unique|length))
+      and (([.assessments|to_entries[]|select(.value.classification=="missing" or .value.classification=="partial")|.key]|first // null) as $gap
+        | ([.assessments|to_entries[]|select(.value.classification=="redundant")|.key]|first // null) as $redundant
+        | $gap==null or $redundant==null or $gap<$redundant)
+    then . else empty end' <<<"$raw" 2>/dev/null)" || {
+    printf '{"status":"invalid","assessments":[]}\n'
+    return 0
+  }
+  jq -cn --argjson block "$block" '{status:"ok",assessments:$block.assessments}'
+}
+
 # review_findings_block is the already-normalized array from the existing
 # review-findings parser. Keep the report schema unchanged; derive a durable
 # per-finding relation from the prompt's marker in the existing summary field.

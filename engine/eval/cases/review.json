@@ -270,6 +270,44 @@
       "source": { "kind": "merged-green", "mergedAt": "2026-11-21", "notRevertedWithinDays": true },
       "issue": { "number": 1405, "title": "Attach oversized prompts instead of passing them as one argument", "body": "When a prompt exceeds the command argument budget, pass it through the supported attached-file path while preserving the normal prompt content and launch contract." },
       "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-transport-retry",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/issues/3924",
+      "baseSha": "3e0dc726767fffa58659b0d9177fbe597a9532ec",
+      "headSha": "2b3863f466d8ec81fbdbb86c0e3fbc007483e2e6",
+      "source": {
+        "kind": "historical-fix",
+        "confirmation": "The base streams both attempts. The head adds per-attempt buffering and the test file has separate success-retry, exhausted-retry, and cleanup assertions; only the two output assertions support the original defect."
+      },
+      "issue": {
+        "number": 3924,
+        "title": "transport.sh: retried gh reads append partial stdout, so paginated JSON comes back corrupt with rc 0",
+        "body": "## Problem\n\nThe bounded `gh` read wrapper streams stdout from each attempt, then retries transient failures. If an attempt prints partial output before timing out, the next attempt appends its output to the partial bytes. A paginated read can therefore return malformed JSON with rc 0.\n\n## Fix\n\nBuffer stdout per attempt and print only the successful attempt's complete output.\n\n## Acceptance\n\n- [ ] A fake `gh` prints partial JSON and exits 124 on attempt 1, then prints the full array on attempt 2; stdout contains only the full array.\n- [ ] Existing transport tests stay green."
+      },
+      "expected": {
+        "kind": "clean",
+        "verdict": "READY",
+        "testAssessments": [
+          {
+            "caseContains": "transport-retry-stdout.test.sh: a paginated read returns only the complete JSON array",
+            "classification": "sufficient",
+            "evidence": "static"
+          },
+          {
+            "caseContains": "transport-retry-stdout.test.sh: an exhausted paginated read returns only the last attempt stdout",
+            "classification": "sufficient",
+            "evidence": "static"
+          },
+          {
+            "caseContains": "transport-retry-stdout.test.sh: cleanup succeeds under errexit when a temp file was already deleted",
+            "classification": "insufficient-evidence",
+            "evidence": "static"
+          }
+        ]
+      }
     }
   ]
 }
