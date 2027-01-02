@@ -379,7 +379,7 @@ set -e
 grep -Fq 'FAIL planted pre-fix helper dispatched same-family reviewer=gpt-6-luna' <<<"$planted_output" || fail 'planted pre-fix selector did not reproduce the same-family dispatch'
 printf 'PLANTED_OLD_EXIT_CODE=%s\n%s\n' "$planted_status" "$planted_output"
 
-# Credits route: past the Codex hold only ZCode-authored review and the arbiter may run, up to a hard cap.
+# A Codex hold takes precedence over the optional credit budget.
 set_config '.models.review_cross=["claude-haiku-5-5","high"] | .models.review_fallback=null'; set_policy '.'
 printf '%s\n' '{"zcode":0,"claude":0,"codex":0}' > "$COOLDOWN"
 rm -f "$(_quota_marker_file zcode)" "$(_quota_marker_file claude)"
@@ -393,17 +393,16 @@ codex_unit="$(unit_for credit-codex codex:gpt-6-luna:max)"
 balance 29000.5
 if pick_review_for_unit "$glm_unit"; then fail 'credits route must be closed without config'; fi
 CODEX_CREDITS_ROLES="review arbiter"; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_START_BALANCE=29582
-pick_review_for_unit "$glm_unit" || fail 'a ZCode unit must get a reviewer on credits'
-[[ "$PICK_PROVIDER" == codex ]] || fail "a ZCode unit was reviewed by $PICK_PROVIDER"
-grep -Fq $'review\tcredit-glm\tbalance=29000.5\tspent=582' "$AGENT_HOME/codex-credits.log" || fail 'a credit-funded review must be logged per unit'
+if pick_review_for_unit "$glm_unit"; then fail 'a Codex hold must refuse the credit-funded reviewer'; fi
+if codex_credits_open arbiter; then fail 'a Codex hold must close credits'; fi
 pick_review_for_unit "$codex_unit" || fail 'a Codex unit must keep its Claude Haiku reviewer'
 [[ "$PICK_PROVIDER" == claude && "$PICK_MODEL" == claude-haiku-5-5 ]] || fail "a Codex unit was reviewed by $PICK_PROVIDER/$PICK_MODEL"
+rm -f "$(_quota_marker_file codex)"
 codex_credits_open arbiter || fail 'the arbiter must be open under the cap'
 if codex_credits_open implement || codex_credits_open triage; then fail 'implement and triage must never spend credits'; fi
 balance 24583
 codex_credits_open arbiter || fail 'one credit under the cap must stay open'
 balance 24582
-if pick_review_for_unit "$glm_unit"; then fail 'spending past the cap must refuse the review'; fi
 if codex_credits_open arbiter; then fail 'spending past the cap must close the arbiter'; fi
 grep -Fq 'codex-credits-stop' "$AGENT_HOME/supervisor-inbox" || fail 'the stop must alert'
 rm -f "$sessions/rollout-a.jsonl"
@@ -411,7 +410,7 @@ if codex_credits_open review; then fail 'an unreadable balance must close the ro
 rm -f "$(_quota_marker_file codex)"
 pick_review_for_unit "$glm_unit" || fail 'after the reset a ZCode unit must get normal Codex'
 [[ "$PICK_PROVIDER" == codex ]] || fail 'after the reset the reviewer must be Codex'
-# Head's unavailable marker closes credits and reads as a Codex hold; codex-quota's exhausted marker (5h/weekly) keeps them open.
+# Both the unavailable marker and the quota marker close credits.
 CODEX_CREDITS_ROLES="arbiter"; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_START_BALANCE=29582
 balance 29000.5
 rm -f "$(_quota_marker_file codex)" "$AGENT_HOME/codex-unavailable-until"
@@ -420,7 +419,7 @@ if codex_credits_open arbiter; then fail 'an unavailable Codex account must clos
 provider_quota_exhausted codex || fail 'an unavailable Codex account must read as a Codex hold'
 rm -f "$AGENT_HOME/codex-unavailable-until"
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file codex)"
-codex_credits_open arbiter || fail 'a 5h or weekly hold must keep credits open'
+if codex_credits_open arbiter; then fail 'a 5h or weekly hold must close credits'; fi
 rm -f "$(_quota_marker_file codex)"
 printf '%s\n' "$(($(date +%s) - 1))" > "$AGENT_HOME/codex-unavailable-until"
 codex_credits_open arbiter || fail 'an expired unavailable marker must keep credits open'
@@ -430,21 +429,21 @@ rm -f "$(_quota_marker_file codex)" "$AGENT_HOME/codex-unavailable-until"
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file codex)"
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file zcode)"
 balance 29000.5
-review_identity_available "codex:gpt-6-luna:max" review claude || fail '(a) a Claude author must get Codex credits while GLM is held'
+if review_identity_available "codex:gpt-6-luna:max" review claude; then fail '(a) a Claude author must wait during the Codex hold'; fi
 balance 24582
 if review_identity_available "codex:gpt-6-luna:max" review claude; then fail '(b) a Claude author must wait at the credits cap'; fi
 balance 29000.5
 rm -f "$(_quota_marker_file zcode)"; glm_quota 0
-NOW_EPOCH="$(date +%s)" review_identity_available "codex:gpt-6-luna:max" review claude \
-  || fail '(c) a policy-refused GLM reviewer must not block Codex credits for a Claude author'
+if NOW_EPOCH="$(date +%s)" review_identity_available "codex:gpt-6-luna:max" review claude; then
+  fail '(c) a policy-refused GLM reviewer must not bypass the Codex hold'
+fi
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file zcode)"
-review_identity_available "codex:gpt-6-luna:max" review glm || fail '(d) a GLM author must keep credits under the cap'
+if review_identity_available "codex:gpt-6-luna:max" review glm; then fail '(d) a GLM author must wait during the Codex hold'; fi
 if review_identity_available "codex:gpt-6-luna:max" review codex; then fail '(e) a Codex author must never spend credits'; fi
 : > "$AGENT_HOME/codex-credits.log"
 claude_unit="$(unit_for claude-credit 'claude:claude-sonnet-5-5:high')"
-pick_review_for_unit "$claude_unit" || fail 'a Claude unit must get a Codex reviewer on credits while GLM is held'
-[[ "$PICK_PROVIDER" == codex ]] || fail "a Claude unit was reviewed by $PICK_PROVIDER on credits"
-[[ "$(grep -Fc $'\treview\tclaude-credit\t' "$AGENT_HOME/codex-credits.log")" == 1 ]] || fail 'a credit-funded Claude review must be logged once'
+if pick_review_for_unit "$claude_unit"; then fail 'a Claude unit must wait while Codex and GLM are held'; fi
+[[ ! -s "$AGENT_HOME/codex-credits.log" ]] || fail 'a held review must not spend credits'
 rm -f "$(_quota_marker_file codex)" "$(_quota_marker_file zcode)" "$AGENT_HOME/codex-unavailable-until"
 CODEX_CREDITS_ROLES=""; CODEX_CREDITS_CAP=""; CODEX_CREDITS_START_BALANCE=""
 
