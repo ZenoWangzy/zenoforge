@@ -2535,9 +2535,6 @@ profile_mark advisor
 # refuses is no longer ready-for-human (a terminal stop), it's the advisor
 # (run-advisor.sh, the configured advisor pass) — see docs/agents/
 # issue-pipeline.md. Runs even under MODE=triage (before the exit below):
-# the advisor never writes code, opens a PR, or touches production, so
-# there's no reason to gate it behind AGENT_PIPELINE=implement/release the
-# way the actual implement/release legs are gated further down.
 #
 # Fresh needs-advisor tickets use the batch path below. Single-ticket polling
 # handles jobs already sent; a ticket carrying a resumable stored verdict --
