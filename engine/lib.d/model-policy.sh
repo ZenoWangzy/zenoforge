@@ -104,12 +104,14 @@ model_policy_validate_json() {
        and (.roles.work.model | test("^claude-(haiku|sonnet)-"))
        and .roles.work.model == $canonical.roles.work.model))
     and (.roles.production.provider == "codex")
-    and (.roles.advisor.provider == "web-advisor-provider" or .roles.advisor.provider == "subagent")
+    and (.roles.advisor.provider == "web-advisor-provider" or .roles.advisor.provider == "subagent" or .roles.advisor.provider == "codex")
     and ([.roles | to_entries[] | select(.key != "production" and .value.provider == "zcode" and .value.disabled != true)] | length == 0)
     and (.roles.review.provider != .roles.work.provider or .roles.review.model != .roles.work.model)
     and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
     and ([.roles | to_entries[] | if (.key == "work" or .key == "review" or .key == "production") then
       (.value | (has("fallback_model") | not) and (has("fallback_identity") | not))
+      elif .key == "advisor" and .value.provider == "codex" then
+        ((.value | has("fallback_model") | not) and (.value | has("fallback_identity") | not))
       elif .value.provider == "codex" then
         (if (.value | has("fallback_model")) then
           .value.fallback_model == $canonical.roles.work.model

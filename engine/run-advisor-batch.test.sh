@@ -229,6 +229,7 @@ eval "$(sed -n '/^advisor_batch_web_dispatch() {/,/^}/p' "$script_dir/run-adviso
   jq -e '.last_canary_dispatched == true' "$canary_file" >/dev/null
   [[ -f "$started" && "$before:$after" == '0:1' ]]
 )
+eval "$(sed -n '/^advisor_batch_reask_dispatch() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_dispatch_plan_reask() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 mkdir -p "$WEB_ADVISOR_PROVIDER_JOB_DIR/fixture-job"; printf 'saved question\n' > "$WEB_ADVISOR_PROVIDER_JOB_DIR/fixture-job/question.txt"
 BATCH_TOPIC=fixture WEB_ADVISOR_PROVIDER_TOPIC=fixture ACTIVE_BATCH_JOB='{}' ADVISOR_MODEL_USED=fixture INCLUDED=1 ADVISOR_MODEL_FALLBACK= ADVISOR_TICKET_LOCK_FDS=() BATCH_LOCK_FD=9

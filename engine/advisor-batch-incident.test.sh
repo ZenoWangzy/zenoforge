@@ -564,6 +564,68 @@ seed_ticket() {
     '{attempts: 0, risk_class: $r, level: $l, state: "needs-advisor", expected_packages: $exp, category: "bug"}' \
     > "$1/state/$2.json"
 }
+if [ "${1:-}" = --codex-only ]; then
+  mkdir -p "$FAKE_SCRIPT_DIR/bin"; cp "$OPS_DIR/bin/agent-sandbox-run" "$FAKE_SCRIPT_DIR/bin/agent-sandbox-run"
+  CODEX_HOME_FIXTURE="$(mktemp -d)"; TMP_DIRS+=("$CODEX_HOME_FIXTURE")
+  mkdir -p "$CODEX_HOME_FIXTURE/state"
+  for n in {4001..4011}; do seed_ticket "$CODEX_HOME_FIXTURE" "$n"; done
+  export AGENT_HOME="$CODEX_HOME_FIXTURE" FAKE_GH_LOG="$CODEX_HOME_FIXTURE/gh.log" FAKE_CODEX_LOG="$CODEX_HOME_FIXTURE/codex.log"
+  export FAKE_WEB_ADVISOR_PROVIDER_LOG="$CODEX_HOME_FIXTURE/web.log" FAKE_REAL_ISSUES="2001"
+  : > "$FAKE_GH_LOG"; : > "$FAKE_CODEX_LOG"; : > "$FAKE_WEB_ADVISOR_PROVIDER_LOG"
+  jq '.roles.advisor = {provider:"codex",model:"gpt-6.3-astra",effort:"medium",disabled:false} | .allow_roles.astra = ["advisor"] | .switches["roadmap-order"] = false' "$MODEL_POLICY_DEFAULT_FILE" > "$ZF_CONFIG_ROOT/model-policy.default.json"
+  printf '{"advisor":{"provider":"codex"}}\n' > "$ZF_CONFIG_ROOT/night.json"
+  export FAKE_BATCH_NDJSON="$(jq -cn '[range(4001;4011) | {kind:"ruling",issue:.,verdict:"duplicate",reasoning_md:"Duplicate fixture",duplicate_of:2001}] | .[]')"
+  cat > "$FAKE_BIN/systemd-run" <<'MOCK'
+#!/usr/bin/env bash
+set -e
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -E) case "$2" in *=*) export "$2" ;; esac; shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+"$@" || true
+MOCK
+  chmod +x "$FAKE_BIN/systemd-run"
+  export ZF_SYSTEMD_RUN_REAL="$FAKE_BIN/systemd-run"
+  result="$(run_batch_complete {4001..4011} 2>&1)"
+  assert_contains 'Codex batch dispatched ten tickets' "$result" 'frozen one-request cohort of 10 ticket(s)'
+  assert_eq 'Codex called once with configured model' 'gpt-6.3-astra' "$(cat "$FAKE_CODEX_LOG")"
+  assert_not_contains 'Codex never dispatches web provider' "$(cat "$FAKE_WEB_ADVISOR_PROVIDER_LOG")" 'dispatch:'
+  assert_eq 'tail ticket remains eligible' 'needs-advisor' "$(state_field "$CODEX_HOME_FIXTURE" 4011 '.state')"
+  for n in {4001..4010}; do
+    assert_eq "ticket $n applied" 'concluded' "$(state_field "$CODEX_HOME_FIXTURE" "$n" '.state')"
+  done
+  export FAKE_BATCH_NDJSON='{"kind":"ruling","issue":4011,"verdict":"duplicate","reasoning_md":"Duplicate fixture","duplicate_of":2001}'
+  tail_result="$(run_batch_complete 4011 2>&1)"
+  assert_contains 'tail batch runs immediately with one ticket' "$tail_result" 'frozen one-request cohort of 1 ticket(s)'
+  assert_eq 'tail ticket applied' 'concluded' "$(state_field "$CODEX_HOME_FIXTURE" 4011 '.state')"
+  seed_ticket "$CODEX_HOME_FIXTURE" 4020
+  export FAKE_CODEX_STATUS=1
+  failure="$(run_batch_complete 4020 2>&1)"
+  unset FAKE_CODEX_STATUS
+  assert_contains 'failed Codex call leaves failure evidence' "$failure" 'preserved failed job evidence'
+  assert_eq 'failed ticket stays eligible' 'needs-advisor' "$(state_field "$CODEX_HOME_FIXTURE" 4020 '.state')"
+  seed_ticket "$CODEX_HOME_FIXTURE" 4031
+  export FAKE_BATCH_NDJSON='{"kind":"ruling","issue":4031,"verdict":"duplicate","reasoning_md":"Duplicate fixture","duplicate_of":2001}'
+  bash "$BATCH_SRC" 4031 > "$CODEX_HOME_FIXTURE/pending.out" 2>&1
+  printf '{"parked_issues":[4031]}\n' > "$ZF_CONFIG_ROOT/parked-issues.json"
+  bash "$BATCH_SRC" --poll-only > "$CODEX_HOME_FIXTURE/poll.out" 2>&1
+  assert_eq 'parked persisted member keeps its original state' 'needs-advisor' "$(state_field "$CODEX_HOME_FIXTURE" 4031 '.state')"
+  assert_true 'parked persisted job retained' jq -e '.job.job_id | length > 0' "$AGENT_HOME/advisor-batch.json"
+  jq 'del(.job)' "$AGENT_HOME/advisor-batch.json" > "$AGENT_HOME/advisor-batch.tmp"; mv "$AGENT_HOME/advisor-batch.tmp" "$AGENT_HOME/advisor-batch.json"
+  seed_ticket "$CODEX_HOME_FIXTURE" 4030
+  printf '{"parked_issues":[4030]}\n' > "$ZF_CONFIG_ROOT/parked-issues.json"
+  parked="$(bash "$BATCH_SRC" 4030 2>&1)"
+  assert_not_contains 'parked ticket not dispatched' "$parked" 'frozen one-request cohort'
+  printf 'invalid\n' > "$ZF_CONFIG_ROOT/parked-issues.json"
+  invalid="$(bash "$BATCH_SRC" 4020 2>&1)"
+  assert_not_contains 'invalid parked file refuses dispatch' "$invalid" 'frozen one-request cohort'
+  [ "$FAILED" -eq 0 ] || { printf '%s\n' "$result"; exit 1; }
+  echo 'codex batch integration passed'
+  exit 0
+fi
 run_truncated_record_regression() {
   local TRUNC_HOME TRUNC_OUTPUT TRUNC_STATUS TRUNC_GH_LOG TRUNC_RAW
   TRUNC_HOME="$(mktemp -d)"

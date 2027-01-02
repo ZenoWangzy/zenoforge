@@ -796,9 +796,18 @@ run_model_advisor_batch_async() {
 # output file holds, never conditioned on `status`.
 run_codex_text() {
   local cwd="$1" model="$2" effort="$3" timeout_minutes="$4" prompt_file="$5" transcript_file="$6" service_tier codex_context
+  local ZF_AGENT_ACCESS="${ZF_AGENT_ACCESS:-read}"
   local -a service_tier_args=() codex_context_args=()
   local out_file status=0 started_at elapsed timeout_detail sandbox="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}/bin/agent-sandbox-run"
-  model_policy_require_implementer_identity "codex:$model:$effort" || return $?
+  if [[ "${8:-work}" == advisor ]]; then
+    [[ "${7:-$model}" == "$model" ]] || return 64
+    model_policy_require_role_identity advisor "codex:$model:$effort" || return $?
+    ZF_AGENT_ACCESS=read
+  elif [[ "${8:-work}" == work ]]; then
+    model_policy_require_implementer_identity "codex:$model:$effort" || return $?
+  else
+    return 64
+  fi
   service_tier="$(model_policy tier "codex:$model:$effort")" || return $?; model="${7:-$model}"
   [ -z "$service_tier" ] || service_tier_args=(-c "service_tier=\"$service_tier\"")
   out_file="$(mktemp)"

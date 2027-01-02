@@ -41,6 +41,8 @@ N="${ARGS[0]:?usage: run-advisor.sh [--dry-run] <issue-number>}"; [[ "$N" =~ ^[0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
+source "$SCRIPT_DIR/lib.d/parked-issues.sh"
+if zf_issue_parked "$N"; then echo "run-advisor: #$N is parked" >&2; exit 0; fi
 coord_enter "$N" advisor
 source "$SCRIPT_DIR/advisor-config.sh"
 advisor_provider_ready single || exit "$PREPARE_SUBAGENT"
@@ -212,6 +214,7 @@ if [[ "$PREPARE_SUBAGENT" == 1 ]]; then
   subagent_submission prepare
   exit
 fi
+if zf_issue_parked "$N"; then exit 0; fi
 if [[ "$SUPPLEMENT" == 0 ]] && ! advisor_apply_maintainer_ruling "$N" "$ISSUE_JSON" "$PRIOR_STATE"; then
   echo "run-advisor: #$N -- maintainer ruling could not be safely applied; skipping advisor poll/dispatch this tick" >&2
   exit 0
@@ -548,6 +551,7 @@ if [ "$DRY_RUN" = "1" ]; then
   fi
 elif [ -n "$WEB_ADVISOR_PROVIDER_JOB_ID" ]; then
   set +e
+  if zf_issue_parked "$N"; then exit 0; fi
   OUTPUT="$(web_advisor_provider_poll "$WEB_ADVISOR_PROVIDER_JOB_ID")"
   POLL_STATUS=$?
   set -e
@@ -609,6 +613,7 @@ else
   # ticket per 5-minute tick, so this was never observed there, but the
   # collision is real either way, not merely a test artifact.
   NEW_JOB_ID="advisor-$N-$(date +%s%N)"
+  if zf_issue_parked "$N"; then exit 0; fi
   web_advisor_provider_dispatch_async "$NEW_JOB_ID" "$ADVISOR_SCHEMA_PATH" "$PROMPT_FILE"
   # `. + {...}`, not a bare object literal: state_merge()'s own jq expression
   # runs with `.` bound to the EXISTING document, and an object literal with
@@ -732,6 +737,7 @@ case "$PLAN_ACTION" in
       echo "run-advisor: #$N -- dry-run re-asked once for a complete non-close plan" >&2
     else
       NEW_JOB_ID="advisor-$N-plan-reask-$(date +%s%N)"
+      if zf_issue_parked "$N"; then exit 0; fi
       web_advisor_provider_dispatch_async "$NEW_JOB_ID" "$ADVISOR_SCHEMA_PATH" "$PROMPT_FILE"
       state_merge "$N" "if (.advisor_episode_seq // 0) != $WEB_ADVISOR_PROVIDER_JOB_EPISODE_SEQ then error(\"new advisor episode while dispatching plan re-ask\") else . + $(jq -n --arg j "$NEW_JOB_ID" --argjson t "$(date +%s)" '{web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:$t,advisor_plan_reask_attempted:true}') + {web_advisor_provider_job_episode_seq:(.advisor_episode_seq // 0)} end" || exit 1
       rm -f "$PROMPT_FILE"
@@ -994,6 +1000,7 @@ if [ -z "$PENDING_VERDICT_RESULT" ]; then
   # behind it to resume from. A stale episode (the guard above) and an
   # ordinary state_merge failure both land here -- either way, nothing was
   # written, so aborting before Apply is the correct response to both.
+  if zf_issue_parked "$N"; then exit 0; fi
   advisor_persist_pending "$N" "${SUBAGENT_EPISODE:-$WEB_ADVISOR_PROVIDER_JOB_EPISODE_SEQ}" "$RESULT" "$ISSUE_JSON" "$ADVISOR_MODEL" "$PRIOR_STATE" || {
     echo "run-advisor: #$N -- could not persist the computed verdict (a stale episode, or an ordinary state_merge failure -- see the error above) -- ABORTING before any GitHub side-effect is attempted" >&2
     exit 1
@@ -1001,6 +1008,7 @@ if [ -z "$PENDING_VERDICT_RESULT" ]; then
 fi
 
 # --- Apply ------------------------------------------------------------------
+if zf_issue_parked "$N"; then exit 0; fi
 # From here on, a non-zero exit is an APPLY failure for the still-stored
 # pending verdict: cleanup's EXIT trap (see its own comment) marks it
 # apply_failed_at so the scheduler re-asks instead of resuming it forever.

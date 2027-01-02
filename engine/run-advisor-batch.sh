@@ -18,8 +18,10 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/advisor-config.sh"
-advisor_provider_ready || exit 0
+advisor_provider_ready batch || exit 0
 source "$SCRIPT_DIR/advisor-core.sh"
+source "$SCRIPT_DIR/lib.d/parked-issues.sh"
+WEB_ADVISOR_PROVIDER_TOPIC="${WEB_ADVISOR_PROVIDER_TOPIC:-$ZF_WEB_ADVISOR_PROVIDER_TOPIC}"
 NIGHT="${ZF_NIGHT_DIR:-$AGENT_HOME/night}"
 source "$SCRIPT_DIR/night/hand-agent-watchdog.sh"
 ADVISOR_QUEUE_LABEL="$(advisor_queue_label)"
@@ -73,8 +75,27 @@ advisor_batch_capture_provider_diagnostics() {
     && mv -f -- "$tmp" "$BATCH_DIAGNOSTICS_FILE" || { rm -f -- "$tmp"; return 1; }
 }
 
+advisor_batch_record_provider_fault() {
+  local message="$1" log_file="${2:-}"
+  if [[ "${ADVISOR_MODEL_USED:-}" == codex:* ]]; then
+    if [[ -r "$log_file" ]] && premium_call_is_quota_refused "$(cat "$log_file")" 1; then
+      note_provider_quota_exhausted codex "" "$(cat "$log_file")" || true
+    fi
+    record_env_fault env:codex:advisor-batch advisor-batch batch "$message" || true
+  else
+    record_web_advisor_provider_fault batch "$message"
+  fi
+}
+
 advisor_batch_poll_provider_job() {
   local job_id="$1" response status structured
+  if [[ "${ADVISOR_MODEL_USED:-}" == codex:* ]]; then
+    if [ ! -f "$WEB_ADVISOR_PROVIDER_JOB_DIR/$job_id/done" ]; then return 2; fi
+    status="$(cat "$WEB_ADVISOR_PROVIDER_JOB_DIR/$job_id/done")"
+    if [ "$status" != 0 ]; then cat "$WEB_ADVISOR_PROVIDER_JOB_DIR/$job_id/answer.err" >&2; return 1; fi
+    cat "$WEB_ADVISOR_PROVIDER_JOB_DIR/$job_id/answer.out"
+    return 0
+  fi
   if response="$(web_advisor_provider_poll_ndjson "$job_id")"; then status=0; else status=$?; fi
   if ! advisor_batch_capture_provider_diagnostics "$response"; then
     echo 'run-advisor-batch: could not persist provider incident diagnostics' >&2
@@ -102,6 +123,7 @@ advisor_batch_poll_provider_job() {
 
 advisor_batch_model_used() {
   local path="$1"
+  if [[ "${ADVISOR_MODEL_USED:-}" == codex:* ]]; then printf '%s\n' "$ADVISOR_MODEL_USED"; return; fi
   if declare -F web_advisor_provider_model_used >/dev/null 2>&1; then
     web_advisor_provider_model_used "$path"
   else
@@ -110,6 +132,7 @@ advisor_batch_model_used() {
 }
 
 advisor_batch_model_fallback() {
+  [[ "${ADVISOR_MODEL_USED:-}" != codex:* ]] || return 0
   declare -F web_advisor_provider_model_fallback >/dev/null 2>&1 && web_advisor_provider_model_fallback "$1" || true
 }
 
@@ -123,6 +146,7 @@ WEB_ADVISOR_PROVIDER_TIMEOUT_SECONDS=$((BATCH_TIMEOUT_MINUTES * 60))
 WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS=$((BATCH_TIMEOUT_MINUTES * 60))
 ADVISOR_BATCH_QUOTED_TEXT_CHARS_MAX=512
 ADVISOR_BATCH_DEFAULT_CAP_TICKETS=6
+[[ "$(model_policy identity advisor)" != codex:* ]] || ADVISOR_BATCH_DEFAULT_CAP_TICKETS=10
 ADVISOR_BATCH_DEFAULT_CAP_REQUEST_BYTES=81920
 ADVISOR_BATCH_CAP_MANIFEST_RESERVE_BYTES=512
 ADVISOR_BATCH_QUARANTINE_DIR="$AGENT_HOME/quarantine/advisor-batch"
@@ -528,8 +552,42 @@ batch_input_matches() {
   return 1
 }
 
+advisor_batch_codex_dispatch() {
+  local job_id="$1" prompt="$2" job_dir="$WEB_ADVISOR_PROVIDER_JOB_DIR/$1" identity
+  identity="$(model_policy identity advisor)" || return 1
+  codex_start_held && { echo "run-advisor-batch: Codex quota hold" >&2; return 75; }
+  [[ "$identity" =~ ^codex:[A-Za-z0-9._-]+:[A-Za-z0-9_-]+$ ]] || return 64
+  mkdir -p "$job_dir" || return 1
+  cp "$prompt" "$job_dir/question.txt" || return 1
+  advisor_batch_job_json > "$job_dir/manifest.json" || return 1
+  jq -e '.members | type == "array" and length > 0 and all(.[]; .issue | type == "number" and . > 0 and floor == .)' "$job_dir/manifest.json" >/dev/null || return 1
+  codex_budget_reserve work "advisor:$job_id" "" 1 "" "$identity" || return $?
+  guarded_write systemd-run --user --collect --unit "${ZF_UNIT_PREFIX:-zf}-advisor-codex-$job_id" \
+    --slice="${ZF_BATCH_SLICE:-zf-batch.slice}" -E HOME -E "PATH=$PATH" -E "AGENT_HOME=$AGENT_HOME" \
+    -E "ZF_REPO_DIR=$ZF_REPO_DIR" -E "ZF_CONFIG_ROOT=$ZF_CONFIG_ROOT" -E "ZF_ENGINE_DIR=$ZF_ENGINE_DIR" \
+    -E ZF_PACK_DIR -E ZF_FACTORY_NAME -E ZF_FACTORY_CONFIG_FILE "${ZF_ADVISOR_BATCH_UNIT_ENV[@]}" \
+    -E "MODEL_POLICY_DEFAULT=$MODEL_POLICY_DEFAULT" -E "MODEL_POLICY_FILE=$MODEL_POLICY_FILE" \
+    -p "UnsetEnvironment=CODEX_THREAD_ID" -p "RuntimeMaxSec=$WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS" -- \
+    bash "$SCRIPT_DIR/advisor-codex-job.sh" "$job_dir" "$identity" "$REPO_DIR" "$job_id" || {
+      codex_budget_release "advisor:$job_id"
+      return 1
+    }
+}
+
+advisor_batch_reask_dispatch() {
+  if [[ "${ADVISOR_MODEL_USED:-}" == codex:* ]]; then
+    advisor_batch_codex_dispatch "$1" "$2"
+  else
+    web_advisor_provider_dispatch_question_async "$1" "$2" single-request-ndjson
+  fi
+}
+
 advisor_batch_web_dispatch() {
   local job_id="$1" prompt_file="$2"
+  if [[ "$(model_policy identity advisor)" == codex:* ]]; then
+    advisor_batch_codex_dispatch "$job_id" "$prompt_file"
+    return $?
+  fi
   run_model_advisor_batch_async "$(model_policy identity advisor)" "$job_id" "$prompt_file"
 }
 
@@ -562,7 +620,7 @@ advisor_batch_dispatch_plan_reask() {
 
   record_premium_spend advisor-batch "$ADVISOR_MODEL_USED" "batch:$INCLUDED" "" "" "" "$ADVISOR_MODEL_FALLBACK"; unset ZF_QUARANTINE_CANARY_SCOPES
   if ! run_with_fd_closed "${ADVISOR_TICKET_LOCK_FDS[@]}" "$BATCH_LOCK_FD" -- \
-    web_advisor_provider_dispatch_question_async "$new_job_id" "$reask_question" single-request-ndjson; then
+    advisor_batch_reask_dispatch "$new_job_id" "$reask_question"; then
     rm -f "$reask_question"
     echo "run-advisor-batch: could not dispatch the one corrective plan re-ask; original completed job remains retryable" >&2
     return 1
@@ -592,6 +650,7 @@ advisor_batch_record_plan_failure() {
 
 advisor_batch_record_plan_failure_if_current() {
   local n="$1" reason="$2" raw="$3" current status
+  if zf_issue_parked "$n"; then return 2; fi
   current="$(state_read "$n")" || return 1
   if advisor_batch_member_state_changed "$n" "$current"; then
     echo "run-advisor-batch: #$n -- state changed after the plan re-ask; discarding the stale answer without charging it" >&2
@@ -647,6 +706,10 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
     continue
   fi
   BATCH_SELECTION_GATES["$n"]=selection-incomplete
+  if zf_issue_parked "$n"; then
+    BATCH_SELECTION_GATES["$n"]=parked
+    continue
+  fi
   if ! ordinary_assignment "$n" "$(state_read "$n")"; then
     BATCH_SELECTION_GATES["$n"]=guarded-supplement
     continue
@@ -780,6 +843,7 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
       continue
     fi
   fi
+  if zf_issue_parked "$n"; then release_ticket_lock "$n"; continue; fi
   if ! advisor_apply_maintainer_ruling "$n" "$ISSUE_JSON" "$PRIOR"; then
     BATCH_SELECTION_GATES["$n"]=maintainer-ruling-failed
     echo "run-advisor-batch: #$n -- maintainer ruling could not be safely applied; skipping advisor dispatch" >&2
@@ -873,6 +937,12 @@ BATCH_TOPIC=""
 BATCH_DRY_RUN=0
 
 if [ -n "$ACTIVE_BATCH_JOB" ]; then
+  SAVED_PROVIDER="$(jq -r '.provider // "web"' <<< "$ACTIVE_BATCH_JOB")"
+  case "$SAVED_PROVIDER:$ADVISOR_MODEL_USED" in codex:codex:*|web:web:*) ;; *) echo "run-advisor-batch: pending job provider differs from current advisor policy; preserving job" >&2; exit 1 ;; esac
+  if [[ "$SAVED_PROVIDER" == codex && "$(jq -r '.identity // empty' <<< "$ACTIVE_BATCH_JOB")" != "$ADVISOR_MODEL_USED" ]]; then
+    echo "run-advisor-batch: pending codex job identity changed; preserving job" >&2
+    exit 1
+  fi
   BATCH_JOB_ID="$(jq -r '.job_id // empty' <<< "$ACTIVE_BATCH_JOB")"
   BATCH_TOPIC="$(jq -r '.topic // empty' <<< "$ACTIVE_BATCH_JOB")"
   BATCH_PAYLOAD_SIGNATURE="$(jq -r '.payload_signature // empty' <<< "$ACTIVE_BATCH_JOB")"
@@ -882,8 +952,10 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
   fi
   [ -n "$BATCH_TOPIC" ] && WEB_ADVISOR_PROVIDER_TOPIC="$BATCH_TOPIC"
   BATCH_JOB_STARTED="$(jq -r '.started_at // 0' <<< "$ACTIVE_BATCH_JOB")"
+  PARKED_MEMBERS=0
   while IFS= read -r n; do
     [ -n "$n" ] || continue
+    if zf_issue_parked "$n"; then PARKED_MEMBERS=$((PARKED_MEMBERS + 1)); continue; fi
     ordinary_assignment "$n" "$(state_read "$n")" || continue
     if advisor_batch_hand_agent_issue_is_live_owned "$n"; then
       record_advisor_tick_decision "$n" "$ADVISOR_TICK_ID" skipped hand-owned \
@@ -896,6 +968,10 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
     TICKET_STATES["$n"]="$(jq -r --argjson n "$n" '.members[] | select(.issue == $n) | .state // empty' <<< "$ACTIVE_BATCH_JOB")"
     INCLUDED=$((INCLUDED + 1))
   done < <(jq -r '.members[]?.issue // empty' <<< "$ACTIVE_BATCH_JOB")
+  if [ "$INCLUDED" -eq 0 ] && [ "$PARKED_MEMBERS" -gt 0 ] && [ -n "$BATCH_JOB_ID" ]; then
+    echo "run-advisor-batch: no unparked active batch members; preserving job" >&2
+    exit 0
+  fi
   if [ "$INCLUDED" -eq 0 ] || [ -z "$BATCH_JOB_ID" ]; then
     echo "run-advisor-batch: persisted batch job has no usable members; clearing it so normal per-ticket fallback can proceed" >&2
     advisor_batch_state_clear_job
@@ -917,7 +993,7 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
         if model_call_is_configuration_error "$ADVISOR_FAILURE_DETAIL" 1; then
           record_model_config_fault batch advisor advisor "$(model_policy identity advisor)" "$ADVISOR_FAILURE_DETAIL"
         else
-          record_web_advisor_provider_fault batch "batch job $BATCH_JOB_ID never wrote done after ${WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS}s: $ADVISOR_FAILURE_DETAIL"
+          advisor_batch_record_provider_fault "batch job $BATCH_JOB_ID never wrote done after ${WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS}s: $ADVISOR_FAILURE_DETAIL" "$ADVISOR_FAILURE_LOG"
           if advisor_batch_is_browser_fault "$ADVISOR_FAILURE_DETAIL"; then
             echo "run-advisor-batch: browser/page fault failed job $BATCH_JOB_ID; keeping its prompt unquarantined -- the recorded advisor fault already cools the stage" >&2
           elif ! advisor_batch_quarantine_wedge "$BATCH_JOB_ID" "$BATCH_PAYLOAD_SIGNATURE" "$BATCH_MEMBER_SIGNATURE" \
@@ -931,19 +1007,19 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
         fi
         echo "run-advisor-batch: preserved failed job evidence at $ADVISOR_FAILURE_LOG" >&2
       else
-        record_web_advisor_provider_fault batch "batch job $BATCH_JOB_ID never wrote done after ${WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS}s; clearing stuck batch state"
+        advisor_batch_record_provider_fault "batch job $BATCH_JOB_ID never wrote done after ${WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS}s; clearing stuck batch state"
         advisor_batch_forget_provider_job "$BATCH_JOB_ID"
       fi
       BATCH_OUTCOME=job-timeout
       advisor_batch_state_clear_job
-      echo "run-advisor-batch: web-advisor-provider batch job $BATCH_JOB_ID exceeded its ${WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS}s ceiling; cleared for next-tick recovery" >&2
+      echo "run-advisor-batch: ${ADVISOR_MODEL_USED%%:*} batch job $BATCH_JOB_ID exceeded its ${WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS}s ceiling; cleared for next-tick recovery" >&2
       exit 0
     fi
-    echo "run-advisor-batch: web-advisor-provider batch job $BATCH_JOB_ID is still running; poll next tick" >&2
+    echo "run-advisor-batch: ${ADVISOR_MODEL_USED%%:*} batch job $BATCH_JOB_ID is still running; poll next tick" >&2
     exit 0
   fi
   if [ "$STATUS" -eq 75 ]; then
-    echo "run-advisor-batch: web-advisor-provider batch job $BATCH_JOB_ID was busy; stays pending for the next poll without recording a model fault" >&2
+    echo "run-advisor-batch: ${ADVISOR_MODEL_USED%%:*} batch job $BATCH_JOB_ID was busy; stays pending for the next poll without recording a model fault" >&2
     exit 0
   fi
   if [ "$STATUS" -ne 0 ]; then
@@ -954,7 +1030,7 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
     if model_call_is_configuration_error "$ADVISOR_FAILURE_DETAIL" "$STATUS"; then
       record_model_config_fault batch advisor advisor "$(model_policy identity advisor)" "$ADVISOR_FAILURE_DETAIL"
     else
-      record_web_advisor_provider_fault batch "batch job $BATCH_JOB_ID failed: $ADVISOR_FAILURE_DETAIL"
+      advisor_batch_record_provider_fault "batch job $BATCH_JOB_ID failed: $ADVISOR_FAILURE_DETAIL" "$ADVISOR_FAILURE_LOG"
     fi
     if advisor_batch_should_quarantine_prompt "$ADVISOR_FAILURE_DETAIL"; then
       if ! advisor_batch_quarantine_wedge "$BATCH_JOB_ID" "$BATCH_PAYLOAD_SIGNATURE" "$BATCH_MEMBER_SIGNATURE" \
@@ -975,7 +1051,7 @@ if [ -n "$ACTIVE_BATCH_JOB" ]; then
   ACTUAL_MODEL="$(advisor_batch_model_used "$WEB_ADVISOR_PROVIDER_JOB_DIR/$BATCH_JOB_ID/answer.err")"
   ADVISOR_MODEL_USED="${ACTUAL_MODEL:-unknown}"
   ADVISOR_MODEL_FALLBACK="$(advisor_batch_model_fallback "$WEB_ADVISOR_PROVIDER_JOB_DIR/$BATCH_JOB_ID/answer.err")"
-  echo "run-advisor-batch: web-advisor-provider batch job $BATCH_JOB_ID completed; parsing structured reply" >&2
+  echo "run-advisor-batch: ${ADVISOR_MODEL_USED%%:*} batch job $BATCH_JOB_ID completed; parsing structured reply" >&2
 else
   if [ "${#CANDIDATE_ISSUES[@]}" -eq 0 ]; then
     BATCH_OUTCOME=no-candidates
@@ -1014,7 +1090,7 @@ else
   CAP_KEEP_DEFERRED=()
   # A quarantined stage resumes with one ticket: a canary spends one send, not a full batch.
   if [ -f "$(quarantine_file advisor)" ]; then CAP_ACTIVE=1; ADVISOR_BATCH_DEFAULT_CAP_TICKETS=1; fi
-  if advisor_batch_default_cap_applies; then
+  if [[ "$ADVISOR_MODEL_USED" == codex:* ]] || advisor_batch_default_cap_applies; then
     CAP_ACTIVE=1
     CAP_REQUEST_BYTES="$(advisor_batch_request_bytes "$PROMPT_FILE")"
   fi
@@ -1086,8 +1162,8 @@ else
   BATCH_TOPIC="${WEB_ADVISOR_PROVIDER_TOPIC}-${BATCH_JOB_ID}"
   WEB_ADVISOR_PROVIDER_TOPIC="$BATCH_TOPIC"
   JOB_JSON="$(jq -n --arg job "$BATCH_JOB_ID" --arg topic "$BATCH_TOPIC" --arg payload_signature "$BATCH_PAYLOAD_SIGNATURE" \
-    --arg member_signature "$BATCH_MEMBER_SIGNATURE" --argjson started "$(date +%s)" --argjson bytes "$FINAL_REQUEST_BYTES" --slurpfile members "$MEMBERS_JSON_FILE" \
-    '{job_id: $job, topic: $topic, started_at: $started, input_bytes: $bytes, payload_signature: $payload_signature, member_signature: $member_signature, members: $members[0]}')"
+    --arg member_signature "$BATCH_MEMBER_SIGNATURE" --arg provider "${ADVISOR_MODEL_USED%%:*}" --arg identity "$ADVISOR_MODEL_USED" --argjson started "$(date +%s)" --argjson bytes "$FINAL_REQUEST_BYTES" --slurpfile members "$MEMBERS_JSON_FILE" \
+    '{job_id: $job, topic: $topic, provider: $provider, identity: $identity, started_at: $started, input_bytes: $bytes, payload_signature: $payload_signature, member_signature: $member_signature, members: $members[0]}')"
   rm -f "$MEMBERS_JSON_FILE"
   if model_config_fault_blocked advisor "$(model_policy identity advisor)"; then
     BATCH_OUTCOME=model-config-blocked
@@ -1095,12 +1171,19 @@ else
     rm -f "$PROMPT_FILE"
     exit 0
   fi
+  if [[ "$ADVISOR_MODEL_USED" != codex:* ]]; then
   if ! ADVISOR_UNAVAILABLE_REASON="$(web_advisor_provider_usable 2>&1)"; then
     BATCH_OUTCOME=browser-unavailable
     record_web_advisor_provider_fault batch "web-advisor-provider unreachable before batch dispatch: ${ADVISOR_UNAVAILABLE_REASON:-unknown reason}"
     echo "run-advisor-batch: ${ADVISOR_UNAVAILABLE_REASON:-advisor unavailable}" >&2
     rm -f "$PROMPT_FILE"
     exit 0
+  fi
+  fi
+  if [ "$DRY_RUN" = "1" ] && [[ "$ADVISOR_MODEL_USED" == codex:* ]]; then
+    echo "run-advisor-batch: codex dry-run is not supported" >&2
+    rm -f "$PROMPT_FILE"
+    exit 1
   fi
   if [ "$DRY_RUN" = "1" ]; then
     set +e
@@ -1116,7 +1199,7 @@ else
     echo "run-advisor-batch: dry-run web-advisor-provider call completed; parsing JSON without persisting a batch job" >&2
   else
   advisor_batch_state_transform ".deferred_issue_ids = $(printf '%s\n' "${CAP_KEEP_DEFERRED[@]}" | jq -Rsc 'split("\n") | map(select(length > 0) | tonumber)')"
-  advisor_batch_state_set_job "$JOB_JSON"
+  advisor_batch_state_set_job "$JOB_JSON" || exit 1
   if ! run_with_fd_closed "${ADVISOR_TICKET_LOCK_FDS[@]}" "$BATCH_LOCK_FD" -- advisor_batch_web_dispatch "$BATCH_JOB_ID" "$PROMPT_FILE"; then
     advisor_batch_state_clear_job
     advisor_batch_forget_provider_job "$BATCH_JOB_ID"
@@ -1125,7 +1208,7 @@ else
   fi
   rm -f "$PROMPT_FILE"
   BATCH_OUTCOME=dispatched
-  echo "run-advisor-batch: dispatched one web-advisor-provider JSON job $BATCH_JOB_ID for $INCLUDED ticket(s); next tick polls it" >&2
+  echo "run-advisor-batch: dispatched one ${ADVISOR_MODEL_USED%%:*} JSON job $BATCH_JOB_ID for $INCLUDED ticket(s); next tick polls it" >&2
   exit 0
   fi
 fi
@@ -1134,7 +1217,7 @@ fi
 BATCH_PARSE_OUTPUT="$RAW_OUTPUT"
 SINGLE_JSON_RESPONSE=0
 SINGLE_JSON_MANIFEST_VALID=1
-if ! jq -e 'type == "object" and .kind == "advisor_batch_result" and
+if [[ "$ADVISOR_MODEL_USED" != codex:* ]] && ! jq -e 'type == "object" and .kind == "advisor_batch_result" and
   (.requested_issues | type == "array") and
   (.cross_ticket_findings | type == "object") and
   (.rulings | type == "array")' >/dev/null 2>&1 <<< "$RAW_OUTPUT"; then
@@ -1249,6 +1332,7 @@ batch_retain_bad_record() {
   fi
   echo "run-advisor-batch: retained unparseable record at $raw_file" >&2
   if [ -n "$issue_n" ] && [ -n "${REQUESTED_ISSUES[$issue_n]:-}" ]; then
+    if zf_issue_parked "$issue_n"; then return 0; fi
     SEEN_ISSUES[$issue_n]=1
     if advisor_batch_member_state_changed "$issue_n" "$(state_read "$issue_n")"; then
       echo "run-advisor-batch: #$issue_n -- state changed after batch dispatch; retained failure evidence without changing member state" >&2
@@ -1362,6 +1446,12 @@ if [ "$PLAN_REASKED" = true ]; then
 fi
 
 if [ "${#PLAN_REASK_ISSUES[@]}" -gt 0 ]; then
+  while IFS= read -r n; do
+    if zf_issue_parked "$n"; then echo "run-advisor-batch: parked cohort member; preserving job" >&2; exit 0; fi
+  done < <(jq -r '.members[]?.issue' <<< "$ACTIVE_BATCH_JOB")
+  for n in "${PLAN_REASK_ISSUES[@]}"; do
+    if zf_issue_parked "$n"; then echo "run-advisor-batch: parked re-ask member; preserving job" >&2; exit 0; fi
+  done
   PLAN_REASK_ISSUES_JSON="$(printf '%s\n' "${PLAN_REASK_ISSUES[@]}" | sort -n -u | jq -R 'tonumber' | jq -s .)"
   PLAN_REASK_RULINGS_JSON="$(printf '%s\n' "${PLAN_REASK_RULING_LINES[@]}" | jq -cs .)"
   advisor_batch_dispatch_plan_reask "$PLAN_REASK_RULINGS_JSON" "$PLAN_REASK_ISSUES_JSON" || exit 1
@@ -1393,6 +1483,7 @@ PERSISTED_RULING_LINES=()
 RESULT_DEFERRED_ISSUES=()
 for line in "${RULING_LINES[@]}"; do
   n="$(echo "$line" | jq -r '.issue')"
+  if zf_issue_parked "$n"; then continue; fi
   if [ -z "${ADVISOR_TICKET_LOCK_FDS[$n]:-}" ]; then
     if ! try_lock_nonblocking "$(advisor_ticket_lock_file "$n")" TICKET_LOCK_FD; then
       echo "run-advisor-batch: #$n -- ticket claim became busy while polling; retain batch output for next tick" >&2
@@ -1504,11 +1595,13 @@ echo "run-advisor-batch: ${#RULING_LINES[@]} ruling(s) persisted; ${#RESULT_DEFE
 # Re-read each issue before applying its persisted ruling.
 batch_apply_comment() {
   local n="$1" body="$2" issue_json="$3"
+  if zf_issue_parked "$n"; then return 1; fi
   ADVISOR_APPLY_SOFT_FAILURE=1 advisor_apply_comment_with_receipt "$n" advisor_comment "$body" "$issue_json"
 }
 
 apply_one_ruling() {
   local n="$1" ruling="$2" issue_json="$3"
+  if zf_issue_parked "$n"; then return 1; fi
   local N="$n"
   local verdict risk_class level reasoning decision recut_md maintainer_question maintainer_subject maintainer_patch \
     merge_conditions required_test_paths expected_packages_addendum duplicate_of plan_json \
@@ -1786,6 +1879,7 @@ if [ -n "$CROSS_FINDINGS_JSON" ]; then
     [[ "$before" =~ ^[0-9]+$ ]] || continue
     [[ "$after" =~ ^[0-9]+$ ]] || continue
     [ -n "${REQUESTED_ISSUES[$after]:-}" ] || continue
+    if zf_issue_parked "$before" || zf_issue_parked "$after"; then continue; fi
     gh_write_soft "$after" gh issue comment "$after" --repo "$REPO" --body "$BOT_DISCLAIMER
 顾问（批量）判断：这张票应该在 #$before 落地之后再处理。原因：$reason" && ORDERING_POSTED=$((ORDERING_POSTED + 1))
   done
