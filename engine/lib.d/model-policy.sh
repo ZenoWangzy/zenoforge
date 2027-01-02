@@ -96,6 +96,7 @@ model_policy_validate_json() {
       ] | all) as $fallbacks_valid
     | .schema_version == $canonical.schema_version
     and $fallbacks_valid
+    and ([.roles[] | select(has("fallback_disabled")) | .fallback_disabled] | all(type == "boolean"))
     and (.roles.work.provider == "codex" or
       (.roles.work.provider == "claude" and $canonical.roles.work.provider == "claude"
        and .roles.work.model == $hand.model and $hand.disabled != true
@@ -112,7 +113,7 @@ model_policy_validate_json() {
       elif .value.provider == "codex" then
         (if (.value | has("fallback_model")) then
           .value.fallback_model == $canonical.roles.work.model
-         else .value.disabled == true end)
+         else (.value.disabled == true or .value.fallback_disabled == true) end)
       else (.value | has("fallback_model") | not) end] | all(. == true))
     and ([.roles[] | select(.provider == "codex" or .provider == "zcode") | .effort] | all(type == "string" and length > 0 and test("^[A-Za-z0-9_-]+$")))
     and ([.roles[] | select(has("service_tier")) | .service_tier] | all(.[]; type == "string"))
@@ -189,7 +190,7 @@ model_policy_identity_is_allowed() {
 model_policy_require_role_identity() {
   local role="$1" identity="$2" expected fallback fallback_model_identity
   expected="$(model_policy identity "$role")" || return 1
-  fallback="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" '.roles[$role].fallback_identity // empty')"
+  fallback="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" 'if .roles[$role].fallback_disabled == true then empty else .roles[$role].fallback_identity // empty end')"
   fallback_model_identity="$(model_policy fallback-identity "$role" 2>/dev/null || true)"
   [ "$identity" = "$expected" ] || { [ -n "$fallback" ] && [ "$identity" = "$fallback" ]; } \
     || { [ -n "$fallback_model_identity" ] && [ "$identity" = "$fallback_model_identity" ]; } || {
@@ -205,7 +206,7 @@ model_policy_require_implementer_identity() {
   local identity="$1" role fallback fallback_model_identity
   for role in work production; do
     [ "$identity" = "$(model_policy identity "$role")" ] && return 0
-    fallback="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" '.roles[$role].fallback_identity // empty')"
+    fallback="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" 'if .roles[$role].fallback_disabled == true then empty else .roles[$role].fallback_identity // empty end')"
     [ -n "$fallback" ] && [ "$identity" = "$fallback" ] && return 0
     fallback_model_identity="$(model_policy fallback-identity "$role" 2>/dev/null || true)"
     [ -n "$fallback_model_identity" ] && [ "$identity" = "$fallback_model_identity" ] && return 0
@@ -310,7 +311,7 @@ model_policy() {
       identity="$(jq -er --argjson defaults "$default_json" --arg role "$arg" '
         .roles[$role] as $r |
         ($r.fallback_model // $defaults.roles[$role].fallback_model // empty) as $model |
-        if $r.disabled == true or $r.provider != "codex" or $model == "" then error("fallback model unavailable")
+        if $r.disabled == true or $r.fallback_disabled == true or $r.provider != "codex" or $model == "" then error("fallback model unavailable")
         else "codex:" + $model + ":" + $r.effort end
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
@@ -321,18 +322,20 @@ model_policy() {
       identity="$(model_policy identity "$arg")" || return $?
       primary_identity="$identity"
       if [ -n "$field" ] && [ "$field" != "$identity" ]; then
-        fallback="$(jq -r --arg role "$arg" '.roles[$role].fallback_identity // empty' <<< "$effective_policy")"
+        fallback="$(jq -r --arg role "$arg" 'if .roles[$role].fallback_disabled == true then empty else .roles[$role].fallback_identity // empty end' <<< "$effective_policy")"
         [ -n "$fallback" ] || fallback="$(model_policy fallback-identity "$arg" 2>/dev/null || true)"
         [ -n "$fallback" ] && [ "$field" = "$fallback" ] || return 64
         identity="$field"
       fi
       if [ "$identity" = "$primary_identity" ] && [[ "$identity" == codex:* ]] \
         && codex_model_capacity_held "$identity"; then
-        fallback="$(jq -r --arg role "$arg" '.roles[$role].fallback_identity // empty' <<< "$effective_policy")"
+        fallback="$(jq -r --arg role "$arg" 'if .roles[$role].fallback_disabled == true then empty else .roles[$role].fallback_identity // empty end' <<< "$effective_policy")"
         [ -n "$fallback" ] || fallback="$(model_policy fallback-identity "$arg" 2>/dev/null || true)"
         if [ -n "$fallback" ] && model_policy_identity_is_allowed "$fallback" \
           && ! codex_model_capacity_held "$fallback"; then
           identity="$fallback"
+        elif jq -e --arg role "$arg" '.roles[$role].fallback_disabled == true' <<< "$effective_policy" >/dev/null; then
+          return 75
         fi
       fi
       if [[ "$identity" != "$primary_identity" ]]; then
@@ -392,7 +395,7 @@ model_policy() {
       primary="$(model_policy identity "$role")" || return 1
       active_role="$(jq -r '.model_policy.active.role // empty' <<< "$state")"
       active_identity="$(jq -r '.model_policy.active.identity // empty' <<< "$state")"
-      fallback="$(jq -r --arg role "$role" '.roles[$role].fallback_identity // empty' <<< "$effective_policy")"
+      fallback="$(jq -r --arg role "$role" 'if .roles[$role].fallback_disabled == true then empty else .roles[$role].fallback_identity // empty end' <<< "$effective_policy")"
       fallback_model_identity="$(model_policy fallback-identity "$role" 2>/dev/null || true)"
       if [ "$active_role" = "$role" ] && [[ "$active_identity" == "$primary" \
         || ( -n "$fallback" && "$active_identity" == "$fallback" ) \
