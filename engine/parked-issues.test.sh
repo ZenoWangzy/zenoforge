@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 engine="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-source "$engine/test-env.sh"
 trap 'rm -rf -- "$test_env_root"' EXIT
 export ZF_CONFIG_ROOT="$test_env_root/config"
 mkdir -p "$ZF_CONFIG_ROOT"
