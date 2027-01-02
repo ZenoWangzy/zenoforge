@@ -19,7 +19,12 @@ jq -e '
     and $candidate.properties.derived_from.items.type == "string"
     and ($candidate.properties.derived_from | has("uniqueItems") | not)
     and $candidate.properties.query_claim.type == ["object", "null"]
-    and ($candidate.required | index("query_claim") == null)
+    and ($candidate.required | index("query_claim") != null)
+    and ($candidate.properties.query_claim.required | index("count") != null)
+    and ($candidate.properties.query_claim.required | index("scope") != null)
+    and ($candidate.properties.query_claim.required | index("execution_ids") != null)
+    and ($candidate.properties.query_claim.properties.scope.required | index("kind") != null)
+    and ($candidate.properties.query_claim.properties.scope.required | index("within_days") != null)
     and ($candidate.properties | has("paired_eval") | not)
 ' "$dir/../prompts/retro.schema.json" >/dev/null \
   || { echo 'retro.test.sh: retro schema omits matcher or lineage fields' >&2; exit 1; }
@@ -72,6 +77,7 @@ query_root="$test_env_root/query-scratch"
 query_keys="$test_env_root/query-keys.txt"
 query_raw="$test_env_root/query-candidates.json"
 query_out="$test_env_root/query-filtered.json"
+private_output_line='source-output fixture line with a long payload that must never be copied into a public issue body because it came directly from a cited session event.'
 mkdir -p "$query_root/luna/queries" "$query_root/luna/interrupted" "$query_root/luna/missing-id" "$query_root/luna/incomplete-scope" "$query_root/luna/conflicting" "$query_root/luna/rejections"
 for i in $(seq 1 9); do
   printf -v id 'q-%02d' "$i"
@@ -79,7 +85,7 @@ for i in $(seq 1 9); do
   jq -cn --arg id "$id" --arg target "$target" '{type:"item.started",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7")}}' >> "$query_root/luna/queries/events.jsonl"
   jq -cn --arg id "$id" --arg target "$target" '{type:"item.completed",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7"),exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/queries/events.jsonl"
 done
-jq -cn '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:"find fixture/location-01 -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/queries/events.jsonl"
+jq -cn --arg output "$private_output_line" '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:"find fixture/location-01 -type f -mtime -7",exit_code:0,aggregated_output:$output}}' >> "$query_root/luna/queries/events.jsonl"
 jq -cn '{type:"item.started",item:{id:"i-01",type:"command_execution",command:"find fixture/interrupted -type f -mtime -7"}}' > "$query_root/luna/interrupted/events.jsonl"
 jq -cn '{type:"item.completed",item:{type:"command_execution",command:"find fixture/no-id -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/missing-id/events.jsonl"
 jq -cn '{type:"item.completed",item:{id:"s-01",type:"command_execution",command:"find fixture/incomplete -type f -mtime -7 -o -mtime +30",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/incomplete-scope/events.jsonl"
@@ -915,10 +921,11 @@ jq -e 'length == 1
 query_private_candidates="$test_env_root/query-private-candidates.json"
 query_private_issues="$test_env_root/query-private-issues.json"
 query_private_out="$test_env_root/query-private-out"
-jq '{candidates:[
+jq --arg output "$private_output_line" '{candidates:[
   (.candidates[1] | .category="navigation" | .proposal="Keep the source session queries private."),
   (.candidates[1] | .category="tool-economy" | .proposal="Do not publish find fixture/location-01 -type f -mtime -7."),
-  (.candidates[1] | .category="coding-standards" | .proposal="Do not publish fixture/location-02.")
+  (.candidates[1] | .category="coding-standards" | .proposal="Do not publish fixture/location-02."),
+  (.candidates[1] | .category="global-agents-md" | .proposal=("The cited output was: " + $output))
 ]}' "$query_out" > "$query_private_candidates"
 printf '[]\n' > "$query_private_issues"
 ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
@@ -928,7 +935,7 @@ ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publi
   python3 -B "$retro" publish "$query_root" "$publish_repo" "$query_private_candidates"
 jq -e 'length == 0' "$query_private_issues" >/dev/null \
   || { echo 'retro.test.sh: source session data reached a public issue' >&2; cat "$query_private_issues" >&2; exit 1; }
-jq -e '.observations | length == 3 and all(.[]; .reason == "proposal contains source data")' \
+jq -e '.observations | length == 4 and all(.[]; .reason == "proposal contains source data")' \
   "$query_private_out/retro-verify.json" >/dev/null \
   || { echo 'retro.test.sh: proposals containing source data were not kept as observations' >&2; cat "$query_private_out/retro-verify.json" >&2; exit 1; }
 query_unverified_candidates="$test_env_root/query-unverified-candidates.json"

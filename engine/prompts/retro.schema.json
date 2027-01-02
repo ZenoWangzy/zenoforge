@@ -8,7 +8,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["category", "severity", "session_key", "event_line", "evidence", "proposal", "check", "derived_from"],
+        "required": ["category", "severity", "session_key", "event_line", "evidence", "proposal", "check", "derived_from", "query_claim"],
         "properties": {
           "category": {"type": "string", "enum": ["navigation", "automated-checks", "coding-standards", "global-agents-md", "tool-economy", "no-ops", "information-access"]},
           "severity": {"type": "string", "enum": ["low", "medium", "high"]},
@@ -41,19 +41,21 @@
           "query_claim": {
             "type": ["object", "null"],
             "additionalProperties": false,
+            "required": ["count", "scope", "execution_ids"],
             "properties": {
-              "count": {"type": "integer", "minimum": 0},
+              "count": {"type": ["integer", "null"], "minimum": 0},
               "scope": {
                 "type": ["object", "null"],
                 "additionalProperties": false,
+                "required": ["kind", "within_days"],
                 "properties": {
                   "kind": {"type": "string", "enum": ["file_mtime_days", "unbounded", "unknown"]},
-                  "within_days": {"type": "integer", "minimum": 1}
+                  "within_days": {"type": ["integer", "null"], "minimum": 1}
                 }
               },
               "execution_ids": {"type": "array", "items": {"type": "string", "minLength": 1}}
             },
-            "description": "Optional claim only. retro.py derives verified counts, scopes and sources from events.jsonl and records any mismatch separately."
+            "description": "Use null when there is no query claim. If present, include count, scope and execution_ids; use null for unknown count or scope. retro.py derives verified facts from events.jsonl and records mismatches separately."
           }
         }
       }

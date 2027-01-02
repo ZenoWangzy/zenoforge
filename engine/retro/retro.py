@@ -288,6 +288,9 @@ def normalize_query_scope(scope):
             and isinstance(scope.get("within_days"), int) and not isinstance(scope.get("within_days"), bool)
             and scope["within_days"] > 0):
         return {"kind": "file_mtime_days", "within_days": scope["within_days"]}
+    if (set(scope) == {"kind", "within_days"} and scope.get("kind") in {"unbounded", "unknown"}
+            and scope.get("within_days") is None):
+        return {"kind": scope["kind"]}
     if set(scope) == {"kind"} and scope.get("kind") in {"unbounded", "unknown"}:
         return {"kind": scope["kind"]}
     return None
@@ -495,6 +498,7 @@ def attach_verified_evidence(root, candidate):
 def event_source_terms(event):
     terms = set()
     path_keys = {"path", "file", "file_path", "filepath", "directory", "cwd", "target", "workdir", "working_directory"}
+    text_keys = {"aggregated_output", "stdout", "stderr", "content", "output", "text"}
 
     def visit(value, key=""):
         if isinstance(value, dict):
@@ -517,6 +521,14 @@ def event_source_terms(event):
                         terms.add(token)
             elif key in path_keys and value.strip():
                 terms.add(value.strip())
+            elif key in text_keys:
+                for line in value.splitlines():
+                    normalized = " ".join(line.split())
+                    if len(normalized) >= 32:
+                        terms.add(normalized)
+                normalized = " ".join(value.split())
+                if len(normalized) >= 32:
+                    terms.add(normalized)
 
     visit(event)
     return terms
