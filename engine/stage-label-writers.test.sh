@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
-labels='needs-triage|needs-info|ready-for-agent|ready-for-human|needs-owner|checks-blocked|duplicate|finish-first|wontfix|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health|released|concluded|on-hold'
+labels='needs-triage|needs-info|ready-for-agent|capacity-candidate|ready-for-human|needs-owner|checks-blocked|duplicate|finish-first|wontfix|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health|released|concluded|on-hold'
 # Literal-only scans missed the three variable-backed triage/advisor writers.
 # Metadata edits are safe only while their configured lane labels stay outside the stage vocabulary.
 audit_raw_edits() {

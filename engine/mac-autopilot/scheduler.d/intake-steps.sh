@@ -30,7 +30,7 @@ intake_steps_say() {
 }
 issue_skip_labels() {
   jqf -cn --arg hotfix "$(hotfix_lane_label)" \
-    '["on-hold","needs-info","awaiting-release","ready-for-human","needs-owner","needs-advisor","needs-triage","roadmap-epic","roadmap-theme","roadmap","concluded","needs-recut","checks-blocked","awaiting-pipeline-sync","hotfix","opt-lane","session-owned",$hotfix] | unique'
+    '["on-hold","needs-info","awaiting-release","ready-for-human","capacity-candidate","needs-owner","needs-advisor","needs-triage","roadmap-epic","roadmap-theme","roadmap","concluded","needs-recut","checks-blocked","awaiting-pipeline-sync","hotfix","opt-lane","session-owned",$hotfix] | unique'
 }
 # A parent verdict also reads other issues (sub-issues, blockers), whose change need not move this issue's updatedAt,
 # so a cached verdict lives at most INTAKE_SKIP_CACHE_TTL seconds (default 1 h) and is then read again.

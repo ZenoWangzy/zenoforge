@@ -185,7 +185,7 @@ fi
 # splitting" and "a human must decide"; splitting the vocabulary means
 # ready-for-human now means only the latter, the one state this pipeline
 # never automates past.
-ALL_STATE_LABELS=(needs-triage needs-info ready-for-agent ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded)
+ALL_STATE_LABELS=(needs-triage needs-info ready-for-agent capacity-candidate ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded)
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/issue-state.sh"
 
@@ -211,10 +211,11 @@ cd "$REPO_DIR"
 # One row per persisted state; tracker retirement is a reason-gated exit from every state.
 # `on-hold -> *` and terminal requeues are narrowed further by reason below.
 declare -gA ISSUE_TRANSITION_TABLE=(
-  [untracked]="needs-triage needs-info ready-for-agent ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded on-hold tracker"
-  [needs-triage]="needs-triage needs-info ready-for-agent ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health concluded on-hold tracker"
+  [untracked]="needs-triage needs-info ready-for-agent capacity-candidate ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded on-hold tracker"
+  [needs-triage]="needs-triage needs-info ready-for-agent capacity-candidate ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health concluded on-hold tracker"
   [needs-info]="needs-info needs-triage ready-for-agent ready-for-human needs-advisor needs-recut checks-blocked concluded on-hold tracker"
-  [ready-for-agent]="ready-for-agent needs-triage needs-info ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health concluded on-hold tracker"
+  [ready-for-agent]="ready-for-agent capacity-candidate needs-triage needs-info ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health concluded on-hold tracker"
+  [capacity-candidate]="capacity-candidate ready-for-agent needs-triage needs-info ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health concluded on-hold tracker"
   [ready-for-human]="ready-for-human needs-triage needs-info ready-for-agent needs-advisor needs-recut checks-blocked concluded on-hold tracker"
   [needs-owner]="needs-owner needs-advisor ready-for-agent needs-info concluded on-hold tracker"
   [checks-blocked]="checks-blocked ready-for-agent needs-advisor needs-info concluded on-hold tracker"

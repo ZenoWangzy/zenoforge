@@ -538,6 +538,12 @@ issue_transition_allowed() {
     awaiting-release:ready-for-agent|released:ready-for-agent)
       case "$reason" in revert|failed-deploy|reopened-by-human|main-red-revert|continuation-requeue) ;; *) return 1 ;; esac
       ;;
+    ready-for-agent:capacity-candidate)
+      [ "$reason" = intake-wip-full ] || return 1
+      ;;
+    capacity-candidate:ready-for-agent)
+      [ "$reason" = intake-capacity-available ] || return 1
+      ;;
     awaiting-release:released)
       [ "$reason" = deployment-proven ] || return 1
       ;;
@@ -743,7 +749,7 @@ issue_transition() (
   fi
   if jq -e '.tracker_parent == true or .state == "tracker"' <<< "$before" >/dev/null 2>&1; then
     case "$to" in
-      needs-triage|needs-info|ready-for-agent|ready-for-human|needs-owner|checks-blocked|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health)
+      needs-triage|needs-info|ready-for-agent|capacity-candidate|ready-for-human|needs-owner|checks-blocked|needs-advisor|needs-recut|awaiting-release|awaiting-pipeline-sync|awaiting-pipeline-health)
         if tracker_parent_transition_is_blocked "$n" "$from" "$to" "$before"; then
           echo "issue_transition: refused tracker parent #$n -> active state $to" >&2; return 1
         fi

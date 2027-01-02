@@ -12,6 +12,8 @@ printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+source "$script_dir/../lib.d/issue-admission.sh"
+intake_gh_read() { [[ "$1 $2" == 'issue list' ]] && printf '%s\n' '[]'; }
 MAX=8
 CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
 HANDOFF_PR_CENSUS='[]' HANDOFF_CENSUS_PARTIAL=0
@@ -34,7 +36,15 @@ load_real_intake_footprints() {
   source "$script_dir/scheduler.d/footprint.sh"
   source "$script_dir/scheduler.d/intake.sh"
   source "$script_dir/scheduler.d/intake-author.sh"
-  intake_gh_read() { [[ "$1 $2" == 'api repos/{owner}/{repo}/issues/'* ]] || return 1; printf '%s\n' '{"author_association":"OWNER","user":{"login":"fixture-author"}}'; }
+  intake_gh_read() {
+    if [[ "$1 $2" == 'api repos/{owner}/{repo}/issues/'* ]]; then
+      printf '%s\n' '{"author_association":"OWNER","user":{"login":"fixture-author"}}'
+    elif [[ "$1 $2" == 'issue list' ]]; then
+      printf '%s\n' '[]'
+    else
+      return 1
+    fi
+  }
 }
 write_candidate_cache() {
   local rows='' number issue row
@@ -291,6 +301,91 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   printf '%s\n' 'legacy_unmarked_overlap_restored_before_upstream_cap: pass'
 )
 (
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
+  jq -n '{units:[range(0;16) as $i | {id:("running-"+($i|tostring)),issue:(900+$i),stage:"review",labels:["reporter:example"]}]}' > "$UNITS"
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  intake_gh_read() {
+    [[ "$1 $2" == 'issue list' ]] || return 1
+    printf '%s\n' "$*" >> "$A/promotion-api-calls"
+    if [[ " $* " == *' --label capacity-candidate '* ]]; then
+      printf '%s\n' '[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+    else
+      printf '%s\n' '[]'
+    fi
+  }
+  TRANSITIONS="$A/promotion-transitions"
+  issue_transition() { printf '%s\t%s\t%s\n' "$@" >> "$TRANSITIONS"; }
+  rm -f "$A/promotion-api-calls"
+  empty_candidate_cache="$A/intake-candidates.json.capacity-empty"
+  if [[ -e "$empty_candidate_cache" ]]; then rm -- "$empty_candidate_cache"; fi
+  : > "$TRANSITIONS"
+  register_new_issues 0
+  grep -Fq -- '--label capacity-candidate' "$A/promotion-api-calls" \
+    || fail 'priority-only intake did not request bypass-only candidate promotion'
+  grep -Fxq $'998\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+    || fail 'priority-only intake did not promote bypass candidate #998 to ready-for-agent'
+)
+(
+  load_real_intake_footprints
+  REPO=example-maintainer/example-repo
+  MAX=8
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
+  HANDOFF_PR_CENSUS='[]'
+  HANDOFF_CENSUS_PARTIAL=0
+  TICK_HOTFIX_ISSUES_LOADED=true
+  TICK_HOTFIX_ISSUES='[]'
+  jq -n '{units:[]}' > "$UNITS"
+  footprint_waiters_revalidate() { [[ "$FOOTPRINT_FAILURE" != revalidate ]]; }
+  intake_footprint_snapshot() {
+    case "$FOOTPRINT_FAILURE" in
+      snapshot) return 1 ;;
+      reverse) printf '%s\n' not-json ;;
+      *) printf '%s\n' '[]' ;;
+    esac
+  }
+  intake_footprint_waiters_reconcile() { [[ "$FOOTPRINT_FAILURE" != reconcile ]]; }
+  intake_gh_read() {
+    [[ "$1 $2" == 'issue list' && " $* " == *' --label capacity-candidate '* ]] || return 1
+    printf '%s\n' '[{"number":998,"createdAt":"2026-12-14T00:00:00Z","labels":[{"name":"capacity-candidate"},{"name":"founder-test"}],"title":"bypass candidate"}]'
+  }
+  TRANSITIONS="$A/footprint-bypass-transitions"
+  issue_transition() { printf '%s\t%s\t%s\n' "$@" >> "$TRANSITIONS"; }
+  for FOOTPRINT_FAILURE in revalidate snapshot reconcile reverse; do
+    if [[ -e "$A/intake-candidates.json.capacity-empty" ]]; then rm -- "$A/intake-candidates.json.capacity-empty"; fi
+    : > "$TRANSITIONS"
+    register_new_issues_pass 0 false
+    grep -Fxq $'998\tready-for-agent\tintake-capacity-available' "$TRANSITIONS" \
+      || fail "footprint $FOOTPRINT_FAILURE refusal did not promote bypass candidate #998"
+  done
+  lock_path="$AGENT_HOME/locks/roadmap-issue-admission.lock"
+  lock_ready="$A/footprint-admission-lock-held"
+  mkdir -p "${lock_path%/*}"
+  if [[ -e "$lock_ready" ]]; then rm -- "$lock_ready"; fi
+  (
+    exec 8>"$lock_path"
+    flock -x 8
+    : > "$lock_ready"
+    exec sleep 12
+  ) &
+  lock_pid=$!
+  for _ in {1..100}; do [[ -e "$lock_ready" ]] && break; sleep 0.05; done
+  [[ -e "$lock_ready" ]] || fail 'admission lock holder did not acquire the lock'
+  ZF_ROADMAP_ISSUE_CREATE_LOCK_WAIT_SECONDS=8
+  FOOTPRINT_FAILURE=revalidate
+  if [[ -e "$A/intake-candidates.json.capacity-empty" ]]; then rm -- "$A/intake-candidates.json.capacity-empty"; fi
+  : > "$TRANSITIONS"; : > "$A/promotion-api-calls"; : > "$LOG"
+  started=$SECONDS
+  register_new_issues_pass 0 false
+  elapsed=$((SECONDS - started))
+  kill "$lock_pid" 2>/dev/null || true
+  wait "$lock_pid" 2>/dev/null || true
+  (( elapsed <= 6 )) || fail "footprint refusal waited ${elapsed}s for the admission lock"
+  [[ "$(grep -Fc 'intake capacity candidates held: issue admission lock unavailable' "$LOG")" == 1 ]] \
+    || fail 'footprint refusal did not log one admission-lock skip reason'
+  [[ ! -s "$A/promotion-api-calls" ]] || fail 'footprint refusal queried candidates without the admission lock'
+  [[ ! -s "$TRANSITIONS" ]] || fail 'footprint refusal promoted a candidate without the admission lock'
+)
+(
   CFG='{"issue_intake":{"enabled":true,"max_upstream":3,"max_clearable_backlog":3,"max_ready":30,"ready_buffer":0,"refill_max":5}}'
   jq -n '{units:[
     {id:"blocked-prerequisite",issue:800,stage:"blocked-external",blocked_on:901},
@@ -322,6 +417,8 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   gh_graphql_cached_with() {
     printf '%s\n' '{"data":{"repository":{"i901":{"number":901,"title":"prerequisite","body":"","state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}]},"blockedBy":{"nodes":[]},"subIssuesSummary":{"total":0}}}}}'
   }
+  if [[ -e "$A/intake-full-tick-at" ]]; then rm -- "$A/intake-full-tick-at"; fi
+  write_candidate_cache 900
   : > "$LOG"
   register_new_issues 0 true
   jqf -e 'any(.units[]; .id=="issue-901" and .stage=="implement-pending") and all(.units[]; .id!="issue-900")' "$UNITS" >/dev/null \
@@ -341,10 +438,12 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   unset -f predecessor_candidates
   load_real_intake_footprints
   tick_prs_rest_snapshot() { printf '[]\n'; }
+  if [[ -e "$A/intake-full-tick-at" ]]; then rm -- "$A/intake-full-tick-at"; fi
+  write_candidate_cache 900
   : > "$LOG"
   register_new_issues 0 true
   jqf -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null \
-    || fail 'founder_budget_gated_parks_must_not_consume_clearable_backlog_cap'
+    || fail "founder_budget_gated_parks_must_not_consume_clearable_backlog_cap: log=$(cat "$LOG"); units=$(jqf -c . "$UNITS"); candidates=$(jqf -c . "$A/intake-candidates.json" 2>/dev/null || true)"
   grep -Fq 'intake held: backlog' "$LOG" \
     && fail 'founder_budget_gated_parks_must_not_hold_ordinary_intake'
   printf '%s\n' 'clearable_backlog_excludes_founder_budget_gated_parks: pass'
