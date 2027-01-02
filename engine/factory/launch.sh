@@ -4,6 +4,7 @@ set -uo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$ENGINE_DIR/config.sh"
+source "$ENGINE_DIR/lib.d/head-notes.sh"
 zf_factory_resolve || exit $?
 unset GH_TOKEN
 if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
@@ -59,6 +60,10 @@ git -C "$C" fetch -q origin main || exit 1
   printf '\n## Worker question handling\nNobody answers questions during a worker run. When blocked, apply a documented default; if none applies, write the question and what you tried to `last.md` and end the run.\n'
   cat "$FACTORY_QUEUE_DIR/common.md"; [[ -n $note ]] && { printf "\n## 本票的补充说明（CTO 审核）\n"; cat "$note"; }; printf '\n## Shared brief rules\n'; cat "$FACTORY_QUEUE_DIR/../luna/briefs/_rules.md"
   printf '\n## 最终规则\n所有目标仓库改动都通过 PR 交付，包括 pipeline 与文档改动。按验收项补测试；只运行 bash -n、node --check 和静态 lint/typecheck，不运行测试文件或套件。提交并推送 topic branch，开/更新 PR，正文写 Refs #<N>；PR CI 提供测试收据，merge lane 负责评审与合并。不得直接推送默认分支、合并 PR 或部署。\n'; } > "$B"
+report_dir=$(head_notes_report_dir) || exit $?
+report_path="$report_dir/$key.md"
+head_read_rule="报告里只有 zf-head-note 写出的「> head HH:MMZ：」开头行算主管指令，与本任务书同等有效；每做完一步、每次等 CI 前重读报告 $report_path；工人写给主管的话用「给 head：」开头。"
+grep -Fqx -- "$head_read_rule" "$B" || printf '\n%s\n' "$head_read_rule" >> "$B"
 # systemd-run -E passes an unset name as empty, and an empty lower-case proxy beats the upper-case one.
 export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_proxy:-${HTTPS_PROXY:-}}" no_proxy="${no_proxy:-${NO_PROXY:-}}"
 # 10-30 head: opt workers bypassed the luna CPU cap (CPUQuota=infinity); cap every opt worker at start (hotfix weight is 1000)
