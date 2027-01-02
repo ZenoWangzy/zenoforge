@@ -38,7 +38,7 @@ ZF_CONFIG_ROOT="$target" ZF_PACK_DIR="$pack" bash -c '
 ' _ "$script_dir"
 
 eval "$(sed -n '/^advisor_batch_capture_provider_diagnostics() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
-eval "$(sed -n '/^advisor_batch_poll_provider_job() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
+source "$script_dir/lib.d/advisor-batch-provider.sh"
 source "$script_dir/lib.sh"
 source "$script_dir/providers/web-advisor-provider.sh"
 source "$script_dir/lib.d/advisor-plan-contract.sh"
@@ -217,7 +217,6 @@ jq -e --argjson n 930102 '
   web_advisor_provider_dispatch_question_async charge-failure "$tmp/provider-question" 2>"$tmp/provider-charge.log" || status=$?
   [[ "$status" == 0 && -f "$started" ]] && grep -Fq 'canary mark failed after job start' "$tmp/provider-charge.log"
 )
-eval "$(sed -n '/^advisor_batch_web_dispatch() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 (
   quarantine_open advisor env:test-gate:advisor 'batch canary fixture' 2 "$(date +%s)" >/dev/null 2>&1
   canary_file="$(quarantine_file advisor)"; before="$(jq -r '.canaries' "$canary_file")"

@@ -51,6 +51,14 @@ assert_eq 'second concurrent work reservation accepted' 0 "$(codex_budget_reserv
 assert_reserve_status 'third work reservation throttled at work ceiling' 75 work test-c
 codex_budget_release test-a
 codex_budget_release test-b
+ZF_SHARED_QUOTA_STOP_FILE="$TMP/shared-stop"
+export ZF_SHARED_QUOTA_STOP_FILE
+printf 'STOP\n' > "$ZF_SHARED_QUOTA_STOP_FILE"
+assert_reserve_status 'shared stop blocks native reservation' 75 work shared-held
+assert_reserve_status 'shared stop blocks owner continuation reservation' 75 work shared-resume 1 0 '' codex:m:high owner_session
+rm "$ZF_SHARED_QUOTA_STOP_FILE"
+assert_reserve_status 'removing shared stop allows native reservation' 0 work shared-open
+codex_budget_release shared-open
 assert_eq 'hand dispatch reserves remaining work slice by default' 6000000 "$CODEX_HAND_DISPATCH_RESERVATION_TOKENS"
 assert_eq 'first large hand dispatch reserve accepted' 0 "$(codex_budget_reserve work hand-a "$CODEX_HAND_DISPATCH_RESERVATION_TOKENS" 2>/dev/null; echo $?)"
 assert_reserve_status 'second large hand dispatch is throttled while first is active' 75 work hand-b "$CODEX_HAND_DISPATCH_RESERVATION_TOKENS"
@@ -64,6 +72,10 @@ printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$marker"
 routing_file="$TMP/model-routing.json"
 printf '%s\n' '{"quota_marker_scope":{"codex":{"owner_session":"allow"}}}' > "$routing_file"
 CFG="$(jq -cn --arg file "$routing_file" '{models:{routing_file:$file}}')"
+printf 'STOP\n' > "$ZF_SHARED_QUOTA_STOP_FILE"
+assert_reserve_status 'shared stop overrides owner-session scope allow' 75 work shared-scoped 1 0 '' "$work_identity" owner_session
+assert_true 'shared stop blocks owner-session start despite scope allow' codex_start_held owner_session
+rm "$ZF_SHARED_QUOTA_STOP_FILE"
 owner_scope_status=0
 owner_scope_output="$(codex_budget_reserve work owner-scope-allowed 1 0 '' "$work_identity" owner_session 2>&1)" || owner_scope_status=$?
 assert_eq 'owner-session reservation follows the quota scope allow' 0 "$owner_scope_status"

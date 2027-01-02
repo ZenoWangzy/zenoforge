@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 
 WEB_ADVISOR_PROVIDER_JOB_DIR="$tmp/jobs"
 mkdir -p "$WEB_ADVISOR_PROVIDER_JOB_DIR/old-batch"
@@ -39,6 +39,7 @@ advisor_batch_state_set_job() { printf '%s\n' "$1" > "$tmp/active-job.json"; }
 advisor_batch_forget_provider_job() { printf '%s\n' "$1" >> "$tmp/forgotten"; }
 
 source "$script_dir/lib.d/advisor-plan-contract.sh"
+source "$script_dir/lib.d/advisor-batch-provider.sh"
 eval "$(sed -n '/^advisor_batch_dispatch_plan_reask() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 
 previous_ruling='[{"kind":"ruling","issue":930001,"verdict":"advised","decision_md":"keep the shared contract"}]'

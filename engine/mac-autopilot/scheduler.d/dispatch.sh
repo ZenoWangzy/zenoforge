@@ -393,7 +393,7 @@ dispatch_issue_path_admission() {
   fi
   if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
     snapshot="$(jqf -c --arg issue "$issue" '.[$issue] // empty' <<< "$DISPATCH_ISSUE_STATES")" || snapshot=""
-    if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | index("on-hold") == null)' <<< "$snapshot" >/dev/null; then
+    if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | all(. != "on-hold" and . != "session-owned" and . != "awaiting-release"))' <<< "$snapshot" >/dev/null; then
       dispatch_factory_refusal "$unit" issue-not-ready
       say "dispatch held unit=$unit reason=issue-not-ready"
       return 1
@@ -404,7 +404,7 @@ dispatch_issue_path_admission() {
     say "dispatch held unit=$unit reason=issue-path-check-unavailable"
     return 1
   }
-  if ! jqf -e '(.state | ascii_upcase) == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")' <<< "$issue_json" >/dev/null; then
+  if ! jqf -e '(.state | ascii_upcase) == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold" and .name != "session-owned" and .name != "awaiting-release")' <<< "$issue_json" >/dev/null; then
     dispatch_factory_refusal "$unit" issue-not-ready
     say "dispatch held unit=$unit reason=issue-not-ready"
     return 1
@@ -538,10 +538,17 @@ dispatch_failure_unpark_sweep() {
 }
 
 dispatch_start() {
-  local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head
+  local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head unit_json
   local -a launcher=() worker_env=() launch_command=()
   local worker_decided_at="" worker_started_at=""
   local model_source="${16:-configured}"
+  issue="$(unit_field "$unit" '.issue // empty')"
+  if [[ "$issue" =~ ^[1-9][0-9]*$ ]] && zf_issue_parked "$issue"; then
+    dispatch_claim_release
+    dispatch_factory_refusal "$unit" parked-issue
+    say "dispatch held unit=$unit reason=parked-issue"
+    return 1
+  fi
   case "$type" in
     implement|repair)
       worker_prompt="engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
@@ -614,7 +621,8 @@ dispatch_start() {
     fi
   fi
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
-  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
+  unit_json="$(jqf -c --arg id "$unit" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
+  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" "$unit_json" "$effort" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$type" == implement && "$issue" =~ ^[1-9][0-9]*$ \
       && "$(unit_field "$unit" '.lane // empty')" == direct-main \
@@ -689,6 +697,12 @@ dispatch_start() {
     say "dispatch held unit=$unit reason=claim-lost-before-launch"
     return 1
   fi
+  if [[ "$provider" == codex ]] && codex_week_stopped; then
+    dispatch_claim_release "$claim_key" "$claim_owner"
+    dispatch_factory_refusal "$unit" codex-quota-held
+    say "dispatch held unit=$unit reason=codex-quota-held"
+    return 1
+  fi
   dispatch_claim_clear
   if [[ "${WORKER_STDOUT_REPORT:-0}" == 1 ]]; then
     # stdout supplies a missing report, but must not replace a report the worker wrote itself.
@@ -723,6 +737,13 @@ dispatch_start() {
   WORKER_COST_TAG="type=$type unit=$unit"
   worker_pid_file="$(mktemp "$A/.worker-start.XXXXXX")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; dispatch_factory_refusal "$unit" worker-pidfile-create-failed; say "dispatch held unit=$unit reason=worker-pidfile-create-failed"; return 1; }
   rm -f -- "$worker_pid_file"
+  if [[ -n "${AUTOPI_RESOURCE_SAMPLE_FILE:-}" ]] && ! resource_capacity reserve >/dev/null; then
+    coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
+    [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
+    dispatch_factory_refusal "$unit" resource-window-full
+    say "dispatch held unit=$unit reason=resource-window-full"
+    return 1
+  fi
   local scope_rc=0
   worker_decided_at="$(factory_events_now)" || worker_decided_at=""
   worker_scope_launch "$worker_pid_file" "$workdir" "$SUP/$log" "${launcher[@]}" -- \

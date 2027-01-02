@@ -190,7 +190,8 @@ codex_budget_reserve() {
   mkdir -p "$AGENT_HOME/locks" "$CODEX_BUDGET_DIR" || return 2
   exec {lock_fd}>"$AGENT_HOME/locks/codex-budget.lock" || return 2
   flock "$lock_fd" || { unlock_fd "$lock_fd"; return 2; }
-  if { [[ "$station" == owner_session ]] && quota_marker_blocks codex owner_session >/dev/null; } \
+  if codex_shared_quota_stopped \
+    || { [[ "$station" == owner_session ]] && quota_marker_blocks codex owner_session >/dev/null; } \
     || { [[ "$station" != owner_session ]] && provider_quota_exhausted codex; }; then
     marker="$(_quota_marker_file codex)"
     until="$(cat "$marker" 2>/dev/null || true)"
@@ -380,7 +381,8 @@ codex_unavailable_until() { # -> prints the hold's epoch while it is in force, e
   [ "$(date +%s)" -lt "$until" ] || return 1
   printf '%s\n' "$until"
 }
-codex_unavailable() { codex_unavailable_until >/dev/null; }
+codex_shared_quota_stopped() { [[ -n "${ZF_SHARED_QUOTA_STOP_FILE:-}" && -e "$ZF_SHARED_QUOTA_STOP_FILE" ]]; }
+codex_unavailable() { codex_shared_quota_stopped || codex_unavailable_until >/dev/null; }
 # codex_hold_overlap <from> <to> -> seconds of recorded hold inside [from, to]; timers subtract it so a hold never spends them.
 codex_hold_overlap() {
   local ledger="${CODEX_UNAVAILABLE_HOLD_LEDGER:-${AGENT_HOME:-$HOME/.zenoforge}/codex-unavailable-held.log}"
@@ -423,7 +425,7 @@ codex_credits_spent() { # -> whole credits spent since the start balance, rounde
 
 codex_credits_open() { # role -> 0 while that role may spend credits
   local role="$1" spent
-  codex_unavailable && return 1
+  codex_week_stopped && return 1
   [[ " ${CODEX_CREDITS_ROLES:-} " == *" $role "* ]] || return 1
   [[ "${CODEX_CREDITS_CAP:-}" =~ ^[0-9]+$ && "${CODEX_CREDITS_START_BALANCE:-}" =~ ^[0-9]+$ ]] || return 1
   spent="$(codex_credits_spent)" || return 1
@@ -609,6 +611,7 @@ codex_quota_exhausted() {
 
 codex_start_held() {
   local station="${1:-}"
+  codex_shared_quota_stopped && return 0
   [ ! -e "$CODEX_PROVIDER_PROBE_REQUIRED_FILE" ] || return 0
   if [ -n "$station" ]; then quota_marker_blocks codex "$station" >/dev/null; else provider_quota_exhausted codex; fi
 }

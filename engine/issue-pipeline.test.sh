@@ -1910,7 +1910,7 @@ run_advisor_snapshot_selection() (
   record_hand_owned_decision() { :; }
   advisor_discard_stored_verdict() { :; }
   record_advisor_decision() { :; }
-  ADVISOR_SELECT_MAX=12
+  ADVISOR_SELECT_MAX="${ADVISOR_TEST_MAX:-12}"
   ADVISOR_CAP=1
   triage_slice_seconds_left() {
     local calls
@@ -1940,6 +1940,7 @@ run_advisor_snapshot_selection() (
   advisor_held_codex_unavailable() { return 1; }
   advisor_dispatch_stored_verdict_pool() { :; }
   advisor_dispatch_pending_job_pool() { :; }
+  model_policy() { echo web:fixture; }
   web_advisor_provider_dispatch_allowed() { return 0; }
   quarantine_canary_scope_list_for_stage() { echo ''; }
   dispatch_advisor_batch() {
@@ -1973,6 +1974,8 @@ assert_contains 'advisor selection still reaches the 12-ticket cap with time to 
   "$ADVISOR_SPARE_SELECTION" 'advisor selection stopped at 12 tickets;'
 assert_contains 'advisor batch dispatches all 12 tickets with time to spare' \
   "$ADVISOR_SPARE_SELECTION" 'batch-dispatch-count=12 ids=7101,7102,7103,7104,7105,7106,7107,7108,7109,7110,7111,7112'
+ADVISOR_TEN_SELECTION="$(ADVISOR_TEST_MAX=10 run_advisor_snapshot_selection spare "$ADVISOR_TWELVE_ISSUES" 2>&1)"
+assert_contains 'configured batch selection cap limits the queue to ten' "$ADVISOR_TEN_SELECTION" 'batch-dispatch-count=10 ids=7101,7102,7103,7104,7105,7106,7107,7108,7109,7110'
 
 ADVISOR_HOLD_ISSUES="$(jq -cn '[{number:7201,createdAt:0,labels:[]},{number:7202,createdAt:1,labels:[{name:"on-hold"}]},{number:7203,createdAt:2,labels:[]}]')"
 if ADVISOR_HOLD_SELECTION="$(run_advisor_snapshot_selection spare "$ADVISOR_HOLD_ISSUES" 7202 2>&1)"; then :; else ADVISOR_HOLD_SELECTION+=$'\nrunner-status='$?; fi
@@ -1984,6 +1987,12 @@ assert_contains 'advisor snapshot reads GitHub once and makes no issue views' \
   "$ADVISOR_HOLD_SELECTION" 'gh-issue-list-calls=1'
 assert_contains 'advisor snapshot avoids all per-issue gh issue view calls' \
   "$ADVISOR_HOLD_SELECTION" 'gh-issue-view-calls=0'
+
+mkdir -p "$test_env_root/parked-config"
+printf '%s\n' '{"parked_issues":[7102]}' > "$test_env_root/parked-config/parked-issues.json"
+if ADVISOR_PARKED_SELECTION="$(ZF_CONFIG_ROOT="$test_env_root/parked-config" run_advisor_snapshot_selection spare "$ADVISOR_TWELVE_ISSUES" 7102 2>&1)"; then :; else ADVISOR_PARKED_SELECTION+=$'\nrunner-status='$?; fi
+assert_contains 'configured parked advisor stays held' "$ADVISOR_PARKED_SELECTION" 'snapshot-hold-status=0'
+assert_contains 'configured parked advisor is not selected' "$ADVISOR_PARKED_SELECTION" 'batch-dispatch-count=11 ids=7101,7103,7104,7105,7106,7107,7108,7109,7110,7111,7112'
 
 ADVISOR_LEDGER_HOME="$(mktemp -d)"
 run_advisor_selection() (
@@ -2003,6 +2012,9 @@ run_advisor_selection() (
   STAGE_DISPATCH_BLOCKING_SCOPES=""
   STAGE_DISPATCH_CANARY_SCOPES=""
   advisor_batch_job_active() { return 1; }
+  model_policy() { echo "${TEST_ADVISOR_IDENTITY:-web:fixture}"; }
+  model_config_fault_blocked() { return 1; }
+  stage_dispatch_allowed() { return "${ADVISOR_STAGE_BLOCKED:-0}"; }
   web_advisor_provider_dispatch_allowed() {
     if [[ "${ADVISOR_CANARY_BLOCKED:-0}" == 1 ]]; then
       STAGE_DISPATCH_BLOCKING_SCOPES=advisor
@@ -2024,6 +2036,10 @@ run_advisor_selection() (
 )
 
 SINGLE_QUEUE_SELECTION="$(run_advisor_selection '' '' 1 0 2>&1)"
+CODEX_QUEUE_SELECTION="$(TEST_ADVISOR_IDENTITY=codex:fixture ADVISOR_CANARY_BLOCKED=1 run_advisor_selection '' '' 1 0 2>&1)"
+assert_contains 'Codex batch starts without the web provider' "$CODEX_QUEUE_SELECTION" 'batch-dispatch'
+CODEX_BLOCKED_SELECTION="$(TEST_ADVISOR_IDENTITY=codex:fixture ADVISOR_STAGE_BLOCKED=1 run_advisor_selection '' '' 1 0 2>&1)"
+assert_cond 'Codex batch still observes advisor quarantine' "$([[ "$CODEX_BLOCKED_SELECTION" != *batch-dispatch* ]] && echo 1 || echo 0)"
 ADVISOR_QUARANTINE_BLOCKED="$(ADVISOR_CANARY_BLOCKED=1 run_advisor_selection '' '' 1 0 2>&1)"
 assert_eq 'blocked advisor scope is recorded from the parent-shell dispatch check' \
   'quarantine:skipped' \

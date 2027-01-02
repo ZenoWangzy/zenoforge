@@ -67,7 +67,7 @@ advisor_provider_ready() {
   provider=''
   if [[ -n "$config" ]] && jq -e '(.advisor? // {}) | has("provider")' "$config" >/dev/null 2>&1; then
     provider="$(jq -r '.advisor.provider // empty | strings' "$config" 2>/dev/null || true)"
-    if [[ "$provider" != web-advisor-provider && !( "$provider" == subagent && "${1:-}" == single ) ]]; then
+    if [[ "$provider" != web-advisor-provider && !( "$provider" == subagent && "${1:-}" == single ) && !( "$provider" == codex && "${1:-}" == batch ) ]]; then
       echo 'skip: advisor provider is not configured for this engine' >&2
       return 1
     fi
@@ -95,7 +95,10 @@ advisor_provider_ready() {
     ADVISOR_SUBAGENT_ID="$identity"
     return 0
   fi
-  if [[ "$identity" != web:* ]]; then
+  if [[ "${1:-}" == batch && "$identity" == codex:* && ( -z "$provider" || "$provider" == codex ) ]]; then
+    return 0
+  fi
+  if [[ "$identity" != web:* || "$provider" == codex ]]; then
     echo 'skip: advisor provider does not match the configured advisor role' >&2
     return 1
   fi

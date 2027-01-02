@@ -284,9 +284,10 @@ SH
   tick_prs_prime() { :; }; tick_prs_changed() { :; }; post_approved_status() { :; }
   decision_log_gate_reason() { :; }; how_why_gate_reason() { :; }; incident_report_gate_reason() { :; }
   family_report=family-review.md; family_log=family-review.worker.log
+  family_author='claude:claude-haiku-5-5:high'
   printf 'VERDICT: READY\n' > "$SUP/$family_report"; : > "$SUP/$family_log"
   family_harvest() { # reviewer provider, model, effort
-    units "$(jq -cn --arg sha "$H2" '{units:[{id:"pr-family",pr:11,branch:"agent/issue-11",stage:"review",implement_identity:"claude:claude-haiku-5-5:high",history:[]}]}')"
+    units "$(jq -cn --arg sha "$H2" --arg author "$family_author" '{units:[{id:"pr-family",pr:11,branch:"agent/issue-11",stage:"review",implement_identity:$author,history:[]}]}')"
     jq -cn --arg report "$family_report" --arg log "$family_log" --arg sha "$H2" --arg p "$1" --arg m "$2" --arg e "$3" \
       '{workers:[{pid:42424243,unit:"pr-family",type:"review",provider:$p,model:$m,effort:$e,log:$log,report:$report,sha:$sha,pr_head:$sha,workdir:"/nonexistent",started:"2026-11-17T00:00:00Z",no_output_check_after:1}]}' > "$WORKERS"
     : > "$LOG"; harvest_workers || :
@@ -309,6 +310,33 @@ SH
       && "$(field pr-family .stage)" == ready-to-merge ]] \
     || fail "other-family glm review approval was not applied (stage=$(field pr-family .stage), history=$(field pr-family '.history | map(.stage) | join(",")'), log=$(tail -n 5 "$LOG" | tr '\n' ';'))"
   ! grep -Fq 'review-family verdict discarded' "$LOG" || fail 'the other-family review was discarded as same-family'
+
+  CFG="$(jq '.models.require_cross_family_review=false' <<<"$CFG")"
+  family_author='codex:gpt-6-luna:max'
+  family_harvest codex gpt-6.1-terra high
+  [[ "$(field pr-family .stage)" == review-pending ]] || fail 'unconfigured Terra approval passed'
+  CFG="$(jq '.models.review=["gpt-6.1-terra","high"]' <<<"$CFG")"
+  family_harvest codex gpt-6.1-terra high
+  [[ "$(field pr-family '[.history[] | select(.stage=="review-approve")] | length')" == 1 \
+      && "$(field pr-family .stage)" == ready-to-merge \
+      && "$(field pr-family .reviewer_identity)" == codex:gpt-6.1-terra:high ]] \
+    || fail "opted-in Terra READY was not applied with its merge receipt (stage=$(field pr-family .stage), reviewer=$(field pr-family '.reviewer_identity // "none"'), log=$(tail -n 5 "$LOG" | tr '\n' ';'))"
+)
+
+(
+  CFG="$(jq '.models.require_cross_family_review=false | .models.review=["gpt-6.1-terra","high"]' <<<"$CFG")"
+  GH_HEAD="$H1"; GH_MERGE_SHA="$M2"
+  GH_CHECKS="$(jq -c '.required | map({name:.,bucket:"pass"})' "$script_dir/required-pr-checks.json")"
+  units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-family-missing",pr:11,stage:"ready-to-merge",approved_sha:$sha,implement_identity:"codex:gpt-6-luna:max",history:[{stage:"review-approve"}]}]}')"
+  GH_MERGES=(); : > "$LOG"; run_merge_lane || :
+  [[ ${#GH_MERGES[@]} == 0 && "$(field pr-family-missing .stage)" == review-pending \
+      && "$(field pr-family-missing '.approved_sha // "none"')" == none ]] || fail 'same-family mode merged an approval with no reviewer receipt'
+  grep -Fq 'review-family merge validation refused unit=pr-family-missing reason=missing-reviewer-identity' "$LOG" || fail 'missing reviewer receipt lacks a merge refusal'
+
+  units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-family-terra",pr:11,stage:"ready-to-merge",approved_sha:$sha,implement_identity:"codex:gpt-6-luna:max",reviewer_identity:"codex:gpt-6.1-terra:high",history:[{stage:"review-approve"}]}]}')"
+  GH_MERGES=(); : > "$LOG"; run_merge_lane || :
+  [[ "${GH_MERGES[0]:-}" == *"pr merge 11"* && "$(field pr-family-terra .stage)" == merged ]] \
+    || fail "independent Terra High receipt did not pass the native merge lane; stage=$(field pr-family-terra .stage); log=$(tail -n 8 "$LOG" | tr '\n' ';')"
 )
 
 echo 'scheduler-gates-required-checks.test.sh: PASS'

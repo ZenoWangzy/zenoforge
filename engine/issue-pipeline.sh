@@ -381,7 +381,7 @@ ADVISOR_CAP=2
 # queue. Existing single jobs are polled separately; no fresh single fallback.
 ADVISOR_BATCH_MIN=1
 # Reading a queued ticket takes seconds and the advisor slice has 150s: at 64 tickets it timed out before any batch started.
-ADVISOR_SELECT_MAX=12
+ADVISOR_SELECT_MAX="$(advisor_select_max)" || exit 1
 # A stored (pending, not yet applied) advisor verdict is only resumed while it
 # is younger than this bound; an older one is discarded and re-asked fresh, so
 # a verdict that keeps failing to apply can never park a ticket forever.
@@ -2535,9 +2535,6 @@ profile_mark advisor
 # refuses is no longer ready-for-human (a terminal stop), it's the advisor
 # (run-advisor.sh, the configured advisor pass) — see docs/agents/
 # issue-pipeline.md. Runs even under MODE=triage (before the exit below):
-# the advisor never writes code, opens a PR, or touches production, so
-# there's no reason to gate it behind AGENT_PIPELINE=implement/release the
-# way the actual implement/release legs are gated further down.
 #
 # Fresh needs-advisor tickets use the batch path below. Single-ticket polling
 # handles jobs already sent; a ticket carrying a resumable stored verdict --
@@ -2553,11 +2550,12 @@ if ! ADVISOR_QUEUE_SNAPSHOT="$(coord_place_filter_issues_json "$(teammate_claim_
   NEEDS_ADVISOR_IDS=""
   echo "issue-pipeline: needs-advisor queue could not be read; queue is unknown, so only advisor dispatch is skipped this tick and retried next tick" >&2
 fi
-advisor_issue_on_hold() { local held; [ "$ADVISOR_QUEUE_READ_FAILED" = 0 ] || return 0; held="$(jq -r --argjson n "$1" '[.[] | select(.number == $n) | any(.labels[]?; .name == "on-hold")] | if length == 0 then "unknown" else .[0] | tostring end' <<< "$ADVISOR_QUEUE_SNAPSHOT")" || return 0; case "$held" in true) return 0 ;; false) return 1 ;; *) is_on_hold "$1" ;; esac; }
+advisor_issue_on_hold() { local held; zf_issue_parked "$1" && return 0; [ "$ADVISOR_QUEUE_READ_FAILED" = 0 ] || return 0; held="$(jq -r --argjson n "$1" '[.[] | select(.number == $n) | any(.labels[]?; .name == "on-hold")] | if length == 0 then "unknown" else .[0] | tostring end' <<< "$ADVISOR_QUEUE_SNAPSHOT")" || return 0; case "$held" in true) return 0 ;; false) return 1 ;; *) is_on_hold "$1" ;; esac; }
 NEEDS_ADVISOR_IDS="$(prioritize_advisor_blockers "$NEEDS_ADVISOR_IDS")"
 advisor_selected=0
 NEEDS_ADVISOR_IDS="$(while IFS= read -r advisor_id; do
   [ -n "$advisor_id" ] || continue
+  zf_issue_parked "$advisor_id" && continue
   if [ "$advisor_selected" -gt 0 ] && [ "$(triage_slice_seconds_left)" -lt 60 ]; then echo "issue-pipeline: advisor selection stopped at $advisor_selected tickets: dispatch reserve" >&2; break; fi
   if issue_is_tracker_parent "$advisor_id"; then continue; fi
   if hand_agent_issue_is_live_owned "$advisor_id"; then
@@ -2805,7 +2803,7 @@ else
   if [ "$ADVISOR_QUEUE_COUNT" -ge "$ADVISOR_BATCH_MIN" ]; then
     if [ -n "$ADVISOR_PENDING_JOB_IDS" ]; then
       : # recorded above as batch-pending; the batch starts once they drain
-    elif [ "$advisor_slots" -gt 0 ] && web_advisor_provider_dispatch_allowed >/dev/null; then
+    elif [ "$advisor_slots" -gt 0 ] && advisor_batch_dispatch_allowed; then
       advisor_canary_scopes="$(quarantine_canary_scope_list_for_stage advisor)"
       echo "issue-pipeline: $ADVISOR_QUEUE_COUNT needs-advisor tickets meet batch threshold $ADVISOR_BATCH_MIN; dispatching one batch job" >&2
       dispatch_advisor_batch 0 "$advisor_canary_scopes" || exit "$?"

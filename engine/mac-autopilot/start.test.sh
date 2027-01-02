@@ -26,7 +26,10 @@ echo '{"max_workers":1,"keep":"operator"}' > "$root/.scratch-supervisor/autopi/c
 # switching the live pointer, so every helper that scheduler sources must be in the fixture.
 mkdir -p "$root/engine"
 cp -a "$script_dir" "$root/engine/mac-autopilot"
+mkdir -p "$root/engine/systemd/templates"
+cp "$repo_root"/engine/systemd/templates/*-autopilot-*.service.in "$root/engine/systemd/templates/"
 copy_agent_library "$root/engine" mac-autopilot/scheduler.sh
+cp "$repo_root/engine/lib.d/model-not-found-cache.bash" "$root/engine/lib.d/"
 # Cross-tree $HERE references the pin self-check resolves inside the version worktree;
 # copy_agent_library walks only engine and skips .md, so these two travel explicitly.
 mkdir -p "$root/engine/ci" "$root/engine/prompts"
@@ -105,14 +108,119 @@ printf '%s\n' "$*" >> "$START_SYSTEMCTL_CALLS"
 exit 0
 SH
 export START_SYSTEMCTL_CALLS="$fixture/systemctl-calls"
+: > "$START_SYSTEMCTL_CALLS"
 mkdir -p "$AGENT_HOME"
 printf '%s\n' '{"caller":"operator","reason":"maintenance","issue":"1","provider":"manual","model":"manual","timestamp":"2026-10-01T00:00:00Z"}' > "$AGENT_HOME/PAUSE"
 PATH="$fixture/bin:$PATH" MAC_AUTOPILOT_ROOT="$root" bash "$script_dir/start.sh" > "$fixture/paused-out"
 ! grep -Eq '^--user (restart|start) ' "$START_SYSTEMCTL_CALLS" || fail 'restarted units during operator pause'
 grep -Fq 'paused, not restarting' "$fixture/paused-out" || fail 'missing pause message'
 mv "$AGENT_HOME/PAUSE" "$AGENT_HOME/PAUSE.saved"
-PATH="$fixture/bin:$PATH" MAC_AUTOPILOT_ROOT="$root" bash "$script_dir/start.sh" > "$fixture/unpaused-out"
-grep -Fq -- '--user restart zenoforge-autopilot-scheduler.service zenoforge-autopilot-bell.service zenoforge-autopilot-zombie.service' "$START_SYSTEMCTL_CALLS" || fail 'unpaused units were not restarted'
+export ZF_RUNNER=systemd ZF_TIMERS=systemd
+export START_SYSTEMCTL_CALLS="$fixture/systemctl-calls"
+export START_SYSTEMD_FRAGMENT_DIR="$fixture/systemd-units"
+export START_LIVE="$live"
+mkdir -p "$START_SYSTEMD_FRAGMENT_DIR"
+for template in "$live/../systemd/templates/"*-autopilot-*.service.in; do
+  unit="${template##*/}"
+  unit="fixture-${unit#zenoforge-}"
+  unit="${unit%.in}"
+  sed "s|@LIVE@|$live|g" "$template" > "$START_SYSTEMD_FRAGMENT_DIR/$unit"
+done
+cat > "$fixture/systemctl-env.sh" <<'SH'
+systemctl() {
+  local mode="${START_SYSTEMCTL_MODE:-valid}" unit entry pid fragment active=active sub=running argv
+  printf '%s\n' "$*" >> "$START_SYSTEMCTL_CALLS"
+  case "${2:-}" in
+    is-active) [[ "$mode" == duplicate && "$4" == other-dispatch.timer ]] || return 3 ;;
+    cat)
+      [[ "$mode" != missing-unit || "$3" != fixture-autopilot-scheduler.service ]] || return 1
+      cat "$START_SYSTEMD_FRAGMENT_DIR/$3"
+      ;;
+    restart) [[ "$mode" != restart-fail ]] ;;
+    show)
+      unit="$3"
+      case "$unit" in
+        *-autopilot-scheduler.service) entry="$START_LIVE/loop.sh"; pid=$$ ;;
+        *-autopilot-bell.service) entry="$START_LIVE/bell-loop.sh"; pid=$$ ;;
+        *) return 1 ;;
+      esac
+      fragment="$START_SYSTEMD_FRAGMENT_DIR/$unit"
+      case "$mode" in
+        transient) fragment="/run/user/1000/systemd/transient/$unit" ;;
+        conflict) entry="$START_LIVE/other-scheduler.sh" ;;
+        zero-pid) pid=0 ;;
+        dead-pid) pid=99999999 ;;
+        inactive) active=failed; sub=failed ;;
+      esac
+      argv="$entry"
+      if [[ "$unit" == *-bell.service ]]; then argv="/bin/bash $entry"; entry=/bin/bash; fi
+      printf 'FragmentPath=%s\nExecStart={ path=%s ; argv[]=%s ; ignore_errors=no }\nActiveState=%s\nSubState=%s\nMainPID=%s\n' \
+        "$fragment" "$entry" "$argv" "$active" "$sub" "$pid"
+      ;;
+    *) return 1 ;;
+  esac
+}
+SH
+export BASH_ENV="$fixture/systemctl-env.sh"
+export ZF_AUTOPILOT_CONFLICT_UNITS="other-dispatch.timer other-dispatch.service"
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=duplicate ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/duplicate-out" 2>&1; then
+  fail 'a second dispatcher was allowed to claim the same queue'
+fi
+grep -Fq 'other-dispatch.timer' "$fixture/duplicate-out" || fail 'missing conflicting dispatcher name'
+! grep -Eq '^--user restart ' "$START_SYSTEMCTL_CALLS" || fail 'restarted with a conflicting dispatcher'
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=transient ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/transient-out" 2>&1; then
+  grep -Eq '^--user restart fixture-autopilot-' "$START_SYSTEMCTL_CALLS" || fail 'systemctl stub was not invoked for the transient unit'
+  fail 'a transient-only service reported a successful native start'
+fi
+! grep -Eq '^--user restart ' "$START_SYSTEMCTL_CALLS" || fail 'a transient unit was restarted'
+: > "$START_SYSTEMCTL_CALLS"
+rm -f "$fixture/started"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=missing-unit ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/missing-unit-out" 2>&1; then
+  fail 'an incomplete native service set reported a successful start'
+fi
+! grep -Eq '^--user restart ' "$START_SYSTEMCTL_CALLS" || fail 'an incomplete native service set was restarted'
+[[ ! -e "$fixture/started" ]] || fail 'an incomplete native service set fell back to nohup'
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=conflict ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/conflict-out" 2>&1; then
+  fail 'a conflicting scheduler entrypoint reported a successful native start'
+fi
+! grep -Eq '^--user restart ' "$START_SYSTEMCTL_CALLS" || fail 'a conflicting scheduler was restarted'
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=zero-pid ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/zero-pid-out" 2>&1; then
+  fail 'MainPID=0 reported a successful native start'
+fi
+grep -Fq -- '--user restart fixture-autopilot-bell.service fixture-autopilot-scheduler.service' "$START_SYSTEMCTL_CALLS" \
+  || fail "native services were not restarted after preflight passed: $(tr '\n' ' ' < "$START_SYSTEMCTL_CALLS")"
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=dead-pid ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/dead-pid-out" 2>&1; then
+  fail 'a nonexistent MainPID reported a successful start'
+fi
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=inactive ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/inactive-out" 2>&1; then
+  fail 'inactive native services reported a successful start'
+fi
+: > "$START_SYSTEMCTL_CALLS"
+if PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=restart-fail ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/restart-fail-out" 2>&1; then
+  fail 'a failed native restart reported success'
+fi
+: > "$START_SYSTEMCTL_CALLS"
+PATH="$fixture/bin:$PATH" START_SYSTEMCTL_MODE=valid ZF_UNIT_PREFIX=fixture MAC_AUTOPILOT_ROOT="$root" \
+  bash "$script_dir/start.sh" > "$fixture/unpaused-out"
+grep -Fq -- '--user restart fixture-autopilot-bell.service fixture-autopilot-scheduler.service' "$START_SYSTEMCTL_CALLS" \
+  || fail "native service units were not restarted from their templates: $(tr '\n' ' ' < "$START_SYSTEMCTL_CALLS")"
+! grep -Fq 'fixture-autopilot-zombie.service' "$START_SYSTEMCTL_CALLS" || fail 'a non-native zombie unit was restarted'
+grep -Fq 'verified systemd units' "$fixture/unpaused-out" || fail 'native start was not verified before reporting success'
+unset BASH_ENV ZF_AUTOPILOT_CONFLICT_UNITS
 printf '#!/usr/bin/env bash\necho "systemctl $*" >> "%s/started"\nexit 1\n' "$fixture" > "$fixture/bin/systemctl"
 
 # nohup fallback (no systemd units): stop legacy autopi/ loops as well as autopi-live/ ones before starting new ones.

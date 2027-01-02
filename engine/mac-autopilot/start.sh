@@ -232,11 +232,77 @@ if autopilot_manual_pause_is_valid; then
   exit 0
 fi
 
-UNITS=(${UNIT_PREFIX}-autopilot-scheduler.service ${UNIT_PREFIX}-autopilot-bell.service ${UNIT_PREFIX}-autopilot-zombie.service)
-if command -v systemctl >/dev/null 2>&1 && systemctl --user cat "${UNITS[0]}" >/dev/null 2>&1; then
-  systemctl --user restart "${UNITS[@]}"
-  echo "restarted systemd units: ${UNITS[*]}"
-  exit 0
+conflicts="$(jq -er '(.startup.conflicting_units // []) | if type=="array" and all(.[]; type=="string" and test("^[a-zA-Z0-9_@.-]+[.](service|timer)$")) then join(" ") else error("invalid startup.conflicting_units") end' "$A/config.json")"
+read -ra conflicting_units <<<"$conflicts ${ZF_AUTOPILOT_CONFLICT_UNITS:-}"
+for unit in "${conflicting_units[@]}"; do
+  [[ "$unit" =~ ^[a-zA-Z0-9_@.-]+\.(service|timer)$ ]] || { echo "invalid conflicting unit: $unit" >&2; exit 1; }
+  if systemctl --user is-active --quiet "$unit"; then
+    echo "native startup refused: drain the conflicting dispatcher $unit first" >&2
+    exit 1
+  else
+    status=$?
+    [[ "$status" == 3 || "$status" == 4 ]] || { echo "cannot check conflicting dispatcher $unit" >&2; exit 1; }
+  fi
+done
+unit_templates=("$code/../systemd/templates/"*-autopilot-*.service.in)
+UNITS=() UNIT_ENTRIES=()
+for template in "${unit_templates[@]}"; do
+  [[ -f "$template" ]] || continue
+  unit_name="${template##*/}"
+  unit_name="${unit_name%.service.in}"
+  [[ "$unit_name" != zenoforge-* ]] || unit_name="${UNIT_PREFIX}-${unit_name#zenoforge-}"
+  unit_entry="$(sed -n 's/^ExecStart=//p' "$template" | tail -n 1)"
+  [[ -n "$unit_entry" && "$unit_entry" == *@LIVE@* ]] || { echo "native unit template has no live entrypoint: $template" >&2; exit 1; }
+  UNITS+=("$unit_name.service")
+  UNIT_ENTRIES+=("${unit_entry//@LIVE@/$LIVE}")
+done
+systemd_unit_ok() {
+  local unit="$1" entry="$2" require_running="$3" info fragment exec_start active substate main_pid
+  info="$(systemctl --user show "$unit" -p FragmentPath -p ExecStart -p ActiveState -p SubState -p MainPID 2>/dev/null)" || return 1
+  fragment="$(sed -n 's/^FragmentPath=//p' <<<"$info")"
+  exec_start="$(sed -n 's/^ExecStart=//p' <<<"$info")"
+  [[ -n "$fragment" && "$fragment" != *"/systemd/transient/"* && -f "$fragment" ]] || return 1
+  [[ "$exec_start" == *"path=$entry ; argv[]=$entry ;"* ||
+     "$exec_start" == *"path=/bin/bash ; argv[]=/bin/bash $entry ;"* ||
+     "$exec_start" == *"path=/usr/bin/bash ; argv[]=/usr/bin/bash $entry ;"* ]] || return 1
+  [[ "$require_running" == 1 ]] || return 0
+  active="$(sed -n 's/^ActiveState=//p' <<<"$info")"
+  substate="$(sed -n 's/^SubState=//p' <<<"$info")"
+  main_pid="$(sed -n 's/^MainPID=//p' <<<"$info")"
+  [[ "$active" == active && "$substate" == running && "$main_pid" =~ ^[1-9][0-9]*$ ]] \
+    && kill -0 "$main_pid" 2>/dev/null
+}
+if ((${#UNITS[@]} > 0)) && command -v systemctl >/dev/null 2>&1; then
+  native_found=0
+  native_missing=()
+  for unit in "${UNITS[@]}"; do
+    if systemctl --user cat "$unit" >/dev/null 2>&1; then
+      native_found=$((native_found + 1))
+    else
+      native_missing+=("$unit")
+    fi
+  done
+  if (( native_found > 0 )); then
+    ((${#native_missing[@]} == 0)) || { echo "native systemd unit set is incomplete: ${native_missing[*]}" >&2; exit 1; }
+    for ((i = 0; i < ${#UNITS[@]}; i++)); do
+      unit="${UNITS[$i]}"; unit_entry="${UNIT_ENTRIES[$i]}"
+      systemd_unit_ok "$unit" "$unit_entry" 0 \
+        || { echo "native systemd unit is temporary or uses a conflicting entrypoint: $unit expected $unit_entry" >&2; exit 1; }
+    done
+    systemctl --user restart "${UNITS[@]}" \
+      || { echo "native systemd unit restart failed: ${UNITS[*]}" >&2; exit 1; }
+    for ((i = 0; i < ${#UNITS[@]}; i++)); do
+      unit="${UNITS[$i]}"; unit_entry="${UNIT_ENTRIES[$i]}"
+      systemd_unit_ok "$unit" "$unit_entry" 1 \
+        || { echo "native systemd unit failed startup verification: $unit expected $unit_entry" >&2; exit 1; }
+    done
+    echo "restarted and verified systemd units: ${UNITS[*]}"
+    exit 0
+  fi
+fi
+if [[ "${ZF_RUNNER:-}" == systemd && "${#conflicting_units[@]}" -gt 0 ]]; then
+  echo "native systemd units missing, refusing a second scheduler" >&2
+  exit 1
 fi
 for loop in loop.sh bell-loop.sh zombie-loop.sh; do
   pkill -f "autopi(-live)?/${loop//./[.]}" 2>/dev/null || true  # legacy autopi/ copies too, until they are removed

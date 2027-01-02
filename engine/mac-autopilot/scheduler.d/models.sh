@@ -47,6 +47,7 @@ provider_of() {
     *) echo unknown ;;
   esac
 }
+unit_same_family_review_enabled() { [[ "${CFG:-null}" != null ]] && jqf -e '.models.require_cross_family_review == false' <<<"$CFG" >/dev/null 2>&1; }
 effective_dispatch_model() {
   DISPATCH_MODEL="$1"; DISPATCH_MODEL_SOURCE=configured; DISPATCH_MODEL_TIER=""
   if [[ "$3" == codex && -n "${CODEX_MODEL:-}" ]]; then
@@ -60,16 +61,26 @@ effective_dispatch_model() {
       DISPATCH_MODEL_TIER="${DISPATCH_MODEL_TIER:-${PICK_SERVICE_TIER:-default}}"
     fi
   fi
-  dispatch_model_allowed "$DISPATCH_MODEL" "$2" "$3" "$4"
+  dispatch_model_allowed "$DISPATCH_MODEL" "$2" "$3" "$4" "${5:-}" "${6:-}"
 }
 dispatch_model_allowed() {
-  local role="$2"
+  local role="$2" unit_json="${5:-}" effort="${6:-}" author author_family reviewer_family
   case "$2:$3:$4" in
-    review:claude:*|rereview:claude:*)
-      role=review_fallback
-      [[ "$1" == "$(model_policy identity review 2>/dev/null || true)" ]] && role=review
+    review:*:*|rereview:*:*)
+      role=review
+      if [[ "$3" == claude ]]; then
+        role=review_fallback
+        [[ "$3:$1:$effort" == "$(model_policy identity review 2>/dev/null || true)" ]] && role=review
+      fi
+      if [[ -n "$unit_json" ]] && author="$(unit_review_author_identity "$unit_json" 2>/dev/null)"; then
+        author_family="$(review_identity_family "$author" 2>/dev/null || true)"
+        reviewer_family="$(review_identity_family "$3:$1:$effort" 2>/dev/null || true)"
+        if [[ -n "$author_family" && "$reviewer_family" == "$author_family" ]]; then
+          unit_same_family_review_enabled && review_same_family_model_allowed "$author" "$3:$1:$effort" || return 1
+          role=unit-review-same-family
+        fi
+      fi
       ;;
-    review:*:*|rereview:*:*) role=review ;;
     implement:claude:*|repair:claude:*) role=hand-claude ;;
     implement:zcode:*|repair:zcode:*) role=hand-zcode ;;
     implement:*:true|repair:*:true) role=production ;;
@@ -396,14 +407,17 @@ implement_claude_deferred_route() { # Claude may stay routed while a timed hold 
 }
 
 implement_family_has_other_reviewer() { # family -> 0 when review dispatch can select another family now
-  local family="$1" codex_identity glm_identity sonnet_identity cross other="" candidate candidate_family candidate_role reason first_reason="" hold claude_marker_held=false
+  local family="$1" codex_identity glm_identity sonnet_identity cross other="" candidate candidate_family candidate_role reason first_reason="" hold claude_marker_held=false allow_same_family=false author_identity=""
   IMPLEMENT_DEFER_UNTIL=0; IMPLEMENT_DEFER_FAMILY=""
+  unit_same_family_review_enabled && allow_same_family=true
   codex_identity="$(review_identity_for_model "$(model_tuple_field review 0)" "$(model_tuple_field review 1)" 2>/dev/null || true)"
   glm_identity="$(review_identity_for_model "$(model_tuple_field review_cross 0)" "$(model_tuple_field review_cross 1)" 2>/dev/null || true)"
   sonnet_identity="$(review_identity_for_model "$(model_tuple_field review_fallback 0)" "$(model_tuple_field review_fallback 1)" 2>/dev/null || true)"
   case "$family" in
-    codex) cross="$glm_identity" ;; glm) cross="$codex_identity" ;;
+    codex) cross="$glm_identity"; author_identity="$(model_policy identity work 2>/dev/null || true)" ;;
+    glm) cross="$codex_identity" ;;
     claude)
+      author_identity="$(model_policy identity hand-claude 2>/dev/null || true)"
       cross="${glm_identity:-$codex_identity}"
       case "$(review_identity_family "$cross" 2>/dev/null || true)" in
         glm) other="$codex_identity" ;;
@@ -416,10 +430,20 @@ implement_family_has_other_reviewer() { # family -> 0 when review dispatch can s
   esac
   local -a pool=("$cross" "$other" "$sonnet_identity")
   local -A reviewer_families=()
-  if routing_configured; then mapfile -t pool < <(routing_review_candidates "$family" "$codex_identity" "$glm_identity" "$sonnet_identity"); fi
+  if routing_configured; then
+    mapfile -t pool < <(routing_review_candidates "$family" "$codex_identity" "$glm_identity" "$sonnet_identity")
+    if [[ "$allow_same_family" == true ]]; then pool+=("$codex_identity" "$glm_identity" "$sonnet_identity"); fi
+  fi
   for candidate in "${pool[@]}"; do
-    candidate_family="$(review_identity_family "$candidate" 2>/dev/null || true)"; [[ -n "$candidate_family" && "$candidate_family" != "$family" ]] && candidate_role=review || continue
-    if [[ "$candidate_family" == claude ]]; then candidate_role=review_fallback; [[ "$family" != claude && "$candidate" =~ ^claude:claude-(haiku|sonnet)- ]] || continue; fi
+    candidate_family="$(review_identity_family "$candidate" 2>/dev/null || true)"
+    [[ -n "$candidate_family" ]] || continue
+    if [[ "$candidate_family" == "$family" ]]; then
+      [[ "$allow_same_family" == true ]] && review_same_family_model_allowed "$author_identity" "$candidate" || continue
+      candidate_role=unit-review-same-family
+    else
+      candidate_role=review
+    fi
+    if [[ "$candidate_family" == claude && "$candidate_family" != "$family" ]]; then candidate_role=review_fallback; [[ "$candidate" =~ ^claude:claude-(haiku|sonnet)- ]] || continue; fi
     reviewer_families[$candidate_family]=1
     if implement_route_review_identity_available "$candidate" "$candidate_role" "$family"; then return 0; fi
     reason="$IMPLEMENT_REVIEWER_REASON"
@@ -723,7 +747,7 @@ review_wait_summary() { # the waits of this pass, by reason
 }
 
 pick_review_for_unit() { # unit JSON → sets PICK_MODEL/PICK_EFFORT, or leaves the review pending and alerts once
-  local unit_json="$1" id issue author author_family codex_identity glm_identity fallback_identity fallback_model selected status wait_reason=author-unknown
+  local unit_json="$1" id issue author author_family codex_identity glm_identity fallback_identity fallback_model selected status allow_same_family=false wait_reason=author-unknown
   id="$(jqf -r '.id // "unknown"' <<<"$unit_json")"
   issue="$(jqf -r '.issue // empty' <<<"$unit_json")"
   if ! author="$(unit_review_author_identity "$unit_json")"; then
@@ -742,7 +766,8 @@ pick_review_for_unit() { # unit JSON → sets PICK_MODEL/PICK_EFFORT, or leaves 
     glm_identity="$(review_identity_for_model "$(model_tuple_field review_cross 0)" "$(model_tuple_field review_cross 1)" 2>/dev/null || true)"
     fallback_identity="$(review_identity_for_model "$(model_tuple_field review_fallback 0)" "$(model_tuple_field review_fallback 1)" 2>/dev/null || true)"
     status=0
-    selected="$(zcode_paced review_model_for_implementer "$issue" "$author" "$codex_identity" "$glm_identity" "$fallback_identity" "$id")" || status=$?
+    unit_same_family_review_enabled && allow_same_family=true
+    selected="$(zcode_paced review_model_for_implementer "$issue" "$author" "$codex_identity" "$glm_identity" "$fallback_identity" "$id" "$allow_same_family")" || status=$?
   fi
   if (( status == 0 )) && [[ -n "$selected" ]]; then
     PICK_MODEL="${selected#*:}"; PICK_EFFORT="${PICK_MODEL##*:}"; PICK_MODEL="${PICK_MODEL%:*}"

@@ -127,6 +127,7 @@
     "tool_output_cap_kb": 64
   },
   "models": {
+    "require_cross_family_review": true,
     "review": [
       "gpt-6-luna",
       "max"

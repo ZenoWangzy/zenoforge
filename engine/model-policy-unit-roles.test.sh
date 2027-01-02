@@ -45,4 +45,21 @@ while IFS= read -r role; do
 done < <(jq -r '.roles | keys[] | select(startswith("unit-"))' "$MODEL_POLICY_DEFAULT")
 model_policy_model_allowed_for_role 'claude-haiku-5-5' 'unit-review' && fail 'unit-review: Haiku exception is not role-specific'
 model_policy_model_allowed_for_role 'gpt-6.1-terra' 'unit-implement' && fail 'unit-implement: Terra exception is not role-specific'
+model_policy_model_allowed_for_role 'gpt-6.1-terra' 'unit-review-same-family' || fail 'same-family reviewer: Terra High role is not permitted'
+model_policy_model_allowed_for_role 'claude-sonnet-4-6' 'unit-review-same-family' || fail 'same-family reviewer: Sonnet role is not permitted'
+model_policy_model_allowed_for_role 'gpt-6.1-terra' 'review' && fail 'same-family reviewer: Terra permission leaked into the shared review role'
+(
+  policy="$test_env_root/claude-policy.json"
+  jq '.roles.work=.roles["hand-claude"] | .roles.review={provider:"claude",model:"claude-sonnet-4-6",effort:"high"}
+    | .roles["unit-implement"]=.roles.work | .roles["unit-implement-hotfix"]=.roles.work
+    | .roles["unit-triage"]=.roles.work | .roles["unit-review"]=.roles.review
+    | .allow_roles.haiku+=["work","unit-implement","unit-implement-hotfix","unit-triage"]
+    | .allow_roles.sonnet+=["review","unit-review"]' "$MODEL_POLICY_DEFAULT" > "$policy"
+  if model_policy_validate_file "$policy"; then fail 'a live override changed the target work provider'; fi
+  MODEL_POLICY_DEFAULT="$policy" MODEL_POLICY_FILE="$policy"
+  [[ "$(model_policy identity work)" == claude:claude-haiku-5-5:high ]] || fail 'configured Claude worker'
+  [[ "$(model_policy identity review)" == claude:claude-sonnet-4-6:high ]] || fail 'configured Claude reviewer'
+  [[ "$(model_policy identity unit-implement)" == "$(model_policy identity work)" ]] || fail 'unit and work roles disagree'
+  if model_policy_model_allowed_for_role claude-haiku-5-5 production; then fail 'worker cannot assume production'; fi
+)
 echo 'model-policy-unit-roles.test.sh: all assertions passed'

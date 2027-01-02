@@ -19,6 +19,8 @@ About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese 
 
 `engine/config.sh` sets `ZF_ENGINE_DIR`, `ZF_REPO_DIR`, `ZF_CONFIG_ROOT`, and optional `ZF_PACK_DIR`; caller-set values take precedence. `ZF_CONFIG_ROOT` defaults to `$ZF_REPO_DIR/.zenoforge`, an optional directory in the target repository for its own overrides. `ZF_PACK_DIR` may be empty when there is no pack. `zf_config_file <relative path>` checks the target repo's `.zenoforge/` file first, then `ZF_PACK_DIR`, then the engine's shipped default. `bash engine/config-dump.sh` prints each file that covers a lower layer and which layer wins, then the `ZF_`/prefix variables the calling shell exported (not a running service's environment; secret-looking values shown as `<set>`); `engine/config-dump.sh <relative path>` prints the three layers of one file. Both are read-only and ask `zf_config_file` and `zf_env_get` for the answer.
 
+The target may keep issues parked in `.zenoforge/parked-issues.json`, with `parked_issues` as an array of positive issue numbers. An absent file leaves issues eligible; an invalid file holds issue admission. Removing a number allows later admission.
+
 Factory-operation settings use `zf_factory_config_file <relative path>`, which checks `$AGENT_HOME` first and the engine default second. Target `.zenoforge/` values cannot change factory operations; hand priority, scheduling policy, and ROI prices follow this lookup.
 Changing a factory setting needs no target-repo commit; the host/engine value wins per key.
 Factory-operation model restrictions are combined. The target's `model-policy.default.json` is overlaid onto the pinned engine schema in memory when its version or structure trails it. If stale role values fail current validation, the engine keeps the target work role and uses current engine roles before resolving the host live policy.
@@ -236,9 +238,11 @@ Two more guards sit above these:
 - In `run-tick.sh`, if `git fetch` times out while the 1-minute load is above `AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER` (default 2) times the CPU count, the tick refuses with `fetch-starved` and dispatches nothing.
 - In the unit loop, `max_workers` (10) and `implement_cap` (8) in `config.template.json` bound concurrency. The host gate in section 3.1 also applies to unit starts.
 
-## 5. Review by a different provider
+## 5. Independent review
 
-The intent is that the reviewer uses a different provider from the implementer. The code tries to do that, and it records when it cannot.
+The unit scheduler requires a different provider by default. Set `models.require_cross_family_review` to `false` to allow a configured independent model within the same family. Changing effort alone cannot make the author an independent reviewer. Check the target policy, the live policy and the scheduler tuples together. When using fixed shares, clear `models.routing_file` so a quota routing file does not override the chosen shares.
+
+List competing dispatcher timers and services under `startup.conflicting_units` in the target scheduler configuration. Native startup refuses an active conflict. A successful systemd start requires all native template units to have the expected entry point and a live process. Verify work completion and refill separately.
 
 **Issue loop.** `review_model_for_implementer` (`engine/lib.sh`) takes the `review` role from the live policy. If that role names a different provider and the provider is available, it is used. Availability means the provider's quota is not exhausted and its CLI and config are present. For Codex, a probe must also pass. If the review role is unavailable or uses the same provider, the code records `review_provider_fallback` in the issue state and reviews on the implementer's own provider. A ZCode implementer can use the `work` role's provider instead (`review_cross_identity_for`).
 

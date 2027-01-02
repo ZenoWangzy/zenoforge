@@ -1,0 +1,4 @@
+{
+  "engine/lib.d/parked-issues.sh": ["engine/parked-issues.test.sh", "engine/issue-pipeline.test.sh", "engine/mac-autopilot/intake-terminal-skip.test.sh", "engine/mac-autopilot/review-family.test.sh"],
+  "engine/related-tests.d/parked-issues.json": ["engine/focused-test-paths.test.mjs"]
+}

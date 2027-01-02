@@ -378,6 +378,7 @@ register_new_issues_pass() {
   intake_skip_ledger_load
   if [[ -n "$intake_candidate_rows" ]]; then
   while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at candidate_ready_since; do
+    [[ "$n" =~ ^[1-9][0-9]*$ ]] && zf_issue_parked "$n" && { intake_skip parked_issue; continue; }
     intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then walk_broke="$n"; break; fi
     if (( priority_only )) && ! jqf -e --arg label "$reporter_label" 'index($label) != null' <<<"${labels:-[]}" >/dev/null; then continue; fi; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue

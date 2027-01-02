@@ -262,6 +262,9 @@ for arg in "$@"; do
   previous="$arg"
 done
 cat > "${FAKE_RECUIT_INPUT:-/dev/null}"
+if [ "${FAKE_RECUT_PARK_DURING_MODEL:-0}" = 1 ]; then
+  jq -n --argjson issue "$FAKE_ISSUE_NUMBER" '{parked_issues:[$issue]}' > "$ZF_CONFIG_ROOT/parked-issues.json"
+fi
 if [ -n "$schema" ] && [ -n "${FAKE_RECUIT_SCHEMA_FILE:-}" ]; then
   cp "$schema" "$FAKE_RECUIT_SCHEMA_FILE"
 fi
@@ -853,6 +856,13 @@ FAKE_RECUIT_RESPONSE_JSON=''
 HAND_TEST_COMMENTS='[]'
 unset ROADMAP_ISSUE_CREATE_INNER
 HAND_TEST_DISABLE_ROADMAP=0
+
+FAKE_RECUT_PARK_DURING_MODEL=1 run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
+assert_eq "recut parked during model exits cleanly" 0 "$RUN_STATUS"
+assert_contains "recut parked during model skips result" "$RUN_OUTPUT" 'was parked while recut was running'
+assert_not_contains "recut parked during model creates no issue" "$GH_LOG_CONTENT" 'issue create'
+assert_eq "recut parked during model records no verdict" false "$(jq 'has("recut_refused_at")' <<< "$STATE_CONTENT")"
+rm -f "$ZF_CONFIG_ROOT/parked-issues.json"
 
 if [ "$FAILED" -eq 1 ]; then
   echo "FAILED"

@@ -203,4 +203,17 @@ mkdir -p "$unsafe_wt/build/cache/deep"; printf 'untracked\n' > "$unsafe_wt/build
 reason="$(worktree_cleanup_block_reason "$unsafe_wt")" || fail 'nested untracked work was not preserved'
 [[ "$reason" == 'uncommitted changes' ]] || fail "wrong preserved-worktree reason: $reason"
 
+export ZF_CONFIG_ROOT="$fixture/park-config"
+mkdir -p "$ZF_CONFIG_ROOT"
+printf '%s\n' '{"parked_issues":[31]}' > "$ZF_CONFIG_ROOT/parked-issues.json"
+intake_candidates() { row 31; }
+predecessor_candidates() { :; }
+jq -n '{units:[]}' > "$UNITS"
+: > "$LOG"
+: > "$gh_log"
+register_new_issues 0 true
+grep -Fq 'parked_issue=1' "$LOG" || fail 'parked issue was not skipped by intake'
+jq -e '.units | length == 0' "$UNITS" >/dev/null || fail 'parked issue entered intake'
+! grep -Fq 'issue view 31 ' "$gh_log" || fail 'parked issue reached remote lookup'
+
 echo 'intake-terminal-skip.test.sh: pass'
