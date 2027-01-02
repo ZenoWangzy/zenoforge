@@ -356,6 +356,11 @@ codex_budget_release "$CODEX_BUDGET_RESERVATION_ID" || true
 CODEX_BUDGET_RESERVATION_ID=""
 rm -f "$PROMPT_FILE"
 
+if zf_issue_parked "$N"; then
+  echo "run-recut: #$N was parked while recut was running; skipping result" >&2
+  exit 0
+fi
+
 RECUT_MODEL_IS_ERROR="$(echo "$OUTPUT" | jq -r '.is_error' 2>/dev/null || echo true)"
 RECUT_EMPTY_FIELDS=""
 if [ "$STATUS" -eq 0 ] && [ "$RECUT_MODEL_IS_ERROR" != true ]; then
@@ -552,6 +557,10 @@ fi
 
 if ! issue_verdict_snapshot_guard "$N" "$ISSUE_JSON"; then
   echo "run-recut: #$N -- $ISSUE_VERDICT_GUARD_REASON; skipping stale recut plan" >&2
+  exit 0
+fi
+if zf_issue_parked "$N"; then
+  echo "run-recut: #$N was parked while recut was running; skipping plan" >&2
   exit 0
 fi
 
