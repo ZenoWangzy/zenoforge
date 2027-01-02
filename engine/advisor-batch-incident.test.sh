@@ -622,6 +622,27 @@ MOCK
   printf 'invalid\n' > "$ZF_CONFIG_ROOT/parked-issues.json"
   invalid="$(bash "$BATCH_SRC" 4020 2>&1)"
   assert_not_contains 'invalid parked file refuses dispatch' "$invalid" 'frozen one-request cohort'
+  printf '{"parked_issues":[]}\n' > "$ZF_CONFIG_ROOT/parked-issues.json"
+  seed_ticket "$CODEX_HOME_FIXTURE" 4040
+  cat > "$FAKE_BIN/mv" <<'MOCK'
+#!/usr/bin/env bash
+last="${@: -1}"
+if [[ "${FAKE_FAIL_JOB_WRITE:-0}" == 1 && "$last" == "$AGENT_HOME/advisor-batch.json" ]] && jq -e '.job != null' "$1" >/dev/null 2>&1; then
+  echo 'simulated state write failure' >&2
+  exit 1
+fi
+exec /usr/bin/mv "$@"
+MOCK
+  chmod +x "$FAKE_BIN/mv"
+  before_calls="$(wc -l < "$FAKE_CODEX_LOG")"
+  export FAKE_FAIL_JOB_WRITE=1
+  set +e
+  save_failure="$(bash "$BATCH_SRC" 4040 2>&1)"; save_status=$?
+  set -e
+  unset FAKE_FAIL_JOB_WRITE
+  assert_eq 'state write failure returns failure' '1' "$save_status"
+  assert_contains 'state write failure is visible' "$save_failure" 'simulated state write failure'
+  assert_eq 'state write failure starts no Codex job' "$before_calls" "$(wc -l < "$FAKE_CODEX_LOG")"
   [ "$FAILED" -eq 0 ] || { printf '%s\n' "$result"; exit 1; }
   echo 'codex batch integration passed'
   exit 0
