@@ -37,7 +37,24 @@
             "additionalProperties": false,
             "description": "Use null when no exact matcher can be stated. Otherwise provide one path and JSON-encoded scalar or array value per matcher leaf. Expand nested objects into paths to their leaf values."
           },
-          "derived_from": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"}}
+          "derived_from": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"}},
+          "query_claim": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "count": {"type": "integer", "minimum": 0},
+              "scope": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {"type": "string", "enum": ["file_mtime_days", "unbounded", "unknown"]},
+                  "within_days": {"type": "integer", "minimum": 1}
+                }
+              },
+              "execution_ids": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            },
+            "description": "Optional claim only. retro.py derives verified counts, scopes and sources from events.jsonl and records any mismatch separately."
+          }
         }
       }
     }

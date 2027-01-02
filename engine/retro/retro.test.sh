@@ -18,6 +18,8 @@ jq -e '
     and $candidate.properties.derived_from.type == "array"
     and $candidate.properties.derived_from.items.type == "string"
     and ($candidate.properties.derived_from | has("uniqueItems") | not)
+    and $candidate.properties.query_claim.type == ["object", "null"]
+    and ($candidate.required | index("query_claim") == null)
     and ($candidate.properties | has("paired_eval") | not)
 ' "$dir/../prompts/retro.schema.json" >/dev/null \
   || { echo 'retro.test.sh: retro schema omits matcher or lineage fields' >&2; exit 1; }
@@ -25,6 +27,8 @@ grep -Fq 'none of the latest ten successful recorded sessions' "$dir/../prompts/
 grep -Fq 'For automated-checks, include a non-empty `check.fields` array' "$dir/../prompts/retro.md"
 grep -Fq 'Use an empty derived_from array when none apply' "$dir/../prompts/retro.md"
 grep -Fq 'A prompt or skill change remains a proposal until the existing paired evaluation' "$dir/../prompts/retro.md"
+grep -Fq 'Put any count, scope or execution-ID claim only in query_claim' "$dir/../prompts/retro.md"
+grep -Fq 'Do not put command text, file paths, file contents or session data' "$dir/../prompts/retro.md"
 
 # Fixture: twelve finished luna workers (rc written, older for smaller numbers), one unfinished, one retro run.
 mk() {
@@ -64,6 +68,74 @@ echo "keep rc=0"
 jq -e '.dropped == {"no_event_position":1,"event_line_out_of_range":1,"bad_category":1,"unknown_session":1} and .total == 5' "$test_env_root/out.json" >/dev/null \
   || { echo "retro.test.sh: drop counts wrong:" >&2; cat "$test_env_root/out.json" >&2; exit 1; }
 echo "drop-count rc=0"
+query_root="$test_env_root/query-scratch"
+query_keys="$test_env_root/query-keys.txt"
+query_raw="$test_env_root/query-candidates.json"
+query_out="$test_env_root/query-filtered.json"
+mkdir -p "$query_root/luna/queries" "$query_root/luna/interrupted" "$query_root/luna/missing-id" "$query_root/luna/incomplete-scope" "$query_root/luna/rejections"
+for i in $(seq 1 9); do
+  printf -v id 'q-%02d' "$i"
+  printf -v target 'fixture/location-%02d' "$i"
+  jq -cn --arg id "$id" --arg target "$target" '{type:"item.started",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7")}}' >> "$query_root/luna/queries/events.jsonl"
+  jq -cn --arg id "$id" --arg target "$target" '{type:"item.completed",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7"),exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/queries/events.jsonl"
+done
+jq -cn '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:"find fixture/location-01 -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/queries/events.jsonl"
+jq -cn '{type:"item.started",item:{id:"i-01",type:"command_execution",command:"find fixture/interrupted -type f -mtime -7"}}' > "$query_root/luna/interrupted/events.jsonl"
+jq -cn '{type:"item.completed",item:{type:"command_execution",command:"find fixture/no-id -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/missing-id/events.jsonl"
+jq -cn '{type:"item.completed",item:{id:"s-01",type:"command_execution",command:"find fixture/incomplete -type f -mtime -7 -o -mtime +30",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/incomplete-scope/events.jsonl"
+for spec in 'r-01|rg TOKEN fixture/same' 'r-02|rg TOKEN fixture/same' 'r-03|rg TOKEN fixture/other' 'r-04|rg TOKEN fixture/once'; do
+  IFS='|' read -r id command <<< "$spec"
+  jq -cn --arg id "$id" --arg command "$command" '{type:"item.completed",item:{id:$id,type:"command_execution",command:$command,exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
+done
+jq -cn '{type:"item.completed",item:{id:"r-01",type:"command_execution",command:"rg TOKEN fixture/same",exit_code:1,aggregated_output:"Rejected: command not allowed"}}' >> "$query_root/luna/rejections/events.jsonl"
+printf '%s\n' queries interrupted missing-id incomplete-scope rejections > "$query_keys"
+cat > "$query_raw" <<'JSON'
+{"candidates":[
+ {"category":"navigation","severity":"high","session_key":"queries","event_line":2,"evidence":"The narrative count and scope need checking.","proposal":"Keep the report tied to the original executions.","query_claim":{"count":8,"scope":{"kind":"unbounded"},"execution_ids":["q-01","q-02","q-03","q-04","q-05","q-06","q-07","q-08"]}},
+ {"category":"navigation","severity":"medium","session_key":"queries","event_line":2,"evidence":"The searches use one repeated time limit.","proposal":"Keep the report tied to the original executions.","query_claim":{"count":9,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":["q-01","q-02","q-03","q-04","q-05","q-06","q-07","q-08","q-09"]}},
+ {"category":"navigation","severity":"medium","session_key":"interrupted","event_line":1,"evidence":"A query did not finish.","proposal":"Mark incomplete work separately.","query_claim":{"count":1,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":["i-01"]}},
+ {"category":"navigation","severity":"medium","session_key":"missing-id","event_line":1,"evidence":"The event lacks a stable execution identifier.","proposal":"Keep unsupported counts unknown.","query_claim":{"count":1,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":[]}},
+ {"category":"navigation","severity":"medium","session_key":"rejections","event_line":1,"evidence":"The same rejected command was retried.","proposal":"Count a rejected retry once.","query_claim":null},
+ {"category":"navigation","severity":"medium","session_key":"rejections","event_line":3,"evidence":"A different target was rejected once.","proposal":"Keep separate targets separate.","query_claim":null},
+ {"category":"navigation","severity":"low","session_key":"rejections","event_line":4,"evidence":"One rejected attempt was recorded.","proposal":"Do not mark one attempt as a duplicate.","query_claim":null},
+ {"category":"navigation","severity":"high","session_key":"queries","event_line":4,"evidence":"A narrative count needs source checking.","proposal":"The report says 8 full scans.","query_claim":null},
+ {"category":"navigation","severity":"medium","session_key":"incomplete-scope","event_line":1,"evidence":"The query has no complete scope marker.","proposal":"Keep unsupported scope and count unknown.","query_claim":{"count":1,"scope":{"kind":"file_mtime_days","within_days":7},"execution_ids":["s-01"]}}
+]}
+JSON
+python3 -B "$retro" filter "$query_root" "$query_keys" "$query_raw" "$query_out"
+jq -e '
+  .candidates | length == 9
+  and .[0].verified_evidence.status == "mismatch"
+  and .[0].verified_evidence.query_count == 9
+  and .[0].verified_evidence.scope == {kind:"file_mtime_days",within_days:7}
+  and .[0].verified_evidence.completed_count == 9
+  and .[0].verified_evidence.delivery_duplicate_count == 1
+  and (.[0].verified_evidence.sources | length == 9)
+  and any(.[0].verified_evidence.differences[]; .field == "count")
+  and any(.[0].verified_evidence.differences[]; .field == "scope")
+  and .[1].verified_evidence.status == "verified"
+  and .[1].verified_evidence.query_count == 9
+  and .[2].verified_evidence.completed_count == 0
+  and .[2].verified_evidence.interrupted_count == 1
+  and .[3].verified_evidence.status == "unknown"
+  and .[3].verified_evidence.query_count == null
+  and .[4].verified_evidence.rejected_command_duplicate_count == 1
+  and .[5].verified_evidence.rejected_command_duplicate_count == 0
+  and .[6].verified_evidence.rejected_command_duplicate_count == 0
+  and .[7].verified_evidence.status == "unknown"
+  and (.[7].verified_evidence.unknown_fields | index("proposal_count_scope") != null)
+  and .[8].verified_evidence.status == "unknown"
+  and (.[8].verified_evidence.unknown_fields | index("count") != null)
+  and (.[8].verified_evidence.unknown_fields | index("scope") != null)
+  and (.[8].verified_evidence.unknown_fields | index("execution_ids") != null)
+  and .[0].model_reasoning == "The narrative count and scope need checking."
+' "$query_out" >/dev/null \
+  || { echo 'retro.test.sh: query evidence was not reconstructed or separated from model reasoning' >&2; cat "$query_out" >&2; exit 1; }
+if grep -Eq 'fixture/location-|fixture/interrupted|fixture/no-id|fixture/same|fixture/other|fixture/once|"command"' "$query_out"; then
+  echo 'retro.test.sh: verified evidence exposed command or path content' >&2
+  exit 1
+fi
+echo "verified query evidence rc=0"
 cat > "$test_env_root/matcher-candidates.json" <<'JSON'
 {"candidates":[
   {"category":"automated-checks","severity":"high","session_key":"w12","event_line":5,"evidence":"exact event fields","proposal":"Add a measured check","check":{"fields":[{"path":["type"],"value_json":"\"item.completed\""},{"path":["n"],"value_json":"5"},{"path":["metadata","path"],"value_json":"\"source\""}]},"derived_from":[]},
@@ -263,13 +335,16 @@ ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publi
   PATH="$fake_bin:$PATH" FAKE_ISSUES="$test_env_root/issues.json" FAKE_COMMENTS="$test_env_root/comments.jsonl" \
   FAKE_LABELS="$test_env_root/labels" FAKE_NEXT_NUMBER="$test_env_root/next-number" \
   python3 -B "$retro" publish "$publish_root" "$publish_repo" "$test_env_root/candidates.json"
-jq -e 'length == 1 and (.[0].body | contains("first event evidence"))
-  and (.[0].body | contains("Source: p1 events.jsonl line 1") and contains("Derived from: V1272"))
+jq -e 'length == 1 and (.[0].body | contains("Query count and scope are unknown from the cited event."))
+  and (.[0].body | contains("p1") | not)
+  and (.[0].body | contains("first event evidence") | not)
+  and (.[0].body | contains("Source event line: 1") and contains("Derived from: V1272"))
   and (([.[0].labels[].name] | index("needs-triage")) != null)' "$test_env_root/issues.json" >/dev/null \
   || { echo "retro.test.sh: duplicate candidates did not create exactly one issue:" >&2; cat "$test_env_root/issues.json" >&2; exit 1; }
 [[ "$(wc -l < "$test_env_root/comments.jsonl" | tr -d ' ')" == 1 ]] \
   || { echo 'retro.test.sh: duplicate candidate did not append exactly one comment' >&2; cat "$test_env_root/comments.jsonl" >&2; exit 1; }
-jq -e '.body | contains("second event evidence")' "$test_env_root/comments.jsonl" >/dev/null \
+jq -e '.body | contains("Query count and scope are unknown from the cited event.")
+  and (.body | contains("second event evidence") | not)' "$test_env_root/comments.jsonl" >/dev/null \
   || { echo 'retro.test.sh: duplicate candidate comment omitted its evidence' >&2; cat "$test_env_root/comments.jsonl" >&2; exit 1; }
 echo "publish dedupe rc=0"
 jq -s -e '
@@ -794,4 +869,44 @@ jq -e '.changes[0] | .before_count == 1 and .after_count == 0 and .verdict == "I
   and .guard_metrics.after["efficiency.first_pass_yield_pct_7d"] == 60' \
   "$guard_out/retro-verify.json" >/dev/null \
   || { echo 'retro.test.sh: a warning-band guard metric still reported IMPROVED' >&2; cat "$guard_out/retro-verify.json" >&2; exit 1; }
+query_publish_candidates="$test_env_root/query-publish-candidates.json"
+query_publish_issues="$test_env_root/query-publish-issues.json"
+query_publish_comments="$test_env_root/query-publish-comments.jsonl"
+query_publish_labels="$test_env_root/query-publish-labels"
+query_publish_next="$test_env_root/query-publish-next"
+jq '{candidates:[.candidates[1]]}' "$query_out" > "$query_publish_candidates"
+printf '[]\n' > "$query_publish_issues"
+: > "$query_publish_comments"
+cp "$test_env_root/labels" "$query_publish_labels"
+printf '9501\n' > "$query_publish_next"
+ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
+  ZF_ISSUE_LOCK_DIR="$test_env_root/locks" RETRO_OUT_DIR="$test_env_root/query-publish-out" \
+  PATH="$fake_bin:$PATH" FAKE_ISSUES="$query_publish_issues" FAKE_COMMENTS="$query_publish_comments" \
+  FAKE_LABELS="$query_publish_labels" FAKE_NEXT_NUMBER="$query_publish_next" \
+  python3 -B "$retro" publish "$query_root" "$publish_repo" "$query_publish_candidates"
+jq -e 'length == 1
+  and (.[0].body | contains("Verified 9 distinct query executions; scope: files modified within 7 days; completed: 9; interrupted: 0; rejected: 0."))
+  and (.[0].body | contains("q-01 events 1,2,19") and contains("q-09 events 17,18"))
+  and (.[0].body | contains("queries") | not)
+  and (.[0].body | contains("fixture/location-") | not)
+  and (.[0].body | contains("find ") | not)
+  and (.[0].body | contains("The searches use one repeated time limit.") | not)' "$query_publish_issues" >/dev/null \
+  || { echo 'retro.test.sh: published suggestion did not reuse safe verified evidence' >&2; cat "$query_publish_issues" >&2; exit 1; }
+query_unverified_candidates="$test_env_root/query-unverified-candidates.json"
+query_unverified_issues="$test_env_root/query-unverified-issues.json"
+query_unverified_out="$test_env_root/query-unverified-out"
+jq '{candidates:[.candidates[0],.candidates[7]]}' "$query_out" > "$query_unverified_candidates"
+printf '[]\n' > "$query_unverified_issues"
+ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
+  ZF_ISSUE_LOCK_DIR="$test_env_root/locks" RETRO_OUT_DIR="$query_unverified_out" \
+  PATH="$fake_bin:$PATH" FAKE_ISSUES="$query_unverified_issues" FAKE_COMMENTS="$query_publish_comments" \
+  FAKE_LABELS="$query_publish_labels" FAKE_NEXT_NUMBER="$query_publish_next" \
+  python3 -B "$retro" publish "$query_root" "$publish_repo" "$query_unverified_candidates"
+jq -e 'length == 0' "$query_unverified_issues" >/dev/null \
+  || { echo 'retro.test.sh: unverified query claims reached the issue tracker' >&2; cat "$query_unverified_issues" >&2; exit 1; }
+jq -e '.observations | length == 2
+  and any(.[]; .verified_evidence.query_count == 9 and (.verified_evidence.differences | length > 0))
+  and any(.[]; .verified_evidence.query_count == 9 and (.verified_evidence.unknown_fields | index("proposal_count_scope") != null))' \
+  "$query_unverified_out/retro-verify.json" >/dev/null \
+  || { echo 'retro.test.sh: unverified query claims lost source facts or differences' >&2; cat "$query_unverified_out/retro-verify.json" >&2; exit 1; }
 echo 'retro.test.sh: all assertions passed'
