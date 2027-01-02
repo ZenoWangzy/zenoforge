@@ -114,7 +114,7 @@ test('review assessment separates coverage, duplicate assertions and evidence', 
   assert.equal(graded.outcome, 'clean');
   const extra = report.replace('"assessments":[', '"assessments":[{"id":"extra","behavior":"Extra behavior.","cases":["extra case"],"classification":"sufficient","evidence":"static","command":"","output":"","reason":"Not expected."},');
   assert.equal(gradeReview(extra, expected).pass, false);
-  const reversed = ['VERDICT: READY', '', '```review-test-assessment', JSON.stringify({ assessments: [assessments[4], assessments[0]] }), '```', '', '```review-findings', JSON.stringify({ findings: [], dispositions: [] }), '```'].join('\n');
+  const reversed = ['VERDICT: READY', '', '```review-test-assessment', JSON.stringify({ assessments: [assessments[5], assessments[0]] }), '```', '', '```review-findings', JSON.stringify({ findings: [], dispositions: [] }), '```'].join('\n');
   assert.match(gradeReview(reversed, { verdict: 'READY' }).failures.join(' '), /missing or partial coverage must precede redundant coverage/);
 });
 test('review assessments require replay evidence and do not alter verdicts', () => {
@@ -124,7 +124,7 @@ test('review assessments require replay evidence and do not alter verdicts', () 
     { id: 'replay', behavior: 'Reproduce the old failure.', cases: ['transport-retry-stdout.test.sh: partial output'], classification: 'sufficient', evidence: 'reproduced', command: '', output: '', reason: 'A replay needs its command and output.' },
     { id: 'unknown', behavior: 'Judge unavailable test content.', cases: ['transport-retry-stdout.test.sh: cleanup helper'], classification: 'insufficient-evidence', evidence: 'static', command: '', output: '', reason: 'The old implementation lacks the cleanup helper; this failure does not prove the retry output defect.' },
   ] }), '```', '', '```review-findings', JSON.stringify({ findings: [], dispositions: [] }), '```'].join('\n');
-  const failed = gradeReview(report, { verdict: 'READY' });
+  const failed = gradeReview(report, { kind: 'clean', verdict: 'READY' });
   assert.match(failed.failures.join(' '), /fields do not match the contract/);
   assert.equal(failed.outcome, 'clean');
   const reproduced = report.replace('"command":"","output":""', '"command":"recorded command","output":"recorded output"');

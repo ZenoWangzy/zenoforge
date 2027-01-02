@@ -13,6 +13,13 @@ trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 fail() { echo "review-contract.test.sh: $*" >&2; exit 1; }
 jqf() { command jq "$@"; }
 js() { command jq -Rn --arg v "$1" '$v'; }
+review_prompt_contract="$script_dir/../prompts/review-contract.md"
+grep -q '^## Test evidence$' "$review_prompt_contract" \
+  && grep -q 'review-test-assessment' "$review_prompt_contract" \
+  && grep -q 'insufficient-evidence' "$review_prompt_contract" \
+  && grep -q 'different boundaries are not redundant' "$review_prompt_contract" \
+  && grep -q 'must not trigger automatic repair' "$review_prompt_contract" \
+  || fail 'review prompt does not define test coverage and evidence assessment'
 
 cat >"$tmp/implement-report.md" <<'EOF'
 ```contract
@@ -165,7 +172,7 @@ assessment="$(review_test_assessment_block_of "$tmp/test-assessment-review.md")"
 [[ "$(jq -r '.status' <<<"$assessment")" == ok \
   && "$(jq -r '.assessments[0].classification' <<<"$assessment")" == sufficient ]] \
   || fail 'test assessment was not preserved'
-assessment_update="$(review_findings_update "$tmp/test-assessment-review.md" assessment-report.md)"
+assessment_update="$(STAMP=fixture-stamp review_findings_update "$tmp/test-assessment-review.md" assessment-report.md)"
 assessment_unit="$(jq -c ". $assessment_update" <<<'{"history":[{"stage":"review-request-changes"}]}')"
 jq -e '.review_findings[-1].test_assessment.status == "ok" and .review_findings[-1].test_assessment.assessments[0].id == "partial-output" and .review_findings[-1].test_assessment.assessments[1].classification == "insufficient-evidence"' \
   <<<"$assessment_unit" >/dev/null || fail 'test assessment was not retained with the review result'

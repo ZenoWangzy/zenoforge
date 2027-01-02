@@ -223,9 +223,6 @@ review_prompt="${CODEX_COMMAND[2]}"
   || fail 'review prompt does not name read-only evidence commands'
 [[ "$review_prompt" == *'status 为 unverified'* && "$review_prompt" == *'交给 repair 或引擎自测'* ]] \
   || fail 'review prompt does not preserve test-only findings for repair or engine verification'
-[[ "$review_prompt" == *'review-test-assessment'* && "$review_prompt" == *'insufficient-evidence'* \
-  && "$review_prompt" == *'not-run'* && "$review_prompt" == *'Similar tests for'* ]] \
-  || fail 'review prompt does not classify test coverage and evidence separately'
 review_command=" ${CODEX_COMMAND[*]} "
 [[ "$review_command" == *' --tools Read,Grep,Glob,Bash '* ]] || fail 'Sonnet fallback tool surface is not read-only'
 [[ "$review_command" == *' --permission-mode plan '* ]] || fail 'Sonnet fallback permission mode is not plan'
