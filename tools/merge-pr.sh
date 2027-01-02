@@ -902,7 +902,7 @@ merge_pr_checks_and_merge() {
   if ! merge_pr_checks_valid "$checks_json"; then
     if (( checks_unreported )); then
       if marker="$(merge_pr_head_skip_marker "$gate_sha")"; then
-        merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs; head commit contains GitHub skip marker $marker" 'push a new commit whose message has no GitHub skip marker, then rerun tools/merge-pr.sh <pr>'
+        merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs; head commit $gate_sha contains GitHub skip marker $marker" 'push a new commit whose message has no GitHub skip marker, then rerun tools/merge-pr.sh <pr>'
         return 1
       fi
       if merge_pr_unreported_checks_pending "$gate_sha"; then
