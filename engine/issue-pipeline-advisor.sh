@@ -1,3 +1,23 @@
+advisor_select_max() {
+  local config
+  config="$(zf_config_file night.json || true)"
+  [[ -n "$config" ]] || { echo 12; return; }
+  jq -er 'if .advisor.batch.max_tickets == null then 12 elif (.advisor.batch.max_tickets | type == "number" and . > 0 and floor == .) then .advisor.batch.max_tickets else error("invalid advisor batch max_tickets") end' "$config" || {
+    echo 'issue-pipeline: invalid advisor batch max_tickets' >&2
+    return 1
+  }
+}
+
+advisor_batch_dispatch_allowed() {
+  local identity
+  identity="$(model_policy identity advisor)" || return 1
+  if [[ "$identity" == codex:* ]]; then
+    ! model_config_fault_blocked advisor "$identity" && stage_dispatch_allowed advisor '[]' >/dev/null
+  else
+    web_advisor_provider_dispatch_allowed >/dev/null
+  fi
+}
+
 dispatch_advisor_batch() {
   local script="" poll_only="${1:-0}" canary_scopes="${2:-}" n budget_result budget_state budget_calls budget_tokens claim_owner claim_unit claim_status; local -a issue_ids=()
   if ! script="$(zf_advisor_batch_runner)"; then

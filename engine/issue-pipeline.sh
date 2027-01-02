@@ -381,14 +381,7 @@ ADVISOR_CAP=2
 # queue. Existing single jobs are polled separately; no fresh single fallback.
 ADVISOR_BATCH_MIN=1
 # Reading a queued ticket takes seconds and the advisor slice has 150s: at 64 tickets it timed out before any batch started.
-ADVISOR_SELECT_MAX=12
-advisor_night_config="$(zf_config_file night.json || true)"
-if [ -n "$advisor_night_config" ]; then
-  ADVISOR_SELECT_MAX="$(jq -er 'if .advisor.batch.max_tickets == null then 12 elif (.advisor.batch.max_tickets | type == "number" and . > 0 and floor == .) then .advisor.batch.max_tickets else error("invalid advisor batch max_tickets") end' "$advisor_night_config")" || {
-    echo 'issue-pipeline: invalid advisor batch max_tickets' >&2
-    exit 1
-  }
-fi
+ADVISOR_SELECT_MAX="$(advisor_select_max)" || exit 1
 # A stored (pending, not yet applied) advisor verdict is only resumed while it
 # is younger than this bound; an older one is discarded and re-asked fresh, so
 # a verdict that keeps failing to apply can never park a ticket forever.
@@ -2810,14 +2803,7 @@ else
   if [ "$ADVISOR_QUEUE_COUNT" -ge "$ADVISOR_BATCH_MIN" ]; then
     if [ -n "$ADVISOR_PENDING_JOB_IDS" ]; then
       : # recorded above as batch-pending; the batch starts once they drain
-    elif [ "$advisor_slots" -gt 0 ] && {
-      advisor_identity="$(model_policy identity advisor)" &&
-      if [[ "$advisor_identity" == codex:* ]]; then
-        ! model_config_fault_blocked advisor "$advisor_identity" && stage_dispatch_allowed advisor '[]' >/dev/null
-      else
-        web_advisor_provider_dispatch_allowed >/dev/null
-      fi
-    }; then
+    elif [ "$advisor_slots" -gt 0 ] && advisor_batch_dispatch_allowed; then
       advisor_canary_scopes="$(quarantine_canary_scope_list_for_stage advisor)"
       echo "issue-pipeline: $ADVISOR_QUEUE_COUNT needs-advisor tickets meet batch threshold $ADVISOR_BATCH_MIN; dispatching one batch job" >&2
       dispatch_advisor_batch 0 "$advisor_canary_scopes" || exit "$?"
