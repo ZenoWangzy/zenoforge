@@ -83,9 +83,9 @@ for i in $(seq 1 9); do
   printf -v id 'q-%02d' "$i"
   printf -v target 'fixture/location-%02d' "$i"
   jq -cn --arg id "$id" --arg target "$target" '{type:"item.started",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7")}}' >> "$query_root/luna/queries/events.jsonl"
-  jq -cn --arg id "$id" --arg target "$target" '{type:"item.completed",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7"),exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/queries/events.jsonl"
+  jq -cn --arg id "$id" --arg target "$target" --arg output "$private_output_line" '{type:"item.completed",item:{id:$id,type:"command_execution",command:("find " + $target + " -type f -mtime -7"),exit_code:0,aggregated_output:(if $id == "q-02" then $output else "completed" end)}}' >> "$query_root/luna/queries/events.jsonl"
 done
-jq -cn --arg output "$private_output_line" '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:"find fixture/location-01 -type f -mtime -7",exit_code:0,aggregated_output:$output}}' >> "$query_root/luna/queries/events.jsonl"
+jq -cn '{type:"item.completed",item:{id:"q-01",type:"command_execution",command:"find fixture/location-01 -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' >> "$query_root/luna/queries/events.jsonl"
 jq -cn '{type:"item.started",item:{id:"i-01",type:"command_execution",command:"find fixture/interrupted -type f -mtime -7"}}' > "$query_root/luna/interrupted/events.jsonl"
 jq -cn '{type:"item.completed",item:{type:"command_execution",command:"find fixture/no-id -type f -mtime -7",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/missing-id/events.jsonl"
 jq -cn '{type:"item.completed",item:{id:"s-01",type:"command_execution",command:"find fixture/incomplete -type f -mtime -7 -o -mtime +30",exit_code:0,aggregated_output:"completed"}}' > "$query_root/luna/incomplete-scope/events.jsonl"
