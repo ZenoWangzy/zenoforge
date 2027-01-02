@@ -578,13 +578,16 @@ if [ "${1:-}" = --codex-only ]; then
   cat > "$FAKE_BIN/systemd-run" <<'MOCK'
 #!/usr/bin/env bash
 set -e
+saved_stop="${ZF_SHARED_QUOTA_STOP_FILE:-}"
+unset ZF_SHARED_QUOTA_STOP_FILE
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -E) case "$2" in *=*) export "$2" ;; esac; shift 2 ;;
+    -E) case "$2" in ZF_SHARED_QUOTA_STOP_FILE) export ZF_SHARED_QUOTA_STOP_FILE="$saved_stop" ;; *=*) export "$2" ;; esac; shift 2 ;;
     --) shift; break ;;
     *) shift ;;
   esac
 done
+if [[ "${FAKE_ARM_SHARED_STOP:-0}" == 1 ]]; then printf 'STOP\n' > "$saved_stop"; fi
 "$@" || true
 MOCK
   chmod +x "$FAKE_BIN/systemd-run"
@@ -607,6 +610,14 @@ MOCK
   unset FAKE_CODEX_STATUS
   assert_contains 'failed Codex call leaves failure evidence' "$failure" 'preserved failed job evidence'
   assert_eq 'failed ticket stays eligible' 'needs-advisor' "$(state_field "$CODEX_HOME_FIXTURE" 4020 '.state')"
+  seed_ticket "$CODEX_HOME_FIXTURE" 4050
+  export FAKE_BATCH_NDJSON='{"kind":"ruling","issue":4050,"verdict":"duplicate","reasoning_md":"Duplicate fixture","duplicate_of":2001}'
+  export ZF_SHARED_QUOTA_STOP_FILE="$CODEX_HOME_FIXTURE/shared-stop" FAKE_ARM_SHARED_STOP=1
+  before_calls="$(wc -l < "$FAKE_CODEX_LOG")"
+  bash "$BATCH_SRC" 4050 > "$CODEX_HOME_FIXTURE/late-stop.out" 2>&1 || :
+  unset FAKE_ARM_SHARED_STOP ZF_SHARED_QUOTA_STOP_FILE
+  assert_eq 'shared quota stop after admission prevents child model call' "$before_calls" "$(wc -l < "$FAKE_CODEX_LOG")"
+  jq 'del(.job)' "$AGENT_HOME/advisor-batch.json" > "$AGENT_HOME/advisor-batch.tmp"; mv "$AGENT_HOME/advisor-batch.tmp" "$AGENT_HOME/advisor-batch.json"
   seed_ticket "$CODEX_HOME_FIXTURE" 4031
   export FAKE_BATCH_NDJSON='{"kind":"ruling","issue":4031,"verdict":"duplicate","reasoning_md":"Duplicate fixture","duplicate_of":2001}'
   bash "$BATCH_SRC" 4031 > "$CODEX_HOME_FIXTURE/pending.out" 2>&1

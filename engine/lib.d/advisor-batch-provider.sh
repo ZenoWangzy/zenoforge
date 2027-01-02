@@ -72,7 +72,7 @@ advisor_batch_codex_dispatch() {
   guarded_write systemd-run --user --collect --unit "${ZF_UNIT_PREFIX:-zf}-advisor-codex-$job_id" \
     --slice="${ZF_BATCH_SLICE:-zf-batch.slice}" -E HOME -E "PATH=$PATH" -E "AGENT_HOME=$AGENT_HOME" \
     -E "ZF_REPO_DIR=$ZF_REPO_DIR" -E "ZF_CONFIG_ROOT=$ZF_CONFIG_ROOT" -E "ZF_ENGINE_DIR=$ZF_ENGINE_DIR" \
-    -E ZF_PACK_DIR -E ZF_FACTORY_NAME -E ZF_FACTORY_CONFIG_FILE "${ZF_ADVISOR_BATCH_UNIT_ENV[@]}" \
+    -E ZF_PACK_DIR -E ZF_FACTORY_NAME -E ZF_FACTORY_CONFIG_FILE -E ZF_SHARED_QUOTA_STOP_FILE "${ZF_ADVISOR_BATCH_UNIT_ENV[@]}" \
     -E "MODEL_POLICY_DEFAULT=$MODEL_POLICY_DEFAULT" -E "MODEL_POLICY_FILE=$MODEL_POLICY_FILE" \
     -p "UnsetEnvironment=CODEX_THREAD_ID" -p "RuntimeMaxSec=$WEB_ADVISOR_PROVIDER_JOB_TIMEOUT_SECONDS" -- \
     bash "$SCRIPT_DIR/advisor-codex-job.sh" "$job_dir" "$identity" "$REPO_DIR" "$job_id" || {
