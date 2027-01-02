@@ -538,7 +538,7 @@ dispatch_failure_unpark_sweep() {
 }
 
 dispatch_start() {
-  local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head
+  local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head unit_json
   local -a launcher=() worker_env=() launch_command=()
   local worker_decided_at="" worker_started_at=""
   local model_source="${16:-configured}"
@@ -614,7 +614,8 @@ dispatch_start() {
     fi
   fi
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
-  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
+  unit_json="$(jqf -c --arg id "$unit" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
+  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" "$unit_json" "$effort" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$type" == implement && "$issue" =~ ^[1-9][0-9]*$ \
       && "$(unit_field "$unit" '.lane // empty')" == direct-main \

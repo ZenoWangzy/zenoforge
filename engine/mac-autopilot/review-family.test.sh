@@ -46,7 +46,7 @@ unset AUTOPI_TEST_LIBRARY_ONLY
 
 fail() { echo "review-family.test.sh: $*" >&2; exit 1; }
 python3 -B "$script_dir/../lib.d/codex-credit-log.test.py" || fail 'credit log retention failed'
-set_config() { jq "$1" "$script_dir/config.template.json" > "$autopi/config.json"; CFG="$(cat "$autopi/config.json")"; }
+set_config() { jq "$1" "$script_dir/config.template.json" > "$autopi/config.json"; CFG="$(cat "$autopi/config.json")"; IMPLEMENT_ROUTE_REVIEWABILITY_CACHE=(); }
 set_policy() { jq "$1" "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_FILE"; }
 set_review_scope() {
   printf '{"quota_marker_scope":{"%s":{"review":"%s"}}}\n' "$1" "$2" > "$AGENT_HOME/model-routing.json"
@@ -160,8 +160,10 @@ dispatch_selected_review "$unit_json" || fail 'Claude-authored review did not fa
 [[ "$(provider_of "$DISPATCH_MODEL")" == codex ]] || fail "Claude-authored review fell back to $DISPATCH_MODEL, not Codex"
 
 # A same-family reviewer setting is logged and never dispatched.
-set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6-luna","max"] | .models.review_fallback=null'
+set_config '.models.implement_share={"codex":100,"claude":0,"zcode":0} | .models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6.1-terra","high"] | .models.review_fallback=null'
 set_policy '.'
+set_cooldowns 0 0
+if pick_implementer '{"issue":9000,"labels":[]}'; then fail 'cross-family-required config selected a Codex implementer without another family reviewer'; fi
 unit_json="$(unit_for same-family 'codex:gpt-6-luna:max')"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
 write_workers '{workers:[]}'
@@ -169,6 +171,98 @@ before_dispatch="$DISPATCH_COUNT"
 if dispatch_selected_review "$unit_json"; then fail 'same-family configuration dispatched'; fi
 [[ "$DISPATCH_COUNT" == "$before_dispatch" ]] || fail 'same-family configuration reached dispatch_if_room'
 grep -Fq 'review-family refused unit=same-family author=codex reviewer=codex reason=same-family-or-unknown' "$LOG" || fail 'same-family refusal was not logged'
+
+set_config '.models.require_cross_family_review=false | .models.implement_share={"codex":100,"claude":0,"zcode":0} | .models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6.1-terra","high"] | .models.review_fallback=null'
+set_policy '.'
+set_cooldowns 0 0
+pick_implementer '{"issue":9001,"labels":[]}' || fail 'Codex-only configuration rejected a same-family reviewer'
+[[ "$PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT" == 'codex:gpt-6-luna:max' ]] || fail "Codex-only config selected $PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT"
+unit_json="$(unit_for luna-terra "$PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT")"
+write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+write_workers '{"workers":[]}'
+dispatch_selected_review "$unit_json" || fail 'Terra High did not dispatch for the opted-in Luna author'
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6.1-terra:high' ]] || fail "opted-in Luna review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
+dispatch_model_allowed gpt-6.1-terra review codex false "$unit_json" high || fail 'dispatch policy rejected the opted-in Terra reviewer'
+review_family_verdict "$unit_json" 'codex:gpt-6.1-terra:high' READY || fail 'the opted-in independent Terra READY was discarded'
+[[ "$(jqf -r '.units[0].reviewer_identity' "$UNITS")" == 'codex:gpt-6.1-terra:high' ]] || fail 'the approved reviewer identity was not retained for merge validation'
+review_ready="$(jq -c '.stage="ready-to-merge" | .approved_sha="0123456789abcdef0123456789abcdef01234567" | .history=[{"stage":"review-approve"}]' <<<"$(jq -c '.units[0]' "$UNITS")")"
+review_family_merge_gate "$review_ready" || fail 'the independent Terra approval failed merge validation'
+if review_family_verdict "$unit_json" 'codex:gpt-6.1-terra:medium' READY; then fail 'an unconfigured reviewer effort was accepted'; fi
+review_ready="$(jq -c '.reviewer_identity=null | .history=[{"stage":"review-approve","final_fix":true}]' <<<"$review_ready")"
+review_family_merge_gate "$review_ready" || fail 'the approved reviewer final fix was sent back for review'
+
+(
+  routing_configured() { return 0; }
+  routing_implement_family_order() { printf 'codex\n'; }
+  routing_review_candidates() { :; }
+  set_config '.models.require_cross_family_review=false | .models.implement_share={"codex":100,"claude":0,"zcode":0} | .models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6.1-terra","high"] | .models.review_fallback=null'
+  set_policy '.'
+  set_cooldowns 0 0
+  pick_implementer '{"issue":9002,"labels":[]}' || fail 'routed Codex-only configuration rejected a same-family reviewer'
+  [[ "$PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT" == 'codex:gpt-6-luna:max' ]] || fail 'routed Codex-only config selected a different implementer'
+  unit_json="$(unit_for routed-luna-terra "$PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT")"
+  write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+  write_workers '{"workers":[]}'
+  dispatch_selected_review "$unit_json" || fail 'routed same-family candidate was filtered from review selection'
+  [[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6.1-terra:high' ]] || fail 'routed same-family review selected a different candidate'
+) || fail 'same-family review failed under configured routing'
+
+set_config '.models.require_cross_family_review=false | .models.implement_share={"codex":0,"claude":100,"zcode":0} | .models.review=["claude-haiku-5-5","high"] | .models.review_cross=["claude-sonnet-4-6","high"] | .models.review_fallback=null'
+set_policy '.'
+set_cooldowns 0 0
+pick_implementer '{"issue":9003,"labels":[]}' || fail 'Claude-only configuration rejected a same-family reviewer'
+[[ "$PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT" == 'claude:claude-haiku-5-5:high' ]] || fail "Claude-only config selected $PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT"
+unit_json="$(unit_for haiku-sonnet "$PICK_PROVIDER:$PICK_MODEL:$PICK_EFFORT")"
+write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+write_workers '{"workers":[]}'
+dispatch_selected_review "$unit_json" || fail 'Sonnet did not dispatch for the opted-in Haiku author'
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'claude-sonnet-4-6:high' ]] || fail "Claude-only config selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
+dispatch_model_allowed "$DISPATCH_MODEL" review claude false "$unit_json" "$DISPATCH_EFFORT" || fail 'dispatch policy rejected the opted-in Sonnet reviewer'
+review_family_verdict "$unit_json" "claude:$DISPATCH_MODEL:$DISPATCH_EFFORT" READY || fail 'the opted-in Sonnet READY was discarded'
+[[ "$(jqf -r '.units[0].reviewer_identity' "$UNITS")" == "claude:$DISPATCH_MODEL:$DISPATCH_EFFORT" ]] || fail 'the Sonnet reviewer identity was not retained for merge validation'
+review_ready="$(jq -c '.stage="ready-to-merge" | .approved_sha="0123456789abcdef0123456789abcdef01234567" | .history=[{"stage":"review-approve"}]' <<<"$(jq -c '.units[0]' "$UNITS")")"
+review_family_merge_gate "$review_ready" || fail 'the independent Sonnet approval failed merge validation'
+if review_family_verdict "$(unit_for unknown '')" 'claude:claude-sonnet-4-6:high' READY; then fail 'unknown author passed independent review'; fi
+
+set_policy '.allow_roles.terra -= ["unit-review-same-family"]'
+set_config '.models.require_cross_family_review=false | .models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6.1-terra","high"] | .models.review_fallback=null'
+unit_json="$(unit_for disabled-terra 'codex:gpt-6-luna:max')"
+write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+write_workers '{"workers":[]}'
+if dispatch_selected_review "$unit_json"; then fail 'a disabled same-family reviewer was dispatched'; fi
+if review_family_verdict "$unit_json" 'codex:gpt-6.1-terra:high' READY; then fail 'a disabled same-family reviewer READY was accepted'; fi
+
+set_policy '.'
+set_config '.models.require_cross_family_review=false | .models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6.1-terra","medium"] | .models.review_fallback=null'
+unit_json="$(unit_for terra-medium 'codex:gpt-6-luna:max')"
+write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+write_workers '{"workers":[]}'
+dispatch_selected_review "$unit_json" || fail 'configured Terra Medium candidate was refused'
+[[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6.1-terra:medium' ]] || fail 'the configured review effort was not preserved'
+review_family_verdict "$unit_json" 'codex:gpt-6.1-terra:medium' READY || fail 'the configured Terra Medium READY was discarded'
+
+unit_json="$(unit_for luna-self-review 'codex:gpt-6-luna:max')"
+review_ready="$(jq -c '.stage="ready-to-merge" | .approved_sha="0123456789abcdef0123456789abcdef01234567" | .reviewer_identity="codex:gpt-6-luna:high" | .history=[{"stage":"review-approve"}]' <<<"$unit_json")"
+write_units "$(jq -cn --argjson unit "$review_ready" '{units:[$unit]}')"
+if review_family_merge_gate "$review_ready"; then fail 'same-model review passed the merge gate'; fi
+[[ "$(jqf -r '.units[0].stage' "$UNITS")" == review-pending \
+    && "$(jqf -r '.units[0].approved_sha // "none"' "$UNITS")" == none ]] || fail 'the merge gate did not clear same-model approval'
+
+review_ready="$(jq -c '.stage="ready-to-merge" | .approved_sha="0123456789abcdef0123456789abcdef01234567" | .history=[{"stage":"review-approve"}]' <<<"$unit_json")"
+write_units "$(jq -cn --argjson unit "$review_ready" '{units:[$unit]}')"
+if review_family_merge_gate "$review_ready"; then fail 'approval without reviewer identity passed the merge gate'; fi
+[[ "$(jqf -r '.units[0].stage' "$UNITS")" == review-pending ]] || fail 'missing reviewer identity did not return the unit to review'
+
+unit_json="$(unit_for luna-self-review 'codex:gpt-6-luna:max')"
+unit_json="$(jq -c '.issue=91119' <<<"$unit_json")"
+set_config '.models.require_cross_family_review=false | .models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6-luna","high"] | .models.review_fallback=null'
+write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+write_workers '{"workers":[]}'
+before_dispatch="$DISPATCH_COUNT"
+if dispatch_selected_review "$unit_json"; then fail 'the same Luna model reviewed itself at a different effort'; fi
+[[ "$DISPATCH_COUNT" == "$before_dispatch" ]] || fail 'self-review reached dispatch_if_room'
+if review_family_verdict "$unit_json" 'codex:gpt-6-luna:high' READY; then fail 'the same Luna model READY passed at a different effort'; fi
+[[ "$(jqf -r '.units[0].stage' "$UNITS")" == review-pending ]] || fail 'self-review did not return to review-pending'
 
 set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-haiku-5-5","high"]'
 set_policy '.'

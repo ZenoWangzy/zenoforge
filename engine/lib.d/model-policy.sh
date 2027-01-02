@@ -15,7 +15,7 @@ model_policy_overlay_json() {
           ($default.roles[$role] // {}) as $default_role
           | ($live.roles[$role] // {}) as $live_role
           | (if $mode == "target" and ($live_role | has("provider"))
-             then $default_role | del(.disabled)
+             then $default_role | del(.disabled) | if $live_role.provider != "codex" then del(.fallback_model, .fallback_identity) else . end
              else $default_role
              end) as $target_default_role
           | if $mode == "live" and ($default_role.provider // null) != null
@@ -81,6 +81,7 @@ model_policy_validate_json() {
   canonical="$(model_policy_default_json)" || return 1
   jq -e --argjson canonical "$canonical" '
     . as $policy
+    | .roles["hand-claude"] as $hand
     | ([ $policy.roles | to_entries[] | select(.value.fallback_identity != null)
         | . as $entry
         | if ($entry.value.fallback_identity | type) != "string"
@@ -95,7 +96,12 @@ model_policy_validate_json() {
       ] | all) as $fallbacks_valid
     | .schema_version == $canonical.schema_version
     and $fallbacks_valid
-    and (.roles.work.provider == "codex")
+    and (.roles.work.provider == "codex" or
+      (.roles.work.provider == "claude" and $canonical.roles.work.provider == "claude"
+       and .roles.work.model == $hand.model and $hand.disabled != true
+       and .roles.work.provider == $hand.provider and .roles.work.effort == $hand.effort
+       and (.roles.work.model | test("^claude-(haiku|sonnet)-"))
+       and .roles.work.model == $canonical.roles.work.model))
     and (.roles.production.provider == "codex")
     and (.roles.advisor.provider == "web-advisor-provider" or .roles.advisor.provider == "subagent")
     and ([.roles | to_entries[] | select(.key != "production" and .value.provider == "zcode" and .value.disabled != true)] | length == 0)
@@ -121,9 +127,11 @@ model_policy_validate_json() {
           and (($policy.forbidden + $canonical.forbidden + ["sonnet", "haiku"] | index($family)) != null))
           and ($roles | type == "array" and length > 0
             and all(.[]; type == "string" and test("^[A-Za-z0-9_-]+$")
-              and . != "work" and . != "production" and . != "implement"))
-          and (if $family == "sonnet"
-            then all($roles[]; . == "review_fallback" or . == "hand-claude")
+            and (. != "work" or (($family == "haiku" or $family == "sonnet") and $canonical.roles.work.provider == "claude")) and . != "production" and . != "implement"))
+          and (if ($family == "sonnet" or $family == "haiku") and $canonical.roles.work.provider == "claude"
+            then all($roles[]; . as $role | ($canonical.allow_roles[$family] // [] | index($role)) != null)
+            elif $family == "sonnet"
+            then all($roles[]; . == "review_fallback" or . == "hand-claude" or . == "unit-review-same-family")
             elif $family == "haiku" then all($roles[];
               . == "review" or . == "triage-haiku" or . == "hand-claude"
               or . == "review_fallback" or . == "unit-review-cross" or . == "unit-review-fallback")
@@ -168,7 +176,7 @@ model_policy_identity_is_allowed() {
   default_json="$(model_policy_default_json)" || return 1
   jq -e --argjson defaults "$default_json" --arg identity "$1" '
     ([.roles[], $defaults.roles[]]
-      | map(if .provider == "codex" or .provider == "zcode" then
+      | map(if .provider == "codex" or .provider == "zcode" or .provider == "claude" then
           [.provider + ":" + .model + ":" + .effort]
           + (if .fallback_model then [.provider + ":" + .fallback_model + ":" + .effort] else [] end)
         else ["web:" + .model] end)
@@ -742,9 +750,19 @@ review_family_log() {
   if declare -F say >/dev/null 2>&1; then say "$1"; else echo "$1" >&2; fi
 }
 
+review_same_family_model_allowed() {
+  local author="$1" reviewer="$2" author_family reviewer_family author_model reviewer_model
+  author_family="$(review_identity_family "$author" 2>/dev/null || true)"
+  reviewer_family="$(review_identity_family "$reviewer" 2>/dev/null || true)"
+  [[ -n "$author_family" && "$reviewer_family" == "$author_family" ]] || return 1
+  author_model="${author#*:}"; author_model="${author_model%:*}"
+  reviewer_model="${reviewer#*:}"; reviewer_model="${reviewer_model%:*}"
+  [[ -n "$author_model" && -n "$reviewer_model" && "$reviewer_model" != "$author_model" ]]
+}
+
 review_model_for_implementer() {
   local issue="$1" author_identity="$2" codex_identity="${3-}" glm_identity="${4-}" sonnet_identity="${5-}" unit="${6:-unknown}"
-  local author_family cross candidate candidate_family candidate_role unavailable_reason candidate_model primary_reason=""
+  local allow_same_family="${7:-false}" author_family cross candidate candidate_family candidate_role unavailable_reason candidate_model primary_reason=""
   local -a candidates=()
   author_family="$(review_identity_family "$author_identity" 2>/dev/null || true)"
   if (( $# >= 5 )); then
@@ -765,20 +783,37 @@ review_model_for_implementer() {
     [[ -z "$second" || "$second" == "$cross" ]] || candidates+=("$second")
   fi
   [[ -z "$sonnet_identity" ]] || candidates+=("$sonnet_identity")
-  if routing_configured; then mapfile -t candidates < <(routing_review_candidates "$author_family" "$codex_identity" "$glm_identity" "$sonnet_identity"); fi
+  if routing_configured; then
+    mapfile -t candidates < <(routing_review_candidates "$author_family" "$codex_identity" "$glm_identity" "$sonnet_identity")
+    if [[ "$allow_same_family" == true ]]; then
+      local same_candidate
+      for same_candidate in "$codex_identity" "$glm_identity" "$sonnet_identity"; do
+        [[ "$(review_identity_family "$same_candidate" 2>/dev/null || true)" == "$author_family" ]] && candidates+=("$same_candidate")
+      done
+    fi
+  fi
 
   for candidate in "${candidates[@]}"; do
     [[ -n "$candidate" ]] || continue
+    candidate_model=""
     candidate_family="$(review_identity_family "$candidate" 2>/dev/null || true)"
-    if [[ -z "$candidate_family" || "$candidate_family" == "$author_family" ]]; then
+    if [[ -z "$candidate_family" ]]; then
       review_family_log "review-family refused unit=$unit author=${author_family:-unknown} reviewer=${candidate_family:-unknown} reason=same-family-or-unknown"
       continue
     fi
     candidate_role=review
-    if [[ "$candidate_family" == claude ]]; then
+    if [[ "$candidate_family" == "$author_family" ]]; then
+      if [[ "$allow_same_family" == true ]] && review_same_family_model_allowed "$author_identity" "$candidate"; then
+        candidate_role=unit-review-same-family
+      else
+        review_family_log "review-family refused unit=$unit author=${author_family:-unknown} reviewer=$candidate_family reason=same-family-or-unknown"
+        continue
+      fi
+    fi
+    if [[ "$candidate_family" == claude && "$candidate_family" != "$author_family" ]]; then
       candidate_role=review_fallback
       candidate_model="${candidate#*:}"; candidate_model="${candidate_model%:*}"
-      if [[ "$author_family" == claude || ! "$candidate_model" =~ ^claude-(haiku|sonnet)- ]]; then
+      if [[ ! "$candidate_model" =~ ^claude-(haiku|sonnet)- ]]; then
         review_family_log "review-family refused unit=$unit author=$author_family reviewer=claude reason=fallback-must-be-claude-tier-and-cross-family"
         continue
       fi

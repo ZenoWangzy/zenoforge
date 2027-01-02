@@ -236,9 +236,11 @@ Two more guards sit above these:
 - In `run-tick.sh`, if `git fetch` times out while the 1-minute load is above `AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER` (default 2) times the CPU count, the tick refuses with `fetch-starved` and dispatches nothing.
 - In the unit loop, `max_workers` (10) and `implement_cap` (8) in `config.template.json` bound concurrency. The host gate in section 3.1 also applies to unit starts.
 
-## 5. Review by a different provider
+## 5. Independent review
 
-The intent is that the reviewer uses a different provider from the implementer. The code tries to do that, and it records when it cannot.
+The unit scheduler requires a different provider by default. Set `models.require_cross_family_review` to `false` to allow a configured independent model within the same family. Changing effort alone cannot make the author an independent reviewer. Check the target policy, the live policy and the scheduler tuples together. When using fixed shares, clear `models.routing_file` so a quota routing file does not override the chosen shares.
+
+List competing dispatcher timers and services under `startup.conflicting_units` in the target scheduler configuration. Native startup refuses an active conflict. A successful systemd start requires all native template units to have the expected entry point and a live process. Verify work completion and refill separately.
 
 **Issue loop.** `review_model_for_implementer` (`engine/lib.sh`) takes the `review` role from the live policy. If that role names a different provider and the provider is available, it is used. Availability means the provider's quota is not exhausted and its CLI and config are present. For Codex, a probe must also pass. If the review role is unavailable or uses the same provider, the code records `review_provider_fallback` in the issue state and reviews on the implementer's own provider. A ZCode implementer can use the `work` role's provider instead (`review_cross_identity_for`).
 

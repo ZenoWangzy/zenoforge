@@ -74,9 +74,9 @@
     }
   },
   "allow_roles": {
-    "sonnet": ["hand-claude"],
+    "sonnet": ["hand-claude", "unit-review-same-family"],
     "haiku": ["review", "triage-haiku", "hand-claude", "review_fallback", "unit-review-cross", "unit-review-fallback"],
-    "terra": ["unit-implement-hotfix"]
+    "terra": ["unit-implement-hotfix", "unit-review-same-family"]
   },
   "escalation": {
     "initial_step": "work",

@@ -610,24 +610,51 @@ unit_head() { # id pr lane branch → candidate SHA (compatibility helper)
   printf '%s' "${target#* }"
 }
 
-# A READY from a reviewer of the author's own family is never applied (queue row 942): the unit goes back for an other-family review.
+# Queue row 942: reject same-family READY by default; opt-in needs distinct model identities or return the unit for another-family review.
 review_family_verdict() { # unit JSON, reviewer identity, verdict -> 1 when a same-family READY is discarded, else 0
-  local unit="$1" reviewer="$2" verdict="$3" id author author_family reviewer_family
+  local unit="$1" reviewer="$2" verdict="$3" id author author_family reviewer_family allow_same=false reject=false reviewer_model
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
     scheduler_scope_lib model-policy || return 1
   elif ! declare -F unit_review_author_identity >/dev/null 2>&1 || ! declare -F review_identity_family >/dev/null 2>&1; then
     source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/model-policy.sh" || return 1
   fi
   [[ "$verdict" == READY ]] || return 0
+  unit_same_family_review_enabled && allow_same=true
   id="$(jqf -r '.id // empty' <<<"$unit")"
   author="$(unit_review_author_identity "$unit" 2>/dev/null || true)"
   author_family="$(review_identity_family "$author" 2>/dev/null || true)"
-  [[ -n "$author_family" ]] || return 0
+  if [[ -z "$author_family" && "$allow_same" != true ]]; then return 0; fi
+  if [[ -z "$author_family" ]]; then reject=true; fi
   reviewer_family="$(review_identity_family "$reviewer" 2>/dev/null || true)"
-  if [[ "$reviewer_family" == "$author_family" || ( "$author_family" == claude && -z "$reviewer_family" ) ]]; then
+  if [[ "$reviewer_family" == "$author_family" || ( "$author_family" == claude && -z "$reviewer_family" ) || ( "$allow_same" == true && -z "$reviewer_family" ) ]]; then
+    if [[ "$allow_same" == true ]] && review_same_family_model_allowed "$author" "$reviewer"; then
+      reviewer_model="${reviewer#*:}"; reviewer_model="${reviewer_model%:*}"
+      jqf -e --arg m "$reviewer_model" --arg e "${reviewer##*:}" '.models | any(.review, .review_cross, .review_fallback; type=="array" and .[0]==$m and .[1]==$e)' <<<"$CFG" >/dev/null || reject=true
+      model_policy_model_allowed_for_role "$reviewer_model" unit-review-same-family || reject=true
+    else
+      reject=true
+    fi
+  fi
+  if [[ "$reject" == true ]]; then
     say "review-family verdict discarded unit=$id author=$author_family reviewer=${reviewer_family:-unknown}"
-    set_unit "$id" "$(hist review-same-family "author=$author_family reviewer=${reviewer_family:-unknown}") | .reviewed_sha=null | .reviewed_pr_head=null | .stage=\"review-pending\""
+    set_unit "$id" "$(hist review-same-family "author=$author_family reviewer=${reviewer_family:-unknown}") | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .reviewer_identity=null | .stage=\"review-pending\""
     return 1
   fi
+  [[ "$allow_same" != true || -z "$reviewer" ]] || set_unit "$id" ".reviewer_identity=$(js "$reviewer")" || return 1
   return 0
+}
+
+review_family_merge_gate() { # unit JSON -> 1 when a reviewed approval lacks an independent receipt
+  local unit="$1" id reviewer decision
+  unit_same_family_review_enabled || return 0
+  decision="$(jqf -c '[.history[]? | select(.stage=="review-approve" or .stage=="review-skip")][-1] // {}' <<<"$unit")"
+  jqf -e '.stage == "review-approve" and (.final_fix // false) != true' <<<"$decision" >/dev/null || return 0
+  id="$(jqf -r '.id // empty' <<<"$unit")"
+  reviewer="$(jqf -r '.reviewer_identity // empty' <<<"$unit")"
+  if [[ -z "$reviewer" ]]; then
+    say "review-family merge validation refused unit=$id reason=missing-reviewer-identity"
+    set_unit "$id" "$(hist review-family-missing 'approved READY has no reviewer identity') | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .stage=\"review-pending\""
+    return 1
+  fi
+  review_family_verdict "$unit" "$reviewer" READY
 }

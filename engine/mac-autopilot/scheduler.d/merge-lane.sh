@@ -529,6 +529,10 @@ run_merge_lane_pass() {
       say "merge skipped PR#$pr (head ${head:-unknown} != approved ${approved:-none}) -> rereview-pending"
       pass_step_end rereview "$pr"; continue
     fi
+    if ! review_family_merge_gate "$ready"; then
+      say "merge skipped PR#$pr (reviewer family validation failed) -> review-pending"
+      pass_step_end rereview "$pr"; continue
+    fi
     # #4484：非 agent 分支的接管 PR，重活 job 的 if 只认 agent/issue- 前缀或 pipeline-ci 标签，不打标签
     # 就永远拿不到必需检查。首次接管确保产生 labeled 事件并记录时间下限；已有同名标签时先移除再加回，
     # 因为 gh pr edit --add-label 对已有标签是 no-op，不会启动 policy 与重活检查。之后新 head 的
