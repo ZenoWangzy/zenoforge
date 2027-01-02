@@ -95,6 +95,40 @@ requires at least one such blocker; `INPUT_INCOMPLETE` means an essential scope
 input or a named prerequisite is unavailable. Older reports may still use
 `APPROVE`, `REQUEST-CHANGES`, or `BLOCK`; do not write those.
 
+## Test evidence
+
+Before `review-findings`, include exactly one fenced `review-test-assessment`
+block. Assess whether each test can find the original defect. Include the
+behavior, test cases, classification, evidence, and reason for each assessment.
+Each assessment has exactly these keys: `id`, `behavior`, `cases`,
+`classification`, `evidence`, `command`, `output`, and `reason`. IDs are unique.
+Use an empty `cases` array when no test covers a missing behavior. Redundant
+assessments list at least two cases. For `static` or `not-run`, `command` and
+`output` are empty strings; for `reproduced`, give the exact command and its
+non-empty output.
+Use exactly these classification values:
+
+- `sufficient`: assertion exercises the original defect and would detect it.
+- `missing`: no test checks the behavior.
+- `partial`: tests check only some relevant cases or boundaries.
+- `redundant`: two or more cases repeat the same assertion for the same boundary.
+- `insufficient-evidence`: test content is unavailable, a control was not run,
+  or a failure came from an unrelated missing helper. It is not passing coverage
+  and must not trigger automatic repair.
+
+Use `static` for source inspection, `reproduced` only with the exact command and
+its output, and `not-run` for an unrun test or control. A `not-run` assessment
+must use `insufficient-evidence`. A static assessment may also use
+`insufficient-evidence` when the test body is unavailable. Similar tests for
+different boundaries are not redundant. If coverage is missing or partial and
+also redundant, keep both assessments and list the coverage gap first. Existing
+tests may be sufficient; do not require a new test when they already prove the
+behavior.
+
+```review-test-assessment
+{"assessments":[{"id":"A1","behavior":"A retry returns only complete output.","cases":["engine/lib.d/transport-retry-stdout.test.sh: complete JSON after retry"],"classification":"sufficient","evidence":"static","command":"","output":"","reason":"The assertion rejects bytes from the failed attempt."}]}
+```
+
 ## Machine-readable findings
 
 End every review and every repair report with exactly one fenced block whose

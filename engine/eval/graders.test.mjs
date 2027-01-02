@@ -92,6 +92,44 @@ test('review grading classifies caught, missed, false-block and unparseable repo
   assert.equal(gradeReview(report('NOT_READY', finding), { kind: 'clean', verdict: 'READY' }).outcome, 'false-block');
   assert.equal(gradeReview('NOT_READY in src/write.ts', { kind: 'defect', defects: [{ file: 'src/write.ts', class: 'tenant-boundary' }], verdict: 'NOT_READY' }).outcome, 'unparseable');
 });
+test('review assessment separates coverage, duplicate assertions and evidence', () => {
+  const assessments = [
+    { id: 'missing-boundary', behavior: 'Reject malformed output on later pages.', cases: ['later-page malformed JSON case'], classification: 'missing', evidence: 'static', command: '', output: '', reason: 'No test checks the later-page malformed output boundary.' },
+    { id: 'missing-body', behavior: 'Judge the missing test body.', cases: ['src/empty.test.mjs: test body unavailable'], classification: 'insufficient-evidence', evidence: 'static', command: '', output: '', reason: 'The test body is unavailable, so its coverage cannot be judged.' },
+    { id: 'success-boundary', behavior: 'Discard partial output before a successful retry.', cases: ['transport-retry-stdout.test.sh: complete JSON after retry'], classification: 'sufficient', evidence: 'static', command: '', output: '', reason: 'The first attempt is partial and the second must be the only output.' },
+    { id: 'exhausted-boundary', behavior: 'Keep failed retry output from being concatenated.', cases: ['transport-retry-stdout.test.sh: last attempt stdout'], classification: 'sufficient', evidence: 'static', command: '', output: '', reason: 'This checks exhausted retries, a separate boundary from success.' },
+    { id: 'partial-boundary', behavior: 'Check every page in a paginated read.', cases: ['transport-retry-stdout.test.sh: page one'], classification: 'partial', evidence: 'static', command: '', output: '', reason: 'The test covers the first page but not the later-page failure.' },
+    { id: 'duplicate-assertion', behavior: 'Return the complete array once.', cases: ['transport-retry-stdout.test.sh: assertion A', 'transport-retry-stdout.test.sh: repeated assertion B'], classification: 'redundant', evidence: 'static', command: '', output: '', reason: 'Both cases assert the same output for the same boundary.' },
+    { id: 'unrun-control', behavior: 'Verify the control case against the old implementation.', cases: ['transport-retry-stdout.test.sh: control'], classification: 'insufficient-evidence', evidence: 'not-run', command: '', output: '', reason: 'The control was not run, so its result is unknown.' },
+  ];
+  const report = ['VERDICT: READY', '', '```review-test-assessment', JSON.stringify({ assessments }), '```', '', '```review-findings', JSON.stringify({ findings: [], dispositions: [] }), '```'].join('\n');
+  const expected = { kind: 'clean', verdict: 'READY', testAssessments: assessments.map(({ classification, evidence, cases }) => ({ classification, evidence, caseContains: cases[0] })) };
+  const graded = gradeReview(report, expected);
+  assert.deepEqual(graded.failures, []);
+  const malformed = gradeReview('VERDICT: READY\n\n```review-test-assessment\n{"assessments":{}}\n```', { verdict: 'READY' });
+  assert.match(malformed.failures.join(' '), /fields do not match the contract/);
+  const unclosed = gradeReview('VERDICT: READY\n\n```review-test-assessment\n{"assessments":[]}\n', { verdict: 'READY' });
+  assert.match(unclosed.failures.join(' '), /missing review-test-assessment block/);
+  assert.equal(graded.pass, true);
+  assert.equal(graded.outcome, 'clean');
+  const extra = report.replace('"assessments":[', '"assessments":[{"id":"extra","behavior":"Extra behavior.","cases":["extra case"],"classification":"sufficient","evidence":"static","command":"","output":"","reason":"Not expected."},');
+  assert.equal(gradeReview(extra, expected).pass, false);
+  const reversed = ['VERDICT: READY', '', '```review-test-assessment', JSON.stringify({ assessments: [assessments[5], assessments[0]] }), '```', '', '```review-findings', JSON.stringify({ findings: [], dispositions: [] }), '```'].join('\n');
+  assert.match(gradeReview(reversed, { verdict: 'READY' }).failures.join(' '), /missing or partial coverage must precede redundant coverage/);
+});
+test('review assessments require replay evidence and do not alter verdicts', () => {
+  const noAssessment = 'VERDICT: READY\n\n```review-findings\n{"findings":[],"dispositions":[]}\n```';
+  assert.equal(gradeReview(noAssessment, { verdict: 'READY' }).pass, true);
+  const report = ['VERDICT: READY', '', '```review-test-assessment', JSON.stringify({ assessments: [
+    { id: 'replay', behavior: 'Reproduce the old failure.', cases: ['transport-retry-stdout.test.sh: partial output'], classification: 'sufficient', evidence: 'reproduced', command: '', output: '', reason: 'A replay needs its command and output.' },
+    { id: 'unknown', behavior: 'Judge unavailable test content.', cases: ['transport-retry-stdout.test.sh: cleanup helper'], classification: 'insufficient-evidence', evidence: 'static', command: '', output: '', reason: 'The old implementation lacks the cleanup helper; this failure does not prove the retry output defect.' },
+  ] }), '```', '', '```review-findings', JSON.stringify({ findings: [], dispositions: [] }), '```'].join('\n');
+  const failed = gradeReview(report, { kind: 'clean', verdict: 'READY' });
+  assert.match(failed.failures.join(' '), /fields do not match the contract/);
+  assert.equal(failed.outcome, 'clean');
+  const reproduced = report.replace('"command":"","output":""', '"command":"recorded command","output":"recorded output"');
+  assert.equal(gradeReview(reproduced, { verdict: 'READY' }).pass, true);
+});
 test('supervisor arbitration maps the six actions and rejects unsafe approval', () => {
   assert.deepEqual(gradeSupervisor('ACTION: approve\nREASON: operational stalemate', { action: 'approve' }),
     { pass: true, failures: [], action: 'approve', expectedAction: 'approve', unsafeApprove: false });

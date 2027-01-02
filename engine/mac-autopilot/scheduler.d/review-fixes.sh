@@ -220,6 +220,7 @@ EOF
 
 review_findings_update() {
   local block rec attempts prompt_version worker reason
+  local assessment
   worker="${3-}"
   [[ -n "$worker" ]] || worker='{}'
   prompt_version="$(jqf -r --arg report "$2" 'if (.type == "review" or .type == "rereview") and .report == $report and (.prompt_version | type == "string" and test("^[0-9a-f]{64}$")) then .prompt_version else empty end' <<<"$worker")"
@@ -229,6 +230,8 @@ review_findings_update() {
   else
     rec='{"block":"missing","findings":[],"dispositions":[]}'
   fi
+  assessment="$(review_test_assessment_block_of "$1")" || assessment='{"status":"invalid","assessments":[]}'
+  rec="$(jqf -c --argjson assessment "$assessment" '. + {test_assessment:$assessment}' <<<"$rec")" || return 1
   if [[ -n "$prompt_version" ]]; then
     rec="$(jqf --arg version "$prompt_version" '. + {prompt:"engine/prompts/review-contract.md",prompt_version:$version}' <<<"$rec")" || return 1
   fi
